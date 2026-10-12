@@ -4,3 +4,7 @@ plugins {
 }
 
 description = "yappplus domain"
+
+dependencies {
+	testImplementation(kotlin("test"))
+}
