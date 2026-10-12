@@ -1,3 +1,5 @@
 spring:
   application:
     name: yappplus
+  config:
+    import: optional:classpath:application-db.yml
