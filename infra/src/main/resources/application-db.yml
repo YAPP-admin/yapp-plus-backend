@@ -2,6 +2,13 @@ spring:
   config:
     activate:
       on-profile: db
+  datasource:
+    hikari:
+      data-source-properties:
+        prepareThreshold: 0
+  jpa:
+    hibernate:
+      ddl-auto: validate
   flyway:
     enabled: true
     locations: classpath:db/migration

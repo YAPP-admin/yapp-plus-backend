@@ -12,8 +12,15 @@ dependencies {
 	implementation(project(":domain"))
 	implementation(platform("org.springframework.boot:spring-boot-dependencies:4.1.1"))
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-	implementation("org.flywaydb:flyway-core")
+	implementation("org.springframework.boot:spring-boot-starter-flyway")
+	runtimeOnly("org.flywaydb:flyway-database-postgresql")
+	runtimeOnly("org.postgresql:postgresql")
 	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
+	testImplementation("org.springframework.boot:spring-boot-testcontainers")
+	testImplementation("org.postgresql:postgresql")
+	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+	testImplementation("org.testcontainers:testcontainers-postgresql")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 allOpen {
