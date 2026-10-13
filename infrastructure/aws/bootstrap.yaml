@@ -390,6 +390,40 @@ Resources:
             Action: cloudformation:CreateChangeSet
             Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
 
+  DevImageBucketConfigurationPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-dev-manage-image-bucket-configuration
+      Roles:
+        - !Ref DevCloudFormationExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:GetEncryptionConfiguration
+              - s3:GetLifecycleConfiguration
+              - s3:PutEncryptionConfiguration
+              - s3:PutLifecycleConfiguration
+            Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-dev-images-${AWS::AccountId}-${AWS::Region}"
+
+  ProdImageBucketConfigurationPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-prod-manage-image-bucket-configuration
+      Roles:
+        - !Ref ProdCloudFormationExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:GetEncryptionConfiguration
+              - s3:GetLifecycleConfiguration
+              - s3:PutEncryptionConfiguration
+              - s3:PutLifecycleConfiguration
+            Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"
+
   DevDeployRole:
     Type: AWS::IAM::Role
     Properties:
