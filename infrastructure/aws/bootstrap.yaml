@@ -424,6 +424,20 @@ Resources:
               - s3:PutLifecycleConfiguration
             Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"
 
+  CloudFormationLogDiscoveryPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-cloudformation-describe-log-groups
+      Roles:
+        - !Ref DevCloudFormationExecutionRole
+        - !Ref ProdCloudFormationExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: logs:DescribeLogGroups
+            Resource: "*"
+
   DevDeployRole:
     Type: AWS::IAM::Role
     Properties:
