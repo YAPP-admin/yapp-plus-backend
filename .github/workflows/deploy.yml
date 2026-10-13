@@ -171,9 +171,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    concurrency:
-      group: deploy-dev
-      cancel-in-progress: false
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
@@ -288,9 +285,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    concurrency:
-      group: deploy-prod
-      cancel-in-progress: false
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
