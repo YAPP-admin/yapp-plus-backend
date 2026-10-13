@@ -6,5 +6,8 @@ plugins {
 description = "yappplus domain"
 
 dependencies {
-	testImplementation(kotlin("test"))
+	testImplementation(libs.fixture.monkey.kotlin)
+	testImplementation(libs.kotest.assertions.core)
+	testImplementation(libs.kotest.runner.junit5)
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

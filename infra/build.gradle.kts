@@ -18,8 +18,11 @@ dependencies {
 	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
 	testImplementation("org.springframework.boot:spring-boot-testcontainers")
 	testImplementation("org.postgresql:postgresql")
-	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
 	testImplementation("org.testcontainers:testcontainers-postgresql")
+	testImplementation(libs.fixture.monkey.kotlin)
+	testImplementation(libs.kotest.assertions.core)
+	testImplementation(libs.kotest.extensions.spring)
+	testImplementation(libs.kotest.runner.junit5)
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

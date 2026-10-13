@@ -99,6 +99,21 @@ domain      ------------------> (내부 프로젝트 의존성 없음)
 - `application`: fake/mock port를 사용해 유스케이스를 검증한다.
 - `infra`: repository, migration, mapper와 외부 adapter 통합을 검증한다. DB 통합 테스트는 격리된 테스트 DB 또는 Testcontainers를 사용한다.
 - `api`: Controller/serialization/error mapping 테스트와 필요한 Spring context 테스트를 소유한다.
+- 테스트는 다음 범주를 구분한다.
+  - `unit`: Spring context와 DB를 사용하지 않는다.
+  - `slice`: Controller 또는 persistence처럼 필요한 Spring 구성만 로드한다.
+  - `integration`: infra adapter와 실제 외부 기술 경계를 검증한다.
+  - `acceptance`: `api` 모듈에서 공개 HTTP 경계부터 실제 application/infra/DB까지 검증한다.
+- Kotlin 테스트는 Kotest를 기본으로 사용한다. 시나리오, 상태 전이와 유스케이스는 `BehaviorSpec`을 기본 스타일로 사용하고, 값 객체 validation, mapper, serialization처럼 Given-When-Then이 의미를 더하지 않는 독립 규칙은 `FunSpec`을 허용한다.
+- 단위 테스트에는 Spring extension이나 Spring annotation을 추가하지 않는다. Spring context가 필요한 테스트만 Kotest Spring extension과 Spring Test를 사용한다.
+- Fixture Monkey는 테스트 결과에 영향을 주지 않는 유효 데이터 생성과 생성 규칙 재사용에 사용한다. 결과를 결정하는 조건과 경계값은 테스트에서 명시하며, 무작위 값에 숨기지 않는다.
+- Fixture Monkey의 Kotlin property reference API를 우선 사용한다. 문자열 property path를 기본으로 사용하지 않는다. 무작위 탐색이 필요한 테스트는 property test로 분리하고 실패 시 사용된 seed를 기록해 재현한다.
+- fixture는 대상 모델을 소유한 모듈의 테스트 소스에 둔다. 전역 `test-support` 모듈을 기본으로 만들지 않고, 다른 모듈에서 실제 재사용할 때만 생산 코드와 같은 의존 방향을 따르는 Gradle test fixture를 검토한다.
+- API 인수 테스트는 infra 구현 타입을 import하지 않고 HTTP 요청과 응답을 기준으로 검증한다. 실제 endpoint가 생길 때 추가하며 의미 없는 공통 scaffold를 미리 만들지 않는다.
+- PostgreSQL을 사용하는 integration/acceptance 테스트는 로컬과 CI 모두 PostgreSQL Testcontainers를 사용한다. H2를 PostgreSQL 대체물로 사용하지 않는다.
+- DB 테스트 속도를 위해 컨테이너를 테스트마다 재시작하지 않는다. Spring 기반 테스트에서는 가능하면 컨테이너를 Spring bean으로 관리하고 동일한 context 구성을 유지해 Spring TestContext와 컨테이너를 재사용한다.
+- 공유 DB를 사용하는 테스트는 실행 순서나 이전 테스트 데이터에 의존하지 않도록 명시적으로 격리한다. 격리가 검증되지 않은 상태에서 병렬 실행을 활성화하지 않는다.
+- 로컬 빠른 피드백에는 변경 모듈의 단위 테스트를 우선 실행할 수 있지만, 완료 전에는 변경 범위의 integration/acceptance 테스트까지 실행한다. 컨테이너 이미지와 주요 테스트 도구 버전은 고정하고 Gradle build cache를 활용한다.
 - 의존성 변경 시 compile/runtime classpath를 모두 확인해 금지된 의존성 누출을 검사한다.
 - 최소 완료 검증은 변경 범위에 맞는 테스트, `./gradlew :api:bootJar`, `git diff --check`, 최종 diff/status 확인이다.
 - 실행하지 못한 검증은 이유와 남은 위험을 task note와 최종 보고에 남긴다.

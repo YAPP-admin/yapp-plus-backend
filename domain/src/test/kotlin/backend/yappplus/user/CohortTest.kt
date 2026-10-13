@@ -1,13 +1,12 @@
 package backend.yappplus.user
 
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
 import java.time.LocalDate
-import kotlin.test.Test
-import kotlin.test.assertFailsWith
 
-class CohortTest {
-    @Test
-    fun `활동 종료일은 시작일보다 빠를 수 없다`() {
-        assertFailsWith<IllegalArgumentException> {
+class CohortTest : FunSpec({
+    test("활동 종료일은 시작일보다 빠를 수 없다") {
+        shouldThrow<IllegalArgumentException> {
             Cohort(
                 number = 28,
                 name = "28기",
@@ -16,4 +15,4 @@ class CohortTest {
             )
         }
     }
-}
+})
