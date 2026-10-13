@@ -42,7 +42,9 @@ implemented.
 
 1. Validate both templates locally.
 2. With an approved AWS Identity Center administrator session, review and
-   execute a change set for `bootstrap.yaml` once.
+   execute a change set for `bootstrap.yaml` once. Supply
+   `GitHubOidcSubjectPrefix` from the repository OIDC customization API; never
+   hard-code the immutable organization/repository identifiers.
 3. Copy the bootstrap stack outputs into GitHub Actions variables and secrets.
 4. Create and restrict the GitHub `dev` and `prod` environments.
 5. Merge the workflow to `main`. The workflow builds and tests one ZIP, uploads
