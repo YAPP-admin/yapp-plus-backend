@@ -14,6 +14,8 @@ dependencies {
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 	implementation("tools.jackson.module:jackson-module-kotlin")
 	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+	testImplementation("org.springframework.boot:spring-boot-testcontainers")
+	testImplementation("org.testcontainers:testcontainers-postgresql")
 	testImplementation(libs.kotest.assertions.core)
 	testImplementation(libs.kotest.extensions.spring)
 	testImplementation(libs.kotest.runner.junit5)
