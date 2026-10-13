@@ -23,7 +23,7 @@ class MembershipTest : BehaviorSpec({
             then("상태와 운영진 권한이 함께 변경된다") {
                 val membership = aMembership(joinedAt = joinedAt)
 
-                val change = membership.changeStatus(MembershipStatus.OB, joinedAt.plusSeconds(60))
+                val change = membership.promoteToOb(joinedAt.plusSeconds(60))
                 membership.grantAdmin()
 
                 change.previousStatus shouldBe MembershipStatus.PLAYER
@@ -35,10 +35,10 @@ class MembershipTest : BehaviorSpec({
         `when`("탈퇴한 뒤 다른 상태로 변경하면") {
             then("탈퇴는 최종 상태이므로 실패한다") {
                 val membership = aMembership(joinedAt = joinedAt)
-                membership.changeStatus(MembershipStatus.WITHDRAWN, joinedAt.plusSeconds(60))
+                membership.withdraw(joinedAt.plusSeconds(60))
 
                 shouldThrow<IllegalArgumentException> {
-                    membership.changeStatus(MembershipStatus.PLAYER, joinedAt.plusSeconds(120))
+                    membership.resumeAsPlayer(joinedAt.plusSeconds(120))
                 }
             }
         }
@@ -48,10 +48,10 @@ class MembershipTest : BehaviorSpec({
         `when`("탈퇴하면") {
             then("운영진 권한이 회수되고 탈퇴 시각이 기록된다") {
                 val membership = aMembership(joinedAt = joinedAt)
-                membership.changeStatus(MembershipStatus.OB, joinedAt.plusSeconds(60))
+                membership.promoteToOb(joinedAt.plusSeconds(60))
                 membership.grantAdmin()
 
-                membership.changeStatus(MembershipStatus.WITHDRAWN, joinedAt.plusSeconds(120))
+                membership.withdraw(joinedAt.plusSeconds(120))
 
                 membership.status shouldBe MembershipStatus.WITHDRAWN
                 membership.isAdmin shouldBe false

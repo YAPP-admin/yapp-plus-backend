@@ -58,7 +58,22 @@ class Membership(
         validateWithdrawal(status, withdrawnAt)
     }
 
-    fun changeStatus(nextStatus: MembershipStatus, changedAt: Instant): MembershipStatusChange {
+    fun promoteToOb(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.OB, changedAt)
+
+    fun defer(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.DEFERRED, changedAt)
+
+    fun resumeAsPlayer(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.PLAYER, changedAt)
+
+    fun markAsAssociate(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.ASSOCIATE, changedAt)
+
+    fun withdraw(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.WITHDRAWN, changedAt)
+
+    private fun transitionTo(nextStatus: MembershipStatus, changedAt: Instant): MembershipStatusChange {
         require(changedAt >= statusChangedAt) { "Status changes must be chronological." }
         require(nextStatus in ALLOWED_TRANSITIONS.getValue(status)) {
             "Membership status cannot change from $status to $nextStatus."
