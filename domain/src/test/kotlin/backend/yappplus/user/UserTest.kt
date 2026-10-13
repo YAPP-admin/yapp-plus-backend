@@ -1,0 +1,48 @@
+package backend.yappplus.user
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+
+class UserTest : FunSpec({
+    test("전화번호는 E164 형식이어야 한다") {
+        shouldThrow<IllegalArgumentException> {
+            PhoneNumber("010-1234-5678")
+        }
+    }
+
+    test("이름은 비어 있을 수 없다") {
+        shouldThrow<IllegalArgumentException> {
+            User(
+                name = " ",
+                phoneNumber = PhoneNumber("+821012345678"),
+                oidcProvider = OidcProvider.APPLE,
+                oidcSubject = OidcSubject("apple-subject"),
+                oidcEmail = null,
+            )
+        }
+    }
+
+    test("카카오와 애플만 OIDC 제공자로 사용할 수 있다") {
+        OidcProvider.entries shouldContainExactlyInAnyOrder setOf(OidcProvider.KAKAO, OidcProvider.APPLE)
+    }
+
+    test("OIDC subject는 비어 있을 수 없다") {
+        shouldThrow<IllegalArgumentException> {
+            OidcSubject(" ")
+        }
+    }
+
+    test("OIDC 이메일은 유효한 형식이어야 한다") {
+        shouldThrow<IllegalArgumentException> {
+            OidcEmail("invalid-email")
+        }
+    }
+
+    test("OIDC 이메일 없이도 사용자를 생성할 수 있다") {
+        val user = aUser(oidcEmail = null)
+
+        user.oidcEmail shouldBe null
+    }
+})
