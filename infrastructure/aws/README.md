@@ -85,7 +85,6 @@ Settings required in each of the `dev` and `prod` GitHub environments:
 | Secret | `DB_JDBC_URL` | Supabase transaction pooler JDBC URL for this environment |
 | Secret | `DB_USERNAME` | Supabase transaction pooler user for this environment |
 | Secret | `DB_PASSWORD` | Supabase database password for this environment |
-| Secret | `FLYWAY_JDBC_URL` | Supabase session pooler JDBC URL for this environment |
 
 Restrict both environments to the `main` branch. Configure a required reviewer
 for `prod` if the private-repository GitHub plan exposes that protection. If it
@@ -112,9 +111,10 @@ markers.
 ## Migration safety
 
 `scripts/flyway/migrate.sh` runs before each environment deployment and stops the
-deployment if Flyway validation or migration fails. Runtime traffic uses the
-transaction pooler while Flyway uses the session pooler. The same database user
-and password are reused without placing credentials in the URL.
+deployment if Flyway validation or migration fails. It derives the session
+pooler endpoint by changing the validated transaction-pooler port in
+`DB_JDBC_URL` from `6543` to `5432`; host, database, user, and password remain
+the same. No separate Flyway connection secret is required.
 
 A successful database migration cannot be rolled back automatically if the
 subsequent application deployment fails. Every migration must therefore be

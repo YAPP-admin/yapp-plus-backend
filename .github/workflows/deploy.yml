@@ -187,7 +187,6 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-      FLYWAY_JDBC_URL: ${{ secrets.FLYWAY_JDBC_URL }}
 
     steps:
       - name: Check out the built commit
@@ -218,7 +217,6 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-          test -n "${FLYWAY_JDBC_URL}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4
@@ -242,9 +240,6 @@ jobs:
 
       - name: Apply dev Flyway migrations before application deployment
         shell: bash
-        env:
-          FLYWAY_USERNAME: ${{ secrets.DB_USERNAME }}
-          FLYWAY_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: ./scripts/flyway/migrate.sh
 
       - name: Deploy the private dev stack
@@ -306,7 +301,6 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-      FLYWAY_JDBC_URL: ${{ secrets.FLYWAY_JDBC_URL }}
 
     steps:
       - name: Validate production request
@@ -324,7 +318,6 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-          test -n "${FLYWAY_JDBC_URL}"
 
       - name: Check out repository history
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
@@ -394,9 +387,6 @@ jobs:
 
       - name: Apply prod Flyway migrations before application deployment
         shell: bash
-        env:
-          FLYWAY_USERNAME: ${{ secrets.DB_USERNAME }}
-          FLYWAY_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: ./scripts/flyway/migrate.sh
 
       - name: Promote the exact dev-approved ZIP to prod
