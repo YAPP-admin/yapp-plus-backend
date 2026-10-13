@@ -438,6 +438,36 @@ Resources:
             Action: logs:DescribeLogGroups
             Resource: "*"
 
+  DevLambdaReadPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-dev-cloudformation-read-lambda
+      Roles:
+        - !Ref DevCloudFormationExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - lambda:GetPolicy
+              - lambda:ListVersionsByFunction
+            Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-dev-*"
+
+  ProdLambdaReadPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-prod-cloudformation-read-lambda
+      Roles:
+        - !Ref ProdCloudFormationExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - lambda:GetPolicy
+              - lambda:ListVersionsByFunction
+            Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-*"
+
   DevDeployRole:
     Type: AWS::IAM::Role
     Properties:
