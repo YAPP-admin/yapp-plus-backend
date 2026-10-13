@@ -1,0 +1,94 @@
+package backend.yappplus.user.persistence
+
+import backend.yappplus.user.CohortRosterEntryStatus
+import backend.yappplus.user.MembershipApplicationStatus
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import jakarta.persistence.UniqueConstraint
+import java.time.Instant
+
+@Entity
+@Table(
+    name = "cohort_roster_entries",
+    uniqueConstraints = [
+        UniqueConstraint(
+            name = "uk_cohort_roster_entries_cohort_phone",
+            columnNames = ["cohort_id", "phone_number"],
+        ),
+    ],
+)
+internal class CohortRosterEntryJpaEntity(
+    @Column(name = "cohort_id", nullable = false, updatable = false)
+    var cohortId: Long,
+
+    @Column(name = "name", nullable = false, length = 100)
+    var name: String,
+
+    @Column(name = "phone_number", nullable = false, length = 20)
+    var phoneNumber: String,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    var status: CohortRosterEntryStatus = CohortRosterEntryStatus.AVAILABLE,
+
+    @Column(name = "registered_by_membership_id", nullable = false, updatable = false)
+    var registeredByMembershipId: Long,
+
+    @Column(name = "matched_at")
+    var matchedAt: Instant? = null,
+
+    @Column(name = "cancelled_at")
+    var cancelledAt: Instant? = null,
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long? = null,
+)
+
+@Entity
+@Table(name = "membership_applications")
+internal class MembershipApplicationJpaEntity(
+    @Column(name = "user_id", nullable = false, updatable = false)
+    var userId: Long,
+
+    @Column(name = "cohort_id", nullable = false, updatable = false)
+    var cohortId: Long,
+
+    @Column(name = "roster_entry_id", updatable = false)
+    var rosterEntryId: Long? = null,
+
+    @Column(name = "applied_name", nullable = false, updatable = false, length = 100)
+    var appliedName: String,
+
+    @Column(name = "applied_phone_number", nullable = false, updatable = false, length = 20)
+    var appliedPhoneNumber: String,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    var status: MembershipApplicationStatus = MembershipApplicationStatus.PENDING,
+
+    @Column(name = "submitted_at", nullable = false, updatable = false)
+    var submittedAt: Instant,
+
+    @Column(name = "reviewed_by_membership_id")
+    var reviewedByMembershipId: Long? = null,
+
+    @Column(name = "reviewed_at")
+    var reviewedAt: Instant? = null,
+
+    @Column(name = "rejection_reason", columnDefinition = "TEXT")
+    var rejectionReason: String? = null,
+
+    @Column(name = "approved_membership_id")
+    var approvedMembershipId: Long? = null,
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long? = null,
+)
