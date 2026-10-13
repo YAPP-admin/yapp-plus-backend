@@ -1,0 +1,428 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment target
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      commit_sha:
+        description: Full 40-character commit SHA (required for prod)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push' || inputs.target == 'dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      commit_sha: ${{ steps.identity.outputs.commit_sha }}
+      artifact_digest: ${{ steps.identity.outputs.artifact_digest }}
+      artifact_code_sha256: ${{ steps.identity.outputs.artifact_code_sha256 }}
+      artifact_key: ${{ steps.identity.outputs.artifact_key }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@ac638b010cf58a27ee6c972d7336334ccaf61c96 # v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@7a445ee88d4e23b52c33fdc7601e402fa7d8ae7c # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ac638b010cf58a27ee6c972d7336334ccaf61c96 # v4
+
+      - name: Test and package once
+        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip
+
+      - name: Calculate immutable artifact identity
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip_path="api/build/distributions/yappplus-lambda.zip"
+          commit_sha="${GITHUB_SHA}"
+          artifact_digest="$(sha256sum "${zip_path}" | awk '{print $1}')"
+          artifact_code_sha256="$(openssl dgst -sha256 -binary "${zip_path}" | openssl base64 -A)"
+          artifact_key="artifacts/${commit_sha}/${artifact_digest}/yappplus-lambda.zip"
+          {
+            echo "commit_sha=${commit_sha}"
+            echo "artifact_digest=${artifact_digest}"
+            echo "artifact_code_sha256=${artifact_code_sha256}"
+            echo "artifact_key=${artifact_key}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Upload ZIP inside this workflow
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lambda-${{ steps.identity.outputs.commit_sha }}-${{ steps.identity.outputs.artifact_digest }}
+          path: api/build/distributions/yappplus-lambda.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      artifact_version: ${{ steps.publish.outputs.artifact_version }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
+      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+
+    steps:
+      - name: Validate publication configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${AWS_REGION}"
+          test -n "${ARTIFACT_BUCKET}"
+          test -n "${{ secrets.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}"
+
+      - name: Download workflow ZIP
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: lambda-${{ needs.build.outputs.commit_sha }}-${{ needs.build.outputs.artifact_digest }}
+          path: artifact
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Publish and verify exact S3 object version
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip_path="artifact/yappplus-lambda.zip"
+          actual_digest="$(sha256sum "${zip_path}" | awk '{print $1}')"
+          test "${actual_digest}" = "${ARTIFACT_DIGEST}"
+
+          upload_result="$(mktemp)"
+          upload_error="$(mktemp)"
+          if aws s3api put-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${ARTIFACT_KEY}" \
+            --body "${zip_path}" \
+            --if-none-match '*' \
+            --output json >"${upload_result}" 2>"${upload_error}"; then
+            artifact_version="$(jq -r '.VersionId' "${upload_result}")"
+          else
+            if ! grep -qE 'PreconditionFailed|412' "${upload_error}"; then
+              sed 's/.*/Artifact upload failed; AWS details suppressed./' "${upload_error}" >&2
+              exit 1
+            fi
+            artifact_version="$(aws s3api head-object \
+              --bucket "${ARTIFACT_BUCKET}" \
+              --key "${ARTIFACT_KEY}" \
+              --query VersionId \
+              --output text)"
+          fi
+          test -n "${artifact_version}"
+          test "${artifact_version}" != "None"
+          test "${artifact_version}" != "null"
+
+          verified_zip="$(mktemp)"
+          aws s3api get-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${ARTIFACT_KEY}" \
+            --version-id "${artifact_version}" \
+            "${verified_zip}" >/dev/null
+          verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
+          test "${verified_digest}" = "${ARTIFACT_DIGEST}"
+          echo "artifact_version=${artifact_version}" >> "${GITHUB_OUTPUT}"
+
+  deploy-dev:
+    needs:
+      - build
+      - publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
+      ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
+      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+      ARTIFACT_CODE_SHA256: ${{ needs.build.outputs.artifact_code_sha256 }}
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      FLYWAY_JDBC_URL: ${{ secrets.FLYWAY_JDBC_URL }}
+
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@7a445ee88d4e23b52c33fdc7601e402fa7d8ae7c # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ac638b010cf58a27ee6c972d7336334ccaf61c96 # v4
+
+      - name: Validate initial dev configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${STACK_NAME}" = "yappplus-dev"
+          test "${ENABLE_PUBLIC_API}" = "false"
+          test -n "${AWS_REGION}"
+          test -n "${ARTIFACT_BUCKET}"
+          test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
+          test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
+          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+          test -n "${FLYWAY_JDBC_URL}"
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Reverify the exact artifact version
+        shell: bash
+        run: |
+          set -euo pipefail
+          verified_zip="$(mktemp)"
+          aws s3api get-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${ARTIFACT_KEY}" \
+            --version-id "${ARTIFACT_VERSION}" \
+            "${verified_zip}" >/dev/null
+          verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
+          test "${verified_digest}" = "${ARTIFACT_DIGEST}"
+
+      - name: Apply dev Flyway migrations before application deployment
+        shell: bash
+        env:
+          FLYWAY_USERNAME: ${{ secrets.DB_USERNAME }}
+          FLYWAY_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: ./scripts/flyway/migrate.sh
+
+      - name: Deploy the private dev stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws cloudformation deploy \
+            --template-file infrastructure/aws/template.yaml \
+            --stack-name "${STACK_NAME}" \
+            --role-arn "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}" \
+            --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              Environment=dev \
+              ArtifactBucketName="${ARTIFACT_BUCKET}" \
+              ArtifactKey="${ARTIFACT_KEY}" \
+              ArtifactObjectVersion="${ARTIFACT_VERSION}" \
+              ArtifactDigest="${ARTIFACT_DIGEST}" \
+              ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
+              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              DatabaseJdbcUrl="${DB_JDBC_URL}" \
+              DatabaseUsername="${DB_USERNAME}" \
+              DatabasePassword="${DB_PASSWORD}" \
+              EnablePublicApi=false
+
+      - name: Verify private Lambda initialization and database connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          request_file="$(mktemp)"
+          response_file="$(mktemp)"
+          printf '%s' '{"version":"2.0","routeKey":"$default","rawPath":"/deployment-smoke","rawQueryString":"","headers":{"host":"internal.test","x-forwarded-proto":"https"},"requestContext":{"accountId":"internal","apiId":"internal","domainName":"internal.test","domainPrefix":"internal","http":{"method":"GET","path":"/deployment-smoke","protocol":"HTTP/1.1","sourceIp":"127.0.0.1","userAgent":"GitHubActions"},"requestId":"deployment-smoke","routeKey":"$default","stage":"$default","time":"01/Jan/2026:00:00:00 +0000","timeEpoch":1767225600000},"isBase64Encoded":false}' > "${request_file}"
+          aws lambda invoke \
+            --function-name yappplus-dev-lambda \
+            --qualifier live \
+            --cli-binary-format raw-in-base64-out \
+            --payload "fileb://${request_file}" \
+            "${response_file}" >/dev/null
+          test "$(jq -r '.statusCode' "${response_file}")" = "404"
+
+  deploy-prod:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      REQUESTED_COMMIT_SHA: ${{ inputs.commit_sha }}
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      FLYWAY_JDBC_URL: ${{ secrets.FLYWAY_JDBC_URL }}
+
+    steps:
+      - name: Validate production request
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${STACK_NAME}" = "yappplus-prod"
+          test "${ENABLE_PUBLIC_API}" = "false"
+          [[ "${REQUESTED_COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test -n "${AWS_REGION}"
+          test -n "${ARTIFACT_BUCKET}"
+          test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
+          test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
+          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+          test -n "${FLYWAY_JDBC_URL}"
+
+      - name: Check out repository history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the commit to belong to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${REQUESTED_COMMIT_SHA}" origin/main
+          git checkout --detach "${REQUESTED_COMMIT_SHA}"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@7a445ee88d4e23b52c33fdc7601e402fa7d8ae7c # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ac638b010cf58a27ee6c972d7336334ccaf61c96 # v4
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Read the dev verification marker
+        id: marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker_file="$(mktemp)"
+          aws s3api get-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "verification/dev/${REQUESTED_COMMIT_SHA}.json" \
+            "${marker_file}" >/dev/null
+
+          test "$(jq -r '.result' "${marker_file}")" = "passed"
+          test "$(jq -r '.commit_sha' "${marker_file}")" = "${REQUESTED_COMMIT_SHA}"
+          for field in artifact_key artifact_version artifact_digest artifact_code_sha256; do
+            value="$(jq -r --arg field "${field}" '.[$field]' "${marker_file}")"
+            test -n "${value}"
+            test "${value}" != "null"
+            echo "${field}=${value}" >> "${GITHUB_OUTPUT}"
+          done
+
+      - name: Reverify the dev-approved artifact version
+        shell: bash
+        env:
+          ARTIFACT_KEY: ${{ steps.marker.outputs.artifact_key }}
+          ARTIFACT_VERSION: ${{ steps.marker.outputs.artifact_version }}
+          ARTIFACT_DIGEST: ${{ steps.marker.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          verified_zip="$(mktemp)"
+          aws s3api get-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${ARTIFACT_KEY}" \
+            --version-id "${ARTIFACT_VERSION}" \
+            "${verified_zip}" >/dev/null
+          verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
+          test "${verified_digest}" = "${ARTIFACT_DIGEST}"
+
+      - name: Apply prod Flyway migrations before application deployment
+        shell: bash
+        env:
+          FLYWAY_USERNAME: ${{ secrets.DB_USERNAME }}
+          FLYWAY_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: ./scripts/flyway/migrate.sh
+
+      - name: Promote the exact dev-approved ZIP to prod
+        shell: bash
+        env:
+          ARTIFACT_KEY: ${{ steps.marker.outputs.artifact_key }}
+          ARTIFACT_VERSION: ${{ steps.marker.outputs.artifact_version }}
+          ARTIFACT_DIGEST: ${{ steps.marker.outputs.artifact_digest }}
+          ARTIFACT_CODE_SHA256: ${{ steps.marker.outputs.artifact_code_sha256 }}
+        run: |
+          set -euo pipefail
+          aws cloudformation deploy \
+            --template-file infrastructure/aws/template.yaml \
+            --stack-name "${STACK_NAME}" \
+            --role-arn "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}" \
+            --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              Environment=prod \
+              ArtifactBucketName="${ARTIFACT_BUCKET}" \
+              ArtifactKey="${ARTIFACT_KEY}" \
+              ArtifactObjectVersion="${ARTIFACT_VERSION}" \
+              ArtifactDigest="${ARTIFACT_DIGEST}" \
+              ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
+              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              DatabaseJdbcUrl="${DB_JDBC_URL}" \
+              DatabaseUsername="${DB_USERNAME}" \
+              DatabasePassword="${DB_PASSWORD}" \
+              EnablePublicApi=false
