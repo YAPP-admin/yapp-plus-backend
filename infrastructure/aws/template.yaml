@@ -160,13 +160,10 @@ Resources:
       Role: !GetAtt LambdaExecutionRole.Arn
       Environment:
         Variables:
-          SPRING_PROFILES_ACTIVE: db
+          SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
           SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
-          SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "1"
-          SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "0"
-          SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "10000"
           SPRING_FLYWAY_ENABLED: "false"
       Tags:
         Project: yappplus
