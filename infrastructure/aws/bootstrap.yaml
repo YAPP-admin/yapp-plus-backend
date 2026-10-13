@@ -2,14 +2,11 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: One-time GitHub OIDC and deployment bootstrap for YAPP Plus.
 
 Parameters:
-  GitHubOwner:
+  GitHubOidcSubjectPrefix:
     Type: String
-    Default: YAPP-admin
-    AllowedPattern: "^[A-Za-z0-9_.-]+$"
-  GitHubRepository:
-    Type: String
-    Default: yapp-plus-backend
-    AllowedPattern: "^[A-Za-z0-9_.-]+$"
+    NoEcho: true
+    AllowedPattern: "^repo:[^:]+$"
+    Description: Immutable sub_claim_prefix returned by the GitHub repository OIDC customization API.
 
 Resources:
   GitHubOidcProvider:
@@ -102,7 +99,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubOwner}/${GitHubRepository}:ref:refs/heads/main"
+                token.actions.githubusercontent.com:sub: !Sub "${GitHubOidcSubjectPrefix}:ref:refs/heads/main"
       Policies:
         - PolicyName: publish-content-addressed-artifacts
           PolicyDocument:
@@ -392,7 +389,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubOwner}/${GitHubRepository}:environment:dev"
+                token.actions.githubusercontent.com:sub: !Sub "${GitHubOidcSubjectPrefix}:environment:dev"
       Policies:
         - PolicyName: deploy-yappplus-dev
           PolicyDocument:
@@ -454,7 +451,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubOwner}/${GitHubRepository}:environment:prod"
+                token.actions.githubusercontent.com:sub: !Sub "${GitHubOidcSubjectPrefix}:environment:prod"
       Policies:
         - PolicyName: deploy-yappplus-prod
           PolicyDocument:
