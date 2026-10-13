@@ -200,12 +200,12 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Validate initial dev configuration
+      - name: Validate dev configuration
         shell: bash
         run: |
           set -euo pipefail
           test "${STACK_NAME}" = "yappplus-dev"
-          test "${ENABLE_PUBLIC_API}" = "false"
+          test "${ENABLE_PUBLIC_API}" = "true"
           test -n "${AWS_REGION}"
           test -n "${ARTIFACT_BUCKET}"
           test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
@@ -239,7 +239,7 @@ jobs:
         shell: bash
         run: ./scripts/flyway/migrate.sh
 
-      - name: Deploy the private dev stack
+      - name: Deploy the dev stack
         shell: bash
         run: |
           set -euo pipefail
@@ -260,22 +260,75 @@ jobs:
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi=false
+              EnablePublicApi="${ENABLE_PUBLIC_API}"
 
-      - name: Verify private Lambda initialization and database connection
+      - name: Verify the public dev API
         shell: bash
         run: |
           set -euo pipefail
-          request_file="$(mktemp)"
-          response_file="$(mktemp)"
-          printf '%s' '{"version":"2.0","routeKey":"$default","rawPath":"/deployment-smoke","rawQueryString":"","headers":{"host":"internal.test","x-forwarded-proto":"https"},"requestContext":{"accountId":"internal","apiId":"internal","domainName":"internal.test","domainPrefix":"internal","http":{"method":"GET","path":"/deployment-smoke","protocol":"HTTP/1.1","sourceIp":"127.0.0.1","userAgent":"GitHubActions"},"requestId":"deployment-smoke","routeKey":"$default","stage":"$default","time":"01/Jan/2026:00:00:00 +0000","timeEpoch":1767225600000},"isBase64Encoded":false}' > "${request_file}"
-          aws lambda invoke \
-            --function-name yappplus-dev-lambda \
-            --qualifier live \
-            --cli-binary-format raw-in-base64-out \
-            --payload "fileb://${request_file}" \
-            "${response_file}" >/dev/null
-          test "$(jq -r '.statusCode' "${response_file}")" = "404"
+          api_id="$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
+            --output text)"
+          test -n "${api_id}"
+          test "${api_id}" != "None"
+          api_hostname="${api_id}.execute-api.${AWS_REGION}.amazonaws.com"
+          api_base_url="https://${api_hostname}"
+          smoke_url="${api_base_url}/deployment-smoke"
+          echo "::add-mask::${api_id}"
+          echo "::add-mask::${api_hostname}"
+          echo "::add-mask::${api_base_url}"
+          echo "::add-mask::${smoke_url}"
+
+          smoke_status=""
+          for attempt in 1 2 3 4 5; do
+            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
+            if [ "${smoke_status}" = "404" ]; then
+              break
+            fi
+            sleep 5
+          done
+          test "${smoke_status}" = "404"
+
+      - name: Record the dev verification marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker_key="verification/dev/${{ needs.build.outputs.commit_sha }}.json"
+          marker_file="$(mktemp)"
+          upload_result="$(mktemp)"
+          upload_error="$(mktemp)"
+          jq -n \
+            --arg result passed \
+            --arg commit_sha "${{ needs.build.outputs.commit_sha }}" \
+            --arg artifact_key "${ARTIFACT_KEY}" \
+            --arg artifact_version "${ARTIFACT_VERSION}" \
+            --arg artifact_digest "${ARTIFACT_DIGEST}" \
+            --arg artifact_code_sha256 "${ARTIFACT_CODE_SHA256}" \
+            '{schema_version:1,result:$result,commit_sha:$commit_sha,artifact_key:$artifact_key,artifact_version:$artifact_version,artifact_digest:$artifact_digest,artifact_code_sha256:$artifact_code_sha256}' \
+            > "${marker_file}"
+
+          if aws s3api put-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${marker_key}" \
+            --body "${marker_file}" \
+            --content-type application/json \
+            --if-none-match '*' \
+            --output json >"${upload_result}" 2>"${upload_error}"; then
+            exit 0
+          fi
+
+          if ! grep -qE 'PreconditionFailed|412' "${upload_error}"; then
+            sed 's/.*/Verification marker upload failed; AWS details suppressed./' "${upload_error}" >&2
+            exit 1
+          fi
+
+          existing_marker="$(mktemp)"
+          aws s3api get-object \
+            --bucket "${ARTIFACT_BUCKET}" \
+            --key "${marker_key}" \
+            "${existing_marker}" >/dev/null
+          cmp --silent "${marker_file}" "${existing_marker}"
 
   deploy-prod:
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
@@ -302,7 +355,7 @@ jobs:
         run: |
           set -euo pipefail
           test "${STACK_NAME}" = "yappplus-prod"
-          test "${ENABLE_PUBLIC_API}" = "false"
+          test "${ENABLE_PUBLIC_API}" = "true"
           [[ "${REQUESTED_COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]
           test -n "${AWS_REGION}"
           test -n "${ARTIFACT_BUCKET}"
@@ -355,12 +408,21 @@ jobs:
 
           test "$(jq -r '.result' "${marker_file}")" = "passed"
           test "$(jq -r '.commit_sha' "${marker_file}")" = "${REQUESTED_COMMIT_SHA}"
-          for field in artifact_key artifact_version artifact_digest artifact_code_sha256; do
-            value="$(jq -r --arg field "${field}" '.[$field]' "${marker_file}")"
-            test -n "${value}"
-            test "${value}" != "null"
-            echo "${field}=${value}" >> "${GITHUB_OUTPUT}"
-          done
+          artifact_key="$(jq -r '.artifact_key' "${marker_file}")"
+          artifact_version="$(jq -r '.artifact_version' "${marker_file}")"
+          artifact_digest="$(jq -r '.artifact_digest' "${marker_file}")"
+          artifact_code_sha256="$(jq -r '.artifact_code_sha256' "${marker_file}")"
+          test -n "${artifact_version}"
+          test "${artifact_version}" != "null"
+          [[ "${artifact_digest}" =~ ^[0-9a-f]{64}$ ]]
+          [[ "${artifact_code_sha256}" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+          test "${artifact_key}" = "artifacts/${REQUESTED_COMMIT_SHA}/${artifact_digest}/yappplus-lambda.zip"
+          {
+            echo "artifact_key=${artifact_key}"
+            echo "artifact_version=${artifact_version}"
+            echo "artifact_digest=${artifact_digest}"
+            echo "artifact_code_sha256=${artifact_code_sha256}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Reverify the dev-approved artifact version
         shell: bash
@@ -409,4 +471,32 @@ jobs:
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi=false
+              EnablePublicApi="${ENABLE_PUBLIC_API}"
+
+      - name: Verify the public prod API
+        shell: bash
+        run: |
+          set -euo pipefail
+          api_id="$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
+            --output text)"
+          test -n "${api_id}"
+          test "${api_id}" != "None"
+          api_hostname="${api_id}.execute-api.${AWS_REGION}.amazonaws.com"
+          api_base_url="https://${api_hostname}"
+          smoke_url="${api_base_url}/deployment-smoke"
+          echo "::add-mask::${api_id}"
+          echo "::add-mask::${api_hostname}"
+          echo "::add-mask::${api_base_url}"
+          echo "::add-mask::${smoke_url}"
+
+          smoke_status=""
+          for attempt in 1 2 3 4 5; do
+            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
+            if [ "${smoke_status}" = "404" ]; then
+              break
+            fi
+            sleep 5
+          done
+          test "${smoke_status}" = "404"

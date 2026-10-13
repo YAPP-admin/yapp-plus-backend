@@ -24,14 +24,12 @@ The image buckets and artifact bucket are retained if a stack is deleted.
 Noncurrent image versions expire after 30 days and noncurrent artifact versions
 after 90 days. Incomplete multipart uploads expire after 7 days.
 
-## Deliberately deferred
+## Deployment gates
 
-The deploy workflow currently requires `ENABLE_PUBLIC_API=false` and does not
-write dev verification markers. The initial private deployment injects the
-Supabase connection through CloudFormation `NoEcho` parameters and invokes the
-Lambda directly to verify Spring startup, Flyway, and database connectivity.
-This prevents public traffic and production promotion until a separate reviewed
-change enables the public route and completes an HTTP smoke test.
+The deploy workflow requires `ENABLE_PUBLIC_API=true` after the initial private
+deployment has succeeded. A dev deployment writes its deterministic verification
+marker only after the API Gateway endpoint returns the expected smoke response.
+Production can consume only the exact artifact tuple recorded in that marker.
 
 The Lambda execution policy currently permits only CloudWatch log writes. Its
 permissions boundary allows future object access to the environment-specific
@@ -47,14 +45,13 @@ implemented.
    hard-code the immutable organization/repository identifiers.
 3. Copy the bootstrap stack outputs into GitHub Actions variables and secrets.
 4. Create and restrict the GitHub `dev` and `prod` environments.
-5. Merge the workflow to `main`. The workflow builds and tests one ZIP, uploads
-   it through OIDC, verifies its exact object version, and creates/updates the
-   private `yappplus-dev` stack.
-6. Run forward-only Flyway migrations through the session pooler, then deploy
-   and invoke the private dev Lambda to verify Spring startup, schema validation,
-   and database connectivity.
-7. Deploy a separate reviewed change that enables the dev API route, run the
-   public HTTP smoke/QA checks, and write
+5. As a one-time bootstrap gate, deploy dev with `EnablePublicApi=false`, run
+   forward-only Flyway through the session pooler, and invoke the Lambda directly
+   to verify Spring startup, schema validation, and database connectivity.
+6. After that private gate passes, set `ENABLE_PUBLIC_API=true` in both GitHub
+   environments. Each merge to `main` then builds and tests one ZIP, uploads it
+   through OIDC, reruns Flyway, deploys dev, and performs the public HTTP smoke.
+7. A successful dev public smoke writes
    `verification/dev/<commit-sha>.json` without any secret or URL values.
 8. Manually dispatch production with that full commit SHA. Production reads the
    marker, verifies the exact ZIP bytes, and promotes that version without a
@@ -79,7 +76,7 @@ Settings required in each of the `dev` and `prod` GitHub environments:
 | Kind | Name | Value source |
 | --- | --- | --- |
 | Variable | `STACK_NAME` | `yappplus-dev` or `yappplus-prod` |
-| Variable | `ENABLE_PUBLIC_API` | `false` during the initial phase |
+| Variable | `ENABLE_PUBLIC_API` | `true` after the initial private deployment |
 | Secret | `AWS_ARTIFACT_BUCKET_NAME` | Bootstrap stack output |
 | Secret | `AWS_DEPLOY_ROLE_ARN` | Matching bootstrap role output |
 | Secret | `AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN` | Matching bootstrap role output |

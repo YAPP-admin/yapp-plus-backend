@@ -245,3 +245,8 @@ Resources:
       FunctionName: !Ref ApplicationAlias
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*"
+
+Outputs:
+  HttpApiId:
+    Description: HTTP API identifier for deployment smoke tests.
+    Value: !Ref HttpApi
