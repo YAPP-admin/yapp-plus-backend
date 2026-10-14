@@ -126,13 +126,78 @@ domain      ------------------> (내부 프로젝트 의존성 없음)
   1. **기획 이슈**를 먼저 작성해 사용자 시나리오, 정책, 수용 기준(acceptance criteria), 범위 밖 항목, UX/API 결정을 확정한다.
   2. 기획 이슈를 상위 이슈로 연결한 **구현 계획 이슈**를 작성한다. 구현 이슈에는 모듈 영향도, DB migration, API 계약, 테스트 기준, 완료 조건을 명시한다.
   3. 구현 이슈를 입력으로 task note를 만들고, 대안 검토와 계획 리뷰를 통과한 뒤 구현한다.
-  4. 구현 브랜치와 PR은 구현 이슈에 연결한다. 구현 이슈가 닫힌 뒤 기획 이슈는 수용 기준 검증 및 릴리스 기준에 따라 닫는다.
+  4. 구현은 별도 feature 브랜치 없이 `dev`에서 진행한다. 관련 commit과 task note를 구현 이슈에 연결하며, 일반 릴리스 PR과 hotfix PR도 해당 이슈에 연결한다. 구현 이슈가 닫힌 뒤 기획 이슈는 수용 기준 검증 및 릴리스 기준에 따라 닫는다.
 - 단순 버그 수정이나 요구사항이 명확한 CRUD 변경처럼 정책·계약·구조적 결정이 없는 작은 작업은 기획 이슈를 생략할 수 있다. 이 경우 구현 이슈 하나와 task note 하나로 진행한다.
 - 기획 이슈가 필요한지 불명확하면 두 이슈로 분리한다. 기능 개발을 시작하기 전에 사용자 또는 담당자가 이슈 구분을 확정하지 못하면 구현을 시작하지 않고 결정을 요청한다.
 - 각 이슈는 제목, 목표, 수용 기준, 범위 밖 항목과 관련 이슈 링크를 포함한다. 구현 이슈는 기획 이슈의 요구사항을 중복 복사하지 않고 링크하며, 구현·검토에 필요한 기술적 결정과 검증 기준만 추가한다.
 - GitHub Issue가 작업의 출발점이면 Obsidian 공통 하네스의 `05 GitHub Issue Intake Protocol.md`를 적용한다. 이슈 번호 기반 브랜치 형식은 이 파일 또는 저장소 규칙에서 별도로 정할 때만 강제한다.
 
-## 10. Git과 안전
+## 10. 브랜치와 동시 작업 정책
+
+이 저장소는 1인 개발을 전제로 일반 작업에 feature 브랜치를 만들지 않는다. 대신 공유 `dev` 브랜치에 한 번에 하나의 쓰기 작업만 허용한다.
+
+### 브랜치 역할
+
+- `dev`: 기획·구현 이슈, 일반 버그 수정, 리팩터링과 문서 변경을 수행하는 기본 작업 및 통합 브랜치다. 일반 작업은 `dev`에서 시작해 `origin/dev`로 반영한다.
+- `main`: 배포·릴리스 기준 브랜치다. 일반 개발 commit을 직접 만들거나 직접 push하지 않는다.
+- 일반 릴리스는 `dev -> main` PR로만 승격한다. 릴리스 전 필수 검증과 task note 완료 기록을 남긴다.
+- 사용자가 특정 저장소 관리 작업을 `main`에서 수행하도록 직접 지시할 수 있다. 이 승인은 명시된 단일 작업과 파일 범위에만 유효하며 이후 작업의 선례나 상시 권한으로 해석하지 않는다.
+- `dev`가 아직 없다면 dirty worktree와 `main` 분기 상태를 먼저 별도 작업에서 정리한다. 이후 최신 `origin/main`을 기준으로 `dev`를 만들며, 원격 `dev` 최초 생성은 사용자의 명시적 승인을 받아 수행한다.
+
+### 쓰기 작업 시작 전 점검
+
+파일을 수정하기 전에 다음을 확인한다.
+
+1. 일반 작업의 현재 브랜치가 `dev`인지 확인한다.
+2. `git status`, 현재 branch의 upstream, ahead/behind 상태와 추가 worktree를 확인한다.
+3. task note의 상태와 소유 작업을 확인하고, 사용 가능한 Codex agent/thread 정보에서 다른 쓰기 작업이 진행 중인지 확인한다.
+4. 현재 변경이 이 task의 이전 세션에서 만들어졌다는 근거가 있으면 이어서 진행할 수 있다.
+5. 출처가 불명확하거나 다른 task 소유인 dirty 변경, 원격 변경과 충돌할 수 있는 로컬 분기, 겹치는 파일을 수정하는 다른 writer가 있으면 새 쓰기 작업을 시작하지 않는다.
+
+원격 상태 확인을 위한 fetch는 읽기 목적에 한해 수행할 수 있다. pull, merge, rebase, branch switch, commit, push와 PR 생성은 기존 사용자 승인 게이트를 따른다. dirty worktree에서 자동으로 pull하거나 branch를 전환하지 않는다.
+
+### 동시 작업 인터럽트
+
+- 하나의 shared worktree와 `dev`에는 동시에 하나의 쓰기 작업만 허용한다.
+- 계획 검토, 코드 리뷰와 검증 작업은 파일을 수정하지 않는 조건으로 병렬 실행할 수 있다.
+- 충돌하는 작업이 현재 Codex가 명확히 식별하고 제어할 수 있는 agent/thread라면 해당 쓰기 작업을 interrupt하고 새 작업도 중단한다.
+- 식별할 수 없는 작업, 사용자의 별도 터미널·IDE 프로세스 또는 외부 자동화는 임의로 종료하거나 interrupt하지 않는다. 이 경우 새 작업만 중단하고 사용자에게 소유권 확인을 요청한다.
+- 충돌 감지 시 stash, 임시 commit, reset, checkout, 파일 되돌리기, 자동 병합으로 작업 공간을 정리하지 않는다.
+- 중단 보고에는 현재 branch, dirty 파일, 식별된 task/agent, 예상 충돌 범위, 수행하지 않은 mutation과 재개에 필요한 결정을 포함한다.
+
+다음 형식을 사용한다.
+
+```text
+[CONCURRENT-WORK-BLOCKED]
+branch: <branch>
+detected_work: <task, agent, thread, or unknown>
+dirty_or_overlap:
+  - <file or scope>
+action_taken: <interrupted identifiable writer | stopped new task only>
+mutations_not_performed:
+  - <stash, reset, switch, pull, merge, commit, push, etc.>
+resume_condition: <developer decision or existing task completion>
+[END-CONCURRENT-WORK-BLOCKED]
+```
+
+### 일반 이슈 작업 흐름
+
+1. GitHub Issue와 Obsidian task note를 준비하고 계획 검토를 통과한다.
+2. 시작 전 점검을 통과한 clean/safely-attributed `dev`에서 작업한다. 일반 feature 브랜치를 만들지 않는다.
+3. 변경 범위의 테스트와 완료 체크리스트를 실행한다.
+4. commit은 관련 이슈와 연결하고, 사용자가 승인한 경우에만 `origin/dev`로 push한다.
+5. 공유 `dev`에 공개된 commit은 rebase, amend 또는 force push로 다시 쓰지 않는다. 수정은 새 commit으로 추가한다.
+
+### Hotfix 흐름
+
+- hotfix만 임시 작업 브랜치를 사용한다. branch 이름은 `hotfix/<issue-or-date>-<slug>` 형식으로 한다.
+- 최신 `origin/main`과 동기화된 clean `main`에서 hotfix 브랜치를 만든다. dirty 상태나 분기 상태에서는 시작하지 않는다.
+- 필요한 최소 수정과 검증을 완료한 뒤 hotfix PR을 `main`에 병합한다. `main`에 직접 commit/push하지 않는다.
+- `main` 병합 직후 최신 `main`을 `dev`에 merge하여 역동기화하고 두 브랜치에 hotfix commit이 포함됐는지 확인한다.
+- `main -> dev` 동기화에 충돌이 없으면 승인된 merge/PR 방식으로 반영한다. 충돌이 있으면 `dev`에서 `sync/hotfix-<issue-or-date>-to-dev` 임시 브랜치를 만들어 별도 sync 작업으로 해결하고 PR을 통해 `dev`에 반영한다.
+- hotfix 역동기화를 임의 cherry-pick, rebase 또는 force push로 대체하지 않는다. 예외가 필요하면 이유와 복구 계획을 제시하고 사용자의 명시적 승인을 받는다.
+
+## 11. Git과 안전
 
 - 기존 dirty worktree와 사용자 변경을 보존한다. 관련 없는 파일을 수정하거나 되돌리지 않는다.
 - `git reset --hard`, 광범위 삭제, 강제 push 같은 파괴적 명령은 명시적 승인 없이 실행하지 않는다.
