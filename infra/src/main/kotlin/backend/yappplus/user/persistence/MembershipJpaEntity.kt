@@ -31,6 +31,10 @@ internal class MembershipJpaEntity(
     @JoinColumn(name = "user_id", nullable = false, updatable = false)
     var user: UserJpaEntity,
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "member_id", updatable = false)
+    var member: MemberJpaEntity? = null,
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "cohort_id", nullable = false, updatable = false)
     var cohort: CohortJpaEntity,

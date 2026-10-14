@@ -14,6 +14,8 @@ import backend.yappplus.auth.application.UserRecord
 import backend.yappplus.auth.config.AuthTokenProperties
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.persistence.UserJpaEntity
+import backend.yappplus.user.persistence.MemberJpaEntity
+import backend.yappplus.user.persistence.MemberReviewHistoryJpaEntity
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
@@ -39,6 +41,8 @@ internal class SecureRandomTokenGenerator : RandomTokenGenerator {
 @Repository
 internal class JpaUserPort(
     private val repository: AuthUserJpaRepository,
+    private val memberRepository: AuthMemberJpaRepository,
+    private val reviewHistoryRepository: backend.yappplus.user.persistence.MemberReviewHistoryJpaRepository,
 ) : UserPort {
     @Transactional(readOnly = true)
     override fun find(provider: OidcProvider, subject: String): UserRecord? =
@@ -54,7 +58,18 @@ internal class JpaUserPort(
                 oidcSubject = identity.subject,
                 oidcEmail = identity.email,
             ),
-        ).toRecord()
+        ).also { userEntity ->
+            val member = memberRepository.saveAndFlush(
+                MemberJpaEntity(user = userEntity),
+            )
+            reviewHistoryRepository.save(
+                MemberReviewHistoryJpaEntity(
+                    memberId = requireNotNull(member.id),
+                    eventType = "QUEUED_AFTER_SIGNUP",
+                    createdAt = Instant.now(),
+                ),
+            )
+        }.toRecord()
     } catch (exception: DataIntegrityViolationException) {
         throw UserAlreadyExistsException()
     }

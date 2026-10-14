@@ -2,6 +2,7 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.user.CohortRosterEntryStatus
 import backend.yappplus.user.MembershipApplicationStatus
+import backend.yappplus.user.Position
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -32,6 +33,10 @@ internal class CohortRosterEntryJpaEntity(
 
     @Column(name = "phone_number", nullable = false, length = 20)
     var phoneNumber: String,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "position", length = 20)
+    var position: Position? = null,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)

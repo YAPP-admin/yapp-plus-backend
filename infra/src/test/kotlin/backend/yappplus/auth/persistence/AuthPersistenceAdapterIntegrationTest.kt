@@ -12,6 +12,9 @@ import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.config.AuthTokenProperties
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.persistence.UserJpaEntity
+import backend.yappplus.user.persistence.MemberJpaEntity
+import backend.yappplus.user.persistence.MemberReviewHistoryJpaEntity
+import backend.yappplus.user.persistence.MemberReviewHistoryJpaRepository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -137,8 +140,8 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
 }) {
     @SpringBootConfiguration
     @EnableAutoConfiguration
-    @EntityScan(basePackageClasses = [UserJpaEntity::class, AuthSessionJpaEntity::class])
-    @EnableJpaRepositories(basePackageClasses = [AuthUserJpaRepository::class])
+    @EntityScan(basePackageClasses = [UserJpaEntity::class, AuthSessionJpaEntity::class, MemberJpaEntity::class, MemberReviewHistoryJpaEntity::class])
+    @EnableJpaRepositories(basePackageClasses = [AuthUserJpaRepository::class, MemberReviewHistoryJpaRepository::class])
     @EnableConfigurationProperties(AuthTokenProperties::class)
     @Import(
         SecureRandomTokenGenerator::class,
@@ -152,6 +155,8 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         OidcAuthorizationAttemptJpaEntity::class,
         OidcMobileHandoffJpaEntity::class,
         OidcCredentialConsumptionJpaEntity::class,
+        MemberJpaEntity::class,
+        MemberReviewHistoryJpaEntity::class,
     )
     class TestApplication {
         @Bean

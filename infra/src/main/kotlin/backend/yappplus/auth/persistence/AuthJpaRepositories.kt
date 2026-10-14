@@ -12,6 +12,10 @@ internal interface AuthUserJpaRepository : JpaRepository<UserJpaEntity, Long> {
     fun findByOidcProviderAndOidcSubject(provider: OidcProvider, subject: String): UserJpaEntity?
 }
 
+internal interface AuthMemberJpaRepository : JpaRepository<backend.yappplus.user.persistence.MemberJpaEntity, Long> {
+    fun findByUser_Id(userId: Long): backend.yappplus.user.persistence.MemberJpaEntity?
+}
+
 internal interface RegistrationTokenJpaRepository : JpaRepository<RegistrationTokenJpaEntity, String> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select token from RegistrationTokenJpaEntity token where token.tokenHash = :tokenHash")
@@ -19,6 +23,8 @@ internal interface RegistrationTokenJpaRepository : JpaRepository<RegistrationTo
 }
 
 internal interface AuthSessionJpaRepository : JpaRepository<AuthSessionJpaEntity, java.util.UUID> {
+    fun findByAccessTokenHash(accessTokenHash: String): AuthSessionJpaEntity?
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select session from AuthSessionJpaEntity session where session.refreshTokenHash = :refreshTokenHash")
     fun findByRefreshTokenHashForUpdate(
