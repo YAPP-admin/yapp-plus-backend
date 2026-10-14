@@ -20,6 +20,7 @@ class CohortRosterEntry(
     val cohortId: CohortId,
     val name: String,
     val phoneNumber: PhoneNumber,
+    val position: Position? = null,
     val registeredByMembershipId: MembershipId,
     status: CohortRosterEntryStatus = CohortRosterEntryStatus.AVAILABLE,
     matchedAt: Instant? = null,
