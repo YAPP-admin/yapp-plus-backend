@@ -205,3 +205,12 @@ resume_condition: <developer decision or existing task completion>
 - 사용자가 요청하지 않은 commit, push, PR, 배포를 수행하지 않는다.
 - 배포와 운영 환경 변경은 별도 사용자 승인 및 저장소 규칙이 있을 때만 수행한다.
 - git 의 커밋 메시지는 '커밋 타입: 타이틀'의 형태로 작성하되 커밋 타입은 영어로, 타이틀은 해당 커밋 작업의 핵심 내용을 한글로 작성한다.
+
+## 12. API 문서화와 변경 영향 전파
+
+- 공개 HTTP API의 계약 원본은 Controller/HTTP DTO와 Swagger(OpenAPI) annotation이며, 사람과 타 개발팀 AI agent를 위한 저장소 루트 `APIDOC.md`를 함께 유지한다.
+- API가 포함된 구현 작업은 완료 범위에 Swagger 문서와 `APIDOC.md` 갱신을 반드시 포함한다. request body/parameter/header/cookie, 정상 response/status/header, 가능한 예외 response/status/error code를 빠짐없이 문서화한다.
+- API 추가뿐 아니라 path, method, field, 타입, 필수 여부, enum, status, error code, cookie/header, 인증 방식 또는 redirect가 변경되거나 삭제될 때도 Swagger와 `APIDOC.md`를 같은 작업에서 갱신한다.
+- API 변경 전 `rg` 등으로 해당 DTO, use case, 예외, 공통 응답, 호출 endpoint를 사용하는 Controller와 테스트를 검색한다. 직접 수정한 API 외에도 공유 DTO·공통 예외·인증/cookie 정책·상태 전이 변경으로 영향을 받는 모든 API를 확인하고 함께 문서화한다.
+- API 변경 작업의 검증에는 변경 endpoint의 Controller/acceptance test와 `/v3/api-docs` 생성 결과 확인을 포함한다. Controller의 공개 endpoint 목록과 `APIDOC.md`의 endpoint 목록이 일치하는지 완료 전에 대조한다.
+- Swagger UI와 OpenAPI JSON/YAML의 노출 범위는 보안 정책을 따른다. 운영 노출 정책이 바뀌면 관련 설정, 배포 문서와 `APIDOC.md` 접근 안내를 함께 갱신한다.
