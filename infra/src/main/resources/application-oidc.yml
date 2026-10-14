@@ -1,0 +1,17 @@
+yappplus:
+  oidc:
+    enabled: ${AUTH_OIDC_ENABLED:true}
+    kakao:
+      native-app-key: ${KAKAO_NATIVE_APP_KEY:}
+      rest-api-key: ${KAKAO_REST_API_KEY:}
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+      redirect-uri: ${KAKAO_REDIRECT_URI:}
+    apple:
+      team-id: ${APPLE_TEAM_ID:}
+      key-id: ${APPLE_KEY_ID:}
+      private-key-p8-base64: ${APPLE_PRIVATE_KEY_P8_BASE64:}
+      ios-client-id: ${APPLE_IOS_CLIENT_ID:}
+      service-id: ${APPLE_SERVICE_ID:}
+      redirect-uri: ${APPLE_REDIRECT_URI:}
+    authorization-attempt-ttl-seconds: ${OIDC_AUTHORIZATION_ATTEMPT_TTL_SECONDS:300}
+    mobile-handoff-ttl-seconds: ${OIDC_MOBILE_HANDOFF_TTL_SECONDS:60}

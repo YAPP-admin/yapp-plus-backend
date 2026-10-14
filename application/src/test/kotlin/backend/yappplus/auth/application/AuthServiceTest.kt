@@ -1,0 +1,126 @@
+package backend.yappplus.auth.application
+
+import backend.yappplus.user.OidcProvider
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+class AuthServiceTest : FunSpec({
+    val now = Instant.parse("2026-01-01T00:00:00Z")
+    val clock = Clock.fixed(now, ZoneOffset.UTC)
+
+    test("기존 OIDC User는 로그인 결과와 세션을 반환한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "subject-1", "user@example.com")
+        val user = UserRecord(1L, "홍길동", "+821012345678", OidcProvider.KAKAO, "subject-1", "user@example.com")
+        val session = SessionTokens("access", "refresh", now.plusSeconds(3600), now.plusSeconds(7200))
+        val service = service(
+            oidc = FakeOidc(identity),
+            users = FakeUsers(user),
+            sessions = FakeSessions(session),
+        )
+
+        val result = service.authenticateNative(
+            AuthenticateNativeCommand(NativeOidcCredential(OidcProvider.KAKAO, "id-token", null, "nonce")),
+        )
+
+        result shouldBe AuthenticationResult.SignedIn(user, session)
+    }
+
+    test("신규 OIDC User는 Registration Token만 발급한다") {
+        val identity = OidcIdentity(OidcProvider.APPLE, "subject-2", null)
+        val grant = RegistrationGrant("registration", identity, now.plusSeconds(600))
+        val registrations = FakeRegistrations(grant)
+        val service = service(
+            oidc = FakeOidc(identity),
+            users = FakeUsers(null),
+            registrations = registrations,
+        )
+
+        val result = service.authenticateNative(
+            AuthenticateNativeCommand(NativeOidcCredential(OidcProvider.APPLE, "id-token", "code", "nonce")),
+        )
+
+        result shouldBe AuthenticationResult.SignupRequired(grant)
+        registrations.issuedIdentity shouldBe identity
+    }
+
+    test("Registration Token으로 User를 생성하고 세션을 발급한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "subject-3", null)
+        val user = UserRecord(3L, "김철수", "+821099999999", OidcProvider.KAKAO, "subject-3", null)
+        val session = SessionTokens("access", "refresh", now.plusSeconds(3600), now.plusSeconds(7200))
+        val registrations = FakeRegistrations(RegistrationGrant("registration", identity, now.plusSeconds(600)))
+        val users = FakeUsers(user)
+        val sessions = FakeSessions(session)
+        val service = service(users = users, registrations = registrations, sessions = sessions)
+
+        val result = service.register(RegisterUserCommand("registration", "김철수", "+821099999999"))
+
+        result shouldBe AuthenticationResult.SignedIn(user, session)
+        users.createdName shouldBe "김철수"
+        users.createdPhone shouldBe "+821099999999"
+        sessions.issuedUserId shouldBe 3L
+    }
+
+    test("잘못된 전화번호는 User를 생성하지 않는다") {
+        val users = FakeUsers(null)
+        val service = service(users = users)
+
+        shouldThrow<IllegalArgumentException> {
+            service.register(RegisterUserCommand("registration", "홍길동", "010-1234-5678"))
+        }
+        users.createdName shouldBe null
+    }
+}) {
+    companion object {
+        private fun service(
+            oidc: OidcPort = FakeOidc(OidcIdentity(OidcProvider.KAKAO, "subject", null)),
+            users: FakeUsers = FakeUsers(null),
+            registrations: FakeRegistrations = FakeRegistrations(),
+            sessions: FakeSessions = FakeSessions(),
+        ) = AuthService(oidc, users, registrations, sessions, Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC))
+    }
+}
+
+private class FakeOidc(private val identity: OidcIdentity) : OidcPort {
+    override fun verifyNative(credential: NativeOidcCredential): OidcIdentity = identity
+    override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization =
+        BrowserAuthorization(java.net.URI.create("https://provider.test"), "state")
+    override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication = BrowserAuthentication(identity, ClientType.WEB)
+    override fun consumeMobileHandoff(code: String): OidcIdentity = identity
+}
+
+private class FakeUsers(private val found: UserRecord?) : UserPort {
+    var createdName: String? = null
+    var createdPhone: String? = null
+    override fun find(provider: OidcProvider, subject: String): UserRecord? = found
+    override fun create(name: String, phoneNumber: String, identity: OidcIdentity): UserRecord {
+        createdName = name
+        createdPhone = phoneNumber
+        return found ?: UserRecord(1L, name, phoneNumber, identity.provider, identity.subject, identity.email)
+    }
+}
+
+private class FakeRegistrations(private val grant: RegistrationGrant? = null) : RegistrationTokenPort {
+    var issuedIdentity: OidcIdentity? = null
+    override fun issue(identity: OidcIdentity, expiresAt: Instant): RegistrationGrant {
+        issuedIdentity = identity
+        return grant ?: RegistrationGrant("registration", identity, expiresAt)
+    }
+    override fun consume(token: String, now: Instant): OidcIdentity = grant?.identity
+        ?: OidcIdentity(OidcProvider.KAKAO, "subject", null)
+}
+
+private class FakeSessions(
+    private val tokenSet: SessionTokens = SessionTokens("access", "refresh", Instant.MAX, Instant.MAX),
+) : SessionPort {
+    var issuedUserId: Long? = null
+    override fun issue(userId: Long, now: Instant): SessionTokens {
+        issuedUserId = userId
+        return tokenSet
+    }
+    override fun renew(refreshToken: String, now: Instant): SessionTokens = tokenSet
+    override fun revoke(refreshToken: String, now: Instant) = Unit
+}

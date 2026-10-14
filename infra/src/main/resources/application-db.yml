@@ -1,7 +1,4 @@
 spring:
-  config:
-    activate:
-      on-profile: db
   datasource:
     hikari:
       data-source-properties:

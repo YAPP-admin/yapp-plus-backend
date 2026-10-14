@@ -1,0 +1,149 @@
+package backend.yappplus.auth.persistence
+
+import backend.yappplus.auth.application.OidcIdentity
+import backend.yappplus.auth.application.RandomTokenGenerator
+import backend.yappplus.auth.application.RegistrationGrant
+import backend.yappplus.auth.application.RegistrationTokenInvalidException
+import backend.yappplus.auth.application.RegistrationTokenPort
+import backend.yappplus.auth.application.SessionInvalidException
+import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.auth.application.SessionTokens
+import backend.yappplus.auth.application.UserAlreadyExistsException
+import backend.yappplus.auth.application.UserPort
+import backend.yappplus.auth.application.UserRecord
+import backend.yappplus.auth.config.AuthTokenProperties
+import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.persistence.UserJpaEntity
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.stereotype.Component
+import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+
+@Component
+internal class SecureRandomTokenGenerator : RandomTokenGenerator {
+    private val random = SecureRandom()
+
+    override fun generate(): String {
+        val bytes = ByteArray(32)
+        random.nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+}
+
+@Repository
+internal class JpaUserPort(
+    private val repository: AuthUserJpaRepository,
+) : UserPort {
+    @Transactional(readOnly = true)
+    override fun find(provider: OidcProvider, subject: String): UserRecord? =
+        repository.findByOidcProviderAndOidcSubject(provider, subject)?.toRecord()
+
+    @Transactional
+    override fun create(name: String, phoneNumber: String, identity: OidcIdentity): UserRecord = try {
+        repository.saveAndFlush(
+            UserJpaEntity(
+                name = name,
+                phoneNumber = phoneNumber,
+                oidcProvider = identity.provider,
+                oidcSubject = identity.subject,
+                oidcEmail = identity.email,
+            ),
+        ).toRecord()
+    } catch (exception: DataIntegrityViolationException) {
+        throw UserAlreadyExistsException()
+    }
+}
+
+@Repository
+internal class JpaRegistrationTokenPort(
+    private val repository: RegistrationTokenJpaRepository,
+    private val tokenGenerator: RandomTokenGenerator,
+) : RegistrationTokenPort {
+    @Transactional
+    override fun issue(identity: OidcIdentity, expiresAt: Instant): RegistrationGrant {
+        val token = tokenGenerator.generate()
+        repository.save(
+            RegistrationTokenJpaEntity(
+                tokenHash = sha256(token),
+                oidcProvider = identity.provider,
+                oidcSubject = identity.subject,
+                oidcEmail = identity.email,
+                expiresAt = expiresAt,
+            ),
+        )
+        return RegistrationGrant(token, identity, expiresAt)
+    }
+
+    @Transactional
+    override fun consume(token: String, now: Instant): OidcIdentity {
+        val entity = repository.findForUpdate(sha256(token)) ?: throw RegistrationTokenInvalidException()
+        if (entity.consumedAt != null || !entity.expiresAt.isAfter(now)) throw RegistrationTokenInvalidException()
+        entity.consumedAt = now
+        return OidcIdentity(entity.oidcProvider, entity.oidcSubject, entity.oidcEmail)
+    }
+}
+
+@Repository
+internal class JpaSessionPort(
+    private val repository: AuthSessionJpaRepository,
+    private val tokenGenerator: RandomTokenGenerator,
+    private val tokenProperties: AuthTokenProperties,
+) : SessionPort {
+    @Transactional
+    override fun issue(userId: Long, now: Instant): SessionTokens = issueNew(userId, now)
+
+    @Transactional
+    override fun renew(refreshToken: String, now: Instant): SessionTokens {
+        val entity = repository.findByRefreshTokenHashForUpdate(sha256(refreshToken)) ?: throw SessionInvalidException()
+        if (entity.revokedAt != null || !entity.refreshExpiresAt.isAfter(now)) throw SessionInvalidException()
+        entity.revokedAt = now
+        return issueNew(entity.userId, now)
+    }
+
+    @Transactional
+    override fun revoke(refreshToken: String, now: Instant) {
+        repository.findByRefreshTokenHashForUpdate(sha256(refreshToken))
+            ?.takeIf { it.revokedAt == null }
+            ?.let { it.revokedAt = now }
+    }
+
+    private fun issueNew(userId: Long, now: Instant): SessionTokens {
+        val tokens = SessionTokens(
+            accessToken = tokenGenerator.generate(),
+            refreshToken = tokenGenerator.generate(),
+            accessExpiresAt = now.plusSeconds(tokenProperties.accessTtlSeconds),
+            refreshExpiresAt = now.plusSeconds(tokenProperties.refreshTtlSeconds),
+        )
+        repository.save(
+            AuthSessionJpaEntity(
+                sessionId = UUID.randomUUID(),
+                userId = userId,
+                accessTokenHash = sha256(tokens.accessToken),
+                refreshTokenHash = sha256(tokens.refreshToken),
+                accessExpiresAt = tokens.accessExpiresAt,
+                refreshExpiresAt = tokens.refreshExpiresAt,
+            ),
+        )
+        return tokens
+    }
+}
+
+private fun UserJpaEntity.toRecord(): UserRecord = UserRecord(
+    id = requireNotNull(id),
+    name = name,
+    phoneNumber = phoneNumber,
+    provider = oidcProvider,
+    subject = oidcSubject,
+    email = oidcEmail,
+)
+
+internal fun sha256(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(StandardCharsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }

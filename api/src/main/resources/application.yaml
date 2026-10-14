@@ -2,4 +2,8 @@ spring:
   application:
     name: yappplus
   config:
-    import: optional:classpath:application-db.yml
+    import:
+      - classpath:application-db.yml
+      - classpath:application-oidc.yml
+      - classpath:application-auth.yml
+      - classpath:application-client.yml

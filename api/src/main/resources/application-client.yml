@@ -1,0 +1,5 @@
+yappplus:
+  client:
+    web-app-origin: ${WEB_APP_ORIGIN:}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+    android-auth-return-uri: ${ANDROID_AUTH_RETURN_URI:}

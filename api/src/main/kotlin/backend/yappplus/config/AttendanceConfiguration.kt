@@ -6,11 +6,9 @@ import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Profile
 import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
-@Profile("db")
 class AttendanceConfiguration {
     @Bean
     fun attendanceCommandService(

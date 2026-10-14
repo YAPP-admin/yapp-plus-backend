@@ -2,12 +2,10 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
-import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
 import java.security.SecureRandom
 
 @Component
-@Profile("db")
 internal class SecureRandomAttendanceCodeGenerator : AttendanceCodeGenerator {
     private val secureRandom = SecureRandom()
 

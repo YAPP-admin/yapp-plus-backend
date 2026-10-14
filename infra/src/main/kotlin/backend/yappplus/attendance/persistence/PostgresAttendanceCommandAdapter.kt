@@ -14,7 +14,6 @@ import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
-import org.springframework.context.annotation.Profile
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
@@ -24,7 +23,6 @@ import java.sql.Timestamp
 import java.time.Instant
 
 @Repository
-@Profile("db")
 internal class PostgresAttendanceCommandAdapter(
     private val jdbcTemplate: JdbcTemplate,
 ) : AttendanceCommandPort {

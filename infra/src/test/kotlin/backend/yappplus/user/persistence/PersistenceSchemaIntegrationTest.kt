@@ -38,12 +38,10 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
 import javax.sql.DataSource
 
-@ActiveProfiles("db")
 @SpringBootTest(
     classes = [PersistenceSchemaIntegrationTest.TestApplication::class],
     properties = [

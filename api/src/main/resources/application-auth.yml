@@ -1,0 +1,12 @@
+yappplus:
+  auth:
+    token:
+      registration-ttl-seconds: ${REGISTRATION_TOKEN_TTL_SECONDS:600}
+      access-ttl-seconds: ${ACCESS_TOKEN_TTL_SECONDS:3600}
+      refresh-ttl-seconds: ${REFRESH_TOKEN_TTL_SECONDS:2592000}
+    cookie:
+      name: ${AUTH_COOKIE_NAME:yapp_refresh_token}
+      registration-name: ${REGISTRATION_COOKIE_NAME:yapp_registration_token}
+      domain: ${AUTH_COOKIE_DOMAIN:}
+      secure: ${AUTH_COOKIE_SECURE:false}
+      same-site: ${AUTH_COOKIE_SAME_SITE:LAX}
