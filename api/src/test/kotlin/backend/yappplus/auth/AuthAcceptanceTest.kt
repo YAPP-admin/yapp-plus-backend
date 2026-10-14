@@ -1,0 +1,250 @@
+package backend.yappplus.auth
+
+import backend.yappplus.auth.application.BrowserAuthentication
+import backend.yappplus.auth.application.BrowserAuthorization
+import backend.yappplus.auth.application.BrowserCallback
+import backend.yappplus.auth.application.ClientType
+import backend.yappplus.auth.application.NativeOidcCredential
+import backend.yappplus.auth.application.OidcIdentity
+import backend.yappplus.auth.application.OidcPort
+import backend.yappplus.auth.application.RandomTokenGenerator
+import backend.yappplus.auth.application.RegistrationGrant
+import backend.yappplus.auth.application.RegistrationTokenPort
+import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.auth.application.SessionTokens
+import backend.yappplus.auth.application.UserPort
+import backend.yappplus.auth.application.UserRecord
+import backend.yappplus.user.OidcProvider
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.ObjectMapper
+import java.net.URI
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+@WebMvcTest(
+    controllers = [AuthController::class],
+    properties = [
+        "yappplus.client.web-app-origin=https://web.example.test",
+        "yappplus.client.cors-allowed-origins=https://web.example.test",
+        "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
+    ],
+)
+@ApplyExtension(SpringExtension::class)
+@Import(AuthConfiguration::class, StubAuthTestConfiguration::class)
+internal class AuthAcceptanceTest @Autowired constructor(
+    private val mockMvc: MockMvc,
+    private val objectMapper: ObjectMapper,
+    private val oidcStub: StubOidcPort,
+    private val userStub: StubUserPort,
+) : FunSpec({
+    test("native OIDC 로그인은 기존 User면 세션을 반환한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "existing-subject", "existing@example.com")
+        userStub.seed(identity)
+        oidcStub.identity = identity
+
+        mockMvc.perform(
+            post("/api/auth/oidc/kakao/native-authentications")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"provider-id-token","nonce":"raw-nonce"}"""),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNED_IN"))
+            .andExpect(jsonPath("$.user.id").value(1))
+            .andExpect(jsonPath("$.session.accessToken").value("access-token-1"))
+    }
+
+    test("native OIDC 신규 사용자는 registration token으로 User를 생성한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "new-subject", "new@example.com")
+        oidcStub.identity = identity
+
+        val signupResponse = mockMvc.perform(
+            post("/api/auth/oidc/kakao/native-authentications")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"provider-id-token","nonce":"raw-nonce"}"""),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNUP_REQUIRED"))
+            .andReturn()
+
+        val registrationToken = objectMapper.readTree(signupResponse.response.contentAsString)
+            .path("registrationToken")
+            .stringValue("")
+
+        mockMvc.perform(
+            post("/api/users")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"registrationToken":"$registrationToken","name":"신규 사용자","phoneNumber":"+821012345678"}""",
+                ),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNED_IN"))
+            .andExpect(jsonPath("$.user.name").value("신규 사용자"))
+            .andExpect(jsonPath("$.user.phoneNumber").value("+821012345678"))
+    }
+
+    test("Web callback은 기존 User를 HttpOnly refresh cookie와 함께 redirect한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "web-subject", "web@example.com")
+        userStub.seed(identity)
+        oidcStub.identity = identity
+
+        mockMvc.perform(
+            get("/api/auth/oidc/kakao/callback")
+                .queryParam("code", "provider-code")
+                .queryParam("state", "state-from-provider"),
+        )
+            .andExpect(status().isFound)
+            .andExpect(header().string("Location", "https://web.example.test/auth/callback?result=SIGNED_IN"))
+            .andExpect(cookie().exists("yapp_refresh_token"))
+            .andExpect(cookie().httpOnly("yapp_refresh_token", true))
+    }
+
+    test("registration token은 한 번 소비되면 같은 가입 요청을 거부한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "single-use-subject", null)
+        oidcStub.identity = identity
+
+        val response = mockMvc.perform(
+            post("/api/auth/oidc/kakao/native-authentications")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"provider-id-token","nonce":"raw-nonce"}"""),
+        ).andReturn()
+        val token = objectMapper.readTree(response.response.contentAsString).path("registrationToken").stringValue("")
+        val body = """{"registrationToken":"$token","name":"중복 사용자","phoneNumber":"+821099999999"}"""
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk)
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_STATE_INVALID"))
+    }
+})
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class StubAuthTestConfiguration {
+    @Bean
+    @Primary
+    fun oidcStub(): StubOidcPort = StubOidcPort()
+
+    @Bean
+    @Primary
+    fun userStub(): StubUserPort = StubUserPort()
+
+    @Bean
+    @Primary
+    fun registrationTokenStub(): RegistrationTokenPort = StubRegistrationTokenPort()
+
+    @Bean
+    @Primary
+    fun sessionStub(): SessionPort = StubSessionPort()
+}
+
+internal class StubOidcPort : OidcPort {
+    var identity = OidcIdentity(OidcProvider.KAKAO, "default-subject", null)
+
+    override fun verifyNative(credential: NativeOidcCredential): OidcIdentity = identity
+
+    override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization =
+        BrowserAuthorization(URI.create("https://provider.example.test/authorize"), "stub-state")
+
+    override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication =
+        BrowserAuthentication(identity, ClientType.WEB)
+
+    override fun consumeMobileHandoff(code: String): OidcIdentity = identity
+}
+
+internal class StubUserPort : UserPort {
+    private val sequence = AtomicLong(0)
+    private val users = ConcurrentHashMap<Pair<OidcProvider, String>, UserRecord>()
+
+    fun seed(identity: OidcIdentity) {
+        val user = UserRecord(
+            id = sequence.incrementAndGet(),
+            name = "기존 사용자",
+            phoneNumber = "+821011111111",
+            provider = identity.provider,
+            subject = identity.subject,
+            email = identity.email,
+        )
+        users[identity.provider to identity.subject] = user
+    }
+
+    override fun find(provider: OidcProvider, subject: String): UserRecord? = users[provider to subject]
+
+    override fun create(name: String, phoneNumber: String, identity: OidcIdentity): UserRecord {
+        val user = UserRecord(
+            id = sequence.incrementAndGet(),
+            name = name,
+            phoneNumber = phoneNumber,
+            provider = identity.provider,
+            subject = identity.subject,
+            email = identity.email,
+        )
+        users[identity.provider to identity.subject] = user
+        return user
+    }
+}
+
+internal class StubRegistrationTokenPort : RegistrationTokenPort {
+    private val grants = ConcurrentHashMap<String, OidcIdentity>()
+    private val generator = StubTokenGenerator("registration")
+
+    override fun issue(identity: OidcIdentity, expiresAt: Instant): RegistrationGrant {
+        val token = generator.generate()
+        grants[token] = identity
+        return RegistrationGrant(token, identity, expiresAt)
+    }
+
+    override fun consume(token: String, now: Instant): OidcIdentity =
+        grants.remove(token) ?: throw backend.yappplus.auth.application.RegistrationTokenInvalidException()
+}
+
+internal class StubSessionPort : SessionPort {
+    private val generator = StubTokenGenerator("session")
+    private val refreshTokens = ConcurrentHashMap<String, Long>()
+
+    override fun issue(userId: Long, now: Instant): SessionTokens {
+        val tokens = tokens(userId, now)
+        refreshTokens[tokens.refreshToken] = userId
+        return tokens
+    }
+
+    override fun renew(refreshToken: String, now: Instant): SessionTokens {
+        val userId = refreshTokens.remove(refreshToken)
+            ?: throw backend.yappplus.auth.application.SessionInvalidException()
+        return issue(userId, now)
+    }
+
+    override fun revoke(refreshToken: String, now: Instant) {
+        refreshTokens.remove(refreshToken)
+    }
+
+    private fun tokens(userId: Long, now: Instant) = SessionTokens(
+        accessToken = if (userId == 1L) "access-token-1" else generator.generate(),
+        refreshToken = generator.generate(),
+        accessExpiresAt = now.plusSeconds(3600),
+        refreshExpiresAt = now.plusSeconds(2592000),
+    )
+}
+
+internal class StubTokenGenerator(private val prefix: String) : RandomTokenGenerator {
+    private val sequence = AtomicLong(0)
+
+    override fun generate(): String = "$prefix-token-${sequence.incrementAndGet()}"
+}
