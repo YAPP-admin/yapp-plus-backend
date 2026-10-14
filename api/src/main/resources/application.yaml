@@ -7,3 +7,10 @@ spring:
       - classpath:application-oidc.yml
       - classpath:application-auth.yml
       - classpath:application-client.yml
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+  paths-to-match: /api/**

@@ -1,0 +1,79 @@
+package backend.yappplus.docs
+
+import backend.yappplus.ApiTestContainerConfiguration
+import backend.yappplus.YappplusApplication
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+
+@SpringBootTest(
+    classes = [YappplusApplication::class],
+    properties = [
+        "yappplus.client.web-app-origin=https://web.example.test",
+        "yappplus.client.cors-allowed-origins=https://web.example.test",
+        "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
+    ],
+)
+@AutoConfigureMockMvc
+@Import(ApiTestContainerConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class ApiDocumentationIntegrationTest @Autowired constructor(
+    private val mockMvc: MockMvc,
+) : FunSpec({
+    test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
+        val paths = listOf(
+            "/api/auth/oidc/kakao/native-authentications",
+            "/api/auth/oidc/apple/native-authentications",
+            "/api/auth/oidc/kakao/authorization-requests",
+            "/api/auth/oidc/apple/authorization-requests",
+            "/api/auth/oidc/kakao/callback",
+            "/api/auth/oidc/apple/callback",
+            "/api/auth/oidc/mobile-handoffs",
+            "/api/users",
+            "/api/auth/session-renewals",
+            "/api/auth/sessions/current",
+        )
+
+        val result = mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.info.title").value("YAPP Plus API"))
+            .andExpect(jsonPath("$.paths.length()").value(paths.size))
+            .andReturn()
+
+        val document = result.response.contentAsString
+        paths.forEach { path ->
+            check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
+        }
+    }
+
+    test("OpenAPI 문서는 정상 응답과 예외 응답 상태를 제공한다") {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.paths['/api/users'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/users'].post.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/users'].post.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/users'].post.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/kakao/callback'].get.responses['302']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
+            .andExpect(
+                jsonPath(
+                    "$.paths['/api/auth/oidc/apple/callback'].post.requestBody.content" +
+                        "['application/x-www-form-urlencoded']",
+                ).exists(),
+            )
+            .andExpect(jsonPath("$.components.schemas.AppleBrowserCallbackRequest.properties.id_token").exists())
+    }
+
+    test("Swagger UI 진입 경로는 UI 페이지로 리다이렉트한다") {
+        mockMvc.perform(get("/swagger-ui.html"))
+            .andExpect(status().is3xxRedirection)
+    }
+})
