@@ -122,6 +122,92 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
+| `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
+| `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
+| `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
+| `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
+| `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
+
+## 어드민 멤버십 승인
+
+모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 토큰의 세션이 유효하고 승인된 `ADMIN` Member여야 한다. 토큰이 없거나 유효하지 않으면 `401`, ADMIN이 아니면 `403`을 반환한다.
+
+가입 완료 직후에는 `User`와 PENDING 상태의 `Member`가 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
+
+### 가입 대기 목록
+
+`GET /api/admin/membership-approvals?size=50&cursor={cursor}`
+
+```json
+{
+  "items": [
+    {
+      "memberId": 42,
+      "userId": 100,
+      "name": "홍길동",
+      "phoneNumber": "+821012345678",
+      "signedUpAt": "2026-10-14T10:30:00Z"
+    }
+  ],
+  "nextCursor": "43"
+}
+```
+
+### 상세 및 명단 후보
+
+`GET /api/admin/membership-approvals/{memberId}`는 가입 신청 정보와 현재 심사 상태를 반환한다. `signedUpAt`은 가입 신청일이며 화면 표시는 `yyyy.MM.dd HH:mm`으로 처리한다.
+
+`GET /api/admin/membership-approvals/{memberId}/roster-candidates?cohortId={cohortId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `cohortId`, `position`, 원본 전화번호와 상태를 포함한다.
+
+### 승인
+
+`POST /api/admin/membership-approvals/{memberId}/approve`
+
+명단 승인 요청:
+
+```json
+{
+  "approvalType": "ROSTER",
+  "role": "PLAYER",
+  "rosterEntryId": 3301
+}
+```
+
+수동 승인 요청:
+
+```json
+{
+  "approvalType": "MANUAL",
+  "role": "OB",
+  "position": "AI_NATIVE",
+  "phoneNumber": null,
+  "cohortId": null
+}
+```
+
+`role`은 `PLAYER`, `OB`, `ADMIN` 중 하나이며 필수다. `position`은 선택이고 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. 수동 승인에서 `PLAYER`는 `cohortId`가 필수이고 `OB`/`ADMIN`은 기수를 모르는 경우 null을 허용한다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+
+명단 승인 시 선택한 명단의 기수·직군(position)·전화번호를 Member에 반영하고 명단을 `MATCHED`로 기록한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다.
+
+### 거절
+
+`POST /api/admin/membership-approvals/{memberId}/reject`
+
+```json
+{ "reason": "사전 확인된 활동 대상자가 아닙니다." }
+```
+
+사유는 필수이며 1~500자다. Member 상태가 `REJECTED`로 바뀌고 거절 사유 및 처리자·처리 시각이 감사 이력에 추가된다. 재심사(REOPEN)는 현재 범위에 포함하지 않는다.
+
+### 공통 오류
+
+| HTTP status | code | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_MEMBER_REQUEST` | 승인 유형, 역할, 기수, 명단 후보 또는 거절 사유가 올바르지 않음 |
+| `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
+| `403` | `ADMIN_REQUIRED` | 승인된 ADMIN Member가 아님 |
+| `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
+| `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
 
 ## 1. Kakao Native OIDC 인증
 

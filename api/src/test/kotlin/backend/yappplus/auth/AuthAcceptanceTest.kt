@@ -14,6 +14,13 @@ import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
+import backend.yappplus.member.application.AdminAccessPort
+import backend.yappplus.member.application.AdminAuthorization
+import backend.yappplus.member.application.MemberApprovalPort
+import backend.yappplus.member.application.MemberDetailView
+import backend.yappplus.member.application.PendingMemberPage
+import backend.yappplus.member.application.RosterCandidateView
+import backend.yappplus.user.MemberId
 import backend.yappplus.user.OidcProvider
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
@@ -153,6 +160,22 @@ internal class StubAuthTestConfiguration {
     @Bean
     @Primary
     fun sessionStub(): SessionPort = StubSessionPort()
+
+    @Bean
+    @Primary
+    fun memberApprovalStub(): MemberApprovalPort = object : MemberApprovalPort {
+        override fun findPending(size: Int, cursor: Long?): PendingMemberPage = PendingMemberPage(emptyList(), null)
+        override fun findDetail(memberId: MemberId): MemberDetailView = error("not used")
+        override fun findRosterCandidates(memberId: MemberId, cohortId: Long): List<RosterCandidateView> = emptyList()
+        override fun approve(command: backend.yappplus.member.application.ApproveMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView = error("not used")
+        override fun reject(command: backend.yappplus.member.application.RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView = error("not used")
+    }
+
+    @Bean
+    @Primary
+    fun adminAccessStub(): AdminAccessPort = object : AdminAccessPort {
+        override fun authorize(accessToken: String, now: Instant): AdminAuthorization = AdminAuthorization.Unauthorized
+    }
 }
 
 internal class StubOidcPort : OidcPort {

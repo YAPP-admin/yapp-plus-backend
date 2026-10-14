@@ -5,6 +5,10 @@ import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.member.MemberAuthenticationInterceptor
+import backend.yappplus.member.application.AdminAccessPort
+import backend.yappplus.member.application.MemberApprovalPort
+import backend.yappplus.member.application.MemberApprovalService
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -59,7 +63,24 @@ class AuthConfiguration {
     )
 
     @Bean
-    fun authCorsConfigurer(properties: ApiClientProperties): WebMvcConfigurer = object : WebMvcConfigurer {
+    fun memberApprovalService(
+        memberApprovalPort: MemberApprovalPort,
+    ): MemberApprovalService = MemberApprovalService(memberApprovalPort, Clock.systemUTC())
+
+    @Bean
+    fun memberAuthenticationInterceptor(
+        adminAccessPort: AdminAccessPort,
+    ): MemberAuthenticationInterceptor = MemberAuthenticationInterceptor(adminAccessPort)
+
+    @Bean
+    fun authCorsConfigurer(
+        properties: ApiClientProperties,
+        memberAuthenticationInterceptor: MemberAuthenticationInterceptor,
+    ): WebMvcConfigurer = object : WebMvcConfigurer {
+        override fun addInterceptors(registry: org.springframework.web.servlet.config.annotation.InterceptorRegistry) {
+            registry.addInterceptor(memberAuthenticationInterceptor)
+        }
+
         override fun addCorsMappings(registry: CorsRegistry) {
             registry.addMapping("/api/**")
                 .allowedOrigins(

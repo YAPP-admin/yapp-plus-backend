@@ -40,6 +40,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/users",
             "/api/auth/session-renewals",
             "/api/auth/sessions/current",
+            "/api/admin/membership-approvals",
+            "/api/admin/membership-approvals/{memberId}",
+            "/api/admin/membership-approvals/{memberId}/roster-candidates",
+            "/api/admin/membership-approvals/{memberId}/approve",
+            "/api/admin/membership-approvals/{memberId}/reject",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -63,6 +68,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/kakao/callback'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/approve'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/reject'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
             .andExpect(
                 jsonPath(
                     "$.paths['/api/auth/oidc/apple/callback'].post.requestBody.content" +

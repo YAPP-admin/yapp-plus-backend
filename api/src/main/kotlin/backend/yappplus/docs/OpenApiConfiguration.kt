@@ -4,6 +4,8 @@ import io.swagger.v3.oas.annotations.OpenAPIDefinition
 import io.swagger.v3.oas.annotations.info.Info
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.context.annotation.Configuration
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType
+import io.swagger.v3.oas.annotations.security.SecurityScheme
 
 @Configuration(proxyBeanMethods = false)
 @OpenAPIDefinition(
@@ -18,5 +20,12 @@ import org.springframework.context.annotation.Configuration
             description = "Kakao/Apple OIDC 로그인, User 가입과 세션 관리",
         ),
     ],
+)
+@SecurityScheme(
+    name = "bearerAuth",
+    type = SecuritySchemeType.HTTP,
+    scheme = "bearer",
+    bearerFormat = "opaque access token",
+    description = "ADMIN API access token",
 )
 class OpenApiConfiguration
