@@ -22,12 +22,12 @@ class AttendanceWiringIntegrationTest @Autowired constructor(
     private val startAttendanceUseCase: StartAttendanceUseCase,
     private val attendanceCommandPort: AttendanceCommandPort,
 ) : FunSpec({
-    test("출석 application 계약과 persistence port가 연결된다") {
+    test("출석 애플리케이션 계약과 영속성 포트가 연결된다") {
         startAttendanceUseCase shouldNotBe null
         attendanceCommandPort shouldNotBe null
     }
 
-    test("inbound use case 호출이 실제 persistence adapter까지 도달한다") {
+    test("인바운드 유스케이스 호출이 실제 영속성 어댑터까지 도달한다") {
         shouldThrow<AttendanceSessionNotFoundException> {
             startAttendanceUseCase.startAttendance(
                 StartAttendanceCommand(

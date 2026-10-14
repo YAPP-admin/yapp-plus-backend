@@ -9,8 +9,8 @@ class MembershipApplicationTest : BehaviorSpec({
     val submittedAt = Instant.parse("2026-10-13T01:00:00Z")
     val reviewedAt = submittedAt.plusSeconds(60)
 
-    given("같은 기수의 가입 대기 신청과 admin") {
-        `when`("PLAYER 멤버십으로 승인하면") {
+    given("같은 기수의 가입 대기 신청과 운영진") {
+        `when`("플레이어 멤버십으로 승인하면") {
             then("승인 결과가 기록된다") {
                 val application = anApplication(submittedAt)
                 val playerMembership = persistedPlayerMembership()
@@ -24,8 +24,8 @@ class MembershipApplicationTest : BehaviorSpec({
             }
         }
 
-        `when`("admin이 아닌 회원이 승인하면") {
-            then("실패한다") {
+        `when`("운영진이 아닌 회원이 승인하면") {
+            then("승인 권한이 없어 요청을 거부한다") {
                 val application = anApplication(submittedAt)
 
                 shouldThrow<IllegalArgumentException> {
@@ -38,8 +38,8 @@ class MembershipApplicationTest : BehaviorSpec({
             }
         }
 
-        `when`("OB 멤버십으로 승인하면") {
-            then("가입 승인은 PLAYER만 만들 수 있으므로 실패한다") {
+        `when`("수료 회원 멤버십으로 승인하면") {
+            then("가입 승인은 플레이어 멤버십만 만들 수 있으므로 거부한다") {
                 val application = anApplication(submittedAt)
 
                 shouldThrow<IllegalArgumentException> {
@@ -50,7 +50,7 @@ class MembershipApplicationTest : BehaviorSpec({
     }
 
     given("가입 대기 신청") {
-        `when`("admin이 사유와 함께 거절하면") {
+        `when`("운영진이 사유와 함께 거절하면") {
             then("거절 결과가 기록된다") {
                 val application = anApplication(submittedAt)
                 val adminMembership = persistedAdminMembership()

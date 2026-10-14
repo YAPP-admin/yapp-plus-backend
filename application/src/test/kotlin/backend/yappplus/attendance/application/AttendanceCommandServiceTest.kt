@@ -38,7 +38,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 StartAttendanceCommand(SESSION_ID, ADMIN_MEMBERSHIP_ID),
             )
 
-            then("코드 상태와 PLAYER 대상 스냅샷을 같은 트랜잭션 흐름에서 만든다") {
+            then("코드 상태와 플레이어 대상 스냅샷을 같은 트랜잭션 흐름에서 만든다") {
                 result.code shouldBe AttendanceCode(1_234)
                 result.revision shouldBe 1
                 result.targetPlayerCount shouldBe 2
@@ -111,7 +111,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 VerifyAttendanceCodeCommand(SESSION_ID, PLAYER_MEMBERSHIP_ID, AttendanceCode(1_234)),
             )
 
-            then("session과 code-state 공유 잠금 뒤 출석 처리한다") {
+            then("세션과 출석 코드 상태를 공유 잠금한 뒤 출석 처리한다") {
                 result.checkedInAt shouldBe now
                 port.checkedInAt shouldBe now
                 port.calls.shouldContainExactly(

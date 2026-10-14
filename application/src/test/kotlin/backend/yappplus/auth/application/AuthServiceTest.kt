@@ -12,7 +12,7 @@ class AuthServiceTest : FunSpec({
     val now = Instant.parse("2026-01-01T00:00:00Z")
     val clock = Clock.fixed(now, ZoneOffset.UTC)
 
-    test("기존 OIDC User는 로그인 결과와 세션을 반환한다") {
+    test("기존 OIDC 사용자는 로그인 결과와 세션을 반환한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "subject-1", "user@example.com")
         val user = UserRecord(1L, "홍길동", "+821012345678", OidcProvider.KAKAO, "subject-1", "user@example.com")
         val session = SessionTokens("access", "refresh", now.plusSeconds(3600), now.plusSeconds(7200))
@@ -29,7 +29,7 @@ class AuthServiceTest : FunSpec({
         result shouldBe AuthenticationResult.SignedIn(user, session)
     }
 
-    test("신규 OIDC User는 Registration Token만 발급한다") {
+    test("신규 OIDC 사용자는 가입 토큰만 발급한다") {
         val identity = OidcIdentity(OidcProvider.APPLE, "subject-2", null)
         val grant = RegistrationGrant("registration", identity, now.plusSeconds(600))
         val registrations = FakeRegistrations(grant)
@@ -47,7 +47,7 @@ class AuthServiceTest : FunSpec({
         registrations.issuedIdentity shouldBe identity
     }
 
-    test("Registration Token으로 User를 생성하고 세션을 발급한다") {
+    test("가입 토큰으로 사용자를 생성하고 세션을 발급한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "subject-3", null)
         val user = UserRecord(3L, "김철수", "+821099999999", OidcProvider.KAKAO, "subject-3", null)
         val session = SessionTokens("access", "refresh", now.plusSeconds(3600), now.plusSeconds(7200))
@@ -64,7 +64,7 @@ class AuthServiceTest : FunSpec({
         sessions.issuedUserId shouldBe 3L
     }
 
-    test("잘못된 전화번호는 User를 생성하지 않는다") {
+    test("잘못된 전화번호로는 사용자를 생성하지 않는다") {
         val users = FakeUsers(null)
         val service = service(users = users)
 

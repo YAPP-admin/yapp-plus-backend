@@ -105,6 +105,7 @@ domain      ------------------> (내부 프로젝트 의존성 없음)
   - `integration`: infra adapter와 실제 외부 기술 경계를 검증한다.
   - `acceptance`: `api` 모듈에서 공개 HTTP 경계부터 실제 application/infra/DB까지 검증한다.
 - Kotlin 테스트는 Kotest를 기본으로 사용한다. 시나리오, 상태 전이와 유스케이스는 `BehaviorSpec`을 기본 스타일로 사용하고, 값 객체 validation, mapper, serialization처럼 Given-When-Then이 의미를 더하지 않는 독립 규칙은 `FunSpec`을 허용한다.
+- Kotest의 `test`/`given`/`when`/`then` 표시명과 일반 테스트 메서드명은 원칙적으로 한글 목적형으로 작성한다. 조건, 행위와 기대 결과가 즉시 드러나게 구체적으로 이름 짓고 `성공한다` 또는 `실패한다`만 단독으로 사용하지 않는다. OIDC, PostgreSQL, Flyway처럼 통용되는 표준 기술명과 실제 코드 식별자는 명확성에 필요한 경우 유지할 수 있다.
 - 단위 테스트에는 Spring extension이나 Spring annotation을 추가하지 않는다. Spring context가 필요한 테스트만 Kotest Spring extension과 Spring Test를 사용한다.
 - Fixture Monkey는 테스트 결과에 영향을 주지 않는 유효 데이터 생성과 생성 규칙 재사용에 사용한다. 결과를 결정하는 조건과 경계값은 테스트에서 명시하며, 무작위 값에 숨기지 않는다.
 - Fixture Monkey의 Kotlin property reference API를 우선 사용한다. 문자열 property path를 기본으로 사용하지 않는다. 무작위 탐색이 필요한 테스트는 property test로 분리하고 실패 시 사용된 seed를 기록해 재현한다.

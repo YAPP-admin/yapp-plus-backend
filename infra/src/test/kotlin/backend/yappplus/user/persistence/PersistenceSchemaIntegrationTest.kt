@@ -233,7 +233,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
 
     given("세션의 현재 출석 코드 상태") {
         `when`("출석 코드를 재발급하면") {
-            then("같은 행의 현재값과 revision만 갱신된다") {
+            then("같은 행의 현재값과 리비전만 갱신된다") {
                 val cohortId = insertCohort(jdbcTemplate, 35)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821066666666", "code-admin")
                 val adminMembershipId = insertMembership(jdbcTemplate, userId, cohortId, true)
@@ -388,7 +388,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         }
 
         `when`("OIDC 이메일 없이 저장하면") {
-            then("nullable 이메일을 허용한다") {
+            then("값이 없는 이메일을 허용한다") {
                 val user = fixtureMonkey.userRecord(
                     name = "이메일 미제공 회원",
                     phoneNumber = "+821012345679",
@@ -402,9 +402,9 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         }
     }
 
-    given("PostgreSQL datasource") {
-        `when`("prepared statement 설정을 조회하면") {
-            then("서버 prepared statement가 비활성화되어 있다") {
+    given("PostgreSQL 데이터 소스") {
+        `when`("준비 구문 설정을 조회하면") {
+            then("서버 준비 구문이 비활성화되어 있다") {
                 val hikariDataSource = dataSource as HikariDataSource
                 hikariDataSource.dataSourceProperties["prepareThreshold"].toString() shouldBe "0"
 

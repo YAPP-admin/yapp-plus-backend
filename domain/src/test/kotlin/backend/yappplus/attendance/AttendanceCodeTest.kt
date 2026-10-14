@@ -38,7 +38,7 @@ class AttendanceCodeTest : BehaviorSpec({
                 issuedAt = issuedAt,
             )
 
-            then("revision 1의 현재 상태를 만든다") {
+            then("리비전 1의 현재 상태를 만든다") {
                 state.sessionId shouldBe session.id
                 state.cohortId shouldBe session.cohortId
                 state.currentCode shouldBe AttendanceCode(1_234)
@@ -60,7 +60,7 @@ class AttendanceCodeTest : BehaviorSpec({
             val reissuedAt = issuedAt.plusSeconds(60)
             state.reissue(AttendanceCode(5_678), admin, reissuedAt)
 
-            then("현재값만 교체하고 revision과 마지막 발급 정보를 갱신한다") {
+            then("현재값만 교체하고 리비전과 마지막 발급 정보를 갱신한다") {
                 state.currentCode shouldBe AttendanceCode(5_678)
                 state.revision shouldBe 2
                 state.firstIssuedAt shouldBe issuedAt

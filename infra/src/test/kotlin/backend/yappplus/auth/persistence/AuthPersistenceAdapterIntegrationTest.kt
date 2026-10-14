@@ -49,19 +49,19 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-14T00:00:00Z")
 
-    given("OIDC identity와 신규 사용자") {
+    given("OIDC 식별 정보와 신규 사용자") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "jpa-user-subject", "jpa-user@example.com")
 
         `when`("사용자를 저장하고 조회하면") {
             val created = userPort.create("JPA 사용자", "+821012345678", identity)
 
-            then("OIDC provider와 subject로 동일 사용자를 찾는다") {
+            then("OIDC 제공자와 주체 식별자로 동일 사용자를 찾는다") {
                 userPort.find(identity.provider, identity.subject) shouldBe created
             }
         }
     }
 
-    given("일회성 registration token") {
+    given("일회성 가입 토큰") {
         val identity = OidcIdentity(OidcProvider.APPLE, "registration-subject", null)
         val grant = registrationTokenPort.issue(identity, now.plusSeconds(600))
 
@@ -73,7 +73,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("발급된 refresh token") {
+    given("발급된 갱신 토큰") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "session-subject", null)
         val user = userPort.create("세션 사용자", "+821087654321", identity)
         val issued = sessionPort.issue(user.id, now)
@@ -81,7 +81,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         `when`("세션을 갱신하면") {
             val renewed = sessionPort.renew(issued.refreshToken, now.plusSeconds(1))
 
-            then("기존 refresh token은 폐기되고 새 token도 revoke할 수 있다") {
+            then("기존 갱신 토큰은 폐기되고 새 토큰도 폐기할 수 있다") {
                 shouldThrow<SessionInvalidException> {
                     sessionPort.renew(issued.refreshToken, now.plusSeconds(2))
                 }
@@ -93,7 +93,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("OIDC authorization state와 mobile handoff") {
+    given("OIDC 인가 상태와 모바일 인증 인계") {
         val stateHash = sha256("state")
         oidcStateStore.createAuthorizationAttempt(
             stateHash = stateHash,
@@ -104,7 +104,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
             expiresAt = now.plusSeconds(300),
         )
 
-        then("authorization state는 한 번만 소비된다") {
+        then("인가 상태는 한 번만 소비된다") {
             oidcStateStore.consumeAuthorizationAttempt(stateHash, OidcProvider.APPLE, now).expectedNonce shouldBe
                 "nonce-hash"
             shouldThrow<OidcAuthorizationException> {
@@ -116,7 +116,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         val handoffHash = sha256("handoff")
         oidcStateStore.createMobileHandoff(handoffHash, handoffIdentity, now.plusSeconds(60))
 
-        then("mobile handoff도 한 번만 소비된다") {
+        then("모바일 인증 인계도 한 번만 소비된다") {
             oidcStateStore.consumeMobileHandoff(handoffHash, now) shouldBe handoffIdentity
             shouldThrow<OidcAuthorizationException> {
                 oidcStateStore.consumeMobileHandoff(handoffHash, now)
@@ -124,11 +124,11 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("이미 사용한 provider credential") {
+    given("이미 사용한 제공자 인증 정보") {
         val fingerprint = sha256("credential")
         oidcStateStore.recordCredentialConsumption(fingerprint, OidcProvider.KAKAO, now.plusSeconds(3600))
 
-        then("동일 fingerprint 저장을 거부한다") {
+        then("동일 지문값 저장을 거부한다") {
             shouldThrow<OidcAuthenticationException> {
                 oidcStateStore.recordCredentialConsumption(fingerprint, OidcProvider.KAKAO, now.plusSeconds(3600))
             }

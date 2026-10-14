@@ -28,7 +28,7 @@ class UserTest : FunSpec({
         OidcProvider.entries shouldContainExactlyInAnyOrder setOf(OidcProvider.KAKAO, OidcProvider.APPLE)
     }
 
-    test("OIDC subject는 비어 있을 수 없다") {
+    test("OIDC 주체 식별자는 비어 있을 수 없다") {
         shouldThrow<IllegalArgumentException> {
             OidcSubject(" ")
         }

@@ -54,7 +54,7 @@ internal class AuthAcceptanceTest @Autowired constructor(
     private val oidcStub: StubOidcPort,
     private val userStub: StubUserPort,
 ) : FunSpec({
-    test("native OIDC 로그인은 기존 User면 세션을 반환한다") {
+    test("네이티브 OIDC 로그인은 기존 사용자에게 세션을 반환한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "existing-subject", "existing@example.com")
         userStub.seed(identity)
         oidcStub.identity = identity
@@ -70,7 +70,7 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.session.accessToken").value("access-token-1"))
     }
 
-    test("native OIDC 신규 사용자는 registration token으로 User를 생성한다") {
+    test("네이티브 OIDC 신규 사용자는 가입 토큰으로 사용자를 생성한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "new-subject", "new@example.com")
         oidcStub.identity = identity
 
@@ -100,7 +100,7 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.user.phoneNumber").value("+821012345678"))
     }
 
-    test("Web callback은 기존 User를 HttpOnly refresh cookie와 함께 redirect한다") {
+    test("웹 콜백은 기존 사용자를 HttpOnly 갱신 쿠키와 함께 리다이렉트한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "web-subject", "web@example.com")
         userStub.seed(identity)
         oidcStub.identity = identity
@@ -116,7 +116,7 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(cookie().httpOnly("yapp_refresh_token", true))
     }
 
-    test("registration token은 한 번 소비되면 같은 가입 요청을 거부한다") {
+    test("가입 토큰은 한 번 소비되면 같은 가입 요청을 거부한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "single-use-subject", null)
         oidcStub.identity = identity
 

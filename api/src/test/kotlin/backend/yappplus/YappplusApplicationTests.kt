@@ -22,10 +22,10 @@ import org.springframework.context.annotation.Import
 class YappplusApplicationTests @Autowired constructor(
     private val clientProperties: ApiClientProperties,
 ) : FunSpec({
-    test("PostgreSQL을 포함한 application context가 실행된다") {
+    test("PostgreSQL을 포함한 애플리케이션 컨텍스트가 실행된다") {
     }
 
-    test("클라이언트 origin과 return URI를 외부 설정으로 주입한다") {
+    test("클라이언트 오리진과 반환 URI를 외부 설정으로 주입한다") {
         clientProperties.webAppOrigin shouldBe "https://web.example.test"
         clientProperties.corsAllowedOrigins shouldBe "https://web.example.test,https://admin.example.test"
         clientProperties.androidAuthReturnUri shouldBe "yappplus://auth/callback"

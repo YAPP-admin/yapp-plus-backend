@@ -58,7 +58,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 ) : BehaviorSpec({
     val clock = Clock.fixed(Instant.parse("2026-10-17T04:00:00Z"), ZoneOffset.UTC)
 
-    given("PLAYER와 다른 상태의 멤버가 있는 오프라인 세션") {
+    given("플레이어와 다른 상태의 멤버가 있는 오프라인 세션") {
         val fixture = createFixture(jdbcTemplate, cohortNumber = 101, subjectPrefix = "snapshot")
         val playerId = insertMember(jdbcTemplate, fixture.cohortId, "snapshot-player", "PLAYER", false)
         insertMember(jdbcTemplate, fixture.cohortId, "snapshot-deferred", "DEFERRED", false)
@@ -74,7 +74,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                 ReissueAttendanceCodeCommand(SessionId(fixture.sessionId), MembershipId(fixture.adminMembershipId)),
             )
 
-            then("시작 시점 PLAYER만 출석 대상으로 남는다") {
+            then("시작 시점의 플레이어만 출석 대상으로 남는다") {
                 started.targetPlayerCount shouldBe 1
                 jdbcTemplate.queryForList(
                     "SELECT membership_id FROM attendance_records WHERE session_id = ? ORDER BY membership_id",
@@ -96,7 +96,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         )
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(2_345), clock)
 
-        then("부분 스냅샷을 허용하지 않고 code-state까지 롤백한다") {
+        then("부분 스냅샷을 허용하지 않고 출석 코드 상태까지 롤백한다") {
             shouldThrow<AttendancePersistenceException> {
                 service.startAttendance(
                     StartAttendanceCommand(SessionId(fixture.sessionId), MembershipId(fixture.adminMembershipId)),
@@ -107,7 +107,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("출석 대상 PLAYER와 발급된 코드") {
+    given("출석 대상 플레이어와 발급된 코드") {
         val fixture = createFixture(jdbcTemplate, cohortNumber = 103, subjectPrefix = "verify")
         val playerId = insertMember(jdbcTemplate, fixture.cohortId, "verify-player", "PLAYER", false)
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(3_456), clock)
@@ -195,8 +195,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("Spring transaction adapter") {
-        then("application 비즈니스 예외는 persistence 오류로 감싸지 않는다") {
+    given("스프링 트랜잭션 어댑터") {
+        then("애플리케이션 비즈니스 예외는 영속성 오류로 감싸지 않는다") {
             val expected = AttendanceAlreadyStartedException()
             val actual = shouldThrow<AttendanceAlreadyStartedException> {
                 transactionRunner.required<Any> { throw expected }

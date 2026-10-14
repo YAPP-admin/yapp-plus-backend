@@ -43,7 +43,7 @@ class AttendanceRecordTest : BehaviorSpec({
         }
 
         `when`("동일한 지각을 중복 기록하면") {
-            then("실패한다") {
+            then("중복 지각 기록을 거부한다") {
                 val attendance = anAttendanceRecord()
                 attendance.checkIn(checkedInAt, AttendanceVerificationMethod.CODE)
                 attendance.recordLate(checkedInAt)
