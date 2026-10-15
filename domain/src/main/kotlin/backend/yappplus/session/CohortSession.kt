@@ -18,15 +18,17 @@ enum class SessionType {
 
 data class SessionLocation(
     val name: String,
-    val url: String,
+    val url: String? = null,
 ) {
     init {
         require(name.isNotBlank()) { "Session location name must not be blank." }
         require(name.length <= MAX_NAME_LENGTH) {
             "Session location name must be $MAX_NAME_LENGTH characters or fewer."
         }
-        require(url.length <= MAX_URL_LENGTH) { "Session location URL must be $MAX_URL_LENGTH characters or fewer." }
-        requireUrl(url)
+        if (url != null) {
+            require(url.length <= MAX_URL_LENGTH) { "Session location URL must be $MAX_URL_LENGTH characters or fewer." }
+            requireUrl(url)
+        }
     }
 
     private companion object {

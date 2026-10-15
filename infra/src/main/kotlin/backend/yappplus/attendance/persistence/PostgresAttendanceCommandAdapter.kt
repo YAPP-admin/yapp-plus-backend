@@ -151,6 +151,7 @@ internal class PostgresAttendanceCommandAdapter(
             SELECT id, cohort_id, name, session_type, starts_at, ends_at, location_name, location_url
             FROM sessions
             WHERE id = ?
+              AND deleted_at IS NULL
             $lockingClause
             """.trimIndent(),
             sessionRowMapper,

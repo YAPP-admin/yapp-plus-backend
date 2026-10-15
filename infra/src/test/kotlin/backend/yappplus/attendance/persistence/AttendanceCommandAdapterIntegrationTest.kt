@@ -85,6 +85,22 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
+    given("장소 URL이 없는 text-only 오프라인 세션") {
+        val fixture = createFixture(jdbcTemplate, cohortNumber = 105, subjectPrefix = "text-location", locationUrl = null)
+        insertMember(jdbcTemplate, fixture.cohortId, "text-location-player", "PLAYER", false)
+        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_678), clock)
+
+        `when`("출석을 시작하면") {
+            val started = service.startAttendance(
+                StartAttendanceCommand(SessionId(fixture.sessionId), MembershipId(fixture.adminMembershipId)),
+            )
+
+            then("기존 출결 adapter가 nullable URL 세션을 정상적으로 읽는다") {
+                started.targetPlayerCount shouldBe 1
+            }
+        }
+    }
+
     given("시작 전에 일부 출석 행이 존재하는 세션") {
         val fixture = createFixture(jdbcTemplate, cohortNumber = 102, subjectPrefix = "rollback")
         val playerId = insertMember(jdbcTemplate, fixture.cohortId, "rollback-player", "PLAYER", false)
@@ -273,6 +289,7 @@ private fun createFixture(
     jdbcTemplate: JdbcTemplate,
     cohortNumber: Int,
     subjectPrefix: String,
+    locationUrl: String? = "https://example.com/location",
 ): AttendanceFixture {
     val cohortId = jdbcTemplate.queryForObject(
         """
@@ -301,12 +318,13 @@ private fun createFixture(
             TIMESTAMPTZ '2026-10-17 14:00:00+09',
             TIMESTAMPTZ '2026-10-17 18:00:00+09',
             '세션장',
-            'https://example.com/location'
+            ?
         )
         RETURNING id
         """.trimIndent(),
         Long::class.java,
         cohortId,
+        locationUrl,
     )!!
     return AttendanceFixture(cohortId, adminMembershipId, sessionId)
 }

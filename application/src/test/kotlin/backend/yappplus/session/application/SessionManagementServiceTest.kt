@@ -1,0 +1,108 @@
+package backend.yappplus.session.application
+
+import backend.yappplus.session.CohortSession
+import backend.yappplus.session.SessionId
+import backend.yappplus.session.SessionType
+import backend.yappplus.user.CohortId
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import java.time.LocalDate
+import java.time.LocalTime
+
+class SessionManagementServiceTest : FunSpec({
+    test("기수의 전체 세션을 유형별로 필터링하고 출결 요약을 반환한다") {
+        val port = FakeSessionPort(
+            sessions = listOf(
+                record(SessionType.OFFLINE, attendanceStarted = false),
+                record(SessionType.TEAM, attendanceStarted = false),
+            ),
+        )
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+
+        val result = service.find(SessionListQuery(CohortId(1), SessionType.OFFLINE))
+
+        result.totalCount shouldBe 1
+        result.allCount shouldBe 2
+        result.offlineCount shouldBe 1
+        result.teamCount shouldBe 1
+        result.sessions.shouldHaveSize(1)
+        result.sessions.single().attendanceSummary.status shouldBe SessionAttendanceStatus.NOT_STARTED
+    }
+
+    test("대상 플레이어가 없어도 출석 코드 상태가 있으면 시작 상태로 반환한다") {
+        val port = FakeSessionPort(sessions = listOf(record(SessionType.OFFLINE, attendanceStarted = true, totalCount = 0)))
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+
+        val result = service.find(SessionListQuery(CohortId(1)))
+
+        result.sessions.single().attendanceSummary.status shouldBe SessionAttendanceStatus.STARTED
+        result.sessions.single().attendanceSummary.totalCount shouldBe 0
+    }
+
+    test("종료 시간이 시작 시간보다 빠르면 등록을 거절한다") {
+        val service = SessionManagementService(FakeSessionPort(), ImmediateSessionTransactionRunner())
+
+        shouldThrow<IllegalArgumentException> {
+            service.create(
+                CreateSessionCommand(
+                    cohortId = CohortId(1),
+                    name = "세션",
+                    location = "장소",
+                    date = LocalDate.of(2026, 10, 17),
+                    startTime = LocalTime.of(18, 0),
+                    endTime = LocalTime.of(17, 0),
+                    type = SessionType.OFFLINE,
+                ),
+            )
+        }
+    }
+
+    test("출석이 시작된 세션은 삭제 충돌로 변환한다") {
+        val port = FakeSessionPort(deleteResult = DeleteSessionResult.CONFLICT)
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+
+        shouldThrow<SessionDeleteConflictException> {
+            service.delete(CohortId(1), SessionId(1))
+        }
+    }
+})
+
+private class ImmediateSessionTransactionRunner : SessionTransactionRunner {
+    override fun <T : Any> required(block: () -> T): T = block()
+}
+
+private class FakeSessionPort(
+    private val sessions: List<SessionRecord> = emptyList(),
+    private val deleteResult: DeleteSessionResult = DeleteSessionResult.DELETED,
+) : SessionManagementPort {
+    override fun cohortExists(cohortId: CohortId): Boolean = true
+
+    override fun insert(session: CohortSession): SessionId = SessionId(1)
+
+    override fun findActive(cohortId: CohortId): List<SessionRecord> = sessions
+
+    override fun delete(cohortId: CohortId, sessionId: SessionId): DeleteSessionResult = deleteResult
+}
+
+private fun record(
+    type: SessionType,
+    attendanceStarted: Boolean,
+    totalCount: Int = 1,
+): SessionRecord = SessionRecord(
+    session = CohortSession(
+        id = SessionId(1),
+        cohortId = CohortId(1),
+        name = "세션",
+        type = type,
+        startsAt = LocalDate.of(2026, 10, 17).atTime(14, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),
+        endsAt = LocalDate.of(2026, 10, 17).atTime(18, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),
+        location = backend.yappplus.session.SessionLocation("장소"),
+    ),
+    attendanceStarted = attendanceStarted,
+    totalCount = totalCount,
+    presentCount = 0,
+    absentCount = 0,
+    undecidedCount = totalCount,
+)

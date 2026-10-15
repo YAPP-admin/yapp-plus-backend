@@ -1,0 +1,119 @@
+package backend.yappplus.session
+
+import backend.yappplus.session.application.CreateSessionCommand
+import backend.yappplus.config.AdminSessionProperties
+import backend.yappplus.session.application.CreateSessionUseCase
+import backend.yappplus.session.application.DeleteSessionUseCase
+import backend.yappplus.session.application.FindSessionsUseCase
+import backend.yappplus.session.application.SessionAttendanceStatus
+import backend.yappplus.session.application.SessionAttendanceSummary
+import backend.yappplus.session.application.SessionListQuery
+import backend.yappplus.session.application.SessionListView
+import backend.yappplus.user.CohortId
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.LocalDate
+import java.time.LocalTime
+
+@WebMvcTest(
+    controllers = [SessionController::class],
+    properties = ["yappplus.admin.session.write-enabled=true"],
+)
+@Import(SessionControllerTestConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class SessionControllerTest @Autowired constructor(
+    private val mockMvc: MockMvc,
+) : FunSpec({
+    test("세션 등록 요청을 생성 유스케이스로 전달하고 201을 반환한다") {
+        mockMvc.perform(
+            post("/api/admin/cohorts/33/sessions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"name":"정기 세션","location":"강남 모임 공간","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"OFFLINE"}""",
+                ),
+        )
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.sessionId").value(42))
+    }
+
+    test("세션 목록은 필터 count와 출결 요약을 반환한다") {
+        mockMvc.perform(
+            get("/api/admin/cohorts/33/sessions")
+                .queryParam("type", "OFFLINE"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalCount").value(1))
+            .andExpect(jsonPath("$.allCount").value(1))
+            .andExpect(jsonPath("$.sessions[0].attendanceSummary.status").value("NOT_STARTED"))
+    }
+
+    test("세션 삭제는 204를 반환한다") {
+        mockMvc.perform(delete("/api/admin/cohorts/33/sessions/42"))
+            .andExpect(status().isNoContent)
+    }
+
+    test("지원하지 않는 세션 유형은 400과 오류 코드를 반환한다") {
+        mockMvc.perform(get("/api/admin/cohorts/33/sessions").queryParam("type", "UNKNOWN"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_SESSION_REQUEST"))
+    }
+})
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class SessionControllerTestConfiguration {
+    @Bean
+    fun adminSessionProperties(): AdminSessionProperties = AdminSessionProperties().apply { writeEnabled = true }
+
+    @Bean
+    fun createSession(): CreateSessionUseCase = SessionUseCaseStub()
+
+    @Bean
+    fun findSessions(): FindSessionsUseCase = SessionUseCaseStub()
+
+    @Bean
+    fun deleteSession(): DeleteSessionUseCase = SessionUseCaseStub()
+}
+
+internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
+    override fun create(command: CreateSessionCommand): SessionId = SessionId(42)
+
+    override fun find(query: SessionListQuery): SessionListView = SessionListView(
+        totalCount = 1,
+        allCount = 1,
+        offlineCount = 1,
+        teamCount = 0,
+        sessions = listOf(
+            backend.yappplus.session.application.SessionView(
+                sessionId = SessionId(42),
+                name = "정기 세션",
+                location = "강남 모임 공간",
+                date = LocalDate.of(2026, 10, 17),
+                startTime = LocalTime.of(14, 0),
+                endTime = LocalTime.of(18, 0),
+                type = SessionType.OFFLINE,
+                attendanceSummary = SessionAttendanceSummary(
+                    status = SessionAttendanceStatus.NOT_STARTED,
+                    totalCount = 0,
+                    presentCount = 0,
+                    absentCount = 0,
+                    undecidedCount = 0,
+                ),
+            ),
+        ),
+    )
+
+    override fun delete(cohortId: CohortId, sessionId: SessionId) = Unit
+}

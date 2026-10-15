@@ -1,0 +1,238 @@
+package backend.yappplus.session
+
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.session.application.CreateSessionCommand
+import backend.yappplus.session.application.CreateSessionUseCase
+import backend.yappplus.session.application.CohortNotFoundException
+import backend.yappplus.session.application.DeleteSessionUseCase
+import backend.yappplus.session.application.FindSessionsUseCase
+import backend.yappplus.session.application.SessionListQuery
+import backend.yappplus.session.application.SessionListView
+import backend.yappplus.session.application.SessionNotFoundException
+import backend.yappplus.session.application.SessionDeleteConflictException
+import backend.yappplus.config.AdminSessionProperties
+import backend.yappplus.session.SessionType
+import backend.yappplus.user.CohortId
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.enums.ParameterIn
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.HttpMediaTypeNotSupportedException
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import java.time.LocalDate
+import java.time.LocalTime
+
+data class CreateSessionRequest(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "정기 세션")
+    val name: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "강남 모임 공간")
+    val location: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "2026-10-17")
+    val date: LocalDate,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "14:00")
+    val startTime: LocalTime,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "18:00")
+    val endTime: LocalTime,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["OFFLINE", "TEAM"])
+    val type: SessionType,
+)
+
+data class CreateSessionResponse(val sessionId: Long)
+
+data class SessionListResponse(
+    val totalCount: Int,
+    val allCount: Int,
+    val offlineCount: Int,
+    val teamCount: Int,
+    val sessions: List<SessionResponse>,
+)
+
+data class SessionResponse(
+    val sessionId: Long,
+    val name: String,
+    val location: String,
+    val date: LocalDate,
+    val startTime: LocalTime,
+    val endTime: LocalTime,
+    val type: SessionType,
+    val attendanceSummary: AttendanceSummaryResponse,
+)
+
+data class AttendanceSummaryResponse(
+    val status: AttendanceSummaryStatus,
+    val totalCount: Int,
+    val presentCount: Int,
+    val absentCount: Int,
+    val undecidedCount: Int,
+)
+
+class SessionManagementDisabledException : RuntimeException("Session registration is temporarily disabled.")
+
+enum class AttendanceSummaryStatus {
+    NOT_APPLICABLE,
+    NOT_STARTED,
+    STARTED,
+}
+
+@RestController
+@RequestMapping("/api/admin/cohorts/{cohortId}/sessions")
+@Tag(name = "Admin Sessions", description = "기수별 세션 등록·조회·삭제")
+@SecurityRequirement(name = "bearerAuth")
+class SessionController(
+    private val createSession: CreateSessionUseCase,
+    private val findSessions: FindSessionsUseCase,
+    private val deleteSession: DeleteSessionUseCase,
+    private val properties: AdminSessionProperties,
+) {
+    @Operation(summary = "기수 세션 등록", description = "한 기수에 세션 한 건을 등록한다.")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "등록 성공"),
+            ApiResponse(responseCode = "400", description = "세션 입력값 오류"),
+            ApiResponse(responseCode = "401", description = "인증 실패"),
+            ApiResponse(responseCode = "403", description = "ADMIN 권한 없음"),
+            ApiResponse(responseCode = "404", description = "기수 없음"),
+            ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
+        ],
+    )
+    @PostMapping
+    fun create(
+        @PathVariable cohortId: Long,
+        @RequestBody request: CreateSessionRequest,
+    ): ResponseEntity<CreateSessionResponse> {
+        if (!properties.writeEnabled) throw SessionManagementDisabledException()
+        val sessionId = createSession.create(
+            CreateSessionCommand(
+                cohortId = CohortId(cohortId),
+                name = request.name,
+                location = request.location,
+                date = request.date,
+                startTime = request.startTime,
+                endTime = request.endTime,
+                type = request.type,
+            ),
+        )
+        return ResponseEntity.status(HttpStatus.CREATED).body(CreateSessionResponse(sessionId.value))
+    }
+
+    @Operation(summary = "기수 세션 목록 조회", description = "기수의 세션을 유형별로 페이지네이션 없이 조회한다.")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공"),
+            ApiResponse(responseCode = "401", description = "인증 실패"),
+            ApiResponse(responseCode = "403", description = "ADMIN 권한 없음"),
+            ApiResponse(responseCode = "404", description = "기수 없음"),
+        ],
+    )
+    @GetMapping
+    fun find(
+        @PathVariable cohortId: Long,
+        @Parameter(
+            description = "세션 유형. 생략하면 ALL",
+            `in` = ParameterIn.QUERY,
+        )
+        @RequestParam(defaultValue = "ALL") type: SessionTypeFilter,
+    ): SessionListResponse = findSessions.find(
+        SessionListQuery(CohortId(cohortId), type.toSessionType()),
+    ).toResponse()
+
+    @Operation(summary = "기수 세션 삭제", description = "출석이 시작되지 않은 세션 한 건을 soft delete한다.")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "204", description = "삭제 성공"),
+            ApiResponse(responseCode = "401", description = "인증 실패"),
+            ApiResponse(responseCode = "403", description = "ADMIN 권한 없음"),
+            ApiResponse(responseCode = "404", description = "세션 없음"),
+            ApiResponse(responseCode = "409", description = "출결 또는 보고가 연결된 세션"),
+        ],
+    )
+    @DeleteMapping("/{sessionId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(
+        @PathVariable cohortId: Long,
+        @PathVariable sessionId: Long,
+    ) {
+        deleteSession.delete(CohortId(cohortId), backend.yappplus.session.SessionId(sessionId))
+    }
+
+    @ExceptionHandler(CohortNotFoundException::class)
+    fun cohortNotFound(exception: CohortNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("COHORT_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(SessionNotFoundException::class)
+    fun sessionNotFound(exception: SessionNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("SESSION_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(SessionDeleteConflictException::class)
+    fun deleteConflict(exception: SessionDeleteConflictException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_DELETE_CONFLICT", exception.message))
+
+    @ExceptionHandler(SessionManagementDisabledException::class)
+    fun disabled(exception: SessionManagementDisabledException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ErrorResponse("SESSION_MANAGEMENT_DISABLED", exception.message))
+
+    @ExceptionHandler(
+        IllegalArgumentException::class,
+        HttpMessageNotReadableException::class,
+        MethodArgumentTypeMismatchException::class,
+        HttpMediaTypeNotSupportedException::class,
+    )
+    fun invalid(exception: Exception): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_SESSION_REQUEST", exception.message))
+}
+
+enum class SessionTypeFilter {
+    ALL,
+    OFFLINE,
+    TEAM,
+    ;
+
+    fun toSessionType(): SessionType? = when (this) {
+        ALL -> null
+        OFFLINE -> SessionType.OFFLINE
+        TEAM -> SessionType.TEAM
+    }
+}
+
+private fun SessionListView.toResponse(): SessionListResponse = SessionListResponse(
+    totalCount = totalCount,
+    allCount = allCount,
+    offlineCount = offlineCount,
+    teamCount = teamCount,
+    sessions = sessions.map {
+        SessionResponse(
+            sessionId = it.sessionId.value,
+            name = it.name,
+            location = it.location,
+            date = it.date,
+            startTime = it.startTime,
+            endTime = it.endTime,
+            type = it.type,
+            attendanceSummary = AttendanceSummaryResponse(
+                status = AttendanceSummaryStatus.valueOf(it.attendanceSummary.status.name),
+                totalCount = it.attendanceSummary.totalCount,
+                presentCount = it.attendanceSummary.presentCount,
+                absentCount = it.attendanceSummary.absentCount,
+                undecidedCount = it.attendanceSummary.undecidedCount,
+            ),
+        )
+    },
+)

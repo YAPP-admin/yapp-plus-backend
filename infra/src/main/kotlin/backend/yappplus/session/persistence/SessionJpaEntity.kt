@@ -33,8 +33,11 @@ internal class SessionJpaEntity(
     @Column(name = "location_name", nullable = false, length = 200)
     var locationName: String,
 
-    @Column(name = "location_url", nullable = false, length = 2_048)
-    var locationUrl: String,
+    @Column(name = "location_url", length = 2_048)
+    var locationUrl: String? = null,
+
+    @Column(name = "deleted_at")
+    var deletedAt: Instant? = null,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

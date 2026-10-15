@@ -127,6 +127,9 @@
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
+| `POST` | `/api/admin/cohorts/{cohortId}/sessions` | 기수 세션 한 건 등록 |
+| `GET` | `/api/admin/cohorts/{cohortId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
+| `DELETE` | `/api/admin/cohorts/{cohortId}/sessions/{sessionId}` | 미시작 세션 soft delete |
 
 ## 어드민 멤버십 승인
 
@@ -208,6 +211,87 @@
 | `403` | `ADMIN_REQUIRED` | 승인된 ADMIN Member가 아님 |
 | `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
 | `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
+
+## 어드민 세션 관리
+
+세션 관리 API는 `Authorization: Bearer <access-token>` 헤더가 필요하며 승인된 `ADMIN`만 호출할 수 있다. 모든 조회 범위는 path의 한 `cohortId`로 제한된다.
+
+### 세션 등록
+
+`POST /api/admin/cohorts/{cohortId}/sessions`
+
+```json
+{
+  "name": "정기 세션",
+  "location": "강남 모임 공간",
+  "date": "2026-10-17",
+  "startTime": "14:00",
+  "endTime": "18:00",
+  "type": "OFFLINE"
+}
+```
+
+장소는 현재 text만 저장한다. 날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `OFFLINE` 또는 `TEAM`이다.
+
+- `201 Created`: `{ "sessionId": 1 }`
+- `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
+- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
+- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `404 COHORT_NOT_FOUND`: cohort 없음
+- `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
+
+### 세션 목록
+
+`GET /api/admin/cohorts/{cohortId}/sessions?type=ALL`
+
+`type`은 `ALL`, `OFFLINE`, `TEAM` 중 하나이며 생략하면 `ALL`이다. 페이지네이션 없이 시작 일시 오름차순으로 반환한다.
+
+```json
+{
+  "totalCount": 2,
+  "allCount": 3,
+  "offlineCount": 2,
+  "teamCount": 1,
+  "sessions": [
+    {
+      "sessionId": 1,
+      "name": "정기 세션",
+      "location": "강남 모임 공간",
+      "date": "2026-10-17",
+      "startTime": "14:00:00",
+      "endTime": "18:00:00",
+      "type": "OFFLINE",
+      "attendanceSummary": {
+        "status": "NOT_STARTED",
+        "totalCount": 0,
+        "presentCount": 0,
+        "absentCount": 0,
+        "undecidedCount": 0
+      }
+    }
+  ]
+}
+```
+
+`totalCount`는 현재 type 필터 결과이며, `allCount`, `offlineCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `attendanceSummary.status`는 `TEAM` 세션의 `NOT_APPLICABLE`, 출석 코드가 없는 `OFFLINE` 세션의 `NOT_STARTED`, 출석 코드가 발급된 세션의 `STARTED` 중 하나다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
+
+- `200 OK`: 목록 응답
+- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
+- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `404 COHORT_NOT_FOUND`: cohort 없음
+- `400 INVALID_SESSION_REQUEST`: 지원하지 않는 `type` query 값
+
+### 세션 삭제
+
+`DELETE /api/admin/cohorts/{cohortId}/sessions/{sessionId}`
+
+출석 코드, 출석 레코드 또는 해당 세션에 연결된 출석 보고가 없는 세션만 soft delete할 수 있다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
+
+- `204 No Content`: 삭제 성공
+- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
+- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
+- `409 SESSION_DELETE_CONFLICT`: 출결 또는 보고가 연결된 세션
 
 ## 1. Kakao Native OIDC 인증
 
