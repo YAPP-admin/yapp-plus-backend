@@ -642,6 +642,13 @@ data class ErrorResponse(
             "SESSION_DELETE_CONFLICT",
             "INVALID_SESSION_REQUEST",
             "SESSION_MANAGEMENT_DISABLED",
+            "INVALID_TEAM_REQUEST",
+            "TEAM_NOT_FOUND",
+            "TEAM_MEMBER_NOT_FOUND",
+            "TEAM_NAME_CONFLICT",
+            "TEAM_MEMBER_INELIGIBLE",
+            "TEAM_VERSION_CONFLICT",
+            "TEAM_ASSIGNMENT_STALE",
         ],
         example = "AUTHENTICATION_STATE_INVALID",
     )

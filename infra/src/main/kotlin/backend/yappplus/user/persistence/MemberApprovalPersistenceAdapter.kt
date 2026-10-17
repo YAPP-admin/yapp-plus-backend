@@ -147,6 +147,7 @@ internal class MemberApprovalPersistenceAdapter(
                     joinedAs = joinedAs,
                     status = status,
                     position = position,
+                    team = null,
                     joinedAt = now,
                     statusChangedAt = now,
                 ),

@@ -52,6 +52,10 @@ internal class MembershipJpaEntity(
     @Column(name = "position", length = 20)
     var position: Position? = null,
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "team_id")
+    var team: TeamJpaEntity? = null,
+
     @Column(name = "joined_at", nullable = false, updatable = false)
     var joinedAt: Instant,
 

@@ -19,6 +19,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.web.servlet.config.annotation.CorsRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import java.time.Clock
+import backend.yappplus.team.application.TeamManagementPort
+import backend.yappplus.team.application.TeamManagementService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -77,6 +79,10 @@ class AuthConfiguration {
     ): GenerationStaffManagementService = GenerationStaffManagementService(port, Clock.systemUTC())
 
     @Bean
+    @ConditionalOnBean(TeamManagementPort::class)
+    fun teamManagementService(port: TeamManagementPort): TeamManagementService = TeamManagementService(port)
+
+    @Bean
     fun staffAuthenticationInterceptor(
         staffAccessPort: StaffAccessPort,
     ): StaffAuthenticationInterceptor = StaffAuthenticationInterceptor(staffAccessPort)
@@ -98,7 +104,7 @@ class AuthConfiguration {
                         .filter(String::isNotBlank)
                         .toTypedArray(),
                 )
-                .allowedMethods("GET", "POST", "DELETE", "OPTIONS")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Authorization", "Content-Type", "X-CSRF-Token")
                 .allowCredentials(true)
         }

@@ -132,6 +132,91 @@
 | `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
 | `POST` | `/api/admin/generations/{generationId}/staff` | 기수별 STAFF 권한 부여(SUPER_STAFF 전용) |
 | `DELETE` | `/api/admin/generations/{generationId}/staff/{userId}` | 기수별 STAFF 권한 회수(SUPER_STAFF 전용) |
+| `POST` | `/api/admin/generations/{generationId}/teams` | Team 생성 및 최초 팀원 배정 |
+| `GET` | `/api/admin/generations/{generationId}/teams` | 활성 Team 목록과 팀원 조회 |
+| `GET` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 상세 조회 |
+| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 이름·서비스명 수정 |
+| `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team soft delete 및 팀원 미배정(version 없음) |
+| `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 PLAYER 팀원 후보 조회 |
+| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
+
+## 백오피스 Team 관리
+
+Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 `PLAYER` Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 읽기와 후보 조회는 `GENERATION_SENSITIVE_READ`, 생성·수정·팀원 교체·삭제는 `GENERATION_WRITE` 권한이 필요하다.
+
+Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로 반환한다. 후보 조회의 `assigned`는 생략 시 전체, `true` 시 현재 활성 Team 소속, `false` 시 미배정 Membership을 의미한다. 다른 Team 소속 Membership을 생성 또는 교체 요청에 포함하면 해당 Team에서 새 Team으로 원자적으로 이동한다.
+
+### Team 생성
+
+`POST /api/admin/generations/{generationId}/teams`
+
+```json
+{
+  "name": "아끼모",
+  "serviceName": "YAPP Plus",
+  "members": [
+    { "membershipId": 101, "expectedCurrentTeamId": null },
+    { "membershipId": 102, "expectedCurrentTeamId": 7 }
+  ]
+}
+```
+
+생성 시 팀원은 최소 한 명이어야 하며, 같은 Generation의 PLAYER Membership만 허용한다. 팀명은 활성 Team 기준 Generation 안에서 중복될 수 없다.
+
+### Team 목록·상세
+
+`GET /api/admin/generations/{generationId}/teams`
+
+`GET /api/admin/generations/{generationId}/teams/{teamId}`
+
+응답에는 `teamId`, `name`, nullable `serviceName`, `totalMemberCount`, `version`, 팀원별 `membershipId`, `name`, nullable `position`을 포함한다.
+
+### Team 정보 수정
+
+`PUT /api/admin/generations/{generationId}/teams/{teamId}`
+
+```json
+{ "expectedVersion": 3, "name": "변경된 팀명", "serviceName": null }
+```
+
+### Team 팀원 전체 교체
+
+`PUT /api/admin/generations/{generationId}/teams/{teamId}/members`
+
+```json
+{
+  "expectedVersion": 3,
+  "members": [
+    { "membershipId": 101, "expectedCurrentTeamId": null },
+    { "membershipId": 102, "expectedCurrentTeamId": 7 }
+  ]
+}
+```
+
+`members`는 빈 배열을 허용한다. 요청에서 빠진 기존 팀원은 미배정 상태가 되며 Team 자체는 빈 상태로 유지된다. `expectedVersion` 또는 선택 Membership의 `expectedCurrentTeamId`가 현재 상태와 다르면 `409`로 전체 요청을 롤백한다.
+
+### Team 삭제
+
+`DELETE /api/admin/generations/{generationId}/teams/{teamId}`
+
+version을 요구하지 않는다. Team은 soft delete되고 모든 팀원은 미배정된다. 삭제된 Team의 이름은 같은 Generation에서 재사용할 수 있다.
+
+### Team member 후보
+
+`GET /api/admin/generations/{generationId}/team-member-candidates?assigned=false`
+
+후보 응답은 `membershipId`, 이름, nullable `position`, `assigned`, nullable `currentTeam`을 포함한다. 삭제된 Team은 현재 소속으로 노출하지 않는다.
+
+### Team 오류
+
+| HTTP status | code | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_TEAM_REQUEST` | 빈 팀명, 생성 시 빈 팀원, 중복 ID 등 요청 오류 |
+| `404` | `TEAM_NOT_FOUND` | Generation, Team 또는 Membership 없음 |
+| `409` | `TEAM_NAME_CONFLICT` | 활성 Team 이름 중복 |
+| `409` | `TEAM_MEMBER_INELIGIBLE` | 다른 Generation 또는 PLAYER가 아닌 Membership |
+| `409` | `TEAM_VERSION_CONFLICT` | Team version stale |
+| `409` | `TEAM_ASSIGNMENT_STALE` | 후보 조회 후 Membership 소속 변경 |
 
 ## 백오피스 멤버십 승인
 

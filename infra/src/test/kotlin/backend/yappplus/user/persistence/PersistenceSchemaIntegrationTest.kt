@@ -98,12 +98,13 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'user_global_authorities',
                           'generation_authority_policies',
                           'generation_authority_policy_histories'
+                          ,'teams'
                       )
                     """.trimIndent(),
                     Int::class.java,
                 )
 
-                tableCount shouldBe 29
+                tableCount shouldBe 30
             }
         }
 
