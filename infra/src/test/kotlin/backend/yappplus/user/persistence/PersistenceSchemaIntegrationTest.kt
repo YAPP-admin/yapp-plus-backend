@@ -323,6 +323,81 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         }
     }
 
+    given("기수별 공결과 STAFF 출석 인증") {
+        `when`("같은 Membership에 두 세션의 공결을 저장하면") {
+            then("기수별 최대 1회 제약이 두 번째 공결을 거부한다") {
+                val generationId = insertGeneration(jdbcTemplate, 132)
+                val memberUserId = insertUserAndReturnId(jdbcTemplate, "+821033333332", "excused-member")
+                val staffUserId = insertUserAndReturnId(jdbcTemplate, "+821033333331", "excused-staff")
+                val membershipId = insertMembership(jdbcTemplate, memberUserId, generationId)
+                val firstSessionId = insertSession(jdbcTemplate, generationId)
+                val secondSessionId = insertSession(jdbcTemplate, generationId)
+
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO attendance_records (
+                        generation_id, session_id, membership_id, presence_status,
+                        excused_absence_reason, excused_by_user_id, excused_at
+                    ) VALUES (?, ?, ?, 'EXCUSED_ABSENCE', '병원 진료', ?, CURRENT_TIMESTAMP)
+                    """.trimIndent(),
+                    generationId,
+                    firstSessionId,
+                    membershipId,
+                    staffUserId,
+                ) shouldBe 1
+
+                shouldThrow<DataIntegrityViolationException> {
+                    jdbcTemplate.update(
+                        """
+                        INSERT INTO attendance_records (
+                            generation_id, session_id, membership_id, presence_status,
+                            excused_absence_reason, excused_by_user_id, excused_at
+                        ) VALUES (?, ?, ?, 'EXCUSED_ABSENCE', '가족 행사', ?, CURRENT_TIMESTAMP)
+                        """.trimIndent(),
+                        generationId,
+                        secondSessionId,
+                        membershipId,
+                        staffUserId,
+                    )
+                }
+            }
+        }
+
+        `when`("STAFF와 legacy ADMIN 인증 값을 저장하면") {
+            then("STAFF만 현재 verification method로 허용한다") {
+                val generationId = insertGeneration(jdbcTemplate, 133)
+                val userId = insertUserAndReturnId(jdbcTemplate, "+821033333330", "staff-verified-member")
+                val membershipId = insertMembership(jdbcTemplate, userId, generationId)
+                val staffSessionId = insertSession(jdbcTemplate, generationId)
+                val legacySessionId = insertSession(jdbcTemplate, generationId)
+
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO attendance_records (
+                        generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method
+                    ) VALUES (?, ?, ?, 'PRESENT', CURRENT_TIMESTAMP, 'STAFF')
+                    """.trimIndent(),
+                    generationId,
+                    staffSessionId,
+                    membershipId,
+                ) shouldBe 1
+
+                shouldThrow<DataIntegrityViolationException> {
+                    jdbcTemplate.update(
+                        """
+                        INSERT INTO attendance_records (
+                            generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method
+                        ) VALUES (?, ?, ?, 'PRESENT', CURRENT_TIMESTAMP, 'ADMIN')
+                        """.trimIndent(),
+                        generationId,
+                        legacySessionId,
+                        membershipId,
+                    )
+                }
+            }
+        }
+    }
+
     given("게시글 이미지 메타데이터") {
         `when`("허용하지 않는 MIME 타입을 저장하면") {
             then("이미지 타입 CHECK가 저장을 거부한다") {

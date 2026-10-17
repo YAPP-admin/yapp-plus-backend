@@ -48,6 +48,15 @@ internal class AttendanceRecordJpaEntity(
     @Column(name = "verification_method", length = 20)
     var verificationMethod: AttendanceVerificationMethod? = null,
 
+    @Column(name = "excused_absence_reason", columnDefinition = "TEXT")
+    var excusedAbsenceReason: String? = null,
+
+    @Column(name = "excused_by_user_id")
+    var excusedByUserId: Long? = null,
+
+    @Column(name = "excused_at")
+    var excusedAt: Instant? = null,
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long? = null,
@@ -98,6 +107,15 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(name = "verification_method", updatable = false, length = 20)
     var verificationMethod: AttendanceVerificationMethod? = null,
+
+    @Column(name = "excused_absence_reason", updatable = false, columnDefinition = "TEXT")
+    var excusedAbsenceReason: String? = null,
+
+    @Column(name = "excused_by_user_id", updatable = false)
+    var excusedByUserId: Long? = null,
+
+    @Column(name = "excused_at", updatable = false)
+    var excusedAt: Instant? = null,
 
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,

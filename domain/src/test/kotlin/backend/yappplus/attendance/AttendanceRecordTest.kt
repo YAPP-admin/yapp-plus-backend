@@ -3,6 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -63,6 +64,33 @@ class AttendanceRecordTest : BehaviorSpec({
 
                 shouldThrow<IllegalArgumentException> {
                     attendance.recordLate(checkedInAt)
+                }
+            }
+        }
+    }
+
+    given("미정 상태의 공결 대상 회원") {
+        `when`("STAFF가 사유와 함께 공결을 승인하면") {
+            then("공결을 독립 상태와 감사 정보로 기록한다") {
+                val attendance = anAttendanceRecord()
+                val excusedAt = checkedInAt.plusSeconds(60)
+
+                attendance.markExcusedAbsence("병원 진료", UserId(7), excusedAt)
+
+                attendance.presenceStatus shouldBe AttendancePresenceStatus.EXCUSED_ABSENCE
+                attendance.excusedAbsenceReason shouldBe "병원 진료"
+                attendance.excusedByUserId shouldBe UserId(7)
+                attendance.excusedAt shouldBe excusedAt
+                attendance.checkedInAt shouldBe null
+                attendance.verificationMethod shouldBe null
+                attendance.incidents shouldBe emptySet()
+            }
+        }
+
+        `when`("공백 사유로 공결을 승인하면") {
+            then("승인을 거부한다") {
+                shouldThrow<IllegalArgumentException> {
+                    anAttendanceRecord().markExcusedAbsence(" ", UserId(7), checkedInAt)
                 }
             }
         }

@@ -3,6 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 
 @JvmInline
@@ -16,11 +17,12 @@ enum class AttendancePresenceStatus {
     UNDECIDED,
     PRESENT,
     ABSENT,
+    EXCUSED_ABSENCE,
 }
 
 enum class AttendanceVerificationMethod {
     CODE,
-    ADMIN,
+    STAFF,
 }
 
 enum class AttendanceIncidentType {
@@ -42,6 +44,9 @@ class AttendanceRecord(
     checkedInAt: Instant? = null,
     verificationMethod: AttendanceVerificationMethod? = null,
     incidents: Set<AttendanceIncident> = emptySet(),
+    excusedAbsenceReason: String? = null,
+    excusedByUserId: UserId? = null,
+    excusedAt: Instant? = null,
 ) {
     var presenceStatus: AttendancePresenceStatus = presenceStatus
         private set
@@ -50,6 +55,15 @@ class AttendanceRecord(
         private set
 
     var verificationMethod: AttendanceVerificationMethod? = verificationMethod
+        private set
+
+    var excusedAbsenceReason: String? = excusedAbsenceReason
+        private set
+
+    var excusedByUserId: UserId? = excusedByUserId
+        private set
+
+    var excusedAt: Instant? = excusedAt
         private set
 
     private val mutableIncidents = incidents.associateByTo(linkedMapOf()) { it.type }
@@ -74,6 +88,20 @@ class AttendanceRecord(
             "Only undecided attendance can be marked absent."
         }
         presenceStatus = AttendancePresenceStatus.ABSENT
+    }
+
+    fun markExcusedAbsence(reason: String, excusedByUserId: UserId, excusedAt: Instant) {
+        require(presenceStatus == AttendancePresenceStatus.UNDECIDED) {
+            "Only undecided attendance can be marked as an excused absence."
+        }
+        require(reason.isNotBlank()) { "Excused absence reason must not be blank." }
+        require(reason.length <= MAX_EXCUSED_ABSENCE_REASON_LENGTH) {
+            "Excused absence reason must be $MAX_EXCUSED_ABSENCE_REASON_LENGTH characters or fewer."
+        }
+        presenceStatus = AttendancePresenceStatus.EXCUSED_ABSENCE
+        excusedAbsenceReason = reason
+        this.excusedByUserId = excusedByUserId
+        this.excusedAt = excusedAt
     }
 
     fun recordLate(occurredAt: Instant) {
@@ -102,6 +130,9 @@ class AttendanceRecord(
                 require(checkedInAt != null && verificationMethod != null) {
                     "Present attendance must have check-in details."
                 }
+                require(excusedAbsenceReason == null && excusedByUserId == null && excusedAt == null) {
+                    "Present attendance must not have excused absence details."
+                }
             }
 
             AttendancePresenceStatus.UNDECIDED,
@@ -113,8 +144,28 @@ class AttendanceRecord(
                 require(mutableIncidents.isEmpty()) {
                     "Only present attendance can have attendance incidents."
                 }
+                require(excusedAbsenceReason == null && excusedByUserId == null && excusedAt == null) {
+                    "Only excused absence can have approval details."
+                }
+            }
+
+            AttendancePresenceStatus.EXCUSED_ABSENCE -> {
+                val currentReason = excusedAbsenceReason
+                require(checkedInAt == null && verificationMethod == null && mutableIncidents.isEmpty()) {
+                    "Excused absence must not have check-in or incident details."
+                }
+                require(!currentReason.isNullOrBlank() && excusedByUserId != null && excusedAt != null) {
+                    "Excused absence must have reason and approval details."
+                }
+                require(currentReason.length <= MAX_EXCUSED_ABSENCE_REASON_LENGTH) {
+                    "Excused absence reason must be $MAX_EXCUSED_ABSENCE_REASON_LENGTH characters or fewer."
+                }
             }
         }
         require(mutableIncidents.size == incidents.size) { "The same attendance incident cannot be recorded twice." }
+    }
+
+    private companion object {
+        const val MAX_EXCUSED_ABSENCE_REASON_LENGTH = 2_000
     }
 }
