@@ -11,8 +11,10 @@ import backend.yappplus.session.application.SessionListView
 import backend.yappplus.session.application.SessionNotFoundException
 import backend.yappplus.session.application.SessionDeleteConflictException
 import backend.yappplus.config.AdminSessionProperties
+import backend.yappplus.member.RequiresGenerationAuthority
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -113,6 +115,7 @@ class SessionController(
         ],
     )
     @PostMapping
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     fun create(
         @PathVariable cohortId: Long,
         @RequestBody request: CreateSessionRequest,
@@ -142,6 +145,7 @@ class SessionController(
         ],
     )
     @GetMapping
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
     fun find(
         @PathVariable cohortId: Long,
         @Parameter(
@@ -164,6 +168,7 @@ class SessionController(
         ],
     )
     @DeleteMapping("/{sessionId}")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(
         @PathVariable cohortId: Long,

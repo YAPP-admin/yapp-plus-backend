@@ -6,6 +6,7 @@ import backend.yappplus.member.application.GenerationStaffView
 import backend.yappplus.member.application.GrantGenerationStaffCommand
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberNotFoundException
+import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -28,6 +29,7 @@ data class GrantGenerationStaffRequest(val userId: Long)
 @RequestMapping("/api/admin/cohorts/{cohortId}/staff")
 @Tag(name = "Admin Staff", description = "기수별 운영진 권한 관리")
 @SecurityRequirement(name = "bearerAuth")
+@RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 internal class GenerationStaffController(
     private val service: GenerationStaffManagementService,
 ) {

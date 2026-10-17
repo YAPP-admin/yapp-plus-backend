@@ -75,7 +75,5 @@ data class GenerationAuthorityPolicy(
 
 data class GenerationAuthorizationRequest(
     val targetGenerationId: Long?,
-    val method: String,
-    val sensitive: Boolean = false,
-    val requiredAuthority: GenerationAuthorityCode? = null,
+    val requiredAuthority: GenerationAuthorityCode,
 )

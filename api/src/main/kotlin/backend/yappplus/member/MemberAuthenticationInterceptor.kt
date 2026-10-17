@@ -5,6 +5,8 @@ import backend.yappplus.member.application.AdminAuthorization
 import backend.yappplus.user.GenerationAuthorizationRequest
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.springframework.web.method.HandlerMethod
+import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.HandlerInterceptor
 import java.time.Clock
 
@@ -15,21 +17,35 @@ class MemberAuthenticationInterceptor(
     private val clock: Clock = Clock.systemUTC(),
 ) : HandlerInterceptor {
     override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
-        if (!request.requestURI.startsWith("/api/admin/")) return true
+        if (handler !is HandlerMethod) return true
+        val generationAnnotation = handler.getMethodAnnotation(RequiresGenerationAuthority::class.java)
+            ?: handler.beanType.getAnnotation(RequiresGenerationAuthority::class.java)
+        val globalAnnotation = handler.getMethodAnnotation(RequiresGlobalAuthority::class.java)
+            ?: handler.beanType.getAnnotation(RequiresGlobalAuthority::class.java)
+        if (generationAnnotation != null && globalAnnotation != null) {
+            return writeError(response, 500, "INVALID_AUTHORIZATION_DECLARATION", "Conflicting authorization annotations.")
+        }
+        val requestAuthorization = when {
+            generationAnnotation != null -> {
+                val variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE)
+                    as? Map<*, *> ?: return writeError(response, 403, "STAFF_REQUIRED", "Target generation is required.")
+                val generationId = variables[generationAnnotation.targetGenerationVariable]
+                    ?.toString()?.toLongOrNull()?.takeIf { it > 0 }
+                    ?: return writeError(response, 403, "STAFF_REQUIRED", "Target generation is invalid.")
+                GenerationAuthorizationRequest(generationId, generationAnnotation.authority)
+            }
+            globalAnnotation != null -> GenerationAuthorizationRequest(null, globalAnnotation.authority)
+            request.requestURI.startsWith("/api/admin/") ->
+                return writeError(response, 403, "STAFF_REQUIRED", "Authorization declaration is required.")
+            else -> return true
+        }
         val authorization = request.getHeader("Authorization")
         val token = authorization?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
         if (token.isNullOrBlank()) return writeError(response, 401, "AUTHENTICATION_FAILED", "Admin authentication is required.")
-        val generationId = Regex("/(?:cohorts|generations)/(\\d+)(?:/|$)")
-            .find(request.requestURI)?.groupValues?.get(1)?.toLongOrNull()
-        val sensitive = request.requestURI.contains("membership") ||
-            request.requestURI.contains("roster") ||
-            request.requestURI.contains("recipient")
-        val requiredAuthority = backend.yappplus.user.GenerationAuthorityCode.STAFF_MANAGE
-            .takeIf { request.requestURI.contains("/staff") }
         return when (val result = adminAccessPort.authorize(
             token,
             clock.instant(),
-            GenerationAuthorizationRequest(generationId, request.method, sensitive, requiredAuthority),
+            requestAuthorization,
         )) {
             is AdminAuthorization.Authorized -> {
                 request.setAttribute(ADMIN_USER_ID_ATTRIBUTE, result.userId)

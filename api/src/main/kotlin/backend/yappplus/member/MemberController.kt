@@ -13,6 +13,7 @@ import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.Position
+import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -73,6 +74,7 @@ data class MemberDetailResponse(
 @RequestMapping("/api/admin/membership-approvals")
 @Tag(name = "Admin Members", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
 @SecurityRequirement(name = "bearerAuth")
+@RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 class MemberController(
     private val service: MemberApprovalService,
 ) {

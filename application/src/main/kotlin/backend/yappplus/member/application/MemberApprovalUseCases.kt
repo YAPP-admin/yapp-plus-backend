@@ -71,14 +71,11 @@ interface MemberApprovalPort {
 }
 
 interface AdminAccessPort {
-    fun authorize(accessToken: String, now: Instant): AdminAuthorization
-
-    /** Compatibility overload; new callers must provide the generation request context. */
     fun authorize(
         accessToken: String,
         now: Instant,
         request: GenerationAuthorizationRequest,
-    ): AdminAuthorization = authorize(accessToken, now)
+    ): AdminAuthorization
 }
 
 sealed interface AdminAuthorization {

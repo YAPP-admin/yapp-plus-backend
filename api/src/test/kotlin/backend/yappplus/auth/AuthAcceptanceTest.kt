@@ -22,6 +22,7 @@ import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.GenerationAuthorizationRequest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -174,7 +175,11 @@ internal class StubAuthTestConfiguration {
     @Bean
     @Primary
     fun adminAccessStub(): AdminAccessPort = object : AdminAccessPort {
-        override fun authorize(accessToken: String, now: Instant): AdminAuthorization = AdminAuthorization.Unauthorized
+        override fun authorize(
+            accessToken: String,
+            now: Instant,
+            request: GenerationAuthorizationRequest,
+        ): AdminAuthorization = AdminAuthorization.Unauthorized
     }
 }
 

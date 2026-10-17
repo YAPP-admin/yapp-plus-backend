@@ -25,16 +25,17 @@ internal class JpaGenerationAuthorityAdapter(
     private val policyRepository: GenerationAuthorityPolicyJpaRepository,
     private val cohortRepository: CohortJpaRepository,
 ) : AdminAccessPort {
-    override fun authorize(accessToken: String, now: Instant): AdminAuthorization {
-        val session = validSession(accessToken, now) ?: return AdminAuthorization.Unauthorized
-        val userId = session.userId
-        if (globalAuthorityRepository.findActive(userId, GenerationAuthorityCode.SUPER_STAFF, now) != null) {
-            return AdminAuthorization.Authorized(userId)
-        }
-        return if (isLegacyAdmin(userId)) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
+    override fun authorize(
+        accessToken: String,
+        now: Instant,
+        request: GenerationAuthorizationRequest,
+    ): AdminAuthorization = runCatching {
+        authorizeInternal(accessToken, now, request)
+    }.getOrElse {
+        AdminAuthorization.Forbidden
     }
 
-    override fun authorize(
+    private fun authorizeInternal(
         accessToken: String,
         now: Instant,
         request: GenerationAuthorizationRequest,
@@ -42,8 +43,15 @@ internal class JpaGenerationAuthorityAdapter(
         val session = validSession(accessToken, now) ?: return AdminAuthorization.Unauthorized
         val userId = session.userId
         if (globalAuthorityRepository.findActive(userId, GenerationAuthorityCode.SUPER_STAFF, now) != null) {
-            return AdminAuthorization.Authorized(userId)
+            val policy = policyRepository.findByPrincipalTypeAndGenerationScopeAndAuthority(
+                AuthorityPrincipalType.SUPER_STAFF,
+                GenerationAuthorityScope.ANY,
+                request.requiredAuthority,
+            )
+            return if (policy?.enabled == true) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
         }
+        // Legacy ADMIN remains a transition compatibility path; it is not promoted to STAFF.
+        if (isLegacyAdmin(userId)) return AdminAuthorization.Authorized(userId)
 
         val targetGeneration = request.targetGenerationId
         val staffAssignments = staffRepository.findAllActive(userId, now)
@@ -65,26 +73,16 @@ internal class JpaGenerationAuthorityAdapter(
         }.toSet()
         val own = staffAssignments.any { it.generationId == targetGeneration }
         val previous = targetGeneration in previousGenerationIds
-        val required = if (request.method.uppercase() == "GET" && !request.sensitive) {
-            when {
-                own -> GenerationAuthorityScope.OWN
-                previous -> GenerationAuthorityScope.PREVIOUS
-                else -> return AdminAuthorization.Forbidden
-            }
-        } else {
-            GenerationAuthorityScope.OWN
+        val scope = when {
+            own -> GenerationAuthorityScope.OWN
+            previous -> GenerationAuthorityScope.PREVIOUS
+            else -> return AdminAuthorization.Forbidden
         }
-        val authority = request.requiredAuthority ?: if (request.method.uppercase() == "GET") {
-            if (request.sensitive) GenerationAuthorityCode.GENERATION_SENSITIVE_READ else GenerationAuthorityCode.GENERATION_READ
-        } else {
-            GenerationAuthorityCode.GENERATION_WRITE
-        }
-        val principal = if (own || previous) {
-            AuthorityPrincipalType.GENERATION_STAFF
-        } else {
-            return AdminAuthorization.Forbidden
-        }
-        val policy = policyRepository.findByPrincipalTypeAndGenerationScopeAndAuthority(principal, required, authority)
+        val policy = policyRepository.findByPrincipalTypeAndGenerationScopeAndAuthority(
+            AuthorityPrincipalType.GENERATION_STAFF,
+            scope,
+            request.requiredAuthority,
+        )
         return if (policy?.enabled == true) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
     }
 
@@ -97,4 +95,5 @@ internal class JpaGenerationAuthorityAdapter(
         memberRepository.findByUser_Id(userId)?.let {
             it.reviewStatus == MemberReviewStatus.APPROVED && it.role == MemberRole.ADMIN
         } == true
+
 }
