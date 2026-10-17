@@ -124,6 +124,7 @@
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
+| `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
