@@ -1,0 +1,84 @@
+package backend.yappplus.session.persistence
+
+import backend.yappplus.session.GenerationSession
+import backend.yappplus.session.SessionId
+import backend.yappplus.session.SessionLocation
+import backend.yappplus.session.SessionType
+import backend.yappplus.session.application.CurrentWeekSessionQueryPort
+import backend.yappplus.user.GenerationId
+import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.UserId
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Repository
+import java.sql.Timestamp
+import java.time.Instant
+import java.time.LocalDate
+
+@Repository
+internal class JdbcCurrentWeekSessionQueryAdapter(
+    private val jdbcTemplate: JdbcTemplate,
+) : CurrentWeekSessionQueryPort {
+    override fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId> = translatePersistenceFailure {
+        jdbcTemplate.query(
+            """
+            SELECT id
+            FROM generations
+            WHERE activity_started_at <= ?
+              AND activity_ended_at >= ?
+            ORDER BY id
+            """.trimIndent(),
+            { resultSet, _ -> GenerationId(resultSet.getLong("id")) },
+            onDate,
+            onDate,
+        )
+    }
+
+    override fun findActiveSessions(
+        generationId: GenerationId,
+        startsAtInclusive: Instant,
+        startsAtExclusive: Instant,
+    ): List<GenerationSession> = translatePersistenceFailure {
+        jdbcTemplate.query(
+            """
+            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+            FROM sessions
+            WHERE generation_id = ?
+              AND starts_at >= ?
+              AND starts_at < ?
+              AND deleted_at IS NULL
+            ORDER BY starts_at, id
+            """.trimIndent(),
+            { resultSet, _ ->
+                GenerationSession(
+                    id = SessionId(resultSet.getLong("id")),
+                    generationId = GenerationId(resultSet.getLong("generation_id")),
+                    name = resultSet.getString("name"),
+                    type = SessionType.valueOf(resultSet.getString("session_type")),
+                    startsAt = resultSet.getTimestamp("starts_at").toInstant(),
+                    endsAt = resultSet.getTimestamp("ends_at").toInstant(),
+                    location = SessionLocation(
+                        name = resultSet.getString("location_name"),
+                        url = resultSet.getString("location_url"),
+                    ),
+                )
+            },
+            generationId.value,
+            Timestamp.from(startsAtInclusive),
+            Timestamp.from(startsAtExclusive),
+        )
+    }
+
+    override fun findMembershipStatus(userId: UserId, generationId: GenerationId): MembershipStatus? =
+        translatePersistenceFailure {
+            jdbcTemplate.query(
+                """
+                SELECT status
+                FROM memberships
+                WHERE user_id = ? AND generation_id = ?
+                """.trimIndent(),
+                { resultSet, _ -> MembershipStatus.valueOf(resultSet.getString("status")) },
+                userId.value,
+                generationId.value,
+            ).singleOrNull()
+        }
+}

@@ -7,14 +7,19 @@ import backend.yappplus.session.SessionType
 import backend.yappplus.session.application.DeleteSessionResult
 import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionPersistenceException
+import backend.yappplus.session.application.SessionDateConflictException
 import backend.yappplus.session.application.SessionRecord
 import backend.yappplus.user.GenerationId
 import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
 import java.sql.Timestamp
+import java.sql.SQLException
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Repository
 internal class JdbcSessionManagementAdapter(
@@ -29,8 +34,9 @@ internal class JdbcSessionManagementAdapter(
     }
 
     override fun insert(session: GenerationSession): SessionId = translatePersistenceFailure {
-        SessionId(
-            jdbcTemplate.queryForObject(
+        try {
+            SessionId(
+                jdbcTemplate.queryForObject(
                 """
                 INSERT INTO sessions (
                     generation_id, name, session_type, starts_at, ends_at, location_name, location_url
@@ -45,9 +51,40 @@ internal class JdbcSessionManagementAdapter(
                 Timestamp.from(session.endsAt),
                 session.location.name,
                 session.location.url,
-            )!!,
-        )
+                )!!,
+            )
+        } catch (exception: DataIntegrityViolationException) {
+            if (exception.isSaturdaySessionConflict()) {
+                throw SessionDateConflictException(
+                    session.generationId,
+                    session.startsAt.atZone(SESSION_ZONE).toLocalDate(),
+                )
+            }
+            throw exception
+        }
     }
+
+    override fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean =
+        translatePersistenceFailure {
+            val startsAt = date.atStartOfDay(SESSION_ZONE).toInstant()
+            val endsAt = date.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
+            jdbcTemplate.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM sessions
+                    WHERE generation_id = ?
+                      AND starts_at >= ?
+                      AND starts_at < ?
+                      AND deleted_at IS NULL
+                )
+                """.trimIndent(),
+                Boolean::class.java,
+                generationId.value,
+                Timestamp.from(startsAt),
+                Timestamp.from(endsAt),
+            ) ?: false
+        }
 
     override fun findActive(generationId: GenerationId): List<SessionRecord> = translatePersistenceFailure {
         jdbcTemplate.query(
@@ -126,6 +163,7 @@ internal class JdbcSessionManagementAdapter(
         }
 
     private companion object {
+        val SESSION_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
         val sessionRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
             SessionRecord(
                 session = GenerationSession(
@@ -150,7 +188,14 @@ internal class JdbcSessionManagementAdapter(
     }
 }
 
-private inline fun <T> translatePersistenceFailure(block: () -> T): T = try {
+private const val SATURDAY_SESSION_UNIQUE_INDEX = "uk_sessions_active_generation_saturday_date"
+
+private fun DataIntegrityViolationException.isSaturdaySessionConflict(): Boolean =
+    generateSequence<Throwable>(this) { it.cause }
+        .filterIsInstance<SQLException>()
+        .any { it.sqlState == "23505" && it.message.orEmpty().contains(SATURDAY_SESSION_UNIQUE_INDEX) }
+
+internal inline fun <T> translatePersistenceFailure(block: () -> T): T = try {
     block()
 } catch (exception: DataAccessException) {
     throw SessionPersistenceException(exception)

@@ -1,6 +1,7 @@
 package backend.yappplus.auth.persistence
 
 import backend.yappplus.auth.application.ClientType
+import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.OidcAuthenticationException
 import backend.yappplus.auth.application.OidcAuthorizationException
 import backend.yappplus.auth.application.OidcIdentity
@@ -48,6 +49,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
     private val userPort: UserPort,
     private val registrationTokenPort: RegistrationTokenPort,
     private val sessionPort: SessionPort,
+    private val accessTokenAuthenticationPort: AccessTokenAuthenticationPort,
     private val oidcStateStore: OidcStateStore,
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-14T00:00:00Z")
@@ -92,6 +94,26 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
                 shouldThrow<SessionInvalidException> {
                     sessionPort.renew(renewed.refreshToken, now.plusSeconds(4))
                 }
+            }
+        }
+    }
+
+    given("발급된 access token") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "access-session-subject", null)
+        val user = userPort.create("접근 사용자", "+821011111111", identity)
+        val issued = sessionPort.issue(user.id, now)
+
+        then("만료 전에는 User 식별자를 반환하고 만료 시각부터 거부한다") {
+            accessTokenAuthenticationPort.authenticate(issued.accessToken, now)?.value shouldBe user.id
+            accessTokenAuthenticationPort.authenticate(issued.accessToken, issued.accessExpiresAt) shouldBe null
+            accessTokenAuthenticationPort.authenticate("unknown-token", now) shouldBe null
+        }
+
+        `when`("refresh token을 폐기하면") {
+            sessionPort.revoke(issued.refreshToken, now.plusSeconds(1))
+
+            then("연결된 access token도 거부한다") {
+                accessTokenAuthenticationPort.authenticate(issued.accessToken, now.plusSeconds(2)) shouldBe null
             }
         }
     }
@@ -148,6 +170,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         JpaUserPort::class,
         JpaRegistrationTokenPort::class,
         JpaSessionPort::class,
+        JpaAccessTokenAuthenticationAdapter::class,
         JpaOidcStateStore::class,
         UserJpaEntity::class,
         RegistrationTokenJpaEntity::class,

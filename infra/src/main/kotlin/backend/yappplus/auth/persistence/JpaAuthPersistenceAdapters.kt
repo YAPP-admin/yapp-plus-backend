@@ -1,6 +1,7 @@
 package backend.yappplus.auth.persistence
 
 import backend.yappplus.auth.application.OidcIdentity
+import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.RandomTokenGenerator
 import backend.yappplus.auth.application.RegistrationGrant
 import backend.yappplus.auth.application.RegistrationTokenInvalidException
@@ -13,6 +14,7 @@ import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
 import backend.yappplus.auth.config.AuthTokenProperties
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.UserId
 import backend.yappplus.user.persistence.UserJpaEntity
 import backend.yappplus.user.persistence.MemberJpaEntity
 import backend.yappplus.user.persistence.MemberReviewHistoryJpaEntity
@@ -147,6 +149,17 @@ internal class JpaSessionPort(
         )
         return tokens
     }
+}
+
+@Repository
+internal class JpaAccessTokenAuthenticationAdapter(
+    private val repository: AuthSessionJpaRepository,
+) : AccessTokenAuthenticationPort {
+    @Transactional(readOnly = true)
+    override fun authenticate(accessToken: String, now: Instant): UserId? =
+        repository.findByAccessTokenHash(sha256(accessToken))
+            ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
+            ?.let { UserId(it.userId) }
 }
 
 private fun UserJpaEntity.toRecord(): UserRecord = UserRecord(

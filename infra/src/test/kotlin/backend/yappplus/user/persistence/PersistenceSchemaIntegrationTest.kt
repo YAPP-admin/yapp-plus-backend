@@ -413,7 +413,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 val staffUserId = insertUserAndReturnId(jdbcTemplate, "+821033333331", "excused-staff")
                 val membershipId = insertMembership(jdbcTemplate, memberUserId, generationId)
                 val firstSessionId = insertSession(jdbcTemplate, generationId)
-                val secondSessionId = insertSession(jdbcTemplate, generationId)
+                val secondSessionId = insertSession(jdbcTemplate, generationId, dayOffset = 7)
 
                 jdbcTemplate.update(
                     """
@@ -451,7 +451,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821033333330", "staff-verified-member")
                 val membershipId = insertMembership(jdbcTemplate, userId, generationId)
                 val staffSessionId = insertSession(jdbcTemplate, generationId)
-                val legacySessionId = insertSession(jdbcTemplate, generationId)
+                val legacySessionId = insertSession(jdbcTemplate, generationId, dayOffset = 7)
 
                 jdbcTemplate.update(
                     """
@@ -837,14 +837,18 @@ private fun insertGenerationStaff(
     userId,
 )!!
 
-private fun insertSession(jdbcTemplate: JdbcTemplate, generationId: Long): Long = jdbcTemplate.queryForObject(
+private fun insertSession(
+    jdbcTemplate: JdbcTemplate,
+    generationId: Long,
+    dayOffset: Int = 0,
+): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO sessions (
         generation_id, name, session_type, starts_at, ends_at, location_name, location_url
     ) VALUES (
         ?, '정기 세션', 'OFFLINE',
-        TIMESTAMPTZ '2026-10-17 14:00:00+09',
-        TIMESTAMPTZ '2026-10-17 18:00:00+09',
+        TIMESTAMPTZ '2026-10-17 14:00:00+09' + (? * INTERVAL '1 day'),
+        TIMESTAMPTZ '2026-10-17 18:00:00+09' + (? * INTERVAL '1 day'),
         '세션장',
         'https://example.com/location'
     )
@@ -852,6 +856,8 @@ private fun insertSession(jdbcTemplate: JdbcTemplate, generationId: Long): Long 
     """.trimIndent(),
     Long::class.java,
     generationId,
+    dayOffset,
+    dayOffset,
 )!!
 
 private fun insertPost(
