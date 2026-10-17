@@ -10,6 +10,7 @@ import backend.yappplus.session.application.SessionListQuery
 import backend.yappplus.session.application.SessionListView
 import backend.yappplus.session.application.SessionNotFoundException
 import backend.yappplus.session.application.SessionDeleteConflictException
+import backend.yappplus.session.application.SessionDateConflictException
 import backend.yappplus.config.AdminSessionProperties
 import backend.yappplus.member.RequiresGenerationAuthority
 import backend.yappplus.session.SessionType
@@ -111,6 +112,7 @@ class SessionController(
             ApiResponse(responseCode = "401", description = "인증 실패"),
             ApiResponse(responseCode = "403", description = "GENERATION_WRITE 권한 없음"),
             ApiResponse(responseCode = "404", description = "기수 없음"),
+            ApiResponse(responseCode = "409", description = "SESSION_DATE_CONFLICT"),
             ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
         ],
     )
@@ -188,6 +190,10 @@ class SessionController(
     @ExceptionHandler(SessionDeleteConflictException::class)
     fun deleteConflict(exception: SessionDeleteConflictException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_DELETE_CONFLICT", exception.message))
+
+    @ExceptionHandler(SessionDateConflictException::class)
+    fun dateConflict(exception: SessionDateConflictException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_DATE_CONFLICT", exception.message))
 
     @ExceptionHandler(SessionManagementDisabledException::class)
     fun disabled(exception: SessionManagementDisabledException): ResponseEntity<ErrorResponse> =

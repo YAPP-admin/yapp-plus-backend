@@ -57,6 +57,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts",
             "/api/admin/generations/{generationId}/posts/{postId}",
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
+            "/api/sessions/current-week",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -84,12 +85,17 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/approve'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/reject'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].post.responses['201']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].post.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff/{userId}'].delete.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['409']").exists())
+            .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
             .andExpect(
                 jsonPath(

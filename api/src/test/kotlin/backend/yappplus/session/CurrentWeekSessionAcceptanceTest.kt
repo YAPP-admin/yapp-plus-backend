@@ -1,0 +1,198 @@
+package backend.yappplus.session
+
+import backend.yappplus.ApiTestContainerConfiguration
+import backend.yappplus.YappplusApplication
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.http.HttpHeaders
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
+@SpringBootTest(
+    classes = [YappplusApplication::class],
+    properties = [
+        "yappplus.client.web-app-origin=https://web.example.test",
+        "yappplus.client.cors-allowed-origins=https://web.example.test",
+        "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
+    ],
+)
+@AutoConfigureMockMvc
+@Import(ApiTestContainerConfiguration::class, CurrentWeekSessionFixedClockConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
+    private val mockMvc: MockMvc,
+    private val jdbcTemplate: JdbcTemplate,
+) : BehaviorSpec({
+    var currentGenerationId = 0L
+    var currentSessionId = 0L
+
+    beforeSpec {
+        currentGenerationId = insertGeneration(jdbcTemplate, 3301, "2026-10-01", "2027-03-31")
+        currentSessionId = insertSaturdaySession(jdbcTemplate, currentGenerationId)
+    }
+
+    given("과거 Generation을 수료한 OB와 현재 활동 Generation의 토요일 세션") {
+        val userId = insertUser(jdbcTemplate, "past-ob", "+821022220001")
+        val pastGenerationId = insertGeneration(jdbcTemplate, 2701, "2025-01-01", "2025-06-30")
+        insertMembership(jdbcTemplate, userId, pastGenerationId, "OB", "OB")
+        insertAuthSession(jdbcTemplate, userId, "ob-access-token", FIXED_NOW.plusSeconds(3600))
+
+        `when`("이번 주 세션을 조회하면") {
+            then("현재 Generation 세션은 보이지만 출석 자격 없음으로 반환한다") {
+                mockMvc.perform(
+                    get("/api/sessions/current-week")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer ob-access-token"),
+                )
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.weekStartDate").value("2026-10-18"))
+                    .andExpect(jsonPath("$.weekEndDate").value("2026-10-24"))
+                    .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                    .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_ELIGIBLE"))
+            }
+        }
+    }
+
+    given("현재 Generation PLAYER와 시작 10분 전 세션") {
+        val userId = insertUser(jdbcTemplate, "current-player", "+821022220002")
+        insertMembership(jdbcTemplate, userId, currentGenerationId, "PLAYER", "PLAYER")
+        insertAuthSession(jdbcTemplate, userId, "player-access-token", FIXED_NOW.plusSeconds(3600))
+
+        then("출석 가능 상태를 반환한다") {
+            mockMvc.perform(
+                get("/api/sessions/current-week")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+        }
+    }
+
+    given("만료 시각이 현재 시각과 같은 access token") {
+        val userId = insertUser(jdbcTemplate, "expired-user", "+821022220003")
+        insertAuthSession(jdbcTemplate, userId, "expired-access-token", FIXED_NOW)
+
+        then("401을 반환한다") {
+            mockMvc.perform(
+                get("/api/sessions/current-week")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer expired-access-token"),
+            )
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        }
+    }
+})
+
+private fun insertUser(jdbcTemplate: JdbcTemplate, subject: String, phoneNumber: String): Long =
+    jdbcTemplate.queryForObject(
+        """
+        INSERT INTO users (name, phone_number, oidc_provider, oidc_subject)
+        VALUES ('사용자', ?, 'KAKAO', ?)
+        RETURNING id
+        """.trimIndent(),
+        Long::class.java,
+        phoneNumber,
+        subject,
+    )!!
+
+private fun insertGeneration(
+    jdbcTemplate: JdbcTemplate,
+    number: Int,
+    startedAt: String,
+    endedAt: String,
+): Long = jdbcTemplate.queryForObject(
+        """
+        INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
+        VALUES (?, ?, ?::date, ?::date)
+        RETURNING id
+        """.trimIndent(),
+        Long::class.java,
+        number,
+        "${number}기",
+        startedAt,
+        endedAt,
+    )!!
+
+private fun insertMembership(
+    jdbcTemplate: JdbcTemplate,
+    userId: Long,
+    generationId: Long,
+    joinedAs: String,
+    status: String,
+) {
+    jdbcTemplate.update(
+        """
+        INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """.trimIndent(),
+        userId,
+        generationId,
+        joinedAs,
+        status,
+    )
+}
+
+private fun insertSaturdaySession(jdbcTemplate: JdbcTemplate, generationId: Long): Long = jdbcTemplate.queryForObject(
+    """
+    INSERT INTO sessions (
+        generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+    ) VALUES (?, '유저 플로우 리뷰', 'OFFLINE', ?, ?, 'DMC 첨단산업센터', NULL)
+    RETURNING id
+    """.trimIndent(),
+    Long::class.java,
+    generationId,
+    Timestamp.from(Instant.parse("2026-10-24T05:00:00Z")),
+    Timestamp.from(Instant.parse("2026-10-24T09:00:00Z")),
+)!!
+
+private fun insertAuthSession(
+    jdbcTemplate: JdbcTemplate,
+    userId: Long,
+    accessToken: String,
+    accessExpiresAt: Instant,
+) {
+    jdbcTemplate.update(
+        """
+        INSERT INTO auth_sessions (
+            session_id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """.trimIndent(),
+        UUID.randomUUID(),
+        userId,
+        sha256ForTest(accessToken),
+        sha256ForTest("refresh-$accessToken"),
+        Timestamp.from(accessExpiresAt),
+        Timestamp.from(FIXED_NOW.plusSeconds(7200)),
+    )
+}
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class CurrentWeekSessionFixedClockConfiguration {
+    @Bean
+    @Primary
+    fun fixedClock(): Clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC)
+}
+
+private val FIXED_NOW: Instant = Instant.parse("2026-10-24T04:50:00Z")
+
+private fun sha256ForTest(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(StandardCharsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }

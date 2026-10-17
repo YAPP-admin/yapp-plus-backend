@@ -122,6 +122,7 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
+| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
@@ -145,6 +146,52 @@
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}/recipients` | 공지 수신자·읽음 현황 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 제목·본문·이미지 수정 |
+
+## 사용자 앱 이번 주 세션
+
+`GET /api/sessions/current-week`
+
+`Authorization: Bearer <access-token>`이 필요하다. 서버는 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 Generation을 현재 활동 기수로 결정한다. 로그인 사용자가 과거 기수 OB이거나 현재 기수 Membership이 없더라도 현재 활동 기수의 세션 정보는 조회할 수 있다.
+
+이번 주는 일요일부터 토요일까지이며, 오늘이 토요일이면 오늘, 그 외에는 돌아오는 토요일의 active 세션을 조회한다. 같은 Generation의 같은 토요일에는 active 세션이 최대 한 건이다.
+
+```json
+{
+  "weekStartDate": "2026-10-18",
+  "weekEndDate": "2026-10-24",
+  "session": {
+    "sessionId": 42,
+    "name": "유저 플로우 리뷰",
+    "date": "2026-10-24",
+    "startTime": "14:00:00",
+    "location": "DMC 첨단산업센터",
+    "attendanceStatus": "NOT_OPEN"
+  }
+}
+```
+
+현재 활동 기수가 없거나 돌아오는 토요일에 세션이 없으면 오류가 아니라 다음처럼 `session: null`을 반환한다.
+
+```json
+{
+  "weekStartDate": "2026-10-18",
+  "weekEndDate": "2026-10-24",
+  "session": null
+}
+```
+
+`attendanceStatus`는 로그인 사용자와 현재 활동 기수의 관계 및 서버 시각으로 판정한다.
+
+| 값 | 의미 |
+| --- | --- |
+| `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
+| `NOT_OPEN` | 현재 기수 `PLAYER`이지만 세션 시작 20분 전보다 이르거나 세션 종료 시각 이후 |
+| `AVAILABLE` | 현재 기수 `PLAYER`이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
+
+- `200 OK`: 세션 객체 또는 `session: null`
+- `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
+- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
+- `409 CURRENT_WEEK_SESSION_CONFLICT`: 동일 Generation의 대상 토요일 active 세션이 둘 이상 존재함
 
 ## 백오피스 공지 관리
 
@@ -474,6 +521,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
 - `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
 - `404 GENERATION_NOT_FOUND`: generation 없음
+- `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
 - `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
 
 ### 세션 목록

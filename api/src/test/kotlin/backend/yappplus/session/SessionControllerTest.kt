@@ -7,6 +7,7 @@ import backend.yappplus.session.application.DeleteSessionUseCase
 import backend.yappplus.session.application.FindSessionsUseCase
 import backend.yappplus.session.application.SessionAttendanceStatus
 import backend.yappplus.session.application.SessionAttendanceSummary
+import backend.yappplus.session.application.SessionDateConflictException
 import backend.yappplus.session.application.SessionListQuery
 import backend.yappplus.session.application.SessionListView
 import backend.yappplus.user.GenerationId
@@ -18,6 +19,7 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
@@ -36,7 +38,12 @@ import java.time.LocalTime
 @ApplyExtension(SpringExtension::class)
 internal class SessionControllerTest @Autowired constructor(
     private val mockMvc: MockMvc,
+    @Qualifier("createSession")
+    private val createSessionUseCase: CreateSessionUseCase,
 ) : FunSpec({
+    beforeTest {
+        (createSessionUseCase as SessionUseCaseStub).createFailure = null
+    }
     test("세션 등록 요청을 생성 유스케이스로 전달하고 201을 반환한다") {
         mockMvc.perform(
             post("/api/admin/generations/33/sessions")
@@ -70,6 +77,21 @@ internal class SessionControllerTest @Autowired constructor(
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_SESSION_REQUEST"))
     }
+
+    test("같은 토요일 세션이 이미 있으면 409와 날짜 충돌 코드를 반환한다") {
+        (createSessionUseCase as SessionUseCaseStub).createFailure =
+            SessionDateConflictException(GenerationId(33), LocalDate.of(2026, 10, 17))
+
+        mockMvc.perform(
+            post("/api/admin/generations/33/sessions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"name":"중복 세션","location":"강남","date":"2026-10-17","startTime":"15:00","endTime":"18:00","type":"OFFLINE"}""",
+                ),
+        )
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("SESSION_DATE_CONFLICT"))
+    }
 })
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -88,7 +110,12 @@ internal class SessionControllerTestConfiguration {
 }
 
 internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
-    override fun create(command: CreateSessionCommand): SessionId = SessionId(42)
+    var createFailure: RuntimeException? = null
+
+    override fun create(command: CreateSessionCommand): SessionId {
+        createFailure?.let { throw it }
+        return SessionId(42)
+    }
 
     override fun find(query: SessionListQuery): SessionListView = SessionListView(
         totalCount = 1,

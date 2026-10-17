@@ -1,6 +1,7 @@
 package backend.yappplus.auth
 
 import backend.yappplus.auth.application.AuthService
+import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
@@ -98,6 +99,13 @@ class AuthConfiguration {
     fun staffAuthenticationInterceptor(
         staffAccessPort: StaffAccessPort,
     ): StaffAuthenticationInterceptor = StaffAuthenticationInterceptor(staffAccessPort)
+
+    @Bean
+    @ConditionalOnBean(AccessTokenAuthenticationPort::class)
+    fun userAuthenticationFilter(
+        accessTokenAuthenticationPort: AccessTokenAuthenticationPort,
+        clock: Clock,
+    ): UserAuthenticationFilter = UserAuthenticationFilter(accessTokenAuthenticationPort, clock)
 
     @Bean
     fun authCorsConfigurer(

@@ -3,10 +3,13 @@ package backend.yappplus.config
 import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionManagementService
 import backend.yappplus.session.application.SessionTransactionRunner
+import backend.yappplus.session.application.CurrentWeekSessionQueryPort
+import backend.yappplus.session.application.CurrentWeekSessionService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AdminSessionProperties::class)
@@ -16,6 +19,12 @@ class SessionConfiguration {
         sessionManagementPort: SessionManagementPort,
         sessionTransactionRunner: SessionTransactionRunner,
     ): SessionManagementService = SessionManagementService(sessionManagementPort, sessionTransactionRunner)
+
+    @Bean
+    fun currentWeekSessionService(
+        currentWeekSessionQueryPort: CurrentWeekSessionQueryPort,
+        clock: Clock,
+    ): CurrentWeekSessionService = CurrentWeekSessionService(currentWeekSessionQueryPort, clock)
 }
 
 @ConfigurationProperties(prefix = "yappplus.admin.session")
