@@ -37,6 +37,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -90,13 +91,17 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'post_acknowledgements',
                           'cohort_roster_entries',
                           'membership_applications',
-                          'session_attendance_code_states'
+                          'session_attendance_code_states',
+                          'generation_staff',
+                          'user_global_authorities',
+                          'generation_authority_policies',
+                          'generation_authority_policy_histories'
                       )
                     """.trimIndent(),
                     Int::class.java,
                 )
 
-                tableCount shouldBe 24
+                tableCount shouldBe 28
             }
         }
     }
@@ -120,6 +125,31 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                         sessionId,
                         membershipId,
                     )
+                }
+            }
+        }
+    }
+
+    given("기수별 STAFF와 Membership") {
+        `when`("같은 User와 기수에 Membership와 STAFF를 함께 저장하면") {
+            then("데이터베이스 트리거가 양쪽 순서 모두를 거부한다") {
+                val membershipCohortId = insertCohort(jdbcTemplate, 41)
+                val staffCohortId = insertCohort(jdbcTemplate, 42)
+                val membershipUserId = insertUserAndReturnId(jdbcTemplate, "+821011111112", "overlap-membership")
+                val staffUserId = insertUserAndReturnId(jdbcTemplate, "+821011111113", "overlap-staff")
+
+                insertMembership(jdbcTemplate, membershipUserId, membershipCohortId, false)
+                shouldThrow<DataAccessException> {
+                    insertGenerationStaff(jdbcTemplate, membershipUserId, membershipCohortId)
+                }
+            }
+
+            then("STAFF를 먼저 저장한 경우에도 Membership 저장을 거부한다") {
+                val cohortId = insertCohort(jdbcTemplate, 43)
+                val userId = insertUserAndReturnId(jdbcTemplate, "+821011111114", "overlap-staff-first")
+                insertGenerationStaff(jdbcTemplate, userId, cohortId)
+                shouldThrow<DataAccessException> {
+                    insertMembership(jdbcTemplate, userId, cohortId, false)
                 }
             }
         }
@@ -531,6 +561,22 @@ private fun insertMembership(
     if (isAdmin) "OB" else "PLAYER",
     if (isAdmin) "OB" else "PLAYER",
     isAdmin,
+)!!
+
+private fun insertGenerationStaff(
+    jdbcTemplate: JdbcTemplate,
+    userId: Long,
+    cohortId: Long,
+): Long = jdbcTemplate.queryForObject(
+    """
+    INSERT INTO generation_staff (user_id, generation_id, granted_at, granted_by_user_id)
+    VALUES (?, ?, CURRENT_TIMESTAMP, ?)
+    RETURNING id
+    """.trimIndent(),
+    Long::class.java,
+    userId,
+    cohortId,
+    userId,
 )!!
 
 private fun insertSession(jdbcTemplate: JdbcTemplate, cohortId: Long): Long = jdbcTemplate.queryForObject(

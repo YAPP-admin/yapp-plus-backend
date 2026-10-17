@@ -52,10 +52,23 @@ internal interface CohortJpaRepository : JpaRepository<CohortJpaEntity, Long>
 
 internal interface UserJpaRepository : JpaRepository<UserJpaEntity, Long> {
     fun findByPhoneNumber(phoneNumber: String): UserJpaEntity?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select user from UserJpaEntity user where user.id = :id")
+    fun findForUpdate(@Param("id") id: Long): UserJpaEntity?
 }
 
 internal interface MembershipJpaRepository : JpaRepository<MembershipJpaEntity, Long> {
     fun findByMember_IdAndCohort_Id(memberId: Long, cohortId: Long): MembershipJpaEntity?
+
+    fun findByUser_IdAndCohort_Id(userId: Long, cohortId: Long): MembershipJpaEntity?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select membership from MembershipJpaEntity membership where membership.user.id = :userId and membership.cohort.id = :cohortId")
+    fun findByUser_IdAndCohort_IdForUpdate(
+        @Param("userId") userId: Long,
+        @Param("cohortId") cohortId: Long,
+    ): MembershipJpaEntity?
 
     fun findByMember_Id(memberId: Long): List<MembershipJpaEntity>
 }

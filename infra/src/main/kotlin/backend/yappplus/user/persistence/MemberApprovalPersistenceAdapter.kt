@@ -72,6 +72,9 @@ internal class MemberApprovalPersistenceAdapter(
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
             throw MemberConflictException("Member has already been reviewed.")
         }
+        if (command.role == MemberRole.ADMIN) {
+            throw InvalidMemberApprovalException("ADMIN approval is no longer supported; grant GenerationStaff separately.")
+        }
 
         val member = Member(
             id = MemberId(requireNotNull(entity.id)),
@@ -130,6 +133,7 @@ internal class MemberApprovalPersistenceAdapter(
             InvalidMemberApprovalException("Cohort was not found: $it")
         } }
         if (cohort != null) {
+            userRepository.findForUpdate(requireNotNull(entity.user.id))
             val existing = membershipRepository.findByMember_IdAndCohort_Id(requireNotNull(entity.id), requireNotNull(cohort.id))
             if (existing != null) throw MemberConflictException("Membership already exists for this cohort.")
             val (joinedAs, status, isAdmin) = when (command.role) {
