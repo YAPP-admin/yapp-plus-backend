@@ -5,7 +5,7 @@ import backend.yappplus.user.GenerationAuthorityCode
 import backend.yappplus.user.GenerationAuthorityScope
 import backend.yappplus.user.GenerationAuthorizationRequest
 import backend.yappplus.user.OidcProvider
-import backend.yappplus.member.application.AdminAuthorization
+import backend.yappplus.member.application.StaffAuthorization
 import backend.yappplus.user.persistence.CohortJpaEntity
 import backend.yappplus.user.persistence.GenerationAuthorityPolicyJpaEntity
 import backend.yappplus.user.persistence.GenerationStaffJpaEntity
@@ -45,19 +45,19 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
 ) : FunSpec({
     val now = Instant.parse("2026-10-18T00:00:00Z")
 
-    test("legacy ADMIN은 모든 request-scoped authority를 우회할 수 없다") {
-        val legacyAdminId = jdbcTemplate.insertUser("legacy-admin", "+821010000101")
-        jdbcTemplate.insertLegacyAdmin(legacyAdminId)
-        val token = jdbcTemplate.insertSession(legacyAdminId, "legacy-admin-token", now)
+    test("일반 승인 회원은 STAFF 권한을 우회할 수 없다") {
+        val memberId = jdbcTemplate.insertUser("approved-member", "+821010000101")
+        jdbcTemplate.insertApprovedMember(memberId)
+        val token = jdbcTemplate.insertSession(memberId, "approved-member-token", now)
         val targetGenerationId = jdbcTemplate.insertCohort(30, LocalDate.parse("2026-10-01"))
 
         GenerationAuthorityCode.entries
             .filterNot { it == GenerationAuthorityCode.SUPER_STAFF }
             .forEach { authority ->
                 adapter.authorize(token, now, GenerationAuthorizationRequest(targetGenerationId, authority)) shouldBe
-                    AdminAuthorization.Forbidden
+                    StaffAuthorization.Forbidden
                 adapter.authorize(token, now, GenerationAuthorizationRequest(null, authority)) shouldBe
-                    AdminAuthorization.Forbidden
+                    StaffAuthorization.Forbidden
             }
     }
 
@@ -74,20 +74,20 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
             GenerationAuthorityCode.GENERATION_WRITE,
         ).forEach { authority ->
             adapter.authorize(token, now, GenerationAuthorizationRequest(ownGenerationId, authority)) shouldBe
-                AdminAuthorization.Authorized(staffUserId)
+                StaffAuthorization.Authorized(staffUserId)
         }
         adapter.authorize(
             token,
             now,
             GenerationAuthorizationRequest(previousGenerationId, GenerationAuthorityCode.GENERATION_READ),
-        ) shouldBe AdminAuthorization.Authorized(staffUserId)
+        ) shouldBe StaffAuthorization.Authorized(staffUserId)
         listOf(
             GenerationAuthorityCode.GENERATION_SENSITIVE_READ,
             GenerationAuthorityCode.GENERATION_WRITE,
             GenerationAuthorityCode.STAFF_MANAGE,
         ).forEach { authority ->
             adapter.authorize(token, now, GenerationAuthorizationRequest(previousGenerationId, authority)) shouldBe
-                AdminAuthorization.Forbidden
+                StaffAuthorization.Forbidden
         }
     }
 
@@ -101,7 +101,7 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
             token,
             now,
             GenerationAuthorizationRequest(targetGenerationId, GenerationAuthorityCode.GENERATION_WRITE),
-        ) shouldBe AdminAuthorization.Authorized(superStaffId)
+        ) shouldBe StaffAuthorization.Authorized(superStaffId)
 
         jdbcTemplate.update(
             "UPDATE generation_authority_policies SET enabled = FALSE WHERE principal_type = ? AND generation_scope = ? AND authority = ?",
@@ -115,7 +115,7 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
             token,
             now,
             GenerationAuthorizationRequest(targetGenerationId, GenerationAuthorityCode.GENERATION_WRITE),
-        ) shouldBe AdminAuthorization.Forbidden
+        ) shouldBe StaffAuthorization.Forbidden
     }
 }) {
     @SpringBootConfiguration
@@ -143,11 +143,11 @@ private fun JdbcTemplate.insertUser(subject: String, phoneNumber: String): Long 
     subject,
 )!!
 
-private fun JdbcTemplate.insertLegacyAdmin(userId: Long) {
+private fun JdbcTemplate.insertApprovedMember(userId: Long) {
     update(
         """
         INSERT INTO members (user_id, review_status, role, reviewed_by_user_id, reviewed_at, created_at, updated_at)
-        VALUES (?, 'APPROVED', 'ADMIN', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        VALUES (?, 'APPROVED', 'OB', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         """.trimIndent(),
         userId,
         userId,

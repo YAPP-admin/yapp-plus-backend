@@ -70,18 +70,18 @@ interface MemberApprovalPort {
     fun reject(command: RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView
 }
 
-interface AdminAccessPort {
+interface StaffAccessPort {
     fun authorize(
         accessToken: String,
         now: Instant,
         request: GenerationAuthorizationRequest,
-    ): AdminAuthorization
+    ): StaffAuthorization
 }
 
-sealed interface AdminAuthorization {
-    data class Authorized(val userId: Long) : AdminAuthorization
-    data object Unauthorized : AdminAuthorization
-    data object Forbidden : AdminAuthorization
+sealed interface StaffAuthorization {
+    data class Authorized(val userId: Long) : StaffAuthorization
+    data object Unauthorized : StaffAuthorization
+    data object Forbidden : StaffAuthorization
 }
 
 class MemberApprovalService(

@@ -3,11 +3,12 @@ package backend.yappplus.attendance.application
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 
 data class StartAttendanceCommand(
     val sessionId: SessionId,
-    val issuedByMembershipId: MembershipId,
+    val issuedByUserId: UserId,
 )
 
 data class AttendanceStarted(
@@ -22,7 +23,7 @@ fun interface StartAttendanceUseCase {
 
 data class ReissueAttendanceCodeCommand(
     val sessionId: SessionId,
-    val issuedByMembershipId: MembershipId,
+    val issuedByUserId: UserId,
 )
 
 data class AttendanceCodeReissued(

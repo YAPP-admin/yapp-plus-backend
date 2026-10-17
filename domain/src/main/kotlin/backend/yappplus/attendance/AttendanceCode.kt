@@ -3,8 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.CohortSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.CohortId
-import backend.yappplus.user.Membership
-import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 
 @JvmInline
@@ -28,7 +27,7 @@ class SessionAttendanceCodeState(
     revision: Long,
     val firstIssuedAt: Instant,
     lastIssuedAt: Instant,
-    lastIssuedByMembershipId: MembershipId,
+    lastIssuedByUserId: UserId,
 ) {
     var currentCode: AttendanceCode = currentCode
         private set
@@ -39,7 +38,7 @@ class SessionAttendanceCodeState(
     var lastIssuedAt: Instant = lastIssuedAt
         private set
 
-    var lastIssuedByMembershipId: MembershipId = lastIssuedByMembershipId
+    var lastIssuedByUserId: UserId = lastIssuedByUserId
         private set
 
     init {
@@ -53,17 +52,16 @@ class SessionAttendanceCodeState(
 
     fun reissue(
         newCode: AttendanceCode,
-        issuedBy: Membership,
+        issuedByUserId: UserId,
         issuedAt: Instant,
     ) {
-        requireAuthorizedIssuer(issuedBy, cohortId)
         require(newCode != currentCode) { "Reissued attendance code must differ from the current code." }
         require(issuedAt >= lastIssuedAt) { "Attendance code issue times must be chronological." }
 
         currentCode = newCode
         revision += 1
         lastIssuedAt = issuedAt
-        lastIssuedByMembershipId = requireNotNull(issuedBy.id)
+        lastIssuedByUserId = issuedByUserId
     }
 
     companion object {
@@ -72,13 +70,11 @@ class SessionAttendanceCodeState(
         fun issue(
             session: CohortSession,
             code: AttendanceCode,
-            issuedBy: Membership,
+            issuedByUserId: UserId,
             issuedAt: Instant,
         ): SessionAttendanceCodeState {
             session.requireAttendanceSupported()
             val sessionId = requireNotNull(session.id) { "Session must be persisted before issuing an attendance code." }
-            requireAuthorizedIssuer(issuedBy, session.cohortId)
-
             return SessionAttendanceCodeState(
                 sessionId = sessionId,
                 cohortId = session.cohortId,
@@ -86,15 +82,8 @@ class SessionAttendanceCodeState(
                 revision = INITIAL_REVISION,
                 firstIssuedAt = issuedAt,
                 lastIssuedAt = issuedAt,
-                lastIssuedByMembershipId = requireNotNull(issuedBy.id),
+                lastIssuedByUserId = issuedByUserId,
             )
-        }
-
-        private fun requireAuthorizedIssuer(issuedBy: Membership, cohortId: CohortId) {
-            require(issuedBy.id != null) { "Attendance code issuer must be persisted." }
-            require(issuedBy.cohortId == cohortId && issuedBy.isAdmin) {
-                "Attendance code must be issued by an admin in the same cohort."
-            }
         }
     }
 }

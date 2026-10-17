@@ -71,8 +71,8 @@ data class MemberDetailResponse(
 )
 
 @RestController
-@RequestMapping("/api/admin/membership-approvals")
-@Tag(name = "Admin Members", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
+@RequestMapping("/api/staff/membership-approvals")
+@Tag(name = "Staff Members", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
 @SecurityRequirement(name = "bearerAuth")
 @RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 class MemberController(
@@ -109,7 +109,7 @@ class MemberController(
     @PostMapping("/{memberId}/approve")
     fun approve(
         @PathVariable memberId: Long,
-        @RequestAttribute(ADMIN_USER_ID_ATTRIBUTE) reviewerUserId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) reviewerUserId: Long,
         @RequestBody request: ApproveMemberRequest,
     ): MemberDetailResponse = service.approve(
         ApproveMemberCommand(
@@ -128,7 +128,7 @@ class MemberController(
     @PostMapping("/{memberId}/reject")
     fun reject(
         @PathVariable memberId: Long,
-        @RequestAttribute(ADMIN_USER_ID_ATTRIBUTE) reviewerUserId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) reviewerUserId: Long,
         @RequestBody request: RejectMemberRequest,
     ): MemberDetailResponse = service.reject(
         RejectMemberCommand(backend.yappplus.user.MemberId(memberId), request.reason),

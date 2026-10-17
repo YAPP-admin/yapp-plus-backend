@@ -26,8 +26,8 @@ import org.springframework.web.bind.annotation.RestController
 data class GrantGenerationStaffRequest(val userId: Long)
 
 @RestController
-@RequestMapping("/api/admin/cohorts/{cohortId}/staff")
-@Tag(name = "Admin Staff", description = "기수별 운영진 권한 관리")
+@RequestMapping("/api/staff/cohorts/{cohortId}/staff")
+@Tag(name = "Staff Management", description = "기수별 운영진 권한 관리")
 @SecurityRequirement(name = "bearerAuth")
 @RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 internal class GenerationStaffController(
@@ -38,7 +38,7 @@ internal class GenerationStaffController(
     @ApiResponses(value = [ApiResponse(responseCode = "200", description = "권한 부여 성공")])
     fun grant(
         @PathVariable cohortId: Long,
-        @RequestAttribute(ADMIN_USER_ID_ATTRIBUTE) grantedByUserId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) grantedByUserId: Long,
         @RequestBody request: GrantGenerationStaffRequest,
     ): GenerationStaffView = service.grant(GrantGenerationStaffCommand(request.userId, cohortId), grantedByUserId)
 
@@ -47,7 +47,7 @@ internal class GenerationStaffController(
     fun revoke(
         @PathVariable cohortId: Long,
         @PathVariable userId: Long,
-        @RequestAttribute(ADMIN_USER_ID_ATTRIBUTE) revokedByUserId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) revokedByUserId: Long,
     ): GenerationStaffView = service.revoke(userId, cohortId, revokedByUserId)
 
     @ExceptionHandler(MemberConflictException::class)

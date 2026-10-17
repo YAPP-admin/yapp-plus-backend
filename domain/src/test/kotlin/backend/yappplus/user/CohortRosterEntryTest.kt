@@ -37,5 +37,5 @@ private fun aRosterEntry() = CohortRosterEntry(
     cohortId = CohortId(29),
     name = "플레이어",
     phoneNumber = PhoneNumber("+821012345678"),
-    registeredByMembershipId = MembershipId(2),
+    registeredByUserId = UserId(2),
 )

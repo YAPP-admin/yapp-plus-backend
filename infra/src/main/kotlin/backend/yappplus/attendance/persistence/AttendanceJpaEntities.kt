@@ -102,8 +102,8 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,
 
-    @Column(name = "changed_by_membership_id", nullable = false, updatable = false)
-    var changedByMembershipId: Long,
+    @Column(name = "changed_by_user_id", nullable = false, updatable = false)
+    var changedByUserId: Long,
 
     @Column(name = "changed_at", nullable = false, updatable = false)
     var changedAt: Instant,
@@ -169,8 +169,8 @@ internal class AttendanceReportJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "assigned_by_membership_id")
-    var assignedByMembershipId: Long? = null,
+    @Column(name = "assigned_by_user_id")
+    var assignedByUserId: Long? = null,
 
     @Column(name = "assigned_at")
     var assignedAt: Instant? = null,
@@ -222,8 +222,8 @@ internal class AttendanceReportHistoryJpaEntity(
     @Column(name = "target_session_id", updatable = false)
     var targetSessionId: Long? = null,
 
-    @Column(name = "assigned_by_membership_id", updatable = false)
-    var assignedByMembershipId: Long? = null,
+    @Column(name = "assigned_by_user_id", updatable = false)
+    var assignedByUserId: Long? = null,
 
     @Column(name = "assigned_at", updatable = false)
     var assignedAt: Instant? = null,
@@ -231,8 +231,8 @@ internal class AttendanceReportHistoryJpaEntity(
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,
 
-    @Column(name = "changed_by_membership_id", nullable = false, updatable = false)
-    var changedByMembershipId: Long,
+    @Column(name = "changed_by_user_id", nullable = false, updatable = false)
+    var changedByUserId: Long,
 
     @Column(name = "changed_at", nullable = false, updatable = false)
     var changedAt: Instant,

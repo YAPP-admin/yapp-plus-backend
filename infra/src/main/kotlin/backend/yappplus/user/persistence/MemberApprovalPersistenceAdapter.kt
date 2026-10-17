@@ -72,10 +72,6 @@ internal class MemberApprovalPersistenceAdapter(
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
             throw MemberConflictException("Member has already been reviewed.")
         }
-        if (command.role == MemberRole.ADMIN) {
-            throw InvalidMemberApprovalException("ADMIN approval is no longer supported; grant GenerationStaff separately.")
-        }
-
         val member = Member(
             id = MemberId(requireNotNull(entity.id)),
             userId = UserId(requireNotNull(entity.user.id)),
@@ -136,10 +132,9 @@ internal class MemberApprovalPersistenceAdapter(
             userRepository.findForUpdate(requireNotNull(entity.user.id))
             val existing = membershipRepository.findByMember_IdAndCohort_Id(requireNotNull(entity.id), requireNotNull(cohort.id))
             if (existing != null) throw MemberConflictException("Membership already exists for this cohort.")
-            val (joinedAs, status, isAdmin) = when (command.role) {
-                MemberRole.PLAYER -> Triple(MembershipEntryRole.PLAYER, MembershipStatus.PLAYER, false)
-                MemberRole.OB -> Triple(MembershipEntryRole.OB, MembershipStatus.OB, false)
-                MemberRole.ADMIN -> Triple(MembershipEntryRole.OB, MembershipStatus.OB, true)
+            val (joinedAs, status) = when (command.role) {
+                MemberRole.PLAYER -> MembershipEntryRole.PLAYER to MembershipStatus.PLAYER
+                MemberRole.OB -> MembershipEntryRole.OB to MembershipStatus.OB
             }
             membershipRepository.save(
                 MembershipJpaEntity(
@@ -148,7 +143,6 @@ internal class MemberApprovalPersistenceAdapter(
                     cohort = cohort,
                     joinedAs = joinedAs,
                     status = status,
-                    isAdmin = isAdmin,
                     joinedAt = now,
                     statusChangedAt = now,
                 ),

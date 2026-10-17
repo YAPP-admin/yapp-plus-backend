@@ -1,7 +1,7 @@
 package backend.yappplus.auth.persistence
 
-import backend.yappplus.member.application.AdminAccessPort
-import backend.yappplus.member.application.AdminAuthorization
+import backend.yappplus.member.application.StaffAccessPort
+import backend.yappplus.member.application.StaffAuthorization
 import backend.yappplus.user.AuthorityPrincipalType
 import backend.yappplus.user.GenerationAuthorityCode
 import backend.yappplus.user.GenerationAuthorityScope
@@ -20,23 +20,23 @@ internal class JpaGenerationAuthorityAdapter(
     private val globalAuthorityRepository: UserGlobalAuthorityJpaRepository,
     private val policyRepository: GenerationAuthorityPolicyJpaRepository,
     private val cohortRepository: CohortJpaRepository,
-) : AdminAccessPort {
+) : StaffAccessPort {
     override fun authorize(
         accessToken: String,
         now: Instant,
         request: GenerationAuthorizationRequest,
-    ): AdminAuthorization = runCatching {
+    ): StaffAuthorization = runCatching {
         authorizeInternal(accessToken, now, request)
     }.getOrElse {
-        AdminAuthorization.Forbidden
+        StaffAuthorization.Forbidden
     }
 
     private fun authorizeInternal(
         accessToken: String,
         now: Instant,
         request: GenerationAuthorizationRequest,
-    ): AdminAuthorization {
-        val session = validSession(accessToken, now) ?: return AdminAuthorization.Unauthorized
+    ): StaffAuthorization {
+        val session = validSession(accessToken, now) ?: return StaffAuthorization.Unauthorized
         val userId = session.userId
         if (globalAuthorityRepository.findActive(userId, GenerationAuthorityCode.SUPER_STAFF, now) != null) {
             val policy = policyRepository.findByPrincipalTypeAndGenerationScopeAndAuthority(
@@ -44,17 +44,17 @@ internal class JpaGenerationAuthorityAdapter(
                 GenerationAuthorityScope.ANY,
                 request.requiredAuthority,
             )
-            return if (policy?.enabled == true) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
+            return if (policy?.enabled == true) StaffAuthorization.Authorized(userId) else StaffAuthorization.Forbidden
         }
         val targetGeneration = request.targetGenerationId
         val staffAssignments = staffRepository.findAllActive(userId, now)
-        if (staffAssignments.isEmpty()) return AdminAuthorization.Forbidden
+        if (staffAssignments.isEmpty()) return StaffAuthorization.Forbidden
         // A generation-less endpoint cannot be safely evaluated for ordinary STAFF.
         // It is reserved for SUPER_STAFF.
-        if (targetGeneration == null) return AdminAuthorization.Forbidden
+        if (targetGeneration == null) return StaffAuthorization.Forbidden
 
         val target = cohortRepository.findById(targetGeneration).orElse(null)
-            ?: return AdminAuthorization.Forbidden
+            ?: return StaffAuthorization.Forbidden
         val allCohorts = cohortRepository.findAll()
         val previousGenerationIds = staffAssignments.mapNotNull { assignment ->
             val staffGeneration = allCohorts.firstOrNull { it.id == assignment.generationId } ?: return@mapNotNull null
@@ -69,14 +69,14 @@ internal class JpaGenerationAuthorityAdapter(
         val scope = when {
             own -> GenerationAuthorityScope.OWN
             previous -> GenerationAuthorityScope.PREVIOUS
-            else -> return AdminAuthorization.Forbidden
+            else -> return StaffAuthorization.Forbidden
         }
         val policy = policyRepository.findByPrincipalTypeAndGenerationScopeAndAuthority(
             AuthorityPrincipalType.GENERATION_STAFF,
             scope,
             request.requiredAuthority,
         )
-        return if (policy?.enabled == true) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
+        return if (policy?.enabled == true) StaffAuthorization.Authorized(userId) else StaffAuthorization.Forbidden
     }
 
     private fun validSession(accessToken: String, now: Instant) =

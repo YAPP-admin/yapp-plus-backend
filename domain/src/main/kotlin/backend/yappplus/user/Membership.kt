@@ -34,15 +34,11 @@ class Membership(
     val cohortId: CohortId,
     val joinedAs: MembershipEntryRole,
     status: MembershipStatus,
-    isAdmin: Boolean = false,
     val joinedAt: Instant,
     statusChangedAt: Instant = joinedAt,
     withdrawnAt: Instant? = null,
 ) {
     var status: MembershipStatus = status
-        private set
-
-    var isAdmin: Boolean = isAdmin
         private set
 
     var statusChangedAt: Instant = statusChangedAt
@@ -54,7 +50,6 @@ class Membership(
     init {
         require(!statusChangedAt.isBefore(joinedAt)) { "Status change time must not be before join time." }
         validateEntryRole(status)
-        validateAdmin(status, isAdmin)
         validateWithdrawal(status, withdrawnAt)
     }
 
@@ -69,10 +64,6 @@ class Membership(
 
     fun markAsCompletedMember(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.COMPLETED_MEMBER, changedAt)
-
-    @Deprecated("Use markAsCompletedMember")
-    fun markAsAssociate(changedAt: Instant): MembershipStatusChange =
-        markAsCompletedMember(changedAt)
 
     fun withdraw(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.WITHDRAWN, changedAt)
@@ -89,30 +80,16 @@ class Membership(
         statusChangedAt = changedAt
 
         if (nextStatus == MembershipStatus.WITHDRAWN) {
-            isAdmin = false
             withdrawnAt = changedAt
         }
 
         return MembershipStatusChange(previousStatus, nextStatus, changedAt)
     }
 
-    fun grantAdmin() {
-        validateAdmin(status, true)
-        isAdmin = true
-    }
-
-    fun revokeAdmin() {
-        isAdmin = false
-    }
-
     private fun validateEntryRole(targetStatus: MembershipStatus) {
         require(joinedAs != MembershipEntryRole.OB || targetStatus in OB_ENTRY_STATUSES) {
             "A member who joined as OB must remain OB unless withdrawn."
         }
-    }
-
-    private fun validateAdmin(targetStatus: MembershipStatus, admin: Boolean) {
-        require(!admin || targetStatus == MembershipStatus.OB) { "Only OB members can be admins." }
     }
 
     private fun validateWithdrawal(targetStatus: MembershipStatus, targetWithdrawnAt: Instant?) {

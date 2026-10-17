@@ -13,7 +13,6 @@ private val fixtureMonkey = FixtureMonkey.builder()
 internal fun aMembership(
     joinedAs: MembershipEntryRole = MembershipEntryRole.PLAYER,
     status: MembershipStatus = MembershipStatus.PLAYER,
-    isAdmin: Boolean = false,
     joinedAt: Instant = Instant.parse("2026-10-01T00:00:00Z"),
     statusChangedAt: Instant = joinedAt,
     withdrawnAt: Instant? = null,
@@ -23,7 +22,6 @@ internal fun aMembership(
     .setExp(Membership::cohortId, CohortId(28))
     .setExp(Membership::joinedAs, joinedAs)
     .setExp(Membership::status, status)
-    .setExp(Membership::isAdmin, isAdmin)
     .setExp(Membership::joinedAt, joinedAt)
     .setExp(Membership::statusChangedAt, statusChangedAt)
     .setExp(Membership::withdrawnAt, withdrawnAt)

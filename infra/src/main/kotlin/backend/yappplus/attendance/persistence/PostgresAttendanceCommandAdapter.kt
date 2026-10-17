@@ -9,10 +9,7 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.CohortId
-import backend.yappplus.user.Membership
-import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
@@ -32,20 +29,6 @@ internal class PostgresAttendanceCommandAdapter(
     override fun findSessionForShare(sessionId: SessionId): CohortSession? =
         findSessionWithLock(sessionId, "FOR SHARE")
 
-    override fun findMembershipForShare(membershipId: MembershipId): Membership? = translatePersistenceFailure {
-        jdbcTemplate.query(
-            """
-            SELECT id, user_id, cohort_id, joined_as, status, is_admin,
-                   joined_at, status_changed_at, withdrawn_at
-            FROM memberships
-            WHERE id = ?
-            FOR SHARE
-            """.trimIndent(),
-            membershipRowMapper,
-            membershipId.value,
-        ).singleOrNull()
-    }
-
     override fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState? =
         findCodeStateWithLock(sessionId, "FOR UPDATE")
 
@@ -63,7 +46,7 @@ internal class PostgresAttendanceCommandAdapter(
                     revision,
                     first_issued_at,
                     last_issued_at,
-                    last_issued_by_membership_id
+                    last_issued_by_user_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
                 state.sessionId.value,
@@ -72,7 +55,7 @@ internal class PostgresAttendanceCommandAdapter(
                 state.revision,
                 Timestamp.from(state.firstIssuedAt),
                 Timestamp.from(state.lastIssuedAt),
-                state.lastIssuedByMembershipId.value,
+                state.lastIssuedByUserId.value,
             )
         }
     }
@@ -87,7 +70,7 @@ internal class PostgresAttendanceCommandAdapter(
             SET current_code = ?,
                 revision = ?,
                 last_issued_at = ?,
-                last_issued_by_membership_id = ?,
+                last_issued_by_user_id = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE session_id = ?
               AND revision = ?
@@ -95,7 +78,7 @@ internal class PostgresAttendanceCommandAdapter(
             state.currentCode.value,
             state.revision,
             Timestamp.from(state.lastIssuedAt),
-            state.lastIssuedByMembershipId.value,
+            state.lastIssuedByUserId.value,
             state.sessionId.value,
             expectedRevision,
         ) == 1
@@ -166,7 +149,7 @@ internal class PostgresAttendanceCommandAdapter(
         jdbcTemplate.query(
             """
             SELECT session_id, cohort_id, current_code, revision,
-                   first_issued_at, last_issued_at, last_issued_by_membership_id
+                   first_issued_at, last_issued_at, last_issued_by_user_id
             FROM session_attendance_code_states
             WHERE session_id = ?
             $lockingClause
@@ -192,20 +175,6 @@ internal class PostgresAttendanceCommandAdapter(
             )
         }
 
-        val membershipRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
-            Membership(
-                id = MembershipId(resultSet.getLong("id")),
-                userId = UserId(resultSet.getLong("user_id")),
-                cohortId = CohortId(resultSet.getLong("cohort_id")),
-                joinedAs = MembershipEntryRole.valueOf(resultSet.getString("joined_as")),
-                status = MembershipStatus.valueOf(resultSet.getString("status")),
-                isAdmin = resultSet.getBoolean("is_admin"),
-                joinedAt = resultSet.getTimestamp("joined_at").toInstant(),
-                statusChangedAt = resultSet.getTimestamp("status_changed_at").toInstant(),
-                withdrawnAt = resultSet.getTimestamp("withdrawn_at")?.toInstant(),
-            )
-        }
-
         val codeStateRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
             SessionAttendanceCodeState(
                 sessionId = SessionId(resultSet.getLong("session_id")),
@@ -214,7 +183,7 @@ internal class PostgresAttendanceCommandAdapter(
                 revision = resultSet.getLong("revision"),
                 firstIssuedAt = resultSet.getTimestamp("first_issued_at").toInstant(),
                 lastIssuedAt = resultSet.getTimestamp("last_issued_at").toInstant(),
-                lastIssuedByMembershipId = MembershipId(resultSet.getLong("last_issued_by_membership_id")),
+                lastIssuedByUserId = UserId(resultSet.getLong("last_issued_by_user_id")),
             )
         }
     }

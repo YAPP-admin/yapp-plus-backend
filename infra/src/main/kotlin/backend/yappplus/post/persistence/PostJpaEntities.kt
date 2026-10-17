@@ -35,8 +35,8 @@ internal class AudienceSetJpaEntity(
     @Column(name = "owner_cohort_id", nullable = false, updatable = false)
     var ownerCohortId: Long,
 
-    @Column(name = "created_by_membership_id", nullable = false, updatable = false)
-    var createdByMembershipId: Long,
+    @Column(name = "created_by_user_id", nullable = false, updatable = false)
+    var createdByUserId: Long,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -98,8 +98,8 @@ internal class PostJpaEntity(
     @Column(name = "cohort_id", nullable = false, updatable = false)
     var cohortId: Long,
 
-    @Column(name = "author_membership_id", nullable = false, updatable = false)
-    var authorMembershipId: Long,
+    @Column(name = "author_user_id", nullable = false, updatable = false)
+    var authorUserId: Long,
 
     @Column(name = "visibility_audience_set_id", nullable = false, updatable = false)
     var visibilityAudienceSetId: Long,

@@ -10,10 +10,7 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.CohortId
-import backend.yappplus.user.Membership
-import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -35,7 +32,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         `when`("운영진이 출석을 시작하면") {
             val result = service.startAttendance(
-                StartAttendanceCommand(SESSION_ID, ADMIN_MEMBERSHIP_ID),
+                StartAttendanceCommand(SESSION_ID, STAFF_USER_ID),
             )
 
             then("코드 상태와 플레이어 대상 스냅샷을 같은 트랜잭션 흐름에서 만든다") {
@@ -48,7 +45,6 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 port.calls.shouldContainExactly(
                     "session:update",
                     "code:update",
-                    "membership:share",
                     "code:insert",
                     "attendance:snapshot",
                 )
@@ -63,7 +59,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         then("중복 시작을 거부하고 출석 대상 스냅샷을 다시 만들지 않는다") {
             shouldThrow<AttendanceAlreadyStartedException> {
-                service.startAttendance(StartAttendanceCommand(SESSION_ID, ADMIN_MEMBERSHIP_ID))
+                service.startAttendance(StartAttendanceCommand(SESSION_ID, STAFF_USER_ID))
             }
             port.snapshotCallCount shouldBe 0
             generator.exclusions shouldBe emptyList()
@@ -78,7 +74,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         `when`("운영진이 코드를 재발급하면") {
             val result = service.reissueAttendanceCode(
-                ReissueAttendanceCodeCommand(SESSION_ID, ADMIN_MEMBERSHIP_ID),
+                ReissueAttendanceCodeCommand(SESSION_ID, STAFF_USER_ID),
             )
 
             then("현재 코드를 제외해 생성하고 출석 대상은 다시 만들지 않는다") {
@@ -90,7 +86,6 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 port.calls.shouldContainExactly(
                     "session:update",
                     "code:update",
-                    "membership:share",
                     "code:save",
                 )
             }
@@ -162,7 +157,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
 private val SESSION_ID = SessionId(10)
 private val COHORT_ID = CohortId(28)
-private val ADMIN_MEMBERSHIP_ID = MembershipId(20)
+private val STAFF_USER_ID = UserId(30)
 private val PLAYER_MEMBERSHIP_ID = MembershipId(21)
 private val ISSUED_AT: Instant = Instant.parse("2026-10-17T03:00:00Z")
 
@@ -203,11 +198,6 @@ private class FakeAttendanceCommandPort(
     override fun findSessionForShare(sessionId: SessionId): CohortSession? {
         calls += "session:share"
         return session()
-    }
-
-    override fun findMembershipForShare(membershipId: MembershipId): Membership? {
-        calls += "membership:share"
-        return admin()
     }
 
     override fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState? {
@@ -261,16 +251,6 @@ private fun session(): CohortSession = CohortSession(
     location = SessionLocation("세션 장소", "https://example.com/location"),
 )
 
-private fun admin(): Membership = Membership(
-    id = ADMIN_MEMBERSHIP_ID,
-    userId = UserId(30),
-    cohortId = COHORT_ID,
-    joinedAs = MembershipEntryRole.OB,
-    status = MembershipStatus.OB,
-    isAdmin = true,
-    joinedAt = Instant.parse("2026-10-01T00:00:00Z"),
-)
-
 private fun issuedState(): SessionAttendanceCodeState = SessionAttendanceCodeState(
     sessionId = SESSION_ID,
     cohortId = COHORT_ID,
@@ -278,5 +258,5 @@ private fun issuedState(): SessionAttendanceCodeState = SessionAttendanceCodeSta
     revision = 1,
     firstIssuedAt = ISSUED_AT,
     lastIssuedAt = ISSUED_AT,
-    lastIssuedByMembershipId = ADMIN_MEMBERSHIP_ID,
+    lastIssuedByUserId = STAFF_USER_ID,
 )

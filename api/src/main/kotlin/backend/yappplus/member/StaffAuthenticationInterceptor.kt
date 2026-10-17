@@ -1,7 +1,7 @@
 package backend.yappplus.member
 
-import backend.yappplus.member.application.AdminAccessPort
-import backend.yappplus.member.application.AdminAuthorization
+import backend.yappplus.member.application.StaffAccessPort
+import backend.yappplus.member.application.StaffAuthorization
 import backend.yappplus.user.GenerationAuthorizationRequest
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -10,10 +10,10 @@ import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.HandlerInterceptor
 import java.time.Clock
 
-internal const val ADMIN_USER_ID_ATTRIBUTE = "yappplus.admin.userId"
+internal const val STAFF_USER_ID_ATTRIBUTE = "yappplus.staff.userId"
 
-class MemberAuthenticationInterceptor(
-    private val adminAccessPort: AdminAccessPort,
+class StaffAuthenticationInterceptor(
+    private val staffAccessPort: StaffAccessPort,
     private val clock: Clock = Clock.systemUTC(),
 ) : HandlerInterceptor {
     override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
@@ -35,24 +35,24 @@ class MemberAuthenticationInterceptor(
                 GenerationAuthorizationRequest(generationId, generationAnnotation.authority)
             }
             globalAnnotation != null -> GenerationAuthorizationRequest(null, globalAnnotation.authority)
-            request.requestURI.startsWith("/api/admin/") ->
+            request.requestURI.startsWith("/api/staff/") ->
                 return writeError(response, 403, "STAFF_REQUIRED", "Authorization declaration is required.")
             else -> return true
         }
         val authorization = request.getHeader("Authorization")
         val token = authorization?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
-        if (token.isNullOrBlank()) return writeError(response, 401, "AUTHENTICATION_FAILED", "Admin authentication is required.")
-        return when (val result = adminAccessPort.authorize(
+        if (token.isNullOrBlank()) return writeError(response, 401, "AUTHENTICATION_FAILED", "Staff authentication is required.")
+        return when (val result = staffAccessPort.authorize(
             token,
             clock.instant(),
             requestAuthorization,
         )) {
-            is AdminAuthorization.Authorized -> {
-                request.setAttribute(ADMIN_USER_ID_ATTRIBUTE, result.userId)
+            is StaffAuthorization.Authorized -> {
+                request.setAttribute(STAFF_USER_ID_ATTRIBUTE, result.userId)
                 true
             }
-            AdminAuthorization.Unauthorized -> writeError(response, 401, "AUTHENTICATION_FAILED", "Access token is invalid or expired.")
-            AdminAuthorization.Forbidden -> writeError(response, 403, "STAFF_REQUIRED", "Generation staff authority is required.")
+            StaffAuthorization.Unauthorized -> writeError(response, 401, "AUTHENTICATION_FAILED", "Access token is invalid or expired.")
+            StaffAuthorization.Forbidden -> writeError(response, 403, "STAFF_REQUIRED", "Generation staff authority is required.")
         }
     }
 

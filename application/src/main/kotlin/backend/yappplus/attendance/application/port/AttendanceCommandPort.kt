@@ -3,7 +3,6 @@ package backend.yappplus.attendance.application.port
 import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.session.CohortSession
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.Membership
 import backend.yappplus.user.MembershipId
 import java.time.Instant
 
@@ -11,8 +10,6 @@ interface AttendanceCommandPort {
     fun findSessionForUpdate(sessionId: SessionId): CohortSession?
 
     fun findSessionForShare(sessionId: SessionId): CohortSession?
-
-    fun findMembershipForShare(membershipId: MembershipId): Membership?
 
     fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState?
 

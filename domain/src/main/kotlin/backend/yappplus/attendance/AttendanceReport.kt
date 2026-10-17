@@ -3,6 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.CohortId
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 import java.time.LocalDate
 
@@ -49,7 +50,7 @@ class AttendanceReport(
     val submittedAt: Instant,
     assignmentStatus: AttendanceReportAssignmentStatus = AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT,
     targetSessionId: SessionId? = null,
-    assignedByMembershipId: MembershipId? = null,
+    assignedByUserId: UserId? = null,
     assignedAt: Instant? = null,
 ) {
     var assignmentStatus: AttendanceReportAssignmentStatus = assignmentStatus
@@ -58,7 +59,7 @@ class AttendanceReport(
     var targetSessionId: SessionId? = targetSessionId
         private set
 
-    var assignedByMembershipId: MembershipId? = assignedByMembershipId
+    var assignedByUserId: UserId? = assignedByUserId
         private set
 
     var assignedAt: Instant? = assignedAt
@@ -77,7 +78,7 @@ class AttendanceReport(
 
     fun assignTo(
         sessionId: SessionId,
-        assignedByMembershipId: MembershipId,
+        assignedByUserId: UserId,
         assignedAt: Instant,
     ) {
         require(assignmentStatus == AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT) {
@@ -86,19 +87,19 @@ class AttendanceReport(
         require(assignedAt >= submittedAt) { "Assignment time must not be before submission time." }
         assignmentStatus = AttendanceReportAssignmentStatus.ASSIGNED
         targetSessionId = sessionId
-        this.assignedByMembershipId = assignedByMembershipId
+        this.assignedByUserId = assignedByUserId
         this.assignedAt = assignedAt
     }
 
     private fun validateAssignment() {
         when (assignmentStatus) {
             AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT -> require(
-                targetSessionId == null && assignedByMembershipId == null && assignedAt == null,
+                targetSessionId == null && assignedByUserId == null && assignedAt == null,
             ) { "A pending attendance report must not have assignment details." }
 
             AttendanceReportAssignmentStatus.ASSIGNED -> {
                 val currentAssignedAt = assignedAt
-                require(targetSessionId != null && assignedByMembershipId != null && currentAssignedAt != null) {
+                require(targetSessionId != null && assignedByUserId != null && currentAssignedAt != null) {
                     "An assigned attendance report must have assignment details."
                 }
                 require(currentAssignedAt >= submittedAt) { "Assignment time must not be before submission time." }

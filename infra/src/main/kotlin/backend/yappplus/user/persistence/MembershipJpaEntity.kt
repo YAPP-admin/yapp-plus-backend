@@ -47,9 +47,6 @@ internal class MembershipJpaEntity(
     @Column(name = "status", nullable = false, length = 20)
     var status: MembershipStatus,
 
-    @Column(name = "is_admin", nullable = false)
-    var isAdmin: Boolean = false,
-
     @Column(name = "joined_at", nullable = false, updatable = false)
     var joinedAt: Instant,
 

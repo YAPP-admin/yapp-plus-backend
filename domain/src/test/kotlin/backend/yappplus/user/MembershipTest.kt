@@ -9,26 +9,14 @@ class MembershipTest : BehaviorSpec({
     val joinedAt = Instant.parse("2026-10-01T00:00:00Z")
 
     given("PLAYER 멤버십") {
-        `when`("운영진 권한을 부여하면") {
-            then("OB가 아니므로 실패한다") {
+        `when`("수료 후 OB로 전환하면") {
+            then("회원 상태만 변경된다") {
                 val membership = aMembership(joinedAt = joinedAt)
-
-                shouldThrow<IllegalArgumentException> {
-                    membership.grantAdmin()
-                }
-            }
-        }
-
-        `when`("수료 후 OB가 되고 운영진 권한을 부여하면") {
-            then("상태와 운영진 권한이 함께 변경된다") {
-                val membership = aMembership(joinedAt = joinedAt)
-
                 val change = membership.promoteToOb(joinedAt.plusSeconds(60))
-                membership.grantAdmin()
 
                 change.previousStatus shouldBe MembershipStatus.PLAYER
                 change.changedStatus shouldBe MembershipStatus.OB
-                membership.isAdmin shouldBe true
+                membership.status shouldBe MembershipStatus.OB
             }
         }
 
@@ -44,17 +32,15 @@ class MembershipTest : BehaviorSpec({
         }
     }
 
-    given("OB 운영진 멤버십") {
+    given("OB 멤버십") {
         `when`("탈퇴하면") {
-            then("운영진 권한이 회수되고 탈퇴 시각이 기록된다") {
+            then("탈퇴 상태와 시각이 기록된다") {
                 val membership = aMembership(joinedAt = joinedAt)
                 membership.promoteToOb(joinedAt.plusSeconds(60))
-                membership.grantAdmin()
 
                 membership.withdraw(joinedAt.plusSeconds(120))
 
                 membership.status shouldBe MembershipStatus.WITHDRAWN
-                membership.isAdmin shouldBe false
                 membership.withdrawnAt shouldBe joinedAt.plusSeconds(120)
             }
         }

@@ -1,7 +1,7 @@
 package backend.yappplus.post
 
 import backend.yappplus.user.CohortId
-import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import java.time.Instant
@@ -66,7 +66,7 @@ private fun aPost(
     images: List<PostImageMetadata> = emptyList(),
 ) = Post(
     cohortId = CohortId(29),
-    authorMembershipId = MembershipId(1),
+    authorUserId = UserId(1),
     visibilityAudienceSetId = AudienceSetId(1),
     categoryCode = categoryCode,
     title = "공지",

@@ -18,7 +18,6 @@ enum class MemberReviewStatus {
 enum class MemberRole {
     PLAYER,
     OB,
-    ADMIN,
 }
 
 enum class Position {
@@ -71,9 +70,6 @@ class Member(
         reviewedAt: Instant,
     ) {
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be approved." }
-        require(role != MemberRole.ADMIN) {
-            "ADMIN is a legacy review value; grant GenerationStaff separately."
-        }
         this.reviewStatus = MemberReviewStatus.APPROVED
         this.role = role
         this.position = position

@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(AdminSessionProperties::class)
+@EnableConfigurationProperties(StaffSessionProperties::class)
 class SessionConfiguration {
     @Bean
     fun sessionManagementService(
@@ -18,7 +18,7 @@ class SessionConfiguration {
     ): SessionManagementService = SessionManagementService(sessionManagementPort, sessionTransactionRunner)
 }
 
-@ConfigurationProperties(prefix = "yappplus.admin.session")
-class AdminSessionProperties {
+@ConfigurationProperties(prefix = "yappplus.staff.session")
+class StaffSessionProperties {
     var writeEnabled: Boolean = false
 }

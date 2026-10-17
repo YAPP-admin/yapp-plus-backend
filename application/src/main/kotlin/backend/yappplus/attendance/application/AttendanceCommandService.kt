@@ -18,12 +18,10 @@ class AttendanceCommandService(
         if (attendanceCommandPort.findCodeStateForUpdate(command.sessionId) != null) {
             throw AttendanceAlreadyStartedException()
         }
-        val issuer = attendanceCommandPort.findMembershipForShare(command.issuedByMembershipId)
-            ?: throw AttendanceMembershipNotFoundException(command.issuedByMembershipId)
         val state = SessionAttendanceCodeState.issue(
             session = session,
             code = attendanceCodeGenerator.generate(excluding = null),
-            issuedBy = issuer,
+            issuedByUserId = command.issuedByUserId,
             issuedAt = clock.instant(),
         )
 
@@ -44,12 +42,10 @@ class AttendanceCommandService(
             ?: throw AttendanceSessionNotFoundException(command.sessionId)
         val state = attendanceCommandPort.findCodeStateForUpdate(command.sessionId)
             ?: throw AttendanceNotStartedException()
-        val issuer = attendanceCommandPort.findMembershipForShare(command.issuedByMembershipId)
-            ?: throw AttendanceMembershipNotFoundException(command.issuedByMembershipId)
         val expectedRevision = state.revision
         state.reissue(
             newCode = attendanceCodeGenerator.generate(excluding = state.currentCode),
-            issuedBy = issuer,
+            issuedByUserId = command.issuedByUserId,
             issuedAt = clock.instant(),
         )
         if (!attendanceCommandPort.updateCodeState(state, expectedRevision)) {

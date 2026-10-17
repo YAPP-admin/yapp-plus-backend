@@ -14,8 +14,8 @@ import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
-import backend.yappplus.member.application.AdminAccessPort
-import backend.yappplus.member.application.AdminAuthorization
+import backend.yappplus.member.application.StaffAccessPort
+import backend.yappplus.member.application.StaffAuthorization
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberDetailView
 import backend.yappplus.member.application.PendingMemberPage
@@ -174,12 +174,12 @@ internal class StubAuthTestConfiguration {
 
     @Bean
     @Primary
-    fun adminAccessStub(): AdminAccessPort = object : AdminAccessPort {
+    fun staffAccessStub(): StaffAccessPort = object : StaffAccessPort {
         override fun authorize(
             accessToken: String,
             now: Instant,
             request: GenerationAuthorizationRequest,
-        ): AdminAuthorization = AdminAuthorization.Unauthorized
+        ): StaffAuthorization = StaffAuthorization.Unauthorized
     }
 }
 

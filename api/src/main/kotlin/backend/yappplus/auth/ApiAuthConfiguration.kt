@@ -5,8 +5,8 @@ import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
-import backend.yappplus.member.MemberAuthenticationInterceptor
-import backend.yappplus.member.application.AdminAccessPort
+import backend.yappplus.member.StaffAuthenticationInterceptor
+import backend.yappplus.member.application.StaffAccessPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.member.application.GenerationStaffManagementPort
@@ -77,17 +77,17 @@ class AuthConfiguration {
     ): GenerationStaffManagementService = GenerationStaffManagementService(port, Clock.systemUTC())
 
     @Bean
-    fun memberAuthenticationInterceptor(
-        adminAccessPort: AdminAccessPort,
-    ): MemberAuthenticationInterceptor = MemberAuthenticationInterceptor(adminAccessPort)
+    fun staffAuthenticationInterceptor(
+        staffAccessPort: StaffAccessPort,
+    ): StaffAuthenticationInterceptor = StaffAuthenticationInterceptor(staffAccessPort)
 
     @Bean
     fun authCorsConfigurer(
         properties: ApiClientProperties,
-        memberAuthenticationInterceptor: MemberAuthenticationInterceptor,
+        staffAuthenticationInterceptor: StaffAuthenticationInterceptor,
     ): WebMvcConfigurer = object : WebMvcConfigurer {
         override fun addInterceptors(registry: org.springframework.web.servlet.config.annotation.InterceptorRegistry) {
-            registry.addInterceptor(memberAuthenticationInterceptor)
+            registry.addInterceptor(staffAuthenticationInterceptor)
         }
 
         override fun addCorsMappings(registry: CorsRegistry) {

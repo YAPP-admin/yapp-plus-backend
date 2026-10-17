@@ -5,10 +5,6 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.CohortId
-import backend.yappplus.user.Membership
-import backend.yappplus.user.MembershipEntryRole
-import backend.yappplus.user.MembershipId
-import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -25,16 +21,16 @@ class AttendanceCodeTest : BehaviorSpec({
         }
     }
 
-    given("같은 기수 운영진과 오프라인 세션") {
+    given("권한 검증을 통과한 운영진과 오프라인 세션") {
         val issuedAt = Instant.parse("2026-10-17T04:00:00Z")
         val session = aSession()
-        val admin = anAdmin()
+        val staffUserId = UserId(30)
 
         `when`("출석 코드를 최초 발급하면") {
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedBy = admin,
+                issuedByUserId = staffUserId,
                 issuedAt = issuedAt,
             )
 
@@ -45,7 +41,7 @@ class AttendanceCodeTest : BehaviorSpec({
                 state.revision shouldBe 1
                 state.firstIssuedAt shouldBe issuedAt
                 state.lastIssuedAt shouldBe issuedAt
-                state.lastIssuedByMembershipId shouldBe admin.id
+                state.lastIssuedByUserId shouldBe staffUserId
                 state.matches(AttendanceCode(1_234)) shouldBe true
             }
         }
@@ -54,18 +50,18 @@ class AttendanceCodeTest : BehaviorSpec({
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedBy = admin,
+                issuedByUserId = staffUserId,
                 issuedAt = issuedAt,
             )
             val reissuedAt = issuedAt.plusSeconds(60)
-            state.reissue(AttendanceCode(5_678), admin, reissuedAt)
+            state.reissue(AttendanceCode(5_678), staffUserId, reissuedAt)
 
             then("현재값만 교체하고 리비전과 마지막 발급 정보를 갱신한다") {
                 state.currentCode shouldBe AttendanceCode(5_678)
                 state.revision shouldBe 2
                 state.firstIssuedAt shouldBe issuedAt
                 state.lastIssuedAt shouldBe reissuedAt
-                state.lastIssuedByMembershipId shouldBe admin.id
+                state.lastIssuedByUserId shouldBe staffUserId
                 state.matches(AttendanceCode(1_234)) shouldBe false
             }
         }
@@ -74,16 +70,16 @@ class AttendanceCodeTest : BehaviorSpec({
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedBy = admin,
+                issuedByUserId = staffUserId,
                 issuedAt = issuedAt,
             )
 
             then("재발급을 거부한다") {
                 shouldThrow<IllegalArgumentException> {
-                    state.reissue(AttendanceCode(1_234), admin, issuedAt.plusSeconds(1))
+                    state.reissue(AttendanceCode(1_234), staffUserId, issuedAt.plusSeconds(1))
                 }
                 shouldThrow<IllegalArgumentException> {
-                    state.reissue(AttendanceCode(5_678), admin, issuedAt.minusSeconds(1))
+                    state.reissue(AttendanceCode(5_678), staffUserId, issuedAt.minusSeconds(1))
                 }
             }
         }
@@ -97,30 +93,12 @@ class AttendanceCodeTest : BehaviorSpec({
                 SessionAttendanceCodeState.issue(
                     session = aSession(type = SessionType.TEAM),
                     code = AttendanceCode(1_234),
-                    issuedBy = anAdmin(),
+                    issuedByUserId = UserId(30),
                     issuedAt = issuedAt,
                 )
             }
         }
 
-        then("다른 기수 운영진이나 일반 플레이어는 발급할 수 없다") {
-            shouldThrow<IllegalArgumentException> {
-                SessionAttendanceCodeState.issue(
-                    session = aSession(),
-                    code = AttendanceCode(1_234),
-                    issuedBy = anAdmin(cohortId = CohortId(29)),
-                    issuedAt = issuedAt,
-                )
-            }
-            shouldThrow<IllegalArgumentException> {
-                SessionAttendanceCodeState.issue(
-                    session = aSession(),
-                    code = AttendanceCode(1_234),
-                    issuedBy = aPlayer(),
-                    issuedAt = issuedAt,
-                )
-            }
-        }
     }
 })
 
@@ -132,23 +110,4 @@ private fun aSession(type: SessionType = SessionType.OFFLINE): CohortSession = C
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
     endsAt = Instant.parse("2026-10-17T08:00:00Z"),
     location = SessionLocation("세션 장소", "https://example.com/location"),
-)
-
-private fun anAdmin(cohortId: CohortId = CohortId(28)): Membership = Membership(
-    id = MembershipId(20),
-    userId = UserId(30),
-    cohortId = cohortId,
-    joinedAs = MembershipEntryRole.OB,
-    status = MembershipStatus.OB,
-    isAdmin = true,
-    joinedAt = Instant.parse("2026-10-01T00:00:00Z"),
-)
-
-private fun aPlayer(): Membership = Membership(
-    id = MembershipId(21),
-    userId = UserId(31),
-    cohortId = CohortId(28),
-    joinedAs = MembershipEntryRole.PLAYER,
-    status = MembershipStatus.PLAYER,
-    joinedAt = Instant.parse("2026-10-01T00:00:00Z"),
 )

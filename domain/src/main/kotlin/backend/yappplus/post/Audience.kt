@@ -21,10 +21,7 @@ enum class AudienceMembershipRole {
     COMPLETED_MEMBER,
     DEFERRED,
     WITHDRAWN,
-    ADMIN,
 }
-
-// ADMIN matches memberships with isAdmin=true. The other values match the current membership status.
 
 data class AudienceRoleTarget(
     val scope: AudienceTargetScope,

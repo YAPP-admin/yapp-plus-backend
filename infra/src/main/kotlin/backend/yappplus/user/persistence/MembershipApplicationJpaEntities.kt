@@ -42,8 +42,8 @@ internal class CohortRosterEntryJpaEntity(
     @Column(name = "status", nullable = false, length = 20)
     var status: CohortRosterEntryStatus = CohortRosterEntryStatus.AVAILABLE,
 
-    @Column(name = "registered_by_membership_id", nullable = false, updatable = false)
-    var registeredByMembershipId: Long,
+    @Column(name = "registered_by_user_id", nullable = false, updatable = false)
+    var registeredByUserId: Long,
 
     @Column(name = "matched_at")
     var matchedAt: Instant? = null,
@@ -81,8 +81,8 @@ internal class MembershipApplicationJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "reviewed_by_membership_id")
-    var reviewedByMembershipId: Long? = null,
+    @Column(name = "reviewed_by_user_id")
+    var reviewedByUserId: Long? = null,
 
     @Column(name = "reviewed_at")
     var reviewedAt: Instant? = null,

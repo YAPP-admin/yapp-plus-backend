@@ -12,10 +12,6 @@ class AttendanceSessionNotFoundException(sessionId: SessionId) : AttendanceAppli
     "Attendance session was not found: ${sessionId.value}.",
 )
 
-class AttendanceMembershipNotFoundException(membershipId: MembershipId) : AttendanceApplicationException(
-    "Attendance membership was not found: ${membershipId.value}.",
-)
-
 class AttendanceAlreadyStartedException : AttendanceApplicationException(
     "Attendance has already started for this session.",
 )
