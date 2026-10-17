@@ -1,12 +1,34 @@
 package backend.yappplus.post
 
 import backend.yappplus.user.GenerationId
+import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 
 @JvmInline
 value class AudienceSetId(val value: Long) {
     init {
         require(value > 0) { "Audience set id must be positive." }
+    }
+}
+
+enum class AudienceGroup {
+    ALL_USERS,
+    PLAYER,
+    COMPLETED_MEMBER,
+    OB,
+}
+
+sealed interface PostAudience
+
+data class GroupAudience(
+    val target: AudienceGroup,
+) : PostAudience
+
+data class AssignmentAudience(
+    val positions: Set<Position>,
+) : PostAudience {
+    init {
+        require(positions.isNotEmpty()) { "Assignment audience must contain at least one position." }
     }
 }
 

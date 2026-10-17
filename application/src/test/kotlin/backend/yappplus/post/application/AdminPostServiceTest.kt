@@ -1,0 +1,124 @@
+package backend.yappplus.post.application
+
+import backend.yappplus.post.AudienceGroup
+import backend.yappplus.post.GroupAudience
+import backend.yappplus.post.Post
+import backend.yappplus.post.PostCategoryCode
+import backend.yappplus.post.PostImageMetadata
+import backend.yappplus.user.Position
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.shouldBe
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+class AdminPostServiceTest : BehaviorSpec({
+    val now = Instant.parse("2026-10-18T03:00:00Z")
+
+    given("수신자가 있는 공지 작성") {
+        val port = FakeAdminPostPort(recipients = listOf(EligiblePostRecipient(7, "회원", 29, Position.PM)))
+        val service = service(port, now)
+
+        `when`("SESSION 공지를 생성하면") {
+            val postId = service.create(createCommand())
+
+            then("생성 시각과 게시 시각을 동일하게 저장하고 수신자를 중복 제거한다") {
+                postId shouldBe 100L
+                port.created!!.post.createdAt shouldBe now
+                port.created!!.post.publishedAt shouldBe now
+                port.created!!.recipients.size shouldBe 1
+            }
+        }
+    }
+
+    given("수신자가 없는 공지 작성") {
+        val service = service(FakeAdminPostPort(), now)
+
+        `when`("공지를 생성하면") {
+            then("빈 대상 오류로 거부한다") {
+                shouldThrow<EmptyPostAudienceException> { service.create(createCommand()) }
+            }
+        }
+    }
+
+    given("서울 날짜 기준 과제 마감일") {
+        val service = service(FakeAdminPostPort(), now)
+
+        `when`("당일과 다음 날 D-day를 계산하면") {
+            then("날짜 차이를 반환한다") {
+                service.dDay(LocalDate.parse("2026-10-18")) shouldBe 0
+                service.dDay(LocalDate.parse("2026-10-19")) shouldBe 1
+            }
+        }
+    }
+
+    given("다른 기수에서 발급한 목록 cursor") {
+        val port = FakeAdminPostPort().apply {
+            listRows = (1L..21L).map {
+                AdminPostListItem(it, "공지 $it", PostCategoryCode.SESSION, now.minusSeconds(it), null, GroupAudience(AudienceGroup.ALL_USERS), 1, 0)
+            }
+        }
+        val service = service(port, now)
+        val cursor = service.findList(29, null, null).nextCursor
+
+        `when`("다른 기수 조회에 재사용하면") {
+            then("cursor를 거부한다") {
+                shouldThrow<InvalidCursorException> { service.findList(30, null, cursor) }
+            }
+        }
+    }
+})
+
+private fun service(port: FakeAdminPostPort, now: Instant) = AdminPostService(
+    port,
+    FakeStorage(),
+    PostImageKeyGenerator { _, _ -> "posts/29/key.png" },
+    Clock.fixed(now, ZoneOffset.UTC),
+)
+
+private fun createCommand() = CreateAdminPostCommand(
+    generationId = 29,
+    actorUserId = 1,
+    idempotencyKey = "request-1",
+    categoryCode = PostCategoryCode.SESSION,
+    audience = GroupAudience(AudienceGroup.ALL_USERS),
+    title = "공지",
+    contentMarkdown = "본문",
+    imageKeys = emptyList(),
+    assignmentDetails = null,
+)
+
+private class FakeStorage : PostImageStoragePort {
+    override fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration) =
+        PresignedPostImageUpload(imageKey, "https://upload.example", Instant.EPOCH.plus(ttl), emptyMap())
+    override fun inspect(imageKey: String) = InspectedPostImage("image/png", 1, "checksum")
+    override fun readPrefix(imageKey: String, maximumBytes: Int) = byteArrayOf()
+    override fun presignGet(imageKey: String, ttl: Duration) = PresignedPostImageDownload("https://read.example", Instant.EPOCH.plus(ttl))
+    override fun delete(imageKey: String) = Unit
+}
+
+private class FakeAdminPostPort(
+    private val recipients: List<EligiblePostRecipient> = emptyList(),
+) : AdminPostPort {
+    var created: PersistAdminPostCommand? = null
+    var listRows: List<AdminPostListItem> = emptyList()
+    override fun generationExists(generationId: Long) = true
+    override fun findCreatedPostId(generationId: Long, actorUserId: Long, idempotencyKey: String, requestFingerprint: String): Long? = null
+    override fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant) = Unit
+    override fun findImagesForUpdate(imageKeys: Set<String>) = emptyList<StoredPostImage>()
+    override fun findEligibleRecipients(generationId: Long, audience: backend.yappplus.post.PostAudience) = recipients
+    override fun create(command: PersistAdminPostCommand): Long { created = command; return 100 }
+    override fun findPost(generationId: Long, postId: Long): Post? = null
+    override fun update(command: PersistAdminPostUpdateCommand) = Unit
+    override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int) = listRows
+    override fun countPosts(generationId: Long, categoryCode: PostCategoryCode?) = listRows.size.toLong()
+    override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? = null
+    override fun findRecipients(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int) = emptyList<AdminPostRecipient>()
+    override fun countRecipients(generationId: Long, postId: Long, asOf: Instant) = 0L to 0L
+    override fun claimImagesForCleanup(now: Instant, limit: Int) = emptyList<CleanupPostImage>()
+    override fun markImageDeleted(imageKey: String, deletedAt: Instant) = Unit
+    override fun releaseImageCleanupClaim(imageKey: String) = Unit
+}
