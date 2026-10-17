@@ -210,7 +210,7 @@
 | --- | --- | --- |
 | `400` | `INVALID_MEMBER_REQUEST` | 승인 유형, 역할, 기수, 명단 후보 또는 거절 사유가 올바르지 않음 |
 | `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
-| `403` | `STAFF_REQUIRED` | 요청 기수의 STAFF 또는 SUPER_STAFF 권한이 아님 |
+| `403` | `STAFF_REQUIRED` | 해당 endpoint의 선언된 권한 정책을 만족하지 않음 |
 | `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
 | `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
 
@@ -224,6 +224,8 @@
 - `SUPER_STAFF`는 User 전역 권한이며 모든 기수의 조회·변경과 STAFF 부여·회수를 수행할 수 있다.
 - 일반 STAFF는 OWN 기수의 일반/민감 조회와 변경, 직전 1개 기수의 일반 운영정보 조회만 가능하다. 2개 이상 이전 기수, 미래 기수, 이전 기수 개인정보와 변경은 거부한다.
 - 권한 회수와 정책 변경은 기존 access token의 다음 요청부터 적용된다.
+- 각 보호 endpoint는 `@RequiresGenerationAuthority` 또는 `@RequiresGlobalAuthority`로 필요한 권한을 명시한다. URL 이름이나 HTTP method 문자열로 권한을 추론하지 않는다.
+- generation 권한의 대상 기수는 annotation이 지정한 Spring path variable에서 읽는다. 선언이 없거나 대상 기수를 해석할 수 없으면 fail-closed한다.
 
 ### STAFF 부여
 
@@ -233,13 +235,13 @@
 { "userId": 100 }
 ```
 
-요청자는 SUPER_STAFF여야 한다. 대상 User가 해당 기수 Membership를 보유하면 `409 STAFF_CONFLICT`를 반환한다.
+요청자는 `STAFF_MANAGE` global authority 정책을 만족해야 한다. 기본 정책에서는 SUPER_STAFF만 허용한다. 대상 User가 해당 기수 Membership를 보유하면 `409 STAFF_CONFLICT`를 반환한다.
 
 ### STAFF 회수
 
 `DELETE /api/admin/cohorts/{cohortId}/staff/{userId}`
 
-요청자는 SUPER_STAFF여야 한다. 회수는 `revokedAt`, `revokedByUserId` 감사 필드를 기록하며 기존 세션을 강제 로그아웃시키지는 않지만 다음 요청의 권한 판정에 반영한다.
+요청자는 `STAFF_MANAGE` global authority 정책을 만족해야 한다. 회수는 `revokedAt`, `revokedByUserId` 감사 필드를 기록하며 기존 세션을 강제 로그아웃시키지는 않지만 다음 요청의 권한 판정에 반영한다. 재부여 시 이전 부여·회수 행을 수정하지 않고 새 감사 행을 추가한다.
 
 ### STAFF 공통 오류
 
@@ -247,7 +249,7 @@
 | --- | --- | --- |
 | `400` | `INVALID_STAFF_REQUEST` | User 또는 기수 식별자가 올바르지 않음 |
 | `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
-| `403` | `STAFF_REQUIRED` | SUPER_STAFF 권한이 없음 |
+| `403` | `STAFF_REQUIRED` | `STAFF_MANAGE` global authority 정책을 만족하지 않음 |
 | `409` | `STAFF_CONFLICT` | 동일 기수 Membership와 충돌하거나 이미 처리됨 |
 
 ## 어드민 세션 관리

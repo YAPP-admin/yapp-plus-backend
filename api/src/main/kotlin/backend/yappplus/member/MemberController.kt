@@ -83,7 +83,7 @@ class MemberController(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공"),
             ApiResponse(responseCode = "401", description = "인증 실패"),
-            ApiResponse(responseCode = "403", description = "ADMIN 권한 없음"),
+            ApiResponse(responseCode = "403", description = "STAFF_MANAGE 권한 없음"),
         ],
     )
     @GetMapping
