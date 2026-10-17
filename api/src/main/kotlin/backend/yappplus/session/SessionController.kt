@@ -45,15 +45,15 @@ import java.time.LocalTime
 data class CreateSessionRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "정기 세션")
     val name: String,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "강남 모임 공간")
-    val location: String,
+    @field:Schema(description = "REGULAR 세션 장소. TEAM이면 null", example = "강남 모임 공간", nullable = true)
+    val location: String?,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "2026-10-17")
     val date: LocalDate,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "14:00")
     val startTime: LocalTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "18:00")
     val endTime: LocalTime,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["OFFLINE", "TEAM"])
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["REGULAR", "TEAM"])
     val type: SessionType,
 )
 
@@ -62,7 +62,7 @@ data class CreateSessionResponse(val sessionId: Long)
 data class SessionListResponse(
     val totalCount: Int,
     val allCount: Int,
-    val offlineCount: Int,
+    val regularCount: Int,
     val teamCount: Int,
     val sessions: List<SessionResponse>,
 )
@@ -70,7 +70,7 @@ data class SessionListResponse(
 data class SessionResponse(
     val sessionId: Long,
     val name: String,
-    val location: String,
+    val location: String?,
     val date: LocalDate,
     val startTime: LocalTime,
     val endTime: LocalTime,
@@ -89,7 +89,6 @@ data class AttendanceSummaryResponse(
 class SessionManagementDisabledException : RuntimeException("Session registration is temporarily disabled.")
 
 enum class AttendanceSummaryStatus {
-    NOT_APPLICABLE,
     NOT_STARTED,
     STARTED,
 }
@@ -212,13 +211,13 @@ class SessionController(
 
 enum class SessionTypeFilter {
     ALL,
-    OFFLINE,
+    REGULAR,
     TEAM,
     ;
 
     fun toSessionType(): SessionType? = when (this) {
         ALL -> null
-        OFFLINE -> SessionType.OFFLINE
+        REGULAR -> SessionType.REGULAR
         TEAM -> SessionType.TEAM
     }
 }
@@ -226,7 +225,7 @@ enum class SessionTypeFilter {
 private fun SessionListView.toResponse(): SessionListResponse = SessionListResponse(
     totalCount = totalCount,
     allCount = allCount,
-    offlineCount = offlineCount,
+    regularCount = regularCount,
     teamCount = teamCount,
     sessions = sessions.map {
         SessionResponse(

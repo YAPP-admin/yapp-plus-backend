@@ -29,7 +29,7 @@ data class CurrentWeekSessionDetailView(
     val name: String,
     val date: LocalDate,
     val startTime: LocalTime,
-    val location: String,
+    val location: String?,
     val attendanceStatus: CurrentWeekAttendanceStatus,
 )
 
@@ -60,8 +60,7 @@ class CurrentWeekSessionService(
         val weekEndDate = weekStartDate.plusDays(6)
         val generationIds = port.findActiveGenerationIds(today)
         if (generationIds.size > 1) throw ActiveGenerationConflictException()
-        val generationId = generationIds.singleOrNull()
-            ?: return CurrentWeekSessionView(weekStartDate, weekEndDate, null)
+        val generationId = generationIds.singleOrNull() ?: throw CurrentGenerationNotFoundException()
 
         val saturdayStart = weekEndDate.atStartOfDay(SESSION_ZONE).toInstant()
         val saturdayEnd = weekEndDate.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
@@ -83,7 +82,7 @@ class CurrentWeekSessionService(
                 name = session.name,
                 date = startsAt.toLocalDate(),
                 startTime = startsAt.toLocalTime(),
-                location = session.location.name,
+                location = session.location?.name,
                 attendanceStatus = attendanceStatus,
             ),
         )

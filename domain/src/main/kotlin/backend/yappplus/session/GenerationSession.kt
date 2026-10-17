@@ -12,7 +12,7 @@ value class SessionId(val value: Long) {
 }
 
 enum class SessionType {
-    OFFLINE,
+    REGULAR,
     TEAM,
 }
 
@@ -51,16 +51,15 @@ data class GenerationSession(
     val type: SessionType,
     val startsAt: Instant,
     val endsAt: Instant,
-    val location: SessionLocation,
+    val location: SessionLocation?,
 ) {
     init {
         require(name.isNotBlank()) { "Session name must not be blank." }
         require(name.length <= MAX_NAME_LENGTH) { "Session name must be $MAX_NAME_LENGTH characters or fewer." }
         require(endsAt > startsAt) { "Session end time must be after its start time." }
-    }
-
-    fun requireAttendanceSupported() {
-        require(type == SessionType.OFFLINE) { "Attendance is supported only for offline sessions." }
+        require((type == SessionType.REGULAR) == (location != null)) {
+            "Regular sessions require a location and team sessions must not have one."
+        }
     }
 
     private companion object {

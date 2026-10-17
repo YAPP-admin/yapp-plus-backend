@@ -6,6 +6,7 @@ import backend.yappplus.session.application.ActiveGenerationConflictException
 import backend.yappplus.session.application.CurrentWeekSessionConflictException
 import backend.yappplus.session.application.CurrentWeekSessionDetailView
 import backend.yappplus.session.application.CurrentWeekSessionView
+import backend.yappplus.session.application.CurrentGenerationNotFoundException
 import backend.yappplus.session.application.FindCurrentWeekSessionUseCase
 import backend.yappplus.user.UserId
 import io.swagger.v3.oas.annotations.Operation
@@ -43,8 +44,8 @@ data class CurrentWeekSessionDetailResponse(
     val date: LocalDate,
     @field:Schema(description = "세션 시작 시간", example = "14:00:00")
     val startTime: LocalTime,
-    @field:Schema(description = "세션 장소", example = "DMC 첨단산업센터")
-    val location: String,
+    @field:Schema(description = "세션 장소. 팀 세션이면 null", example = "DMC 첨단산업센터", nullable = true)
+    val location: String?,
     @field:Schema(
         description = "출석 UI 상태. 현재 기수 PLAYER 아님, 시간 전/종료 후, 출석 가능",
         allowableValues = ["NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE"],
@@ -73,8 +74,13 @@ class CurrentWeekSessionController(
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "조회 성공. 현재 활동 기수 또는 토요일 세션이 없으면 session은 null",
+                description = "조회 성공. 토요일 세션이 없으면 session은 null",
                 content = [Content(schema = Schema(implementation = CurrentWeekSessionResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description = "CURRENT_GENERATION_NOT_FOUND",
+                content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
             ApiResponse(
                 responseCode = "401",
@@ -102,6 +108,11 @@ class CurrentWeekSessionController(
     fun currentWeekSessionConflict(exception: CurrentWeekSessionConflictException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT)
             .body(ErrorResponse("CURRENT_WEEK_SESSION_CONFLICT", exception.message))
+
+    @ExceptionHandler(CurrentGenerationNotFoundException::class)
+    fun currentGenerationNotFound(exception: CurrentGenerationNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ErrorResponse("CURRENT_GENERATION_NOT_FOUND", exception.message))
 }
 
 private fun CurrentWeekSessionView.toResponse(): CurrentWeekSessionResponse = CurrentWeekSessionResponse(

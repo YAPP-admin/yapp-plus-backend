@@ -16,7 +16,7 @@ class UserAuthenticationFilter(
     private val clock: Clock,
 ) : OncePerRequestFilter() {
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestPath() != CURRENT_WEEK_SESSION_PATH ||
+        request.requestPath() !in USER_SESSION_PATHS ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in AUTHENTICATED_METHODS
 
@@ -45,7 +45,10 @@ class UserAuthenticationFilter(
     }
 
     private companion object {
-        const val CURRENT_WEEK_SESSION_PATH = "/api/sessions/current-week"
+        val USER_SESSION_PATHS = setOf(
+            "/api/sessions/current-week",
+            "/api/generations/current/sessions",
+        )
         val AUTHENTICATED_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
     }
 }

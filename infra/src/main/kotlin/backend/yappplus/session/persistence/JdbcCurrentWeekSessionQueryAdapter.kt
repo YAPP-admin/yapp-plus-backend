@@ -5,6 +5,8 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.session.application.CurrentWeekSessionQueryPort
+import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
+import backend.yappplus.user.Generation
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
@@ -17,7 +19,7 @@ import java.time.LocalDate
 @Repository
 internal class JdbcCurrentWeekSessionQueryAdapter(
     private val jdbcTemplate: JdbcTemplate,
-) : CurrentWeekSessionQueryPort {
+) : CurrentWeekSessionQueryPort, CurrentGenerationSessionsQueryPort {
     override fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId> = translatePersistenceFailure {
         jdbcTemplate.query(
             """
@@ -56,10 +58,9 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                     type = SessionType.valueOf(resultSet.getString("session_type")),
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
-                    location = SessionLocation(
-                        name = resultSet.getString("location_name"),
-                        url = resultSet.getString("location_url"),
-                    ),
+                    location = resultSet.getString("location_name")?.let {
+                        SessionLocation(it, resultSet.getString("location_url"))
+                    },
                 )
             },
             generationId.value,
@@ -80,5 +81,53 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                 userId.value,
                 generationId.value,
             ).singleOrNull()
+        }
+
+    override fun findActiveGenerations(onDate: LocalDate): List<Generation> = translatePersistenceFailure {
+        jdbcTemplate.query(
+            """
+            SELECT id, number, name, activity_started_at, activity_ended_at
+            FROM generations
+            WHERE activity_started_at <= ? AND activity_ended_at >= ?
+            ORDER BY id
+            """.trimIndent(),
+            { resultSet, _ ->
+                Generation(
+                    id = GenerationId(resultSet.getLong("id")),
+                    number = resultSet.getInt("number"),
+                    name = resultSet.getString("name"),
+                    activityStartedAt = resultSet.getObject("activity_started_at", LocalDate::class.java),
+                    activityEndedAt = resultSet.getObject("activity_ended_at", LocalDate::class.java),
+                )
+            },
+            onDate,
+            onDate,
+        )
+    }
+
+    override fun findActiveSessions(generationId: GenerationId): List<GenerationSession> =
+        translatePersistenceFailure {
+            jdbcTemplate.query(
+                """
+                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+                FROM sessions
+                WHERE generation_id = ? AND deleted_at IS NULL
+                ORDER BY starts_at, id
+                """.trimIndent(),
+                { resultSet, _ ->
+                    GenerationSession(
+                        id = SessionId(resultSet.getLong("id")),
+                        generationId = GenerationId(resultSet.getLong("generation_id")),
+                        name = resultSet.getString("name"),
+                        type = SessionType.valueOf(resultSet.getString("session_type")),
+                        startsAt = resultSet.getTimestamp("starts_at").toInstant(),
+                        endsAt = resultSet.getTimestamp("ends_at").toInstant(),
+                        location = resultSet.getString("location_name")?.let {
+                            SessionLocation(it, resultSet.getString("location_url"))
+                        },
+                    )
+                },
+                generationId.value,
+            )
         }
 }

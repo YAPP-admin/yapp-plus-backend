@@ -30,8 +30,8 @@ internal class SessionJpaEntity(
     @Column(name = "ends_at", nullable = false)
     var endsAt: Instant,
 
-    @Column(name = "location_name", nullable = false, length = 200)
-    var locationName: String,
+    @Column(name = "location_name", length = 200)
+    var locationName: String?,
 
     @Column(name = "location_url", length = 2_048)
     var locationUrl: String? = null,

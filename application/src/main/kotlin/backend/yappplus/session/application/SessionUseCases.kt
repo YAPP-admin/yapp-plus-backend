@@ -13,7 +13,7 @@ import java.time.ZoneId
 data class CreateSessionCommand(
     val generationId: GenerationId,
     val name: String,
-    val location: String,
+    val location: String?,
     val date: LocalDate,
     val startTime: LocalTime,
     val endTime: LocalTime,
@@ -34,7 +34,6 @@ data class SessionAttendanceSummary(
 )
 
 enum class SessionAttendanceStatus {
-    NOT_APPLICABLE,
     NOT_STARTED,
     STARTED,
 }
@@ -42,7 +41,7 @@ enum class SessionAttendanceStatus {
 data class SessionView(
     val sessionId: SessionId,
     val name: String,
-    val location: String,
+    val location: String?,
     val date: LocalDate,
     val startTime: LocalTime,
     val endTime: LocalTime,
@@ -53,7 +52,7 @@ data class SessionView(
 data class SessionListView(
     val totalCount: Int,
     val allCount: Int,
-    val offlineCount: Int,
+    val regularCount: Int,
     val teamCount: Int,
     val sessions: List<SessionView>,
 )
@@ -90,7 +89,7 @@ class SessionManagementService(
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
             endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
-            location = SessionLocation(command.location.trim()),
+            location = command.location?.trim()?.takeIf(String::isNotBlank)?.let(::SessionLocation),
         )
         return transactionRunner.required { port.insert(session) }
     }
@@ -103,7 +102,7 @@ class SessionManagementService(
         return SessionListView(
             totalCount = filtered.size,
             allCount = all.size,
-            offlineCount = all.count { it.type == SessionType.OFFLINE },
+            regularCount = all.count { it.type == SessionType.REGULAR },
             teamCount = all.count { it.type == SessionType.TEAM },
             sessions = filtered.map(::toView),
         )
@@ -120,7 +119,6 @@ class SessionManagementService(
     private fun toView(record: SessionRecord): SessionView {
         val session = record.session
         val status = when {
-            session.type == SessionType.TEAM -> SessionAttendanceStatus.NOT_APPLICABLE
             !record.attendanceStarted -> SessionAttendanceStatus.NOT_STARTED
             else -> SessionAttendanceStatus.STARTED
         }
@@ -132,7 +130,7 @@ class SessionManagementService(
         return SessionView(
             sessionId = requireNotNull(session.id),
             name = session.name,
-            location = session.location.name,
+            location = session.location?.name,
             date = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalDate(),
             startTime = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             endTime = session.endsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),

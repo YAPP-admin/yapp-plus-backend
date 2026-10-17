@@ -73,7 +73,6 @@ class SessionAttendanceCodeState(
             issuedByUserId: UserId,
             issuedAt: Instant,
         ): SessionAttendanceCodeState {
-            session.requireAttendanceSupported()
             val sessionId = requireNotNull(session.id) { "Session must be persisted before issuing an attendance code." }
             return SessionAttendanceCodeState(
                 sessionId = sessionId,

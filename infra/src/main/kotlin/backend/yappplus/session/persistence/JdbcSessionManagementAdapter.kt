@@ -49,8 +49,8 @@ internal class JdbcSessionManagementAdapter(
                 session.type.name,
                 Timestamp.from(session.startsAt),
                 Timestamp.from(session.endsAt),
-                session.location.name,
-                session.location.url,
+                session.location?.name,
+                session.location?.url,
                 )!!,
             )
         } catch (exception: DataIntegrityViolationException) {
@@ -173,10 +173,9 @@ internal class JdbcSessionManagementAdapter(
                     type = SessionType.valueOf(resultSet.getString("session_type")),
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
-                    location = SessionLocation(
-                        name = resultSet.getString("location_name"),
-                        url = resultSet.getString("location_url"),
-                    ),
+                    location = resultSet.getString("location_name")?.let {
+                        SessionLocation(it, resultSet.getString("location_url"))
+                    },
                 ),
                 attendanceStarted = resultSet.getBoolean("attendance_started"),
                 totalCount = resultSet.getInt("total_count"),
