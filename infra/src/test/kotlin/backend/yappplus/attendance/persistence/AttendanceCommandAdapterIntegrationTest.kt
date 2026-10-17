@@ -60,17 +60,17 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     val clock = Clock.fixed(Instant.parse("2026-10-17T04:00:00Z"), ZoneOffset.UTC)
 
     given("플레이어와 다른 상태의 멤버가 있는 오프라인 세션") {
-        val fixture = createFixture(jdbcTemplate, cohortNumber = 101, subjectPrefix = "snapshot")
-        val playerId = insertMember(jdbcTemplate, fixture.cohortId, "snapshot-player", "PLAYER")
-        insertMember(jdbcTemplate, fixture.cohortId, "snapshot-deferred", "DEFERRED")
-        insertMember(jdbcTemplate, fixture.cohortId, "snapshot-ob", "OB", joinedAs = "OB")
+        val fixture = createFixture(jdbcTemplate, generationNumber = 101, subjectPrefix = "snapshot")
+        val playerId = insertMember(jdbcTemplate, fixture.generationId, "snapshot-player", "PLAYER")
+        insertMember(jdbcTemplate, fixture.generationId, "snapshot-deferred", "DEFERRED")
+        insertMember(jdbcTemplate, fixture.generationId, "snapshot-ob", "OB", joinedAs = "OB")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(1_234), clock)
 
         `when`("출석을 시작한 뒤 새 PLAYER를 추가하고 코드를 재발급하면") {
             val started = service.startAttendance(
                 StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
             )
-            insertMember(jdbcTemplate, fixture.cohortId, "snapshot-late-player", "PLAYER")
+            insertMember(jdbcTemplate, fixture.generationId, "snapshot-late-player", "PLAYER")
             service.reissueAttendanceCode(
                 ReissueAttendanceCodeCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
             )
@@ -87,8 +87,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     }
 
     given("장소 URL이 없는 text-only 오프라인 세션") {
-        val fixture = createFixture(jdbcTemplate, cohortNumber = 105, subjectPrefix = "text-location", locationUrl = null)
-        insertMember(jdbcTemplate, fixture.cohortId, "text-location-player", "PLAYER")
+        val fixture = createFixture(jdbcTemplate, generationNumber = 105, subjectPrefix = "text-location", locationUrl = null)
+        insertMember(jdbcTemplate, fixture.generationId, "text-location-player", "PLAYER")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_678), clock)
 
         `when`("출석을 시작하면") {
@@ -103,11 +103,11 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     }
 
     given("시작 전에 일부 출석 행이 존재하는 세션") {
-        val fixture = createFixture(jdbcTemplate, cohortNumber = 102, subjectPrefix = "rollback")
-        val playerId = insertMember(jdbcTemplate, fixture.cohortId, "rollback-player", "PLAYER")
+        val fixture = createFixture(jdbcTemplate, generationNumber = 102, subjectPrefix = "rollback")
+        val playerId = insertMember(jdbcTemplate, fixture.generationId, "rollback-player", "PLAYER")
         jdbcTemplate.update(
-            "INSERT INTO attendance_records (cohort_id, session_id, membership_id) VALUES (?, ?, ?)",
-            fixture.cohortId,
+            "INSERT INTO attendance_records (generation_id, session_id, membership_id) VALUES (?, ?, ?)",
+            fixture.generationId,
             fixture.sessionId,
             playerId,
         )
@@ -125,8 +125,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     }
 
     given("출석 대상 플레이어와 발급된 코드") {
-        val fixture = createFixture(jdbcTemplate, cohortNumber = 103, subjectPrefix = "verify")
-        val playerId = insertMember(jdbcTemplate, fixture.cohortId, "verify-player", "PLAYER")
+        val fixture = createFixture(jdbcTemplate, generationNumber = 103, subjectPrefix = "verify")
+        val playerId = insertMember(jdbcTemplate, fixture.generationId, "verify-player", "PLAYER")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(3_456), clock)
         service.startAttendance(
             StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
@@ -166,8 +166,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     }
 
     given("같은 세션에 동시에 들어온 두 최초 발급 요청") {
-        val fixture = createFixture(jdbcTemplate, cohortNumber = 104, subjectPrefix = "concurrent")
-        insertMember(jdbcTemplate, fixture.cohortId, "concurrent-player", "PLAYER")
+        val fixture = createFixture(jdbcTemplate, generationNumber = 104, subjectPrefix = "concurrent")
+        insertMember(jdbcTemplate, fixture.generationId, "concurrent-player", "PLAYER")
         val backendProcessIds = ConcurrentHashMap.newKeySet<Int>()
         val recordingRunner = object : TransactionRunner {
             override fun <T : Any> required(block: () -> T): T = transactionRunner.required {
@@ -279,7 +279,7 @@ private fun attendanceStatus(
 )!!
 
 private data class AttendanceFixture(
-    val cohortId: Long,
+    val generationId: Long,
     val staffUserId: Long,
     val sessionId: Long,
 )
@@ -288,25 +288,25 @@ private val phoneSequence = AtomicLong(10_000_000)
 
 private fun createFixture(
     jdbcTemplate: JdbcTemplate,
-    cohortNumber: Int,
+    generationNumber: Int,
     subjectPrefix: String,
     locationUrl: String? = "https://example.com/location",
 ): AttendanceFixture {
-    val cohortId = jdbcTemplate.queryForObject(
+    val generationId = jdbcTemplate.queryForObject(
         """
-        INSERT INTO cohorts (number, name, activity_started_at, activity_ended_at)
+        INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
         VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
         RETURNING id
         """.trimIndent(),
         Long::class.java,
-        cohortNumber,
-        "${cohortNumber}기",
+        generationNumber,
+        "${generationNumber}기",
     )!!
     val staffUserId = insertUser(jdbcTemplate, "$subjectPrefix-staff")
     val sessionId = jdbcTemplate.queryForObject(
         """
         INSERT INTO sessions (
-            cohort_id, name, session_type, starts_at, ends_at, location_name, location_url
+            generation_id, name, session_type, starts_at, ends_at, location_name, location_url
         ) VALUES (
             ?, '정기 세션', 'OFFLINE',
             TIMESTAMPTZ '2026-10-17 14:00:00+09',
@@ -317,15 +317,15 @@ private fun createFixture(
         RETURNING id
         """.trimIndent(),
         Long::class.java,
-        cohortId,
+        generationId,
         locationUrl,
     )!!
-    return AttendanceFixture(cohortId, staffUserId, sessionId)
+    return AttendanceFixture(generationId, staffUserId, sessionId)
 }
 
 private fun insertMember(
     jdbcTemplate: JdbcTemplate,
-    cohortId: Long,
+    generationId: Long,
     oidcSubject: String,
     status: String,
     joinedAs: String = "PLAYER",
@@ -334,13 +334,13 @@ private fun insertMember(
     return jdbcTemplate.queryForObject(
         """
         INSERT INTO memberships (
-            user_id, cohort_id, joined_as, status, joined_at, status_changed_at
+            user_id, generation_id, joined_as, status, joined_at, status_changed_at
         ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         RETURNING id
         """.trimIndent(),
         Long::class.java,
         userId,
-        cohortId,
+        generationId,
         joinedAs,
         status,
     )!!

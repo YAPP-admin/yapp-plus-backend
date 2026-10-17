@@ -28,8 +28,8 @@ import java.time.LocalDate
     ],
 )
 internal class AttendanceRecordJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "session_id", nullable = false, updatable = false)
     var sessionId: Long,
@@ -85,8 +85,8 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Column(name = "attendance_record_id", nullable = false, updatable = false)
     var attendanceRecordId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "presence_status", nullable = false, updatable = false, length = 20)
@@ -145,13 +145,13 @@ internal class AttendanceRecordHistoryIncidentJpaEntity(
     uniqueConstraints = [
         UniqueConstraint(
             name = "uk_attendance_reports_member_week",
-            columnNames = ["membership_id", "cohort_id", "reporting_week_start"],
+            columnNames = ["membership_id", "generation_id", "reporting_week_start"],
         ),
     ],
 )
 internal class AttendanceReportJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "membership_id", nullable = false, updatable = false)
     var membershipId: Long,
@@ -212,8 +212,8 @@ internal class AttendanceReportHistoryJpaEntity(
     @Column(name = "attendance_report_id", nullable = false, updatable = false)
     var attendanceReportId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "assignment_status", nullable = false, updatable = false, length = 30)

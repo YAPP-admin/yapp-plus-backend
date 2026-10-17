@@ -52,8 +52,8 @@ class MembershipApplicationTest : BehaviorSpec({
 
 private fun anApplication(submittedAt: Instant) = MembershipApplication(
     userId = UserId(1),
-    cohortId = CohortId(29),
-    rosterEntryId = CohortRosterEntryId(1),
+    generationId = GenerationId(29),
+    rosterEntryId = GenerationRosterEntryId(1),
     appliedName = "플레이어",
     appliedPhoneNumber = PhoneNumber("+821012345678"),
     submittedAt = submittedAt,
@@ -62,7 +62,7 @@ private fun anApplication(submittedAt: Instant) = MembershipApplication(
 private fun persistedPlayerMembership(id: MembershipId = MembershipId(10)) = Membership(
     id = id,
     userId = UserId(1),
-    cohortId = CohortId(29),
+    generationId = GenerationId(29),
     joinedAs = MembershipEntryRole.PLAYER,
     status = MembershipStatus.PLAYER,
     joinedAt = Instant.parse("2026-10-13T01:01:00Z"),
@@ -71,7 +71,7 @@ private fun persistedPlayerMembership(id: MembershipId = MembershipId(10)) = Mem
 private fun persistedObMembership() = Membership(
     id = MembershipId(20),
     userId = UserId(2),
-    cohortId = CohortId(29),
+    generationId = GenerationId(29),
     joinedAs = MembershipEntryRole.OB,
     status = MembershipStatus.OB,
     joinedAt = Instant.parse("2026-10-01T00:00:00Z"),

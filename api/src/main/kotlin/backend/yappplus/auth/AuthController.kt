@@ -637,7 +637,7 @@ data class ErrorResponse(
             "AUTHENTICATION_STATE_INVALID",
             "USER_ALREADY_EXISTS",
             "INVALID_REQUEST",
-            "COHORT_NOT_FOUND",
+            "GENERATION_NOT_FOUND",
             "SESSION_NOT_FOUND",
             "SESSION_DELETE_CONFLICT",
             "INVALID_SESSION_REQUEST",

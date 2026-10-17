@@ -6,7 +6,7 @@ import backend.yappplus.user.GenerationAuthorityCode
 @Retention(AnnotationRetention.RUNTIME)
 annotation class RequiresGenerationAuthority(
     val authority: GenerationAuthorityCode,
-    val targetGenerationVariable: String = "cohortId",
+    val targetGenerationVariable: String = "generationId",
 )
 
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)

@@ -18,8 +18,8 @@ enum class MembershipApplicationStatus {
 class MembershipApplication(
     val id: MembershipApplicationId? = null,
     val userId: UserId,
-    val cohortId: CohortId,
-    val rosterEntryId: CohortRosterEntryId?,
+    val generationId: GenerationId,
+    val rosterEntryId: GenerationRosterEntryId?,
     val appliedName: String,
     val appliedPhoneNumber: PhoneNumber,
     val submittedAt: Instant,
@@ -59,8 +59,8 @@ class MembershipApplication(
     ) {
         requirePendingReview(reviewedAt)
         require(approvedMembership.id != null) { "Approved membership must be persisted." }
-        require(approvedMembership.userId == userId && approvedMembership.cohortId == cohortId) {
-            "Approved membership must belong to the applicant and cohort."
+        require(approvedMembership.userId == userId && approvedMembership.generationId == generationId) {
+            "Approved membership must belong to the applicant and generation."
         }
         require(
             approvedMembership.joinedAs == MembershipEntryRole.PLAYER &&

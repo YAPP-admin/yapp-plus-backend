@@ -79,8 +79,8 @@ internal class MemberReviewHistoryJpaEntity(
     @Column(name = "position", length = 20, updatable = false)
     var position: Position? = null,
 
-    @Column(name = "cohort_id", updatable = false)
-    var cohortId: Long? = null,
+    @Column(name = "generation_id", updatable = false)
+    var generationId: Long? = null,
 
     @Column(name = "roster_entry_id", updatable = false)
     var rosterEntryId: Long? = null,

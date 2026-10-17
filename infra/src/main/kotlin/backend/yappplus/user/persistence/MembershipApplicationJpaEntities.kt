@@ -1,6 +1,6 @@
 package backend.yappplus.user.persistence
 
-import backend.yappplus.user.CohortRosterEntryStatus
+import backend.yappplus.user.GenerationRosterEntryStatus
 import backend.yappplus.user.MembershipApplicationStatus
 import backend.yappplus.user.Position
 import jakarta.persistence.Column
@@ -16,17 +16,17 @@ import java.time.Instant
 
 @Entity
 @Table(
-    name = "cohort_roster_entries",
+    name = "generation_roster_entries",
     uniqueConstraints = [
         UniqueConstraint(
-            name = "uk_cohort_roster_entries_cohort_phone",
-            columnNames = ["cohort_id", "phone_number"],
+            name = "uk_generation_roster_entries_generation_phone",
+            columnNames = ["generation_id", "phone_number"],
         ),
     ],
 )
-internal class CohortRosterEntryJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+internal class GenerationRosterEntryJpaEntity(
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "name", nullable = false, length = 100)
     var name: String,
@@ -40,7 +40,7 @@ internal class CohortRosterEntryJpaEntity(
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
-    var status: CohortRosterEntryStatus = CohortRosterEntryStatus.AVAILABLE,
+    var status: GenerationRosterEntryStatus = GenerationRosterEntryStatus.AVAILABLE,
 
     @Column(name = "registered_by_user_id", nullable = false, updatable = false)
     var registeredByUserId: Long,
@@ -62,8 +62,8 @@ internal class MembershipApplicationJpaEntity(
     @Column(name = "user_id", nullable = false, updatable = false)
     var userId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "roster_entry_id", updatable = false)
     var rosterEntryId: Long? = null,

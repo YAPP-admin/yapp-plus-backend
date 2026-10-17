@@ -9,8 +9,8 @@ import jakarta.persistence.Table
 import java.time.LocalDate
 
 @Entity
-@Table(name = "cohorts")
-internal class CohortJpaEntity(
+@Table(name = "generations")
+internal class GenerationJpaEntity(
     @Column(name = "number", nullable = false, unique = true)
     var number: Int,
 

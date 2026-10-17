@@ -6,7 +6,7 @@ import backend.yappplus.user.GenerationAuthorityScope
 import backend.yappplus.user.GenerationAuthorizationRequest
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.member.application.StaffAuthorization
-import backend.yappplus.user.persistence.CohortJpaEntity
+import backend.yappplus.user.persistence.GenerationJpaEntity
 import backend.yappplus.user.persistence.GenerationAuthorityPolicyJpaEntity
 import backend.yappplus.user.persistence.GenerationStaffJpaEntity
 import backend.yappplus.user.persistence.UserJpaEntity
@@ -49,7 +49,7 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
         val memberId = jdbcTemplate.insertUser("approved-member", "+821010000101")
         jdbcTemplate.insertApprovedMember(memberId)
         val token = jdbcTemplate.insertSession(memberId, "approved-member-token", now)
-        val targetGenerationId = jdbcTemplate.insertCohort(30, LocalDate.parse("2026-10-01"))
+        val targetGenerationId = jdbcTemplate.insertGeneration(30, LocalDate.parse("2026-10-01"))
 
         GenerationAuthorityCode.entries
             .filterNot { it == GenerationAuthorityCode.SUPER_STAFF }
@@ -63,8 +63,8 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
 
     test("일반 STAFF는 OWN 전체 권한과 PREVIOUS 일반 조회만 허용한다") {
         val staffUserId = jdbcTemplate.insertUser("generation-staff", "+821010000102")
-        val ownGenerationId = jdbcTemplate.insertCohort(30, LocalDate.parse("2026-10-01"))
-        val previousGenerationId = jdbcTemplate.insertCohort(29, LocalDate.parse("2026-04-01"))
+        val ownGenerationId = jdbcTemplate.insertGeneration(30, LocalDate.parse("2026-10-01"))
+        val previousGenerationId = jdbcTemplate.insertGeneration(29, LocalDate.parse("2026-04-01"))
         jdbcTemplate.insertGenerationStaff(staffUserId, ownGenerationId, now)
         val token = jdbcTemplate.insertSession(staffUserId, "generation-staff-token", now)
 
@@ -94,7 +94,7 @@ internal class JpaGenerationAuthorityAdapterIntegrationTest @Autowired construct
     test("SUPER_STAFF는 ANY 정책이 비활성화되면 즉시 거부된다") {
         val superStaffId = jdbcTemplate.insertUser("super-staff", "+821010000103")
         jdbcTemplate.insertGlobalAuthority(superStaffId, now)
-        val targetGenerationId = jdbcTemplate.insertCohort(31, LocalDate.parse("2027-01-01"))
+        val targetGenerationId = jdbcTemplate.insertGeneration(31, LocalDate.parse("2027-01-01"))
         val token = jdbcTemplate.insertSession(superStaffId, "super-staff-token", now)
 
         adapter.authorize(
@@ -173,9 +173,9 @@ private fun JdbcTemplate.insertSession(userId: Long, token: String, now: Instant
     return token
 }
 
-private fun JdbcTemplate.insertCohort(number: Int, activityStartedAt: LocalDate): Long = queryForObject(
+private fun JdbcTemplate.insertGeneration(number: Int, activityStartedAt: LocalDate): Long = queryForObject(
     """
-    INSERT INTO cohorts (number, name, activity_started_at, activity_ended_at)
+    INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
     VALUES (?, ?, ?, ?)
     RETURNING id
     """.trimIndent(),

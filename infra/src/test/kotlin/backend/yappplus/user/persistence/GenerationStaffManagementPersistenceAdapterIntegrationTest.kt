@@ -32,7 +32,7 @@ import java.time.Instant
 internal class GenerationStaffManagementPersistenceAdapterIntegrationTest @Autowired constructor(
     private val port: GenerationStaffManagementPort,
     private val userRepository: UserJpaRepository,
-    private val cohortRepository: CohortJpaRepository,
+    private val generationRepository: GenerationJpaRepository,
     private val jdbcTemplate: JdbcTemplate,
 ) : BehaviorSpec({
     given("회수된 기수별 STAFF 배정") {
@@ -40,8 +40,8 @@ internal class GenerationStaffManagementPersistenceAdapterIntegrationTest @Autow
         val secondGrantorId = saveUser(userRepository, "second-grantor", "+821010000002")
         val staffUserId = saveUser(userRepository, "staff-subject", "+821010000003")
         val generationId = requireNotNull(
-            cohortRepository.save(
-                CohortJpaEntity(
+            generationRepository.save(
+                GenerationJpaEntity(
                     number = 101,
                     name = "101기",
                     activityStartedAt = java.time.LocalDate.parse("2026-01-01"),

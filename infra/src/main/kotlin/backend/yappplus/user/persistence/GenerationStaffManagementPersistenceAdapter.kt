@@ -13,16 +13,16 @@ import java.time.Instant
 internal class GenerationStaffManagementPersistenceAdapter(
     private val staffRepository: GenerationStaffJpaRepository,
     private val userRepository: UserJpaRepository,
-    private val cohortRepository: CohortJpaRepository,
+    private val generationRepository: GenerationJpaRepository,
     private val membershipRepository: MembershipJpaRepository,
 ) : GenerationStaffManagementPort {
     @Transactional
     override fun grant(command: GrantGenerationStaffCommand, grantedByUserId: Long, now: Instant): GenerationStaffView {
         val user = userRepository.findForUpdate(command.userId) ?: throw MemberNotFoundException(command.userId)
-        val generation = cohortRepository.findById(command.generationId).orElseThrow {
+        val generation = generationRepository.findById(command.generationId).orElseThrow {
             MemberConflictException("Generation was not found: ${command.generationId}")
         }
-        if (membershipRepository.findByUser_IdAndCohort_Id(command.userId, command.generationId) != null) {
+        if (membershipRepository.findByUser_IdAndGeneration_Id(command.userId, command.generationId) != null) {
             throw MemberConflictException("A membership already exists for this generation.")
         }
         val existing = staffRepository.findActiveForUpdate(command.userId, command.generationId)

@@ -14,8 +14,8 @@ import java.time.Instant
 @Entity
 @Table(name = "sessions")
 internal class SessionJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "name", nullable = false, length = 100)
     var name: String,

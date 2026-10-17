@@ -3,7 +3,7 @@ package backend.yappplus.session
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.session.application.CreateSessionCommand
 import backend.yappplus.session.application.CreateSessionUseCase
-import backend.yappplus.session.application.CohortNotFoundException
+import backend.yappplus.session.application.GenerationNotFoundException
 import backend.yappplus.session.application.DeleteSessionUseCase
 import backend.yappplus.session.application.FindSessionsUseCase
 import backend.yappplus.session.application.SessionListQuery
@@ -13,7 +13,7 @@ import backend.yappplus.session.application.SessionDeleteConflictException
 import backend.yappplus.config.StaffSessionProperties
 import backend.yappplus.member.RequiresGenerationAuthority
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -94,7 +94,7 @@ enum class AttendanceSummaryStatus {
 }
 
 @RestController
-@RequestMapping("/api/staff/cohorts/{cohortId}/sessions")
+@RequestMapping("/api/staff/generations/{generationId}/sessions")
 @Tag(name = "Staff Sessions", description = "기수별 세션 등록·조회·삭제")
 @SecurityRequirement(name = "bearerAuth")
 class SessionController(
@@ -117,13 +117,13 @@ class SessionController(
     @PostMapping
     @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     fun create(
-        @PathVariable cohortId: Long,
+        @PathVariable generationId: Long,
         @RequestBody request: CreateSessionRequest,
     ): ResponseEntity<CreateSessionResponse> {
         if (!properties.writeEnabled) throw SessionManagementDisabledException()
         val sessionId = createSession.create(
             CreateSessionCommand(
-                cohortId = CohortId(cohortId),
+                generationId = GenerationId(generationId),
                 name = request.name,
                 location = request.location,
                 date = request.date,
@@ -147,14 +147,14 @@ class SessionController(
     @GetMapping
     @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
     fun find(
-        @PathVariable cohortId: Long,
+        @PathVariable generationId: Long,
         @Parameter(
             description = "세션 유형. 생략하면 ALL",
             `in` = ParameterIn.QUERY,
         )
         @RequestParam(defaultValue = "ALL") type: SessionTypeFilter,
     ): SessionListResponse = findSessions.find(
-        SessionListQuery(CohortId(cohortId), type.toSessionType()),
+        SessionListQuery(GenerationId(generationId), type.toSessionType()),
     ).toResponse()
 
     @Operation(summary = "기수 세션 삭제", description = "출석이 시작되지 않은 세션 한 건을 soft delete한다.")
@@ -171,15 +171,15 @@ class SessionController(
     @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(
-        @PathVariable cohortId: Long,
+        @PathVariable generationId: Long,
         @PathVariable sessionId: Long,
     ) {
-        deleteSession.delete(CohortId(cohortId), backend.yappplus.session.SessionId(sessionId))
+        deleteSession.delete(GenerationId(generationId), backend.yappplus.session.SessionId(sessionId))
     }
 
-    @ExceptionHandler(CohortNotFoundException::class)
-    fun cohortNotFound(exception: CohortNotFoundException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("COHORT_NOT_FOUND", exception.message))
+    @ExceptionHandler(GenerationNotFoundException::class)
+    fun generationNotFound(exception: GenerationNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("GENERATION_NOT_FOUND", exception.message))
 
     @ExceptionHandler(SessionNotFoundException::class)
     fun sessionNotFound(exception: SessionNotFoundException): ResponseEntity<ErrorResponse> =

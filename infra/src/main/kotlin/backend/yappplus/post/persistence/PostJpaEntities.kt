@@ -32,8 +32,8 @@ internal class PostCategoryJpaEntity(
 @Entity
 @Table(name = "audience_sets")
 internal class AudienceSetJpaEntity(
-    @Column(name = "owner_cohort_id", nullable = false, updatable = false)
-    var ownerCohortId: Long,
+    @Column(name = "owner_generation_id", nullable = false, updatable = false)
+    var ownerGenerationId: Long,
 
     @Column(name = "created_by_user_id", nullable = false, updatable = false)
     var createdByUserId: Long,
@@ -95,8 +95,8 @@ internal class AudienceUserTargetJpaEntity(
 @Entity
 @Table(name = "posts")
 internal class PostJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "author_user_id", nullable = false, updatable = false)
     var authorUserId: Long,
@@ -128,8 +128,8 @@ internal class AssignmentPostDetailJpaEntity(
     @Column(name = "post_id", nullable = false, updatable = false)
     var postId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "deadline_at", nullable = false)
     var deadlineAt: Instant,

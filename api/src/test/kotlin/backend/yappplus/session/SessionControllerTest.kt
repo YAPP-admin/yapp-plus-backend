@@ -9,7 +9,7 @@ import backend.yappplus.session.application.SessionAttendanceStatus
 import backend.yappplus.session.application.SessionAttendanceSummary
 import backend.yappplus.session.application.SessionListQuery
 import backend.yappplus.session.application.SessionListView
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -39,7 +39,7 @@ internal class SessionControllerTest @Autowired constructor(
 ) : FunSpec({
     test("세션 등록 요청을 생성 유스케이스로 전달하고 201을 반환한다") {
         mockMvc.perform(
-            post("/api/staff/cohorts/33/sessions")
+            post("/api/staff/generations/33/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     """{"name":"정기 세션","location":"강남 모임 공간","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"OFFLINE"}""",
@@ -51,7 +51,7 @@ internal class SessionControllerTest @Autowired constructor(
 
     test("세션 목록은 필터 count와 출결 요약을 반환한다") {
         mockMvc.perform(
-            get("/api/staff/cohorts/33/sessions")
+            get("/api/staff/generations/33/sessions")
                 .queryParam("type", "OFFLINE"),
         )
             .andExpect(status().isOk)
@@ -61,12 +61,12 @@ internal class SessionControllerTest @Autowired constructor(
     }
 
     test("세션 삭제는 204를 반환한다") {
-        mockMvc.perform(delete("/api/staff/cohorts/33/sessions/42"))
+        mockMvc.perform(delete("/api/staff/generations/33/sessions/42"))
             .andExpect(status().isNoContent)
     }
 
     test("지원하지 않는 세션 유형은 400과 오류 코드를 반환한다") {
-        mockMvc.perform(get("/api/staff/cohorts/33/sessions").queryParam("type", "UNKNOWN"))
+        mockMvc.perform(get("/api/staff/generations/33/sessions").queryParam("type", "UNKNOWN"))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_SESSION_REQUEST"))
     }
@@ -115,5 +115,5 @@ internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, D
         ),
     )
 
-    override fun delete(cohortId: CohortId, sessionId: SessionId) = Unit
+    override fun delete(generationId: GenerationId, sessionId: SessionId) = Unit
 }

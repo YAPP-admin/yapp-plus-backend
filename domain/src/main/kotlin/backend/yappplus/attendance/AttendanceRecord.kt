@@ -1,7 +1,7 @@
 package backend.yappplus.attendance
 
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import java.time.Instant
 
@@ -35,7 +35,7 @@ data class AttendanceIncident(
 
 class AttendanceRecord(
     val id: AttendanceRecordId? = null,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val sessionId: SessionId,
     val membershipId: MembershipId,
     presenceStatus: AttendancePresenceStatus = AttendancePresenceStatus.UNDECIDED,

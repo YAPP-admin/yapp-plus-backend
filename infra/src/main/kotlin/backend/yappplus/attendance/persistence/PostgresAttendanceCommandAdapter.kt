@@ -4,11 +4,11 @@ import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
@@ -23,10 +23,10 @@ import java.time.Instant
 internal class PostgresAttendanceCommandAdapter(
     private val jdbcTemplate: JdbcTemplate,
 ) : AttendanceCommandPort {
-    override fun findSessionForUpdate(sessionId: SessionId): CohortSession? =
+    override fun findSessionForUpdate(sessionId: SessionId): GenerationSession? =
         findSessionWithLock(sessionId, "FOR UPDATE")
 
-    override fun findSessionForShare(sessionId: SessionId): CohortSession? =
+    override fun findSessionForShare(sessionId: SessionId): GenerationSession? =
         findSessionWithLock(sessionId, "FOR SHARE")
 
     override fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState? =
@@ -41,7 +41,7 @@ internal class PostgresAttendanceCommandAdapter(
                 """
                 INSERT INTO session_attendance_code_states (
                     session_id,
-                    cohort_id,
+                    generation_id,
                     current_code,
                     revision,
                     first_issued_at,
@@ -50,7 +50,7 @@ internal class PostgresAttendanceCommandAdapter(
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
                 state.sessionId.value,
-                state.cohortId.value,
+                state.generationId.value,
                 state.currentCode.value,
                 state.revision,
                 Timestamp.from(state.firstIssuedAt),
@@ -84,21 +84,21 @@ internal class PostgresAttendanceCommandAdapter(
         ) == 1
     }
 
-    override fun createPlayerAttendanceSnapshot(session: CohortSession): Int = translatePersistenceFailure {
+    override fun createPlayerAttendanceSnapshot(session: GenerationSession): Int = translatePersistenceFailure {
         jdbcTemplate.update(
             """
             WITH target_memberships AS MATERIALIZED (
-                SELECT id, cohort_id
+                SELECT id, generation_id
                 FROM memberships
-                WHERE cohort_id = ?
+                WHERE generation_id = ?
                   AND status = 'PLAYER'
                 FOR SHARE
             )
-            INSERT INTO attendance_records (cohort_id, session_id, membership_id)
-            SELECT cohort_id, ?, id
+            INSERT INTO attendance_records (generation_id, session_id, membership_id)
+            SELECT generation_id, ?, id
             FROM target_memberships
             """.trimIndent(),
-            session.cohortId.value,
+            session.generationId.value,
             requireNotNull(session.id).value,
         )
     }
@@ -128,10 +128,10 @@ internal class PostgresAttendanceCommandAdapter(
     private fun findSessionWithLock(
         sessionId: SessionId,
         lockingClause: String,
-    ): CohortSession? = translatePersistenceFailure {
+    ): GenerationSession? = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT id, cohort_id, name, session_type, starts_at, ends_at, location_name, location_url
+            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
             FROM sessions
             WHERE id = ?
               AND deleted_at IS NULL
@@ -148,7 +148,7 @@ internal class PostgresAttendanceCommandAdapter(
     ): SessionAttendanceCodeState? = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT session_id, cohort_id, current_code, revision,
+            SELECT session_id, generation_id, current_code, revision,
                    first_issued_at, last_issued_at, last_issued_by_user_id
             FROM session_attendance_code_states
             WHERE session_id = ?
@@ -161,9 +161,9 @@ internal class PostgresAttendanceCommandAdapter(
 
     private companion object {
         val sessionRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
-            CohortSession(
+            GenerationSession(
                 id = SessionId(resultSet.getLong("id")),
-                cohortId = CohortId(resultSet.getLong("cohort_id")),
+                generationId = GenerationId(resultSet.getLong("generation_id")),
                 name = resultSet.getString("name"),
                 type = SessionType.valueOf(resultSet.getString("session_type")),
                 startsAt = resultSet.getTimestamp("starts_at").toInstant(),
@@ -178,7 +178,7 @@ internal class PostgresAttendanceCommandAdapter(
         val codeStateRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
             SessionAttendanceCodeState(
                 sessionId = SessionId(resultSet.getLong("session_id")),
-                cohortId = CohortId(resultSet.getLong("cohort_id")),
+                generationId = GenerationId(resultSet.getLong("generation_id")),
                 currentCode = AttendanceCode(resultSet.getInt("current_code")),
                 revision = resultSet.getLong("revision"),
                 firstIssuedAt = resultSet.getTimestamp("first_issued_at").toInstant(),

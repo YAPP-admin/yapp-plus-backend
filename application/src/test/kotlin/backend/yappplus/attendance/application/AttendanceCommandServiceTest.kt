@@ -5,11 +5,11 @@ import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.TransactionRunner
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
@@ -156,7 +156,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 })
 
 private val SESSION_ID = SessionId(10)
-private val COHORT_ID = CohortId(28)
+private val GENERATION_ID = GenerationId(28)
 private val STAFF_USER_ID = UserId(30)
 private val PLAYER_MEMBERSHIP_ID = MembershipId(21)
 private val ISSUED_AT: Instant = Instant.parse("2026-10-17T03:00:00Z")
@@ -190,12 +190,12 @@ private class FakeAttendanceCommandPort(
     var updatedExpectedRevision: Long? = null
     var checkedInAt: Instant? = null
 
-    override fun findSessionForUpdate(sessionId: SessionId): CohortSession? {
+    override fun findSessionForUpdate(sessionId: SessionId): GenerationSession? {
         calls += "session:update"
         return session()
     }
 
-    override fun findSessionForShare(sessionId: SessionId): CohortSession? {
+    override fun findSessionForShare(sessionId: SessionId): GenerationSession? {
         calls += "session:share"
         return session()
     }
@@ -222,7 +222,7 @@ private class FakeAttendanceCommandPort(
         return true
     }
 
-    override fun createPlayerAttendanceSnapshot(session: CohortSession): Int {
+    override fun createPlayerAttendanceSnapshot(session: GenerationSession): Int {
         calls += "attendance:snapshot"
         snapshotCallCount += 1
         return 2
@@ -241,9 +241,9 @@ private class FakeAttendanceCommandPort(
     }
 }
 
-private fun session(): CohortSession = CohortSession(
+private fun session(): GenerationSession = GenerationSession(
     id = SESSION_ID,
-    cohortId = COHORT_ID,
+    generationId = GENERATION_ID,
     name = "정규 세션",
     type = SessionType.OFFLINE,
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
@@ -253,7 +253,7 @@ private fun session(): CohortSession = CohortSession(
 
 private fun issuedState(): SessionAttendanceCodeState = SessionAttendanceCodeState(
     sessionId = SESSION_ID,
-    cohortId = COHORT_ID,
+    generationId = GENERATION_ID,
     currentCode = AttendanceCode(1_234),
     revision = 1,
     firstIssuedAt = ISSUED_AT,

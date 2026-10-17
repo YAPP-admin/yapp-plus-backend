@@ -1,12 +1,12 @@
 package backend.yappplus.session.persistence
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.session.application.DeleteSessionResult
 import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionTransactionRunner
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -38,11 +38,11 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     private val jdbcTemplate: JdbcTemplate,
 ) : BehaviorSpec({
     given("기수에 등록된 세션") {
-        val cohortId = insertCohort(jdbcTemplate, 201)
+        val generationId = insertGeneration(jdbcTemplate, 201)
         val sessionId = transactionRunner.required {
             port.insert(
-                CohortSession(
-                    cohortId = CohortId(cohortId),
+                GenerationSession(
+                    generationId = GenerationId(generationId),
                     name = "text 장소 세션",
                     type = SessionType.OFFLINE,
                     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
@@ -53,7 +53,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
         }
 
         `when`("활성 세션을 조회하면") {
-            val sessions = port.findActive(CohortId(cohortId))
+            val sessions = port.findActive(GenerationId(generationId))
 
             then("URL 없이 저장된 장소와 빈 출결 요약을 반환한다") {
                 sessions.single().session.location.url shouldBe null
@@ -63,11 +63,11 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
         }
 
         `when`("세션을 soft delete하면") {
-            val result = transactionRunner.required { port.delete(CohortId(cohortId), sessionId) }
+            val result = transactionRunner.required { port.delete(GenerationId(generationId), sessionId) }
 
             then("삭제 결과를 반환하고 활성 목록에서 제외한다") {
                 result shouldBe DeleteSessionResult.DELETED
-                port.findActive(CohortId(cohortId)) shouldBe emptyList()
+                port.findActive(GenerationId(generationId)) shouldBe emptyList()
                 jdbcTemplate.queryForObject(
                     "SELECT deleted_at IS NOT NULL FROM sessions WHERE id = ?",
                     Boolean::class.java,
@@ -90,9 +90,9 @@ internal class SessionManagementAdapterIntegrationTestApplication {
     fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
 }
 
-private fun insertCohort(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
+private fun insertGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
     """
-    INSERT INTO cohorts (number, name, activity_started_at, activity_ended_at)
+    INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
     VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
     RETURNING id
     """.trimIndent(),

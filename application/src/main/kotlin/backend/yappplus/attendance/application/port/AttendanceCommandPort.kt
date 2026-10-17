@@ -1,15 +1,15 @@
 package backend.yappplus.attendance.application.port
 
 import backend.yappplus.attendance.SessionAttendanceCodeState
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.MembershipId
 import java.time.Instant
 
 interface AttendanceCommandPort {
-    fun findSessionForUpdate(sessionId: SessionId): CohortSession?
+    fun findSessionForUpdate(sessionId: SessionId): GenerationSession?
 
-    fun findSessionForShare(sessionId: SessionId): CohortSession?
+    fun findSessionForShare(sessionId: SessionId): GenerationSession?
 
     fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState?
 
@@ -22,7 +22,7 @@ interface AttendanceCommandPort {
         expectedRevision: Long,
     ): Boolean
 
-    fun createPlayerAttendanceSnapshot(session: CohortSession): Int
+    fun createPlayerAttendanceSnapshot(session: GenerationSession): Int
 
     fun checkInIfUndecided(
         sessionId: SessionId,

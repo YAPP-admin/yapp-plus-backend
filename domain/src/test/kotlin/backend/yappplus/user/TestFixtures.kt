@@ -19,7 +19,7 @@ internal fun aMembership(
 ): Membership = fixtureMonkey.giveMeKotlinBuilder<Membership>()
     .setExp(Membership::id, null)
     .setExp(Membership::userId, UserId(1))
-    .setExp(Membership::cohortId, CohortId(28))
+    .setExp(Membership::generationId, GenerationId(28))
     .setExp(Membership::joinedAs, joinedAs)
     .setExp(Membership::status, status)
     .setExp(Membership::joinedAt, joinedAt)

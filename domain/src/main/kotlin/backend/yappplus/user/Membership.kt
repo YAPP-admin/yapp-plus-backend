@@ -31,7 +31,7 @@ data class MembershipStatusChange(
 class Membership(
     val id: MembershipId? = null,
     val userId: UserId,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val joinedAs: MembershipEntryRole,
     status: MembershipStatus,
     val joinedAt: Instant,

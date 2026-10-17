@@ -1,6 +1,6 @@
 package backend.yappplus.session
 
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import java.net.URI
 import java.time.Instant
 
@@ -44,9 +44,9 @@ data class SessionLocation(
     }
 }
 
-data class CohortSession(
+data class GenerationSession(
     val id: SessionId? = null,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val name: String,
     val type: SessionType,
     val startsAt: Instant,

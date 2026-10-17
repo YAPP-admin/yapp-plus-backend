@@ -21,8 +21,8 @@ import java.time.Instant
     name = "memberships",
     uniqueConstraints = [
         UniqueConstraint(
-            name = "uk_memberships_user_cohort",
-            columnNames = ["user_id", "cohort_id"],
+            name = "uk_memberships_user_generation",
+            columnNames = ["user_id", "generation_id"],
         ),
     ],
 )
@@ -36,8 +36,8 @@ internal class MembershipJpaEntity(
     var member: MemberJpaEntity? = null,
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "cohort_id", nullable = false, updatable = false)
-    var cohort: CohortJpaEntity,
+    @JoinColumn(name = "generation_id", nullable = false, updatable = false)
+    var generation: GenerationJpaEntity,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "joined_as", nullable = false, length = 20)

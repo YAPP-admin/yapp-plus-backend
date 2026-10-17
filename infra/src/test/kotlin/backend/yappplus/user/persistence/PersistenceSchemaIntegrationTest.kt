@@ -69,7 +69,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     WHERE table_schema = 'public'
                       AND table_name IN (
                           'users',
-                          'cohorts',
+                          'generations',
                           'memberships',
                           'membership_status_histories',
                           'sessions',
@@ -89,7 +89,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'assignment_post_details',
                           'post_images',
                           'post_acknowledgements',
-                          'cohort_roster_entries',
+                          'generation_roster_entries',
                           'membership_applications',
                           'session_attendance_code_states',
                           'generation_staff',
@@ -102,6 +102,52 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 )
 
                 tableCount shouldBe 28
+            }
+        }
+
+        `when`("Generation 물리 스키마의 식별자를 조회하면") {
+            then("현재 schema의 테이블·컬럼·제약·인덱스·함수에 cohort가 남지 않는다") {
+                val oldTableCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.tables
+                    WHERE table_schema = 'public'
+                      AND table_name IN ('cohorts', 'cohort_roster_entries')
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+                val oldColumnCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND column_name ILIKE '%cohort%'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+                val oldConstraintCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname ILIKE '%cohort%'",
+                    Int::class.java,
+                )
+                val oldIndexCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname ILIKE '%cohort%'",
+                    Int::class.java,
+                )
+                val oldFunctionBodyCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_proc
+                    WHERE pronamespace = 'public'::regnamespace
+                      AND prokind = 'f'
+                      AND pg_get_functiondef(oid) ILIKE '%cohort%'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+
+                oldTableCount shouldBe 0
+                oldColumnCount shouldBe 0
+                oldConstraintCount shouldBe 0
+                oldIndexCount shouldBe 0
+                oldFunctionBodyCount shouldBe 0
             }
         }
 
@@ -131,7 +177,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     FROM information_schema.columns c
                     JOIN (
                         VALUES
-                            ('cohort_roster_entries', 'registered_by_user_id'),
+                            ('generation_roster_entries', 'registered_by_user_id'),
                             ('membership_applications', 'reviewed_by_user_id'),
                             ('session_attendance_code_states', 'last_issued_by_user_id'),
                             ('audience_sets', 'created_by_user_id'),
@@ -157,19 +203,19 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("서로 다른 기수의 세션과 멤버십") {
         `when`("하나의 출석 기록으로 연결하면") {
             then("기수 복합 외래 키가 저장을 거부한다") {
-                val cohort29 = insertCohort(jdbcTemplate, 29)
-                val cohort30 = insertCohort(jdbcTemplate, 30)
-                val userId = insertUserAndReturnId(jdbcTemplate, "+821011111111", "cross-cohort-user")
-                val membershipId = insertMembership(jdbcTemplate, userId, cohort30)
-                val sessionId = insertSession(jdbcTemplate, cohort29)
+                val generation29 = insertGeneration(jdbcTemplate, 29)
+                val generation30 = insertGeneration(jdbcTemplate, 30)
+                val userId = insertUserAndReturnId(jdbcTemplate, "+821011111111", "cross-generation-user")
+                val membershipId = insertMembership(jdbcTemplate, userId, generation30)
+                val sessionId = insertSession(jdbcTemplate, generation29)
 
                 shouldThrow<DataIntegrityViolationException> {
                     jdbcTemplate.update(
                         """
-                        INSERT INTO attendance_records (cohort_id, session_id, membership_id)
+                        INSERT INTO attendance_records (generation_id, session_id, membership_id)
                         VALUES (?, ?, ?)
                         """.trimIndent(),
-                        cohort29,
+                        generation29,
                         sessionId,
                         membershipId,
                     )
@@ -181,23 +227,23 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("기수별 STAFF와 Membership") {
         `when`("같은 User와 기수에 Membership와 STAFF를 함께 저장하면") {
             then("데이터베이스 트리거가 양쪽 순서 모두를 거부한다") {
-                val membershipCohortId = insertCohort(jdbcTemplate, 41)
-                val staffCohortId = insertCohort(jdbcTemplate, 42)
+                val membershipGenerationId = insertGeneration(jdbcTemplate, 41)
+                val staffGenerationId = insertGeneration(jdbcTemplate, 42)
                 val membershipUserId = insertUserAndReturnId(jdbcTemplate, "+821011111112", "overlap-membership")
                 val staffUserId = insertUserAndReturnId(jdbcTemplate, "+821011111113", "overlap-staff")
 
-                insertMembership(jdbcTemplate, membershipUserId, membershipCohortId)
+                insertMembership(jdbcTemplate, membershipUserId, membershipGenerationId)
                 shouldThrow<DataAccessException> {
-                    insertGenerationStaff(jdbcTemplate, membershipUserId, membershipCohortId)
+                    insertGenerationStaff(jdbcTemplate, membershipUserId, membershipGenerationId)
                 }
             }
 
             then("STAFF를 먼저 저장한 경우에도 Membership 저장을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 43)
+                val generationId = insertGeneration(jdbcTemplate, 43)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821011111114", "overlap-staff-first")
-                insertGenerationStaff(jdbcTemplate, userId, cohortId)
+                insertGenerationStaff(jdbcTemplate, userId, generationId)
                 shouldThrow<DataAccessException> {
-                    insertMembership(jdbcTemplate, userId, cohortId)
+                    insertMembership(jdbcTemplate, userId, generationId)
                 }
             }
         }
@@ -206,19 +252,19 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("출석한 플레이어의 출석 기록") {
         `when`("지각과 조퇴를 함께 기록하면") {
             then("서로 다른 출결 사실로 저장된다") {
-                val cohortId = insertCohort(jdbcTemplate, 31)
+                val generationId = insertGeneration(jdbcTemplate, 31)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821022222222", "incident-user")
-                val membershipId = insertMembership(jdbcTemplate, userId, cohortId)
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val membershipId = insertMembership(jdbcTemplate, userId, generationId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
                 val attendanceRecordId = jdbcTemplate.queryForObject(
                     """
                     INSERT INTO attendance_records (
-                        cohort_id, session_id, membership_id, presence_status, checked_in_at, verification_method
+                        generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method
                     ) VALUES (?, ?, ?, 'PRESENT', CURRENT_TIMESTAMP, 'CODE')
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
-                    cohortId,
+                    generationId,
                     sessionId,
                     membershipId,
                 )!!
@@ -238,16 +284,16 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("미배정 출결 보고") {
         `when`("대상 세션만 임의로 저장하면") {
             then("배정 상태 CHECK가 저장을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 32)
+                val generationId = insertGeneration(jdbcTemplate, 32)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821033333333", "report-user")
-                val membershipId = insertMembership(jdbcTemplate, userId, cohortId)
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val membershipId = insertMembership(jdbcTemplate, userId, generationId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
 
                 shouldThrow<DataIntegrityViolationException> {
                     jdbcTemplate.update(
                         """
                         INSERT INTO attendance_reports (
-                            cohort_id,
+                            generation_id,
                             membership_id,
                             reporting_week_start,
                             assignment_status,
@@ -255,7 +301,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             submitted_at
                         ) VALUES (?, ?, DATE '2026-10-12', 'PENDING_ASSIGNMENT', ?, CURRENT_TIMESTAMP)
                         """.trimIndent(),
-                        cohortId,
+                        generationId,
                         membershipId,
                         sessionId,
                     )
@@ -286,7 +332,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("가입 대기 신청") {
         `when`("검토 정보 없이 승인 상태로 저장하면") {
             then("신청 상태 CHECK가 저장을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 34)
+                val generationId = insertGeneration(jdbcTemplate, 34)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821055555555", "application-user")
 
                 shouldThrow<DataIntegrityViolationException> {
@@ -294,7 +340,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                         """
                         INSERT INTO membership_applications (
                             user_id,
-                            cohort_id,
+                            generation_id,
                             applied_name,
                             applied_phone_number,
                             status,
@@ -302,7 +348,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                         ) VALUES (?, ?, '신청자', '+821055555555', 'APPROVED', CURRENT_TIMESTAMP)
                         """.trimIndent(),
                         userId,
-                        cohortId,
+                        generationId,
                     )
                 }
             }
@@ -312,16 +358,16 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     given("세션의 현재 출석 코드 상태") {
         `when`("출석 코드를 재발급하면") {
             then("같은 행의 현재값과 리비전만 갱신된다") {
-                val cohortId = insertCohort(jdbcTemplate, 35)
+                val generationId = insertGeneration(jdbcTemplate, 35)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821066666666", "code-staff")
                 val staffUserId = userId
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
 
                 jdbcTemplate.update(
                     """
                     INSERT INTO session_attendance_code_states (
                         session_id,
-                        cohort_id,
+                        generation_id,
                         current_code,
                         revision,
                         first_issued_at,
@@ -330,7 +376,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     ) VALUES (?, ?, 1234, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)
                     """.trimIndent(),
                     sessionId,
-                    cohortId,
+                    generationId,
                     staffUserId,
                 ) shouldBe 1
 
@@ -362,31 +408,31 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
 
         `when`("같은 세션의 현재 상태를 두 번 생성하면") {
             then("세션 PK가 중복 생성을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 36)
+                val generationId = insertGeneration(jdbcTemplate, 36)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821077777777", "duplicate-code-staff")
                 val staffUserId = userId
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
 
-                insertAttendanceCodeState(jdbcTemplate, sessionId, cohortId, staffUserId)
+                insertAttendanceCodeState(jdbcTemplate, sessionId, generationId, staffUserId)
 
                 shouldThrow<DataIntegrityViolationException> {
-                    insertAttendanceCodeState(jdbcTemplate, sessionId, cohortId, staffUserId)
+                    insertAttendanceCodeState(jdbcTemplate, sessionId, generationId, staffUserId)
                 }
             }
         }
 
         `when`("범위를 벗어난 코드를 저장하면") {
             then("코드 CHECK 제약조건이 저장을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 37)
+                val generationId = insertGeneration(jdbcTemplate, 37)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821088888888", "invalid-code-staff")
                 val staffUserId = userId
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
 
                 shouldThrow<DataIntegrityViolationException> {
                     jdbcTemplate.update(
                         """
                         INSERT INTO session_attendance_code_states (
-                            session_id, cohort_id, current_code, revision,
+                            session_id, generation_id, current_code, revision,
                             first_issued_at, last_issued_at, last_issued_by_user_id
                         ) VALUES (
                             ?, ?, 999, 1,
@@ -396,7 +442,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                         )
                         """.trimIndent(),
                         sessionId,
-                        cohortId,
+                        generationId,
                         staffUserId,
                     )
                 }
@@ -405,16 +451,16 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
 
         `when`("최초 발급보다 이전인 마지막 발급 시각을 저장하면") {
             then("발급 시각 CHECK 제약조건이 저장을 거부한다") {
-                val cohortId = insertCohort(jdbcTemplate, 40)
+                val generationId = insertGeneration(jdbcTemplate, 40)
                 val userId = insertUserAndReturnId(jdbcTemplate, "+821010101010", "invalid-code-time-staff")
                 val staffUserId = userId
-                val sessionId = insertSession(jdbcTemplate, cohortId)
+                val sessionId = insertSession(jdbcTemplate, generationId)
 
                 shouldThrow<DataIntegrityViolationException> {
                     jdbcTemplate.update(
                         """
                         INSERT INTO session_attendance_code_states (
-                            session_id, cohort_id, current_code, revision,
+                            session_id, generation_id, current_code, revision,
                             first_issued_at, last_issued_at, last_issued_by_user_id
                         ) VALUES (
                             ?, ?, 1234, 1,
@@ -424,7 +470,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                         )
                         """.trimIndent(),
                         sessionId,
-                        cohortId,
+                        generationId,
                         staffUserId,
                     )
                 }
@@ -433,14 +479,14 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
 
         `when`("존재하지 않는 사용자를 마지막 발급자로 저장하면") {
             then("User 외래 키가 저장을 거부한다") {
-                val sessionCohortId = insertCohort(jdbcTemplate, 38)
-                val sessionId = insertSession(jdbcTemplate, sessionCohortId)
+                val sessionGenerationId = insertGeneration(jdbcTemplate, 38)
+                val sessionId = insertSession(jdbcTemplate, sessionGenerationId)
 
                 shouldThrow<DataIntegrityViolationException> {
                     insertAttendanceCodeState(
                         jdbcTemplate,
                         sessionId,
-                        sessionCohortId,
+                        sessionGenerationId,
                         Long.MAX_VALUE,
                     )
                 }
@@ -494,7 +540,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
     @EnableAutoConfiguration
     @Import(
         UserJpaEntity::class,
-        CohortJpaEntity::class,
+        GenerationJpaEntity::class,
         MembershipJpaEntity::class,
         MembershipStatusHistoryJpaEntity::class,
         SessionJpaEntity::class,
@@ -515,7 +561,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         AssignmentPostDetailJpaEntity::class,
         PostImageJpaEntity::class,
         PostAcknowledgementJpaEntity::class,
-        CohortRosterEntryJpaEntity::class,
+        GenerationRosterEntryJpaEntity::class,
         MembershipApplicationJpaEntity::class,
     )
     class TestApplication {
@@ -562,9 +608,9 @@ private fun insertUser(
     user.oidcEmail,
 )
 
-private fun insertCohort(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
+private fun insertGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
     """
-    INSERT INTO cohorts (number, name, activity_started_at, activity_ended_at)
+    INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
     VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
     RETURNING id
     """.trimIndent(),
@@ -591,23 +637,23 @@ private fun insertUserAndReturnId(
 private fun insertMembership(
     jdbcTemplate: JdbcTemplate,
     userId: Long,
-    cohortId: Long,
+    generationId: Long,
 ): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO memberships (
-        user_id, cohort_id, joined_as, status, joined_at, status_changed_at
+        user_id, generation_id, joined_as, status, joined_at, status_changed_at
     ) VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     RETURNING id
     """.trimIndent(),
     Long::class.java,
     userId,
-    cohortId,
+    generationId,
 )!!
 
 private fun insertGenerationStaff(
     jdbcTemplate: JdbcTemplate,
     userId: Long,
-    cohortId: Long,
+    generationId: Long,
 ): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO generation_staff (user_id, generation_id, granted_at, granted_by_user_id)
@@ -616,14 +662,14 @@ private fun insertGenerationStaff(
     """.trimIndent(),
     Long::class.java,
     userId,
-    cohortId,
+    generationId,
     userId,
 )!!
 
-private fun insertSession(jdbcTemplate: JdbcTemplate, cohortId: Long): Long = jdbcTemplate.queryForObject(
+private fun insertSession(jdbcTemplate: JdbcTemplate, generationId: Long): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO sessions (
-        cohort_id, name, session_type, starts_at, ends_at, location_name, location_url
+        generation_id, name, session_type, starts_at, ends_at, location_name, location_url
     ) VALUES (
         ?, '정기 세션', 'OFFLINE',
         TIMESTAMPTZ '2026-10-17 14:00:00+09',
@@ -634,32 +680,32 @@ private fun insertSession(jdbcTemplate: JdbcTemplate, cohortId: Long): Long = jd
     RETURNING id
     """.trimIndent(),
     Long::class.java,
-    cohortId,
+    generationId,
 )!!
 
 private fun insertPost(
     jdbcTemplate: JdbcTemplate,
-    cohortNumber: Int,
+    generationNumber: Int,
     phoneNumber: String,
     oidcSubject: String,
 ): Long {
-    val cohortId = insertCohort(jdbcTemplate, cohortNumber)
+    val generationId = insertGeneration(jdbcTemplate, generationNumber)
     val userId = insertUserAndReturnId(jdbcTemplate, phoneNumber, oidcSubject)
     val staffUserId = userId
     val audienceSetId = jdbcTemplate.queryForObject(
         """
-        INSERT INTO audience_sets (owner_cohort_id, created_by_user_id)
+        INSERT INTO audience_sets (owner_generation_id, created_by_user_id)
         VALUES (?, ?)
         RETURNING id
         """.trimIndent(),
         Long::class.java,
-        cohortId,
+        generationId,
         staffUserId,
     )!!
     jdbcTemplate.update(
         """
         INSERT INTO audience_role_targets (audience_set_id, target_scope, membership_role)
-        VALUES (?, 'COHORT', 'PLAYER')
+        VALUES (?, 'GENERATION', 'PLAYER')
         """.trimIndent(),
         audienceSetId,
     )
@@ -667,7 +713,7 @@ private fun insertPost(
     return jdbcTemplate.queryForObject(
         """
         INSERT INTO posts (
-            cohort_id,
+            generation_id,
             author_user_id,
             visibility_audience_set_id,
             category_code,
@@ -678,7 +724,7 @@ private fun insertPost(
         RETURNING id
         """.trimIndent(),
         Long::class.java,
-        cohortId,
+        generationId,
         staffUserId,
         audienceSetId,
     )!!
@@ -687,13 +733,13 @@ private fun insertPost(
 private fun insertAttendanceCodeState(
     jdbcTemplate: JdbcTemplate,
     sessionId: Long,
-    cohortId: Long,
+    generationId: Long,
     staffUserId: Long,
 ): Int = jdbcTemplate.update(
     """
     INSERT INTO session_attendance_code_states (
         session_id,
-        cohort_id,
+        generation_id,
         current_code,
         revision,
         first_issued_at,
@@ -702,6 +748,6 @@ private fun insertAttendanceCodeState(
     ) VALUES (?, ?, 1234, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)
     """.trimIndent(),
     sessionId,
-    cohortId,
+    generationId,
     staffUserId,
 )

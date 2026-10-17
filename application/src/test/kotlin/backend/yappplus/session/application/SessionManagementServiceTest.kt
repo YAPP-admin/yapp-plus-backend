@@ -1,9 +1,9 @@
 package backend.yappplus.session.application
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -21,7 +21,7 @@ class SessionManagementServiceTest : FunSpec({
         )
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
-        val result = service.find(SessionListQuery(CohortId(1), SessionType.OFFLINE))
+        val result = service.find(SessionListQuery(GenerationId(1), SessionType.OFFLINE))
 
         result.totalCount shouldBe 1
         result.allCount shouldBe 2
@@ -35,7 +35,7 @@ class SessionManagementServiceTest : FunSpec({
         val port = FakeSessionPort(sessions = listOf(record(SessionType.OFFLINE, attendanceStarted = true, totalCount = 0)))
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
-        val result = service.find(SessionListQuery(CohortId(1)))
+        val result = service.find(SessionListQuery(GenerationId(1)))
 
         result.sessions.single().attendanceSummary.status shouldBe SessionAttendanceStatus.STARTED
         result.sessions.single().attendanceSummary.totalCount shouldBe 0
@@ -47,7 +47,7 @@ class SessionManagementServiceTest : FunSpec({
         shouldThrow<IllegalArgumentException> {
             service.create(
                 CreateSessionCommand(
-                    cohortId = CohortId(1),
+                    generationId = GenerationId(1),
                     name = "세션",
                     location = "장소",
                     date = LocalDate.of(2026, 10, 17),
@@ -64,7 +64,7 @@ class SessionManagementServiceTest : FunSpec({
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
         shouldThrow<SessionDeleteConflictException> {
-            service.delete(CohortId(1), SessionId(1))
+            service.delete(GenerationId(1), SessionId(1))
         }
     }
 })
@@ -77,13 +77,13 @@ private class FakeSessionPort(
     private val sessions: List<SessionRecord> = emptyList(),
     private val deleteResult: DeleteSessionResult = DeleteSessionResult.DELETED,
 ) : SessionManagementPort {
-    override fun cohortExists(cohortId: CohortId): Boolean = true
+    override fun generationExists(generationId: GenerationId): Boolean = true
 
-    override fun insert(session: CohortSession): SessionId = SessionId(1)
+    override fun insert(session: GenerationSession): SessionId = SessionId(1)
 
-    override fun findActive(cohortId: CohortId): List<SessionRecord> = sessions
+    override fun findActive(generationId: GenerationId): List<SessionRecord> = sessions
 
-    override fun delete(cohortId: CohortId, sessionId: SessionId): DeleteSessionResult = deleteResult
+    override fun delete(generationId: GenerationId, sessionId: SessionId): DeleteSessionResult = deleteResult
 }
 
 private fun record(
@@ -91,9 +91,9 @@ private fun record(
     attendanceStarted: Boolean,
     totalCount: Int = 1,
 ): SessionRecord = SessionRecord(
-    session = CohortSession(
+    session = GenerationSession(
         id = SessionId(1),
-        cohortId = CohortId(1),
+        generationId = GenerationId(1),
         name = "세션",
         type = type,
         startsAt = LocalDate.of(2026, 10, 17).atTime(14, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),

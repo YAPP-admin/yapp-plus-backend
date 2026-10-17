@@ -48,7 +48,7 @@ data class ApproveMemberRequest(
     val role: MemberRole,
     val position: Position? = null,
     val phoneNumber: String? = null,
-    val cohortId: Long? = null,
+    val generationId: Long? = null,
     val rosterEntryId: Long? = null,
 )
 
@@ -66,7 +66,7 @@ data class MemberDetailResponse(
     val reviewStatus: String,
     val role: MemberRole?,
     val position: Position?,
-    val cohortIds: List<Long>,
+    val generationIds: List<Long>,
     val rejectionReason: String?,
 )
 
@@ -98,12 +98,12 @@ class MemberController(
     @GetMapping("/{memberId}")
     fun findDetail(@PathVariable memberId: Long): MemberDetailResponse = service.findDetail(memberId).toResponse()
 
-    @Operation(summary = "명단 매칭 후보 조회", description = "선택 cohort에서 이름과 전화번호가 일치하는 NORMAL·AVAILABLE 후보를 조회한다.")
+    @Operation(summary = "명단 매칭 후보 조회", description = "선택 generation에서 이름과 전화번호가 일치하는 NORMAL·AVAILABLE 후보를 조회한다.")
     @GetMapping("/{memberId}/roster-candidates")
     fun findCandidates(
         @PathVariable memberId: Long,
-        @RequestParam cohortId: Long,
-    ): List<RosterCandidateView> = service.findRosterCandidates(memberId, cohortId)
+        @RequestParam generationId: Long,
+    ): List<RosterCandidateView> = service.findRosterCandidates(memberId, generationId)
 
     @Operation(summary = "가입 대기 회원 승인")
     @PostMapping("/{memberId}/approve")
@@ -118,7 +118,7 @@ class MemberController(
             role = request.role,
             position = request.position,
             phoneNumber = request.phoneNumber,
-            cohortId = request.cohortId,
+            generationId = request.generationId,
             rosterEntryId = request.rosterEntryId,
         ),
         reviewerUserId,
@@ -157,6 +157,6 @@ private fun MemberDetailView.toResponse(): MemberDetailResponse = MemberDetailRe
     reviewStatus = reviewStatus.name,
     role = role,
     position = position,
-    cohortIds = cohortIds,
+    generationIds = generationIds,
     rejectionReason = rejectionReason,
 )

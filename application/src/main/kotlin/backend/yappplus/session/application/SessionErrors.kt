@@ -1,9 +1,9 @@
 package backend.yappplus.session.application
 
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 
-class CohortNotFoundException(val cohortId: CohortId) : RuntimeException("Cohort was not found: ${cohortId.value}")
+class GenerationNotFoundException(val generationId: GenerationId) : RuntimeException("Generation was not found: ${generationId.value}")
 
 class SessionNotFoundException(val sessionId: SessionId) : RuntimeException("Session was not found: ${sessionId.value}")
 

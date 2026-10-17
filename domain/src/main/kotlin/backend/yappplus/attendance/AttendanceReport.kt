@@ -1,7 +1,7 @@
 package backend.yappplus.attendance
 
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
 import java.time.Instant
@@ -43,7 +43,7 @@ data class AttendanceReportItem(
 
 class AttendanceReport(
     val id: AttendanceReportId? = null,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val membershipId: MembershipId,
     val reportingWeekStart: LocalDate,
     val items: Set<AttendanceReportItem>,

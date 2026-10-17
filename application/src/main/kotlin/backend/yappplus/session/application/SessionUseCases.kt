@@ -1,16 +1,16 @@
 package backend.yappplus.session.application
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
 data class CreateSessionCommand(
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val name: String,
     val location: String,
     val date: LocalDate,
@@ -20,7 +20,7 @@ data class CreateSessionCommand(
 )
 
 data class SessionListQuery(
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val type: SessionType? = null,
 )
 
@@ -66,7 +66,7 @@ interface FindSessionsUseCase {
 }
 
 interface DeleteSessionUseCase {
-    fun delete(cohortId: CohortId, sessionId: SessionId)
+    fun delete(generationId: GenerationId, sessionId: SessionId)
 }
 
 class SessionManagementService(
@@ -75,10 +75,10 @@ class SessionManagementService(
 ) : CreateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
     override fun create(command: CreateSessionCommand): SessionId {
         require(command.endTime > command.startTime) { "Session end time must be after its start time." }
-        if (!port.cohortExists(command.cohortId)) throw CohortNotFoundException(command.cohortId)
+        if (!port.generationExists(command.generationId)) throw GenerationNotFoundException(command.generationId)
         val zone = ZoneId.of(SESSION_ZONE_ID)
-        val session = CohortSession(
-            cohortId = command.cohortId,
+        val session = GenerationSession(
+            generationId = command.generationId,
             name = command.name.trim(),
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
@@ -89,8 +89,8 @@ class SessionManagementService(
     }
 
     override fun find(query: SessionListQuery): SessionListView {
-        if (!port.cohortExists(query.cohortId)) throw CohortNotFoundException(query.cohortId)
-        val records = port.findActive(query.cohortId)
+        if (!port.generationExists(query.generationId)) throw GenerationNotFoundException(query.generationId)
+        val records = port.findActive(query.generationId)
         val all = records.map { it.session }
         val filtered = records.filter { query.type == null || it.session.type == query.type }
         return SessionListView(
@@ -102,8 +102,8 @@ class SessionManagementService(
         )
     }
 
-    override fun delete(cohortId: CohortId, sessionId: SessionId) {
-        when (val result = transactionRunner.required { port.delete(cohortId, sessionId) }) {
+    override fun delete(generationId: GenerationId, sessionId: SessionId) {
+        when (val result = transactionRunner.required { port.delete(generationId, sessionId) }) {
             DeleteSessionResult.DELETED -> Unit
             DeleteSessionResult.NOT_FOUND -> throw SessionNotFoundException(sessionId)
             DeleteSessionResult.CONFLICT -> throw SessionDeleteConflictException(sessionId)
@@ -146,7 +146,7 @@ class SessionManagementService(
 }
 
 data class SessionRecord(
-    val session: CohortSession,
+    val session: GenerationSession,
     val attendanceStarted: Boolean,
     val totalCount: Int,
     val presentCount: Int,
@@ -161,13 +161,13 @@ enum class DeleteSessionResult {
 }
 
 interface SessionManagementPort {
-    fun cohortExists(cohortId: CohortId): Boolean
+    fun generationExists(generationId: GenerationId): Boolean
 
-    fun insert(session: CohortSession): SessionId
+    fun insert(session: GenerationSession): SessionId
 
-    fun findActive(cohortId: CohortId): List<SessionRecord>
+    fun findActive(generationId: GenerationId): List<SessionRecord>
 
-    fun delete(cohortId: CohortId, sessionId: SessionId): DeleteSessionResult
+    fun delete(generationId: GenerationId, sessionId: SessionId): DeleteSessionResult
 }
 
 interface SessionTransactionRunner {

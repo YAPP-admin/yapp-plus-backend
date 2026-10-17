@@ -52,7 +52,7 @@ class MembershipTest : BehaviorSpec({
                 shouldThrow<IllegalArgumentException> {
                     Membership(
                         userId = UserId(1),
-                        cohortId = CohortId(28),
+                        generationId = GenerationId(28),
                         joinedAs = MembershipEntryRole.OB,
                         status = MembershipStatus.PLAYER,
                         joinedAt = joinedAt,

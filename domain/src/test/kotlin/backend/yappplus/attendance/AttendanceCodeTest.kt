@@ -1,10 +1,10 @@
 package backend.yappplus.attendance
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -36,7 +36,7 @@ class AttendanceCodeTest : BehaviorSpec({
 
             then("리비전 1의 현재 상태를 만든다") {
                 state.sessionId shouldBe session.id
-                state.cohortId shouldBe session.cohortId
+                state.generationId shouldBe session.generationId
                 state.currentCode shouldBe AttendanceCode(1_234)
                 state.revision shouldBe 1
                 state.firstIssuedAt shouldBe issuedAt
@@ -102,9 +102,9 @@ class AttendanceCodeTest : BehaviorSpec({
     }
 })
 
-private fun aSession(type: SessionType = SessionType.OFFLINE): CohortSession = CohortSession(
+private fun aSession(type: SessionType = SessionType.OFFLINE): GenerationSession = GenerationSession(
     id = SessionId(10),
-    cohortId = CohortId(28),
+    generationId = GenerationId(28),
     name = "정규 세션",
     type = type,
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),

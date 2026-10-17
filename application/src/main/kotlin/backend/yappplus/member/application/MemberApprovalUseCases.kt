@@ -30,7 +30,7 @@ data class MemberDetailView(
     val reviewStatus: MemberReviewStatus,
     val role: MemberRole?,
     val position: Position?,
-    val cohortIds: List<Long>,
+    val generationIds: List<Long>,
     val rejectionReason: String?,
 )
 
@@ -38,7 +38,7 @@ data class RosterCandidateView(
     val rosterEntryId: Long,
     val name: String,
     val phoneNumber: String,
-    val cohortId: Long,
+    val generationId: Long,
     val position: Position?,
 )
 
@@ -53,7 +53,7 @@ data class ApproveMemberCommand(
     val role: MemberRole,
     val position: Position?,
     val phoneNumber: String?,
-    val cohortId: Long?,
+    val generationId: Long?,
     val rosterEntryId: Long?,
 )
 
@@ -65,7 +65,7 @@ data class RejectMemberCommand(
 interface MemberApprovalPort {
     fun findPending(pageSize: Int, cursor: Long?): PendingMemberPage
     fun findDetail(memberId: MemberId): MemberDetailView?
-    fun findRosterCandidates(memberId: MemberId, cohortId: Long): List<RosterCandidateView>
+    fun findRosterCandidates(memberId: MemberId, generationId: Long): List<RosterCandidateView>
     fun approve(command: ApproveMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView
     fun reject(command: RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView
 }
@@ -97,10 +97,10 @@ class MemberApprovalService(
     fun findDetail(memberId: Long): MemberDetailView =
         port.findDetail(MemberId(memberId)) ?: throw MemberNotFoundException(memberId)
 
-    fun findRosterCandidates(memberId: Long, cohortId: Long): List<RosterCandidateView> {
-        require(cohortId > 0) { "cohortId must be positive." }
+    fun findRosterCandidates(memberId: Long, generationId: Long): List<RosterCandidateView> {
+        require(generationId > 0) { "generationId must be positive." }
         findDetail(memberId)
-        return port.findRosterCandidates(MemberId(memberId), cohortId)
+        return port.findRosterCandidates(MemberId(memberId), generationId)
     }
 
     fun approve(command: ApproveMemberCommand, reviewerUserId: Long): MemberDetailView =

@@ -1,7 +1,7 @@
 package backend.yappplus.attendance
 
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -70,7 +70,7 @@ class AttendanceRecordTest : BehaviorSpec({
 })
 
 private fun anAttendanceRecord() = AttendanceRecord(
-    cohortId = CohortId(29),
+    generationId = GenerationId(29),
     sessionId = SessionId(1),
     membershipId = MembershipId(1),
 )

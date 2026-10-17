@@ -5,7 +5,7 @@ import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
 import java.time.Instant
 
-class CohortRosterEntryTest : BehaviorSpec({
+class GenerationRosterEntryTest : BehaviorSpec({
     val changedAt = Instant.parse("2026-10-13T01:00:00Z")
 
     given("사용 가능한 사전 명단") {
@@ -15,7 +15,7 @@ class CohortRosterEntryTest : BehaviorSpec({
 
                 roster.markMatched(changedAt)
 
-                roster.status shouldBe CohortRosterEntryStatus.MATCHED
+                roster.status shouldBe GenerationRosterEntryStatus.MATCHED
                 roster.matchedAt shouldBe changedAt
             }
         }
@@ -33,8 +33,8 @@ class CohortRosterEntryTest : BehaviorSpec({
     }
 })
 
-private fun aRosterEntry() = CohortRosterEntry(
-    cohortId = CohortId(29),
+private fun aRosterEntry() = GenerationRosterEntry(
+    generationId = GenerationId(29),
     name = "플레이어",
     phoneNumber = PhoneNumber("+821012345678"),
     registeredByUserId = UserId(2),

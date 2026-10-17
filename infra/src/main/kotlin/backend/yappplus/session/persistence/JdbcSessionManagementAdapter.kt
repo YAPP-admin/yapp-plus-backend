@@ -1,6 +1,6 @@
 package backend.yappplus.session.persistence
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
@@ -8,7 +8,7 @@ import backend.yappplus.session.application.DeleteSessionResult
 import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionPersistenceException
 import backend.yappplus.session.application.SessionRecord
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
@@ -20,25 +20,25 @@ import java.sql.Timestamp
 internal class JdbcSessionManagementAdapter(
     private val jdbcTemplate: JdbcTemplate,
 ) : SessionManagementPort {
-    override fun cohortExists(cohortId: CohortId): Boolean = translatePersistenceFailure {
+    override fun generationExists(generationId: GenerationId): Boolean = translatePersistenceFailure {
         jdbcTemplate.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM cohorts WHERE id = ?)",
+            "SELECT EXISTS (SELECT 1 FROM generations WHERE id = ?)",
             Boolean::class.java,
-            cohortId.value,
+            generationId.value,
         ) ?: false
     }
 
-    override fun insert(session: CohortSession): SessionId = translatePersistenceFailure {
+    override fun insert(session: GenerationSession): SessionId = translatePersistenceFailure {
         SessionId(
             jdbcTemplate.queryForObject(
                 """
                 INSERT INTO sessions (
-                    cohort_id, name, session_type, starts_at, ends_at, location_name, location_url
+                    generation_id, name, session_type, starts_at, ends_at, location_name, location_url
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
-                session.cohortId.value,
+                session.generationId.value,
                 session.name,
                 session.type.name,
                 Timestamp.from(session.startsAt),
@@ -49,11 +49,11 @@ internal class JdbcSessionManagementAdapter(
         )
     }
 
-    override fun findActive(cohortId: CohortId): List<SessionRecord> = translatePersistenceFailure {
+    override fun findActive(generationId: GenerationId): List<SessionRecord> = translatePersistenceFailure {
         jdbcTemplate.query(
             """
             SELECT s.id,
-                   s.cohort_id,
+                   s.generation_id,
                    s.name,
                    s.session_type,
                    s.starts_at,
@@ -68,53 +68,53 @@ internal class JdbcSessionManagementAdapter(
             FROM sessions s
             LEFT JOIN session_attendance_code_states code_state
               ON code_state.session_id = s.id
-             AND code_state.cohort_id = s.cohort_id
+             AND code_state.generation_id = s.generation_id
             LEFT JOIN attendance_records attendance
               ON attendance.session_id = s.id
-             AND attendance.cohort_id = s.cohort_id
-            WHERE s.cohort_id = ?
+             AND attendance.generation_id = s.generation_id
+            WHERE s.generation_id = ?
               AND s.deleted_at IS NULL
-            GROUP BY s.id, s.cohort_id, s.name, s.session_type, s.starts_at, s.ends_at,
+            GROUP BY s.id, s.generation_id, s.name, s.session_type, s.starts_at, s.ends_at,
                      s.location_name, s.location_url, code_state.session_id
             ORDER BY s.starts_at, s.id
             """.trimIndent(),
             sessionRowMapper,
-            cohortId.value,
+            generationId.value,
         )
     }
 
-    override fun delete(cohortId: CohortId, sessionId: SessionId): DeleteSessionResult =
+    override fun delete(generationId: GenerationId, sessionId: SessionId): DeleteSessionResult =
         translatePersistenceFailure {
             val active = jdbcTemplate.query(
                 """
                 SELECT id
                 FROM sessions
-                WHERE id = ? AND cohort_id = ? AND deleted_at IS NULL
+                WHERE id = ? AND generation_id = ? AND deleted_at IS NULL
                 FOR UPDATE
                 """.trimIndent(),
                 { resultSet: ResultSet, _: Int -> resultSet.getLong("id") },
                 sessionId.value,
-                cohortId.value,
+                generationId.value,
             ).singleOrNull()
                 ?: return@translatePersistenceFailure DeleteSessionResult.NOT_FOUND
 
             val hasAttendance = jdbcTemplate.queryForObject(
                 """
                 SELECT EXISTS (
-                    SELECT 1 FROM session_attendance_code_states WHERE session_id = ? AND cohort_id = ?
+                    SELECT 1 FROM session_attendance_code_states WHERE session_id = ? AND generation_id = ?
                 ) OR EXISTS (
-                    SELECT 1 FROM attendance_records WHERE session_id = ? AND cohort_id = ?
+                    SELECT 1 FROM attendance_records WHERE session_id = ? AND generation_id = ?
                 ) OR EXISTS (
-                    SELECT 1 FROM attendance_reports WHERE target_session_id = ? AND cohort_id = ?
+                    SELECT 1 FROM attendance_reports WHERE target_session_id = ? AND generation_id = ?
                 )
                 """.trimIndent(),
                 Boolean::class.java,
                 active,
-                cohortId.value,
+                generationId.value,
                 active,
-                cohortId.value,
+                generationId.value,
                 active,
-                cohortId.value,
+                generationId.value,
             ) ?: false
             if (hasAttendance) return@translatePersistenceFailure DeleteSessionResult.CONFLICT
 
@@ -128,9 +128,9 @@ internal class JdbcSessionManagementAdapter(
     private companion object {
         val sessionRowMapper = RowMapper { resultSet: ResultSet, _: Int ->
             SessionRecord(
-                session = CohortSession(
+                session = GenerationSession(
                     id = SessionId(resultSet.getLong("id")),
-                    cohortId = CohortId(resultSet.getLong("cohort_id")),
+                    generationId = GenerationId(resultSet.getLong("generation_id")),
                     name = resultSet.getString("name"),
                     type = SessionType.valueOf(resultSet.getString("session_type")),
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),

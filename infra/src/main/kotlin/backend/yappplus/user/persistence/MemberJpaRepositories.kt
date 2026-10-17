@@ -1,7 +1,7 @@
 package backend.yappplus.user.persistence
 
 import backend.yappplus.user.MemberReviewStatus
-import backend.yappplus.user.CohortRosterEntryStatus
+import backend.yappplus.user.GenerationRosterEntryStatus
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
@@ -35,20 +35,20 @@ internal interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 
 internal interface MemberReviewHistoryJpaRepository : JpaRepository<MemberReviewHistoryJpaEntity, Long>
 
-internal interface CohortRosterEntryJpaRepository : JpaRepository<CohortRosterEntryJpaEntity, Long> {
-    fun findByCohortIdAndNameAndPhoneNumberAndStatus(
-        cohortId: Long,
+internal interface GenerationRosterEntryJpaRepository : JpaRepository<GenerationRosterEntryJpaEntity, Long> {
+    fun findByGenerationIdAndNameAndPhoneNumberAndStatus(
+        generationId: Long,
         name: String,
         phoneNumber: String,
-        status: CohortRosterEntryStatus,
-    ): List<CohortRosterEntryJpaEntity>
+        status: GenerationRosterEntryStatus,
+    ): List<GenerationRosterEntryJpaEntity>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select entry from CohortRosterEntryJpaEntity entry where entry.id = :id")
-    fun findForUpdate(@Param("id") id: Long): CohortRosterEntryJpaEntity?
+    @Query("select entry from GenerationRosterEntryJpaEntity entry where entry.id = :id")
+    fun findForUpdate(@Param("id") id: Long): GenerationRosterEntryJpaEntity?
 }
 
-internal interface CohortJpaRepository : JpaRepository<CohortJpaEntity, Long>
+internal interface GenerationJpaRepository : JpaRepository<GenerationJpaEntity, Long>
 
 internal interface UserJpaRepository : JpaRepository<UserJpaEntity, Long> {
     fun findByPhoneNumber(phoneNumber: String): UserJpaEntity?
@@ -59,15 +59,15 @@ internal interface UserJpaRepository : JpaRepository<UserJpaEntity, Long> {
 }
 
 internal interface MembershipJpaRepository : JpaRepository<MembershipJpaEntity, Long> {
-    fun findByMember_IdAndCohort_Id(memberId: Long, cohortId: Long): MembershipJpaEntity?
+    fun findByMember_IdAndGeneration_Id(memberId: Long, generationId: Long): MembershipJpaEntity?
 
-    fun findByUser_IdAndCohort_Id(userId: Long, cohortId: Long): MembershipJpaEntity?
+    fun findByUser_IdAndGeneration_Id(userId: Long, generationId: Long): MembershipJpaEntity?
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select membership from MembershipJpaEntity membership where membership.user.id = :userId and membership.cohort.id = :cohortId")
-    fun findByUser_IdAndCohort_IdForUpdate(
+    @Query("select membership from MembershipJpaEntity membership where membership.user.id = :userId and membership.generation.id = :generationId")
+    fun findByUser_IdAndGeneration_IdForUpdate(
         @Param("userId") userId: Long,
-        @Param("cohortId") cohortId: Long,
+        @Param("generationId") generationId: Long,
     ): MembershipJpaEntity?
 
     fun findByMember_Id(memberId: Long): List<MembershipJpaEntity>

@@ -1,6 +1,6 @@
 package backend.yappplus.post
 
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
@@ -65,7 +65,7 @@ private fun aPost(
     publishedAt: Instant,
     images: List<PostImageMetadata> = emptyList(),
 ) = Post(
-    cohortId = CohortId(29),
+    generationId = GenerationId(29),
     authorUserId = UserId(1),
     visibilityAudienceSetId = AudienceSetId(1),
     categoryCode = categoryCode,

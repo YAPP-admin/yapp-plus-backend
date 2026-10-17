@@ -1,7 +1,7 @@
 package backend.yappplus.attendance
 
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
@@ -17,7 +17,7 @@ class AttendanceReportTest : BehaviorSpec({
         `when`("운영진이 대상 세션을 지정하면") {
             then("배정 상태와 담당 운영진이 기록된다") {
                 val report = AttendanceReport(
-                    cohortId = CohortId(29),
+                    generationId = GenerationId(29),
                     membershipId = MembershipId(1),
                     reportingWeekStart = LocalDate.of(2026, 10, 12),
                     items = setOf(
@@ -41,7 +41,7 @@ class AttendanceReportTest : BehaviorSpec({
             then("상호 모순되는 보고이므로 실패한다") {
                 shouldThrow<IllegalArgumentException> {
                     AttendanceReport(
-                        cohortId = CohortId(29),
+                        generationId = GenerationId(29),
                         membershipId = MembershipId(1),
                         reportingWeekStart = LocalDate.of(2026, 10, 12),
                         items = setOf(

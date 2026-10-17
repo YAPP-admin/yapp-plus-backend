@@ -1,8 +1,8 @@
 package backend.yappplus.attendance
 
-import backend.yappplus.session.CohortSession
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.UserId
 import java.time.Instant
 
@@ -22,7 +22,7 @@ value class AttendanceCode(val value: Int) {
 
 class SessionAttendanceCodeState(
     val sessionId: SessionId,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     currentCode: AttendanceCode,
     revision: Long,
     val firstIssuedAt: Instant,
@@ -68,7 +68,7 @@ class SessionAttendanceCodeState(
         private const val INITIAL_REVISION = 1L
 
         fun issue(
-            session: CohortSession,
+            session: GenerationSession,
             code: AttendanceCode,
             issuedByUserId: UserId,
             issuedAt: Instant,
@@ -77,7 +77,7 @@ class SessionAttendanceCodeState(
             val sessionId = requireNotNull(session.id) { "Session must be persisted before issuing an attendance code." }
             return SessionAttendanceCodeState(
                 sessionId = sessionId,
-                cohortId = session.cohortId,
+                generationId = session.generationId,
                 currentCode = code,
                 revision = INITIAL_REVISION,
                 firstIssuedAt = issuedAt,

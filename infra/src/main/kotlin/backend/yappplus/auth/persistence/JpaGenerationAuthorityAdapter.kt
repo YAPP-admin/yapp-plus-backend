@@ -9,7 +9,7 @@ import backend.yappplus.user.GenerationAuthorizationRequest
 import backend.yappplus.user.persistence.GenerationAuthorityPolicyJpaRepository
 import backend.yappplus.user.persistence.GenerationStaffJpaRepository
 import backend.yappplus.user.persistence.UserGlobalAuthorityJpaRepository
-import backend.yappplus.user.persistence.CohortJpaRepository
+import backend.yappplus.user.persistence.GenerationJpaRepository
 import org.springframework.stereotype.Repository
 import java.time.Instant
 
@@ -19,7 +19,7 @@ internal class JpaGenerationAuthorityAdapter(
     private val staffRepository: GenerationStaffJpaRepository,
     private val globalAuthorityRepository: UserGlobalAuthorityJpaRepository,
     private val policyRepository: GenerationAuthorityPolicyJpaRepository,
-    private val cohortRepository: CohortJpaRepository,
+    private val generationRepository: GenerationJpaRepository,
 ) : StaffAccessPort {
     override fun authorize(
         accessToken: String,
@@ -53,12 +53,12 @@ internal class JpaGenerationAuthorityAdapter(
         // It is reserved for SUPER_STAFF.
         if (targetGeneration == null) return StaffAuthorization.Forbidden
 
-        val target = cohortRepository.findById(targetGeneration).orElse(null)
+        val target = generationRepository.findById(targetGeneration).orElse(null)
             ?: return StaffAuthorization.Forbidden
-        val allCohorts = cohortRepository.findAll()
+        val allGenerations = generationRepository.findAll()
         val previousGenerationIds = staffAssignments.mapNotNull { assignment ->
-            val staffGeneration = allCohorts.firstOrNull { it.id == assignment.generationId } ?: return@mapNotNull null
-            allCohorts
+            val staffGeneration = allGenerations.firstOrNull { it.id == assignment.generationId } ?: return@mapNotNull null
+            allGenerations
                 .asSequence()
                 .filter { it.activityStartedAt.isBefore(staffGeneration.activityStartedAt) }
                 .maxByOrNull { it.activityStartedAt }

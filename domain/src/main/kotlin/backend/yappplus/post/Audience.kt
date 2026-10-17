@@ -1,6 +1,6 @@
 package backend.yappplus.post
 
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
 import backend.yappplus.user.UserId
 
 @JvmInline
@@ -11,7 +11,7 @@ value class AudienceSetId(val value: Long) {
 }
 
 enum class AudienceTargetScope {
-    COHORT,
+    GENERATION,
     GLOBAL,
 }
 
@@ -34,7 +34,7 @@ data class AudienceUserTarget(
 
 data class AudienceSet(
     val id: AudienceSetId? = null,
-    val ownerCohortId: CohortId,
+    val ownerGenerationId: GenerationId,
     val roleTargets: Set<AudienceRoleTarget> = emptySet(),
     val userTargets: Set<AudienceUserTarget> = emptySet(),
 ) {
