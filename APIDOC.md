@@ -126,6 +126,11 @@
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
 | `POST` | `/api/attendance-verifications` | 사용자 앱 4자리 출석 코드 인증 |
+| `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance` | 어드민 세션 출석 현황 조회 |
+| `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 출결 상태 강제 변경 |
+| `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 확인 토글 |
+| `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
+| `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |

@@ -18,6 +18,7 @@ enum class AttendancePresenceStatus {
     PRESENT,
     LATE_ONE_HOUR,
     LATE_THREE_HOUR,
+    EARLY_LEAVE,
     ABSENT,
     EXCUSED_ABSENCE,
 }
@@ -131,6 +132,7 @@ class AttendanceRecord(
             AttendancePresenceStatus.PRESENT,
             AttendancePresenceStatus.LATE_ONE_HOUR,
             AttendancePresenceStatus.LATE_THREE_HOUR,
+            AttendancePresenceStatus.EARLY_LEAVE,
             -> {
                 require(checkedInAt != null && verificationMethod != null) {
                     "Present attendance must have check-in details."
