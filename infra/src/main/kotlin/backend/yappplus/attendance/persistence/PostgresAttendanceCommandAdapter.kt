@@ -131,7 +131,8 @@ internal class PostgresAttendanceCommandAdapter(
     ): GenerationSession? = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                   attendance_closed_at
             FROM sessions
             WHERE id = ?
               AND deleted_at IS NULL
@@ -171,6 +172,7 @@ internal class PostgresAttendanceCommandAdapter(
                 location = resultSet.getString("location_name")?.let {
                     SessionLocation(it, resultSet.getString("location_url"))
                 },
+                attendanceClosedAt = resultSet.getTimestamp("attendance_closed_at")?.toInstant(),
             )
         }
 

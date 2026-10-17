@@ -52,6 +52,7 @@ data class GenerationSession(
     val startsAt: Instant,
     val endsAt: Instant,
     val location: SessionLocation?,
+    val attendanceClosedAt: Instant? = null,
 ) {
     init {
         require(name.isNotBlank()) { "Session name must not be blank." }

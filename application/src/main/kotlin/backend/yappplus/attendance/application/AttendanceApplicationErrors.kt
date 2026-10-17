@@ -32,6 +32,10 @@ class AttendanceCodeStateUpdateFailedException : AttendanceApplicationException(
     "Attendance code state could not be updated.",
 )
 
+class AttendanceCodeReissueUnavailableException : AttendanceApplicationException(
+    "Attendance code cannot be reissued after the session has ended or been closed.",
+)
+
 class AttendancePersistenceException(cause: Throwable) : AttendanceApplicationException(
     "Attendance persistence operation failed.",
     cause,

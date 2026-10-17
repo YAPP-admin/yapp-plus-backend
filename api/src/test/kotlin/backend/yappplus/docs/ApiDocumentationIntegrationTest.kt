@@ -59,6 +59,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts",
             "/api/admin/generations/{generationId}/posts/{postId}",
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
             "/api/generations/current/sessions",
         )

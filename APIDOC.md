@@ -147,6 +147,9 @@
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}/recipients` | 공지 수신자·읽음 현황 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 제목·본문·이미지 수정 |
+| `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 출석 코드 발급 및 PLAYER 출석 대상 생성 |
+| `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 현재 출석 코드 조회 |
+| `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue` | 세션 출석 코드 재발급 |
 
 ## 사용자 앱 이번 주 세션
 
