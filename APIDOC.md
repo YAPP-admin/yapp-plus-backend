@@ -130,10 +130,12 @@
 | `POST` | `/api/admin/cohorts/{cohortId}/sessions` | 기수 세션 한 건 등록 |
 | `GET` | `/api/admin/cohorts/{cohortId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
 | `DELETE` | `/api/admin/cohorts/{cohortId}/sessions/{sessionId}` | 미시작 세션 soft delete |
+| `POST` | `/api/admin/cohorts/{cohortId}/staff` | 기수별 STAFF 권한 부여(SUPER_STAFF 전용) |
+| `DELETE` | `/api/admin/cohorts/{cohortId}/staff/{userId}` | 기수별 STAFF 권한 회수(SUPER_STAFF 전용) |
 
 ## 어드민 멤버십 승인
 
-모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 토큰의 세션이 유효하고 승인된 `ADMIN` Member여야 한다. 토큰이 없거나 유효하지 않으면 `401`, ADMIN이 아니면 `403`을 반환한다.
+모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 권한은 매 요청 현재 DB의 `SUPER_STAFF` 또는 요청 기수의 `GenerationStaff`를 기준으로 판정한다. 기수가 없는 승인 API는 전환 기간 동안 legacy ADMIN 호환 경로 또는 SUPER_STAFF만 허용한다. 토큰이 없거나 유효하지 않으면 `401`, 권한이 없으면 `403`을 반환한다.
 
 가입 완료 직후에는 `User`와 PENDING 상태의 `Member`가 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 
@@ -188,7 +190,7 @@
 }
 ```
 
-`role`은 `PLAYER`, `OB`, `ADMIN` 중 하나이며 필수다. `position`은 선택이고 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. 수동 승인에서 `PLAYER`는 `cohortId`가 필수이고 `OB`/`ADMIN`은 기수를 모르는 경우 null을 허용한다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB` 중 하나이며 필수다. `ADMIN` 승인은 더 이상 신규 데이터에 사용하지 않는다. 운영진 권한은 별도 STAFF API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. 수동 승인에서 `PLAYER`는 `cohortId`가 필수이고 `OB`는 기수를 모르는 경우 null을 허용한다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
 명단 승인 시 선택한 명단의 기수·직군(position)·전화번호를 Member에 반영하고 명단을 `MATCHED`로 기록한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다.
 
@@ -208,13 +210,49 @@
 | --- | --- | --- |
 | `400` | `INVALID_MEMBER_REQUEST` | 승인 유형, 역할, 기수, 명단 후보 또는 거절 사유가 올바르지 않음 |
 | `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
-| `403` | `ADMIN_REQUIRED` | 승인된 ADMIN Member가 아님 |
+| `403` | `STAFF_REQUIRED` | 요청 기수의 STAFF 또는 SUPER_STAFF 권한이 아님 |
 | `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
 | `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
 
+## 기수별 STAFF 권한
+
+### 권한 모델
+
+- `GenerationStaff`는 `User + cohort` 관계이며 MembershipRole이 아니다.
+- STAFF 전용 기수에는 Membership를 생성하지 않는다.
+- 동일 User+cohort에 Membership와 GenerationStaff를 함께 생성할 수 없다.
+- `SUPER_STAFF`는 User 전역 권한이며 모든 기수의 조회·변경과 STAFF 부여·회수를 수행할 수 있다.
+- 일반 STAFF는 OWN 기수의 일반/민감 조회와 변경, 직전 1개 기수의 일반 운영정보 조회만 가능하다. 2개 이상 이전 기수, 미래 기수, 이전 기수 개인정보와 변경은 거부한다.
+- 권한 회수와 정책 변경은 기존 access token의 다음 요청부터 적용된다.
+
+### STAFF 부여
+
+`POST /api/admin/cohorts/{cohortId}/staff`
+
+```json
+{ "userId": 100 }
+```
+
+요청자는 SUPER_STAFF여야 한다. 대상 User가 해당 기수 Membership를 보유하면 `409 STAFF_CONFLICT`를 반환한다.
+
+### STAFF 회수
+
+`DELETE /api/admin/cohorts/{cohortId}/staff/{userId}`
+
+요청자는 SUPER_STAFF여야 한다. 회수는 `revokedAt`, `revokedByUserId` 감사 필드를 기록하며 기존 세션을 강제 로그아웃시키지는 않지만 다음 요청의 권한 판정에 반영한다.
+
+### STAFF 공통 오류
+
+| HTTP status | code | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_STAFF_REQUEST` | User 또는 기수 식별자가 올바르지 않음 |
+| `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
+| `403` | `STAFF_REQUIRED` | SUPER_STAFF 권한이 없음 |
+| `409` | `STAFF_CONFLICT` | 동일 기수 Membership와 충돌하거나 이미 처리됨 |
+
 ## 어드민 세션 관리
 
-세션 관리 API는 `Authorization: Bearer <access-token>` 헤더가 필요하며 승인된 `ADMIN`만 호출할 수 있다. 모든 조회 범위는 path의 한 `cohortId`로 제한된다.
+세션 관리 API는 `Authorization: Bearer <access-token>` 헤더가 필요하며 요청 기수의 STAFF 또는 SUPER_STAFF만 호출할 수 있다. GET은 직전 1개 기수에 대해 일반 운영정보 조회만 허용하고, 개인정보 조회와 변경 API는 OWN 기수 또는 SUPER_STAFF만 허용한다. 모든 조회 범위는 path의 한 `cohortId`로 제한된다.
 
 ### 세션 등록
 
@@ -236,7 +274,7 @@
 - `201 Created`: `{ "sessionId": 1 }`
 - `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
 - `404 COHORT_NOT_FOUND`: cohort 없음
 - `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
 
@@ -277,7 +315,7 @@
 
 - `200 OK`: 목록 응답
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
 - `404 COHORT_NOT_FOUND`: cohort 없음
 - `400 INVALID_SESSION_REQUEST`: 지원하지 않는 `type` query 값
 
@@ -289,7 +327,7 @@
 
 - `204 No Content`: 삭제 성공
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 ADMIN_REQUIRED`: 승인된 ADMIN이 아님
+- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
 - `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
 - `409 SESSION_DELETE_CONFLICT`: 출결 또는 보고가 연결된 세션
 

@@ -26,6 +26,6 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme
     type = SecuritySchemeType.HTTP,
     scheme = "bearer",
     bearerFormat = "opaque access token",
-    description = "ADMIN API access token",
+    description = "Generation STAFF or SUPER_STAFF API access token",
 )
 class OpenApiConfiguration

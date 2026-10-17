@@ -47,6 +47,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/reject",
             "/api/admin/cohorts/{cohortId}/sessions",
             "/api/admin/cohorts/{cohortId}/sessions/{sessionId}",
+            "/api/admin/cohorts/{cohortId}/staff",
+            "/api/admin/cohorts/{cohortId}/staff/{userId}",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -77,6 +79,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/cohorts/{cohortId}/sessions'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/cohorts/{cohortId}/sessions/{sessionId}'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/cohorts/{cohortId}/sessions/{sessionId}'].delete.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/cohorts/{cohortId}/staff'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/cohorts/{cohortId}/staff/{userId}'].delete.responses['200']").exists())
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
             .andExpect(
                 jsonPath(

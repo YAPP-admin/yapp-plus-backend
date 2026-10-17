@@ -9,10 +9,13 @@ import backend.yappplus.member.MemberAuthenticationInterceptor
 import backend.yappplus.member.application.AdminAccessPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
+import backend.yappplus.member.application.GenerationStaffManagementPort
+import backend.yappplus.member.application.GenerationStaffManagementService
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.web.servlet.config.annotation.CorsRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import java.time.Clock
@@ -66,6 +69,12 @@ class AuthConfiguration {
     fun memberApprovalService(
         memberApprovalPort: MemberApprovalPort,
     ): MemberApprovalService = MemberApprovalService(memberApprovalPort, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(GenerationStaffManagementPort::class)
+    fun generationStaffManagementService(
+        port: GenerationStaffManagementPort,
+    ): GenerationStaffManagementService = GenerationStaffManagementService(port, Clock.systemUTC())
 
     @Bean
     fun memberAuthenticationInterceptor(
