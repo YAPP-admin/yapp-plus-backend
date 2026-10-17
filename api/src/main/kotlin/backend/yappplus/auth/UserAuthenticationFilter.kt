@@ -49,11 +49,12 @@ class UserAuthenticationFilter(
             "/api/sessions/current-week",
             "/api/generations/current/sessions",
             "/api/attendance-reports",
+            "/api/attendance-verifications",
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
 
         fun authenticatedMethods(path: String): Set<String> =
-            if (path == "/api/attendance-reports") READ_METHODS + setOf(HttpMethod.POST.name()) else READ_METHODS
+            if (path == "/api/attendance-reports" || path == "/api/attendance-verifications") READ_METHODS + setOf(HttpMethod.POST.name()) else READ_METHODS
     }
 }
 

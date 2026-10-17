@@ -63,6 +63,7 @@ data class VerifyAttendanceCodeCommand(
     val sessionId: SessionId,
     val membershipId: MembershipId,
     val submittedCode: AttendanceCode,
+    val userId: UserId? = null,
 )
 
 data class AttendanceVerified(

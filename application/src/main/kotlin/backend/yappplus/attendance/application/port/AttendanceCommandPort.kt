@@ -1,9 +1,11 @@
 package backend.yappplus.attendance.application.port
 
 import backend.yappplus.attendance.SessionAttendanceCodeState
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 
 interface AttendanceCommandPort {
@@ -29,4 +31,13 @@ interface AttendanceCommandPort {
         membershipId: MembershipId,
         checkedInAt: Instant,
     ): Boolean
+
+    fun findPlayerMembershipId(sessionId: SessionId, userId: UserId): MembershipId? = null
+
+    fun checkInIfUndecidedWithStatus(
+        sessionId: SessionId,
+        membershipId: MembershipId,
+        checkedInAt: Instant,
+        status: AttendancePresenceStatus,
+    ): Boolean = checkInIfUndecided(sessionId, membershipId, checkedInAt)
 }

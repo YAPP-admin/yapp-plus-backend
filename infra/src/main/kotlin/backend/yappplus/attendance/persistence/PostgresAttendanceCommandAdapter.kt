@@ -2,6 +2,7 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.SessionAttendanceCodeState
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.session.GenerationSession
@@ -119,6 +120,39 @@ internal class PostgresAttendanceCommandAdapter(
               AND membership_id = ?
               AND presence_status = 'UNDECIDED'
             """.trimIndent(),
+            Timestamp.from(checkedInAt),
+            sessionId.value,
+            membershipId.value,
+        ) == 1
+    }
+
+    override fun findPlayerMembershipId(sessionId: SessionId, userId: UserId): MembershipId? = translatePersistenceFailure {
+        jdbcTemplate.query(
+            """
+            SELECT m.id
+            FROM memberships m
+            JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
+            WHERE m.user_id = ? AND m.status = 'PLAYER'
+            """.trimIndent(),
+            { rs, _ -> MembershipId(rs.getLong("id")) },
+            sessionId.value,
+            userId.value,
+        ).singleOrNull()
+    }
+
+    override fun checkInIfUndecidedWithStatus(
+        sessionId: SessionId,
+        membershipId: MembershipId,
+        checkedInAt: Instant,
+        status: AttendancePresenceStatus,
+    ): Boolean = translatePersistenceFailure {
+        jdbcTemplate.update(
+            """
+            UPDATE attendance_records
+            SET presence_status = ?, checked_in_at = ?, verification_method = 'CODE', updated_at = CURRENT_TIMESTAMP
+            WHERE session_id = ? AND membership_id = ? AND presence_status = 'UNDECIDED'
+            """.trimIndent(),
+            status.name,
             Timestamp.from(checkedInAt),
             sessionId.value,
             membershipId.value,

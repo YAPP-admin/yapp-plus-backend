@@ -1,6 +1,7 @@
 package backend.yappplus.attendance.application
 
 import backend.yappplus.attendance.SessionAttendanceCodeState
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.TransactionRunner
@@ -74,20 +75,36 @@ class AttendanceCommandService(
 
     override fun verifyAttendanceCode(command: VerifyAttendanceCodeCommand): AttendanceVerified =
         transactionRunner.required {
-            attendanceCommandPort.findSessionForShare(command.sessionId)
+            val session = attendanceCommandPort.findSessionForShare(command.sessionId)
                 ?: throw AttendanceSessionNotFoundException(command.sessionId)
+            val checkedInAt = clock.instant()
+            if (command.userId != null &&
+                (checkedInAt < session.startsAt.minusSeconds(20 * 60) || !checkedInAt.isBefore(session.endsAt))
+            ) {
+                throw AttendanceVerificationWindowClosedException()
+            }
             val state = attendanceCommandPort.findCodeStateForShare(command.sessionId)
                 ?: throw AttendanceNotStartedException()
             if (!state.matches(command.submittedCode)) {
                 throw InvalidAttendanceCodeException()
             }
 
-            val checkedInAt = clock.instant()
+            val membershipId = command.userId?.let {
+                attendanceCommandPort.findPlayerMembershipId(command.sessionId, it)
+                    ?: throw AttendanceUnavailableException()
+            } ?: command.membershipId
+            val status = when {
+                checkedInAt < session.startsAt.plusSeconds(10 * 60) -> AttendancePresenceStatus.PRESENT
+                checkedInAt < session.startsAt.plusSeconds(60 * 60) -> AttendancePresenceStatus.LATE_ONE_HOUR
+                checkedInAt < session.startsAt.plusSeconds(3 * 60 * 60) -> AttendancePresenceStatus.LATE_THREE_HOUR
+                else -> AttendancePresenceStatus.ABSENT
+            }
             if (
-                !attendanceCommandPort.checkInIfUndecided(
+                !attendanceCommandPort.checkInIfUndecidedWithStatus(
                     sessionId = command.sessionId,
-                    membershipId = command.membershipId,
+                    membershipId = membershipId,
                     checkedInAt = checkedInAt,
+                    status = status,
                 )
             ) {
                 throw AttendanceUnavailableException()

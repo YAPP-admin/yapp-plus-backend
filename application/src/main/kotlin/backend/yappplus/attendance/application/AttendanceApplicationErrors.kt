@@ -28,6 +28,10 @@ class AttendanceUnavailableException : AttendanceApplicationException(
     "Attendance cannot be verified for this membership.",
 )
 
+class AttendanceVerificationWindowClosedException : AttendanceApplicationException(
+    "Attendance code verification is outside the allowed session window.",
+)
+
 class AttendanceCodeStateUpdateFailedException : AttendanceApplicationException(
     "Attendance code state could not be updated.",
 )

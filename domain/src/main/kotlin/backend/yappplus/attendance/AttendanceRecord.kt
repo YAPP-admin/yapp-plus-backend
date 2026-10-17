@@ -16,6 +16,8 @@ value class AttendanceRecordId(val value: Long) {
 enum class AttendancePresenceStatus {
     UNDECIDED,
     PRESENT,
+    LATE_ONE_HOUR,
+    LATE_THREE_HOUR,
     ABSENT,
     EXCUSED_ABSENCE,
 }
@@ -126,7 +128,10 @@ class AttendanceRecord(
 
     private fun validateState() {
         when (presenceStatus) {
-            AttendancePresenceStatus.PRESENT -> {
+            AttendancePresenceStatus.PRESENT,
+            AttendancePresenceStatus.LATE_ONE_HOUR,
+            AttendancePresenceStatus.LATE_THREE_HOUR,
+            -> {
                 require(checkedInAt != null && verificationMethod != null) {
                     "Present attendance must have check-in details."
                 }
