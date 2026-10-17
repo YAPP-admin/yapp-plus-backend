@@ -135,7 +135,7 @@
 
 ## 어드민 멤버십 승인
 
-모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 권한은 매 요청 현재 DB의 `SUPER_STAFF` 또는 요청 기수의 `GenerationStaff`를 기준으로 판정한다. 기수가 없는 승인 API는 전환 기간 동안 legacy ADMIN 호환 경로 또는 SUPER_STAFF만 허용한다. 토큰이 없거나 유효하지 않으면 `401`, 권한이 없으면 `403`을 반환한다.
+모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 권한은 매 요청 현재 DB의 `SUPER_STAFF` 또는 요청 기수의 `GenerationStaff`를 기준으로 판정한다. 기수가 없는 승인 API는 `STAFF_MANAGE` global authority 정책을 적용하며 기본 정책에서는 SUPER_STAFF만 허용한다. legacy ADMIN은 새 권한 모델의 유효한 권한 주체로 사용하지 않는다. 토큰이 없거나 유효하지 않으면 `401`, 권한이 없으면 `403`을 반환한다.
 
 가입 완료 직후에는 `User`와 PENDING 상태의 `Member`가 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 

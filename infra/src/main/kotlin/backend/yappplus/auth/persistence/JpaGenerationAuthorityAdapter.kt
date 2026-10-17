@@ -6,12 +6,9 @@ import backend.yappplus.user.AuthorityPrincipalType
 import backend.yappplus.user.GenerationAuthorityCode
 import backend.yappplus.user.GenerationAuthorityScope
 import backend.yappplus.user.GenerationAuthorizationRequest
-import backend.yappplus.user.MemberReviewStatus
-import backend.yappplus.user.MemberRole
 import backend.yappplus.user.persistence.GenerationAuthorityPolicyJpaRepository
 import backend.yappplus.user.persistence.GenerationStaffJpaRepository
 import backend.yappplus.user.persistence.UserGlobalAuthorityJpaRepository
-import backend.yappplus.user.persistence.MemberJpaRepository
 import backend.yappplus.user.persistence.CohortJpaRepository
 import org.springframework.stereotype.Repository
 import java.time.Instant
@@ -19,7 +16,6 @@ import java.time.Instant
 @Repository
 internal class JpaGenerationAuthorityAdapter(
     private val sessionRepository: AuthSessionJpaRepository,
-    private val memberRepository: MemberJpaRepository,
     private val staffRepository: GenerationStaffJpaRepository,
     private val globalAuthorityRepository: UserGlobalAuthorityJpaRepository,
     private val policyRepository: GenerationAuthorityPolicyJpaRepository,
@@ -50,14 +46,11 @@ internal class JpaGenerationAuthorityAdapter(
             )
             return if (policy?.enabled == true) AdminAuthorization.Authorized(userId) else AdminAuthorization.Forbidden
         }
-        // Legacy ADMIN remains a transition compatibility path; it is not promoted to STAFF.
-        if (isLegacyAdmin(userId)) return AdminAuthorization.Authorized(userId)
-
         val targetGeneration = request.targetGenerationId
         val staffAssignments = staffRepository.findAllActive(userId, now)
         if (staffAssignments.isEmpty()) return AdminAuthorization.Forbidden
-        // A generation-less admin endpoint cannot be safely evaluated for ordinary STAFF.
-        // It is reserved for SUPER_STAFF or the legacy compatibility path above.
+        // A generation-less endpoint cannot be safely evaluated for ordinary STAFF.
+        // It is reserved for SUPER_STAFF.
         if (targetGeneration == null) return AdminAuthorization.Forbidden
 
         val target = cohortRepository.findById(targetGeneration).orElse(null)
@@ -90,10 +83,4 @@ internal class JpaGenerationAuthorityAdapter(
         sessionRepository.findByAccessTokenHash(sha256(accessToken))?.takeUnless {
             it.revokedAt != null || !it.accessExpiresAt.isAfter(now)
         }
-
-    private fun isLegacyAdmin(userId: Long): Boolean =
-        memberRepository.findByUser_Id(userId)?.let {
-            it.reviewStatus == MemberReviewStatus.APPROVED && it.role == MemberRole.ADMIN
-        } == true
-
 }
