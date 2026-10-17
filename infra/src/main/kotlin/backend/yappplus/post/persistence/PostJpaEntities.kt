@@ -124,11 +124,17 @@ internal class PostJpaEntity(
     @Column(name = "author_user_id", nullable = false, updatable = false)
     var authorUserId: Long,
 
-    @Column(name = "visibility_audience_set_id", nullable = false, updatable = false)
-    var visibilityAudienceSetId: Long,
+    @Column(name = "visibility_audience_set_id", updatable = false)
+    var visibilityAudienceSetId: Long? = null,
 
     @Column(name = "category_code", nullable = false, updatable = false, length = 50)
     var categoryCode: String,
+
+    @Column(name = "audience_kind", nullable = false, updatable = false, length = 20)
+    var audienceKind: String,
+
+    @Column(name = "audience_group", updatable = false, length = 30)
+    var audienceGroup: String? = null,
 
     @Column(name = "title", nullable = false, length = 200)
     var title: String,
@@ -154,14 +160,20 @@ internal class AssignmentPostDetailJpaEntity(
     @Column(name = "generation_id", nullable = false, updatable = false)
     var generationId: Long,
 
-    @Column(name = "deadline_at", nullable = false)
-    var deadlineAt: Instant,
+    @Column(name = "deadline_at")
+    var deadlineAt: Instant? = null,
+
+    @Column(name = "deadline_date", nullable = false)
+    var deadlineDate: java.time.LocalDate,
 
     @Column(name = "submission_url", nullable = false, length = 2_048)
     var submissionUrl: String,
 
-    @Column(name = "submission_audience_set_id", nullable = false, updatable = false)
-    var submissionAudienceSetId: Long,
+    @Column(name = "submission_link_text", nullable = false, length = 200)
+    var submissionLinkText: String,
+
+    @Column(name = "submission_audience_set_id", updatable = false)
+    var submissionAudienceSetId: Long? = null,
 )
 
 @Entity

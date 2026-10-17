@@ -91,6 +91,10 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'assignment_post_details',
                           'post_images',
                           'post_acknowledgements',
+                          'post_audience_positions',
+                          'post_recipients',
+                          'post_image_uploads',
+                          'post_creation_requests',
                           'generation_roster_entries',
                           'membership_applications',
                           'session_attendance_code_states',
@@ -104,7 +108,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     Int::class.java,
                 )
 
-                tableCount shouldBe 30
+                tableCount shouldBe 34
             }
         }
 
@@ -884,10 +888,12 @@ private fun insertPost(
             author_user_id,
             visibility_audience_set_id,
             category_code,
+            audience_kind,
+            audience_group,
             title,
             content_markdown,
             published_at
-        ) VALUES (?, ?, ?, 'SESSION', '공지', '내용', CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, 'SESSION', 'GROUP', 'PLAYER', '공지', '내용', CURRENT_TIMESTAMP)
         RETURNING id
         """.trimIndent(),
         Long::class.java,
