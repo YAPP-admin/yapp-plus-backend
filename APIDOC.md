@@ -123,6 +123,7 @@
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
@@ -170,7 +171,7 @@
 }
 ```
 
-현재 활동 기수가 없거나 돌아오는 토요일에 세션이 없으면 오류가 아니라 다음처럼 `session: null`을 반환한다.
+돌아오는 토요일에 세션이 없으면 다음처럼 `session: null`을 반환한다.
 
 ```json
 {
@@ -190,8 +191,49 @@
 
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
+- `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 Generation이 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
 - `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
 - `409 CURRENT_WEEK_SESSION_CONFLICT`: 동일 Generation의 대상 토요일 active 세션이 둘 이상 존재함
+
+## 사용자 앱 현재 기수 전체 세션 일정
+
+`GET /api/generations/current/sessions`
+
+`Authorization: Bearer <access-token>`이 필요하다. 사용자 Membership과 무관하게 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 현재 Generation의 모든 active 세션을 페이지네이션 없이 시작 시각·ID 오름차순으로 반환한다.
+
+```json
+{
+  "generationId": 29,
+  "generationNumber": 29,
+  "sessions": [
+    {
+      "sessionId": 42,
+      "name": "기획 세션",
+      "date": "2026-10-24",
+      "dayOfWeek": "SATURDAY",
+      "location": "DMC 첨단산업센터",
+      "startTime": "14:00:00",
+      "endTime": "18:00:00",
+      "type": "REGULAR"
+    },
+    {
+      "sessionId": 43,
+      "name": "팀 세션",
+      "date": "2026-10-31",
+      "dayOfWeek": "SATURDAY",
+      "location": null,
+      "startTime": "13:00:00",
+      "endTime": "18:00:00",
+      "type": "TEAM"
+    }
+  ]
+}
+```
+
+- `200 OK`: 현재 기수와 전체 세션 목록. 세션이 없으면 `sessions: []`
+- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
+- `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기수가 없음. 앱은 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
+- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
 
 ## 백오피스 공지 관리
 
@@ -510,11 +552,11 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
   "date": "2026-10-17",
   "startTime": "14:00",
   "endTime": "18:00",
-  "type": "OFFLINE"
+  "type": "REGULAR"
 }
 ```
 
-장소는 현재 text만 저장한다. 날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `OFFLINE` 또는 `TEAM`이다.
+날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `REGULAR` 또는 `TEAM`이다. `REGULAR`은 text 장소가 필수이고 `TEAM`은 `location: null`이어야 한다.
 
 - `201 Created`: `{ "sessionId": 1 }`
 - `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
@@ -528,13 +570,13 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 `GET /api/admin/generations/{generationId}/sessions?type=ALL`
 
-`type`은 `ALL`, `OFFLINE`, `TEAM` 중 하나이며 생략하면 `ALL`이다. 페이지네이션 없이 시작 일시 오름차순으로 반환한다.
+`type`은 `ALL`, `REGULAR`, `TEAM` 중 하나이며 생략하면 `ALL`이다. 페이지네이션 없이 시작 일시 오름차순으로 반환한다.
 
 ```json
 {
   "totalCount": 2,
   "allCount": 3,
-  "offlineCount": 2,
+  "regularCount": 2,
   "teamCount": 1,
   "sessions": [
     {
@@ -544,7 +586,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
       "date": "2026-10-17",
       "startTime": "14:00:00",
       "endTime": "18:00:00",
-      "type": "OFFLINE",
+      "type": "REGULAR",
       "attendanceSummary": {
         "status": "NOT_STARTED",
         "totalCount": 0,
@@ -557,7 +599,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`totalCount`는 현재 type 필터 결과이며, `allCount`, `offlineCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `attendanceSummary.status`는 `TEAM` 세션의 `NOT_APPLICABLE`, 출석 코드가 없는 `OFFLINE` 세션의 `NOT_STARTED`, 출석 코드가 발급된 세션의 `STARTED` 중 하나다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
+`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 출석 코드가 없는 `NOT_STARTED`, 출석 코드가 발급된 `STARTED` 중 하나다. `TEAM`의 `location`은 null이다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
 
 - `200 OK`: 목록 응답
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
