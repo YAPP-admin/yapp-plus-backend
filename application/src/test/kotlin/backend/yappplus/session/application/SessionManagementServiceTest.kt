@@ -67,6 +67,27 @@ class SessionManagementServiceTest : FunSpec({
             service.delete(GenerationId(1), SessionId(1))
         }
     }
+
+    test("같은 기수의 같은 토요일 활성 세션이 있으면 등록을 거절한다") {
+        val service = SessionManagementService(
+            FakeSessionPort(activeSessionExists = true),
+            ImmediateSessionTransactionRunner(),
+        )
+
+        shouldThrow<SessionDateConflictException> {
+            service.create(
+                CreateSessionCommand(
+                    generationId = GenerationId(1),
+                    name = "중복 세션",
+                    location = "장소",
+                    date = LocalDate.of(2026, 10, 17),
+                    startTime = LocalTime.of(14, 0),
+                    endTime = LocalTime.of(18, 0),
+                    type = SessionType.OFFLINE,
+                ),
+            )
+        }
+    }
 })
 
 private class ImmediateSessionTransactionRunner : SessionTransactionRunner {
@@ -76,10 +97,13 @@ private class ImmediateSessionTransactionRunner : SessionTransactionRunner {
 private class FakeSessionPort(
     private val sessions: List<SessionRecord> = emptyList(),
     private val deleteResult: DeleteSessionResult = DeleteSessionResult.DELETED,
+    private val activeSessionExists: Boolean = false,
 ) : SessionManagementPort {
     override fun generationExists(generationId: GenerationId): Boolean = true
 
     override fun insert(session: GenerationSession): SessionId = SessionId(1)
+
+    override fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean = activeSessionExists
 
     override fun findActive(generationId: GenerationId): List<SessionRecord> = sessions
 

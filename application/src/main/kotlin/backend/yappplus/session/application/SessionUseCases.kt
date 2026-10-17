@@ -7,6 +7,7 @@ import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.DayOfWeek
 import java.time.ZoneId
 
 data class CreateSessionCommand(
@@ -76,6 +77,12 @@ class SessionManagementService(
     override fun create(command: CreateSessionCommand): SessionId {
         require(command.endTime > command.startTime) { "Session end time must be after its start time." }
         if (!port.generationExists(command.generationId)) throw GenerationNotFoundException(command.generationId)
+        if (
+            command.date.dayOfWeek == DayOfWeek.SATURDAY &&
+            port.activeSessionExistsOn(command.generationId, command.date)
+        ) {
+            throw SessionDateConflictException(command.generationId, command.date)
+        }
         val zone = ZoneId.of(SESSION_ZONE_ID)
         val session = GenerationSession(
             generationId = command.generationId,
@@ -164,6 +171,8 @@ interface SessionManagementPort {
     fun generationExists(generationId: GenerationId): Boolean
 
     fun insert(session: GenerationSession): SessionId
+
+    fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean
 
     fun findActive(generationId: GenerationId): List<SessionRecord>
 

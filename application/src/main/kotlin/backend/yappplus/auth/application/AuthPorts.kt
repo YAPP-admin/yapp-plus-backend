@@ -1,6 +1,7 @@
 package backend.yappplus.auth.application
 
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.UserId
 import java.net.URI
 import java.time.Instant
 
@@ -83,6 +84,10 @@ interface SessionPort {
     fun issue(userId: Long, now: Instant): SessionTokens
     fun renew(refreshToken: String, now: Instant): SessionTokens
     fun revoke(refreshToken: String, now: Instant)
+}
+
+fun interface AccessTokenAuthenticationPort {
+    fun authenticate(accessToken: String, now: Instant): UserId?
 }
 
 interface RandomTokenGenerator {

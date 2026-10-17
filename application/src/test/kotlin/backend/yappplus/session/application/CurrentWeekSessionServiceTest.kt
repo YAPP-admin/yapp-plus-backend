@@ -1,0 +1,157 @@
+package backend.yappplus.session.application
+
+import backend.yappplus.session.GenerationSession
+import backend.yappplus.session.SessionId
+import backend.yappplus.session.SessionLocation
+import backend.yappplus.session.SessionType
+import backend.yappplus.user.GenerationId
+import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.UserId
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.shouldBe
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+class CurrentWeekSessionServiceTest : BehaviorSpec({
+    val userId = UserId(7)
+
+    given("현재 활동 기수가 없는 일요일") {
+        val service = serviceAt("2026-10-18T00:00:00Z", FakeCurrentWeekSessionPort())
+
+        then("일요일부터 토요일까지의 주간 범위와 빈 세션을 반환한다") {
+            service.find(userId) shouldBe CurrentWeekSessionView(
+                weekStartDate = LocalDate.of(2026, 10, 18),
+                weekEndDate = LocalDate.of(2026, 10, 24),
+                session = null,
+            )
+        }
+    }
+
+    given("현재 활동 기수가 둘 이상인 데이터") {
+        val port = FakeCurrentWeekSessionPort(
+            generationIds = listOf(GenerationId(33), GenerationId(34)),
+        )
+
+        then("임의 기수를 선택하지 않고 충돌을 반환한다") {
+            shouldThrow<ActiveGenerationConflictException> {
+                serviceAt("2026-10-18T00:00:00Z", port).find(userId)
+            }
+        }
+    }
+
+    given("현재 활동 기수의 이번 주 세션이 없는 경우") {
+        val port = FakeCurrentWeekSessionPort(generationIds = listOf(GenerationId(33)))
+
+        then("세션을 null로 반환한다") {
+            serviceAt("2026-10-21T00:00:00Z", port).find(userId).session shouldBe null
+        }
+    }
+
+    given("현재 활동 기수의 토요일 세션이 둘 이상인 데이터") {
+        val session = sessionOn("2026-10-24T05:00:00Z")
+        val port = FakeCurrentWeekSessionPort(
+            generationIds = listOf(GenerationId(33)),
+            sessions = listOf(session, session.copy(id = SessionId(2))),
+        )
+
+        then("임의 세션을 선택하지 않고 충돌을 반환한다") {
+            shouldThrow<CurrentWeekSessionConflictException> {
+                serviceAt("2026-10-21T00:00:00Z", port).find(userId)
+            }
+        }
+    }
+
+    given("현재 기수 PLAYER가 아닌 인증 사용자") {
+        listOf(null, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER).forEach { status ->
+            then("Membership 상태가 $status 이면 세션은 보되 출석 자격 없음으로 반환한다") {
+                val result = serviceAt(
+                    "2026-10-24T04:50:00Z",
+                    FakeCurrentWeekSessionPort(
+                        generationIds = listOf(GenerationId(33)),
+                        sessions = listOf(sessionOn("2026-10-24T05:00:00Z")),
+                        membershipStatus = status,
+                    ),
+                ).find(userId)
+
+                result.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.NOT_ELIGIBLE
+            }
+        }
+    }
+
+    given("현재 기수 PLAYER의 출석 가능 시간 경계") {
+        val session = sessionOn("2026-10-24T05:00:00Z", "2026-10-24T09:00:00Z")
+        val port = FakeCurrentWeekSessionPort(
+            generationIds = listOf(GenerationId(33)),
+            sessions = listOf(session),
+            membershipStatus = MembershipStatus.PLAYER,
+        )
+        mapOf(
+            "2026-10-24T04:39:59Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+            "2026-10-24T04:40:00Z" to CurrentWeekAttendanceStatus.AVAILABLE,
+            "2026-10-24T08:59:59Z" to CurrentWeekAttendanceStatus.AVAILABLE,
+            "2026-10-24T09:00:00Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+        ).forEach { (now, expected) ->
+            then("서버 시각 $now 에 $expected 상태를 반환한다") {
+                serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe expected
+            }
+        }
+    }
+
+    given("UTC 금요일이지만 KST 토요일인 시각") {
+        val port = FakeCurrentWeekSessionPort(
+            generationIds = listOf(GenerationId(33)),
+            sessions = listOf(sessionOn("2026-10-24T05:00:00Z")),
+            membershipStatus = MembershipStatus.PLAYER,
+        )
+
+        then("KST 당일 토요일을 이번 주 종료일로 사용한다") {
+            val result = serviceAt("2026-10-23T15:30:00Z", port).find(userId)
+            result.weekStartDate shouldBe LocalDate.of(2026, 10, 18)
+            result.weekEndDate shouldBe LocalDate.of(2026, 10, 24)
+            port.lastRange shouldBe (
+                Instant.parse("2026-10-23T15:00:00Z") to Instant.parse("2026-10-24T15:00:00Z")
+            )
+        }
+    }
+})
+
+private class FakeCurrentWeekSessionPort(
+    private val generationIds: List<GenerationId> = emptyList(),
+    private val sessions: List<GenerationSession> = emptyList(),
+    private val membershipStatus: MembershipStatus? = null,
+) : CurrentWeekSessionQueryPort {
+    var lastRange: Pair<Instant, Instant>? = null
+
+    override fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId> = generationIds
+
+    override fun findActiveSessions(
+        generationId: GenerationId,
+        startsAtInclusive: Instant,
+        startsAtExclusive: Instant,
+    ): List<GenerationSession> {
+        lastRange = startsAtInclusive to startsAtExclusive
+        return sessions
+    }
+
+    override fun findMembershipStatus(userId: UserId, generationId: GenerationId): MembershipStatus? = membershipStatus
+}
+
+private fun serviceAt(now: String, port: CurrentWeekSessionQueryPort): CurrentWeekSessionService =
+    CurrentWeekSessionService(port, Clock.fixed(Instant.parse(now), ZoneOffset.UTC))
+
+private fun sessionOn(
+    startsAt: String,
+    endsAt: String = "2026-10-24T09:00:00Z",
+): GenerationSession = GenerationSession(
+    id = SessionId(1),
+    generationId = GenerationId(33),
+    name = "유저 플로우 리뷰",
+    type = SessionType.OFFLINE,
+    startsAt = Instant.parse(startsAt),
+    endsAt = Instant.parse(endsAt),
+    location = SessionLocation("DMC 첨단산업센터"),
+)

@@ -2,6 +2,7 @@ package backend.yappplus.session.application
 
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
+import java.time.LocalDate
 
 class GenerationNotFoundException(val generationId: GenerationId) : RuntimeException("Generation was not found: ${generationId.value}")
 
@@ -11,3 +12,12 @@ class SessionDeleteConflictException(val sessionId: SessionId) :
     RuntimeException("Session cannot be deleted after attendance has started or been linked: ${sessionId.value}")
 
 class SessionPersistenceException(cause: Throwable) : RuntimeException("Session persistence failed.", cause)
+
+class SessionDateConflictException(
+    val generationId: GenerationId,
+    val date: LocalDate,
+) : RuntimeException("An active session already exists for generation ${generationId.value} on $date.")
+
+class ActiveGenerationConflictException : RuntimeException("More than one active generation exists.")
+
+class CurrentWeekSessionConflictException : RuntimeException("More than one active session exists for the current Saturday.")
