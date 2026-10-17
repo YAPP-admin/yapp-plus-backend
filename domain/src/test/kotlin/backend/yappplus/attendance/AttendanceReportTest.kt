@@ -27,11 +27,11 @@ class AttendanceReportTest : BehaviorSpec({
                     submittedAt = submittedAt,
                 )
 
-                report.assignTo(SessionId(1), UserId(2), submittedAt.plusSeconds(60))
+                report.linkToSession(SessionId(1), UserId(2), submittedAt.plusSeconds(60))
 
-                report.assignmentStatus shouldBe AttendanceReportAssignmentStatus.ASSIGNED
+                report.resolutionStatus shouldBe AttendanceReportResolutionStatus.LINKED_TO_SESSION
                 report.targetSessionId shouldBe SessionId(1)
-                report.assignedByUserId shouldBe UserId(2)
+                report.resolvedByUserId shouldBe UserId(2)
             }
         }
     }

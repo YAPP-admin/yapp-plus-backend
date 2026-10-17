@@ -14,9 +14,9 @@ value class AttendanceReportId(val value: Long) {
     }
 }
 
-enum class AttendanceReportAssignmentStatus {
-    PENDING_ASSIGNMENT,
-    ASSIGNED,
+enum class AttendanceReportResolutionStatus {
+    PENDING,
+    LINKED_TO_SESSION,
 }
 
 enum class AttendanceReportType {
@@ -48,21 +48,21 @@ class AttendanceReport(
     val reportingWeekStart: LocalDate,
     val items: Set<AttendanceReportItem>,
     val submittedAt: Instant,
-    assignmentStatus: AttendanceReportAssignmentStatus = AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT,
+    resolutionStatus: AttendanceReportResolutionStatus = AttendanceReportResolutionStatus.PENDING,
     targetSessionId: SessionId? = null,
-    assignedByUserId: UserId? = null,
-    assignedAt: Instant? = null,
+    resolvedByUserId: UserId? = null,
+    resolvedAt: Instant? = null,
 ) {
-    var assignmentStatus: AttendanceReportAssignmentStatus = assignmentStatus
+    var resolutionStatus: AttendanceReportResolutionStatus = resolutionStatus
         private set
 
     var targetSessionId: SessionId? = targetSessionId
         private set
 
-    var assignedByUserId: UserId? = assignedByUserId
+    var resolvedByUserId: UserId? = resolvedByUserId
         private set
 
-    var assignedAt: Instant? = assignedAt
+    var resolvedAt: Instant? = resolvedAt
         private set
 
     init {
@@ -73,36 +73,36 @@ class AttendanceReport(
         require(
             AttendanceReportType.ABSENT !in items.map { it.type } || items.size == 1,
         ) { "Absence cannot be reported with late or early leave." }
-        validateAssignment()
+        validateResolution()
     }
 
-    fun assignTo(
+    fun linkToSession(
         sessionId: SessionId,
-        assignedByUserId: UserId,
-        assignedAt: Instant,
+        resolvedByUserId: UserId,
+        resolvedAt: Instant,
     ) {
-        require(assignmentStatus == AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT) {
-            "Only a pending attendance report can be assigned."
+        require(resolutionStatus == AttendanceReportResolutionStatus.PENDING) {
+            "Only a pending attendance report can be linked to a session."
         }
-        require(assignedAt >= submittedAt) { "Assignment time must not be before submission time." }
-        assignmentStatus = AttendanceReportAssignmentStatus.ASSIGNED
+        require(resolvedAt >= submittedAt) { "Resolution time must not be before submission time." }
+        resolutionStatus = AttendanceReportResolutionStatus.LINKED_TO_SESSION
         targetSessionId = sessionId
-        this.assignedByUserId = assignedByUserId
-        this.assignedAt = assignedAt
+        this.resolvedByUserId = resolvedByUserId
+        this.resolvedAt = resolvedAt
     }
 
-    private fun validateAssignment() {
-        when (assignmentStatus) {
-            AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT -> require(
-                targetSessionId == null && assignedByUserId == null && assignedAt == null,
-            ) { "A pending attendance report must not have assignment details." }
+    private fun validateResolution() {
+        when (resolutionStatus) {
+            AttendanceReportResolutionStatus.PENDING -> require(
+                targetSessionId == null && resolvedByUserId == null && resolvedAt == null,
+            ) { "A pending attendance report must not have resolution details." }
 
-            AttendanceReportAssignmentStatus.ASSIGNED -> {
-                val currentAssignedAt = assignedAt
-                require(targetSessionId != null && assignedByUserId != null && currentAssignedAt != null) {
-                    "An assigned attendance report must have assignment details."
+            AttendanceReportResolutionStatus.LINKED_TO_SESSION -> {
+                val currentResolvedAt = resolvedAt
+                require(targetSessionId != null && resolvedByUserId != null && currentResolvedAt != null) {
+                    "A resolved attendance report must have resolution details."
                 }
-                require(currentAssignedAt >= submittedAt) { "Assignment time must not be before submission time." }
+                require(currentResolvedAt >= submittedAt) { "Resolution time must not be before submission time." }
             }
         }
     }

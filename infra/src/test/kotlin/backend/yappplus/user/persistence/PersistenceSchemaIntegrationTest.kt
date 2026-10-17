@@ -166,7 +166,10 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'created_by_membership_id',
                           'author_membership_id',
                           'changed_by_membership_id',
-                          'assigned_by_membership_id'
+                          'assigned_by_membership_id',
+                          'assignment_status',
+                          'assigned_by_user_id',
+                          'assigned_at'
                       )
                     """.trimIndent(),
                     Int::class.java,
@@ -183,8 +186,8 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             ('audience_sets', 'created_by_user_id'),
                             ('posts', 'author_user_id'),
                             ('attendance_record_histories', 'changed_by_user_id'),
-                            ('attendance_reports', 'assigned_by_user_id'),
-                            ('attendance_report_histories', 'assigned_by_user_id'),
+                            ('attendance_reports', 'resolved_by_user_id'),
+                            ('attendance_report_histories', 'resolved_by_user_id'),
                             ('attendance_report_histories', 'changed_by_user_id')
                     ) expected(table_name, column_name)
                       ON expected.table_name = c.table_name
@@ -193,9 +196,19 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     """.trimIndent(),
                     Int::class.java,
                 )
+                val assignmentConstraintCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_constraint
+                    WHERE connamespace = 'public'::regnamespace
+                      AND conname ILIKE '%attendance_report%assignment%'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
 
                 legacyColumnCount shouldBe 0
                 userActorColumnCount shouldBe 9
+                assignmentConstraintCount shouldBe 0
             }
         }
     }
@@ -296,10 +309,10 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             generation_id,
                             membership_id,
                             reporting_week_start,
-                            assignment_status,
+                            resolution_status,
                             target_session_id,
                             submitted_at
-                        ) VALUES (?, ?, DATE '2026-10-12', 'PENDING_ASSIGNMENT', ?, CURRENT_TIMESTAMP)
+                        ) VALUES (?, ?, DATE '2026-10-12', 'PENDING', ?, CURRENT_TIMESTAMP)
                         """.trimIndent(),
                         generationId,
                         membershipId,

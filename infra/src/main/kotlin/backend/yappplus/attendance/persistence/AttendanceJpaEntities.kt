@@ -2,7 +2,7 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceIncidentType
 import backend.yappplus.attendance.AttendancePresenceStatus
-import backend.yappplus.attendance.AttendanceReportAssignmentStatus
+import backend.yappplus.attendance.AttendanceReportResolutionStatus
 import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.AttendanceVerificationMethod
 import jakarta.persistence.Column
@@ -160,8 +160,8 @@ internal class AttendanceReportJpaEntity(
     var reportingWeekStart: LocalDate,
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "assignment_status", nullable = false, length = 30)
-    var assignmentStatus: AttendanceReportAssignmentStatus = AttendanceReportAssignmentStatus.PENDING_ASSIGNMENT,
+    @Column(name = "resolution_status", nullable = false, length = 30)
+    var resolutionStatus: AttendanceReportResolutionStatus = AttendanceReportResolutionStatus.PENDING,
 
     @Column(name = "target_session_id")
     var targetSessionId: Long? = null,
@@ -169,11 +169,11 @@ internal class AttendanceReportJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "assigned_by_user_id")
-    var assignedByUserId: Long? = null,
+    @Column(name = "resolved_by_user_id")
+    var resolvedByUserId: Long? = null,
 
-    @Column(name = "assigned_at")
-    var assignedAt: Instant? = null,
+    @Column(name = "resolved_at")
+    var resolvedAt: Instant? = null,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -216,17 +216,17 @@ internal class AttendanceReportHistoryJpaEntity(
     var generationId: Long,
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "assignment_status", nullable = false, updatable = false, length = 30)
-    var assignmentStatus: AttendanceReportAssignmentStatus,
+    @Column(name = "resolution_status", nullable = false, updatable = false, length = 30)
+    var resolutionStatus: AttendanceReportResolutionStatus,
 
     @Column(name = "target_session_id", updatable = false)
     var targetSessionId: Long? = null,
 
-    @Column(name = "assigned_by_user_id", updatable = false)
-    var assignedByUserId: Long? = null,
+    @Column(name = "resolved_by_user_id", updatable = false)
+    var resolvedByUserId: Long? = null,
 
-    @Column(name = "assigned_at", updatable = false)
-    var assignedAt: Instant? = null,
+    @Column(name = "resolved_at", updatable = false)
+    var resolvedAt: Instant? = null,
 
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,
