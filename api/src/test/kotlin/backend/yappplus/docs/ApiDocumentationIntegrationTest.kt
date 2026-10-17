@@ -2,6 +2,7 @@ package backend.yappplus.docs
 
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
+import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 internal class ApiDocumentationIntegrationTest @Autowired constructor(
     private val mockMvc: MockMvc,
 ) : FunSpec({
+    val objectMapper = JsonMapper.builder().build()
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",
@@ -58,6 +60,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts/{postId}",
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
             "/api/sessions/current-week",
+            "/api/generations/current/sessions",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -73,7 +76,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     }
 
     test("OpenAPI 문서는 정상 응답과 예외 응답 상태를 제공한다") {
-        mockMvc.perform(get("/v3/api-docs"))
+        val result = mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['400']").exists())
@@ -94,8 +97,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['404']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/generations/current/sessions'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/generations/current/sessions'].get.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
+            .andExpect(jsonPath("$.components.schemas.CurrentGenerationSessionItemResponse.properties.location").exists())
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
             .andExpect(
                 jsonPath(
@@ -109,6 +116,22 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.components.schemas.MemberDetailResponse.properties.generationIds").doesNotExist())
             .andExpect(jsonPath("$.components.schemas.MemberMembershipResponse.properties.generationId").exists())
             .andExpect(jsonPath("$.components.schemas.MemberMembershipResponse.properties.position").exists())
+            .andReturn()
+
+        val document = objectMapper.readTree(result.response.contentAsString)
+        val successSchema = document.at(
+            "/paths/~1api~1generations~1current~1sessions/get/responses/200/content/application~1json/schema",
+        )
+        check(successSchema.path("\$ref").asText().endsWith("/CurrentGenerationSessionsResponse")) {
+            "현재 기수 전체 일정 200 응답 schema가 누락되었습니다."
+        }
+        val itemSchema = document.at("/components/schemas/CurrentGenerationSessionItemResponse")
+        val locationTypes = itemSchema.at("/properties/location/type").map { it.asText() }
+        check("null" in locationTypes) { "TEAM 세션의 nullable location 계약이 OpenAPI에 반영되지 않았습니다." }
+        val sessionTypeValues = itemSchema.at("/properties/type/enum").map { it.asText() }
+        check(sessionTypeValues == listOf("REGULAR", "TEAM")) {
+            "SessionType OpenAPI enum이 REGULAR/TEAM과 일치하지 않습니다: $sessionTypeValues"
+        }
     }
 
     test("Swagger UI 진입 경로는 UI 페이지로 리다이렉트한다") {

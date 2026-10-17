@@ -47,6 +47,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
     beforeSpec {
         currentGenerationId = insertGeneration(jdbcTemplate, 3301, "2026-10-01", "2027-03-31")
         currentSessionId = insertSaturdaySession(jdbcTemplate, currentGenerationId)
+        insertTeamSession(jdbcTemplate, currentGenerationId)
     }
 
     given("과거 Generation을 수료한 OB와 현재 활동 Generation의 토요일 세션") {
@@ -66,6 +67,22 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.weekEndDate").value("2026-10-24"))
                     .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
                     .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_ELIGIBLE"))
+            }
+        }
+
+        `when`("현재 기수 전체 일정을 조회하면") {
+            then("과거 기수 OB도 현재 기수의 REGULAR과 TEAM 세션을 모두 조회한다") {
+                mockMvc.perform(
+                    get("/api/generations/current/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer ob-access-token"),
+                )
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.generationNumber").value(3301))
+                    .andExpect(jsonPath("$.sessions.length()").value(2))
+                    .andExpect(jsonPath("$.sessions[0].type").value("REGULAR"))
+                    .andExpect(jsonPath("$.sessions[0].dayOfWeek").value("SATURDAY"))
+                    .andExpect(jsonPath("$.sessions[1].type").value("TEAM"))
+                    .andExpect(jsonPath("$.sessions[1].location").value(null as String?))
             }
         }
     }
@@ -153,7 +170,7 @@ private fun insertSaturdaySession(jdbcTemplate: JdbcTemplate, generationId: Long
     """
     INSERT INTO sessions (
         generation_id, name, session_type, starts_at, ends_at, location_name, location_url
-    ) VALUES (?, '유저 플로우 리뷰', 'OFFLINE', ?, ?, 'DMC 첨단산업센터', NULL)
+    ) VALUES (?, '유저 플로우 리뷰', 'REGULAR', ?, ?, 'DMC 첨단산업센터', NULL)
     RETURNING id
     """.trimIndent(),
     Long::class.java,
@@ -161,6 +178,19 @@ private fun insertSaturdaySession(jdbcTemplate: JdbcTemplate, generationId: Long
     Timestamp.from(Instant.parse("2026-10-24T05:00:00Z")),
     Timestamp.from(Instant.parse("2026-10-24T09:00:00Z")),
 )!!
+
+private fun insertTeamSession(jdbcTemplate: JdbcTemplate, generationId: Long) {
+    jdbcTemplate.update(
+        """
+        INSERT INTO sessions (
+            generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+        ) VALUES (?, '팀 세션', 'TEAM', ?, ?, NULL, NULL)
+        """.trimIndent(),
+        generationId,
+        Timestamp.from(Instant.parse("2026-10-25T04:00:00Z")),
+        Timestamp.from(Instant.parse("2026-10-25T09:00:00Z")),
+    )
+}
 
 private fun insertAuthSession(
     jdbcTemplate: JdbcTemplate,

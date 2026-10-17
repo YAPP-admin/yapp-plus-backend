@@ -27,6 +27,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
+import java.time.LocalDate
 
 @SpringBootTest(
     classes = [MemberApprovalPersistenceAdapterIntegrationTest.TestApplication::class],
@@ -185,10 +186,12 @@ private fun insertApprovalGeneration(jdbcTemplate: JdbcTemplate, number: Int): L
     jdbcTemplate.queryForObject(
         """
         INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
-        VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
+        VALUES (?, ?, ?, ?)
         RETURNING id
         """.trimIndent(),
         Long::class.java,
         number,
         "${number}기",
+        LocalDate.of(1800 + number, 1, 1),
+        LocalDate.of(1800 + number, 12, 31),
     )!!

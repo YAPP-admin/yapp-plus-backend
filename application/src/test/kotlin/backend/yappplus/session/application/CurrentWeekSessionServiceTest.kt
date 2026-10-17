@@ -22,12 +22,8 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
     given("현재 활동 기수가 없는 일요일") {
         val service = serviceAt("2026-10-18T00:00:00Z", FakeCurrentWeekSessionPort())
 
-        then("일요일부터 토요일까지의 주간 범위와 빈 세션을 반환한다") {
-            service.find(userId) shouldBe CurrentWeekSessionView(
-                weekStartDate = LocalDate.of(2026, 10, 18),
-                weekEndDate = LocalDate.of(2026, 10, 24),
-                session = null,
-            )
+        then("현재 기수 없음 예외를 반환한다") {
+            shouldThrow<CurrentGenerationNotFoundException> { service.find(userId) }
         }
     }
 
@@ -101,6 +97,20 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
+    given("현재 기수 PLAYER의 TEAM 세션") {
+        val port = FakeCurrentWeekSessionPort(
+            generationIds = listOf(GenerationId(33)),
+            sessions = listOf(sessionOn("2026-10-24T05:00:00Z", type = SessionType.TEAM)),
+            membershipStatus = MembershipStatus.PLAYER,
+        )
+
+        then("장소는 null이고 동일한 시간 정책으로 출석 가능 상태를 반환한다") {
+            val session = serviceAt("2026-10-24T04:50:00Z", port).find(userId).session
+            session?.location shouldBe null
+            session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.AVAILABLE
+        }
+    }
+
     given("UTC 금요일이지만 KST 토요일인 시각") {
         val port = FakeCurrentWeekSessionPort(
             generationIds = listOf(GenerationId(33)),
@@ -146,12 +156,13 @@ private fun serviceAt(now: String, port: CurrentWeekSessionQueryPort): CurrentWe
 private fun sessionOn(
     startsAt: String,
     endsAt: String = "2026-10-24T09:00:00Z",
+    type: SessionType = SessionType.REGULAR,
 ): GenerationSession = GenerationSession(
     id = SessionId(1),
     generationId = GenerationId(33),
     name = "유저 플로우 리뷰",
-    type = SessionType.OFFLINE,
+    type = type,
     startsAt = Instant.parse(startsAt),
     endsAt = Instant.parse(endsAt),
-    location = SessionLocation("DMC 첨단산업센터"),
+    location = if (type == SessionType.REGULAR) SessionLocation("DMC 첨단산업센터") else null,
 )

@@ -15,24 +15,24 @@ class SessionManagementServiceTest : FunSpec({
     test("기수의 전체 세션을 유형별로 필터링하고 출결 요약을 반환한다") {
         val port = FakeSessionPort(
             sessions = listOf(
-                record(SessionType.OFFLINE, attendanceStarted = false),
+                record(SessionType.REGULAR, attendanceStarted = false),
                 record(SessionType.TEAM, attendanceStarted = false),
             ),
         )
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
-        val result = service.find(SessionListQuery(GenerationId(1), SessionType.OFFLINE))
+        val result = service.find(SessionListQuery(GenerationId(1), SessionType.REGULAR))
 
         result.totalCount shouldBe 1
         result.allCount shouldBe 2
-        result.offlineCount shouldBe 1
+        result.regularCount shouldBe 1
         result.teamCount shouldBe 1
         result.sessions.shouldHaveSize(1)
         result.sessions.single().attendanceSummary.status shouldBe SessionAttendanceStatus.NOT_STARTED
     }
 
     test("대상 플레이어가 없어도 출석 코드 상태가 있으면 시작 상태로 반환한다") {
-        val port = FakeSessionPort(sessions = listOf(record(SessionType.OFFLINE, attendanceStarted = true, totalCount = 0)))
+        val port = FakeSessionPort(sessions = listOf(record(SessionType.REGULAR, attendanceStarted = true, totalCount = 0)))
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
         val result = service.find(SessionListQuery(GenerationId(1)))
@@ -53,7 +53,7 @@ class SessionManagementServiceTest : FunSpec({
                     date = LocalDate.of(2026, 10, 17),
                     startTime = LocalTime.of(18, 0),
                     endTime = LocalTime.of(17, 0),
-                    type = SessionType.OFFLINE,
+                    type = SessionType.REGULAR,
                 ),
             )
         }
@@ -83,7 +83,7 @@ class SessionManagementServiceTest : FunSpec({
                     date = LocalDate.of(2026, 10, 17),
                     startTime = LocalTime.of(14, 0),
                     endTime = LocalTime.of(18, 0),
-                    type = SessionType.OFFLINE,
+                    type = SessionType.REGULAR,
                 ),
             )
         }
@@ -122,7 +122,7 @@ private fun record(
         type = type,
         startsAt = LocalDate.of(2026, 10, 17).atTime(14, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),
         endsAt = LocalDate.of(2026, 10, 17).atTime(18, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),
-        location = backend.yappplus.session.SessionLocation("장소"),
+        location = if (type == SessionType.REGULAR) backend.yappplus.session.SessionLocation("장소") else null,
     ),
     attendanceStarted = attendanceStarted,
     totalCount = totalCount,

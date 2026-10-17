@@ -7,6 +7,7 @@ import backend.yappplus.session.application.CurrentWeekAttendanceStatus
 import backend.yappplus.session.application.CurrentWeekSessionDetailView
 import backend.yappplus.session.application.CurrentWeekSessionConflictException
 import backend.yappplus.session.application.CurrentWeekSessionView
+import backend.yappplus.session.application.CurrentGenerationNotFoundException
 import backend.yappplus.session.application.FindCurrentWeekSessionUseCase
 import backend.yappplus.user.UserId
 import io.kotest.core.extensions.ApplyExtension
@@ -92,6 +93,9 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(status().isUnauthorized)
         mockMvc.perform(head("/api/sessions/current-week"))
             .andExpect(status().isUnauthorized)
+        mockMvc.perform(
+            get("/app/api/sessions/current-week").contextPath("/app"),
+        ).andExpect(status().isUnauthorized)
     }
 
     test("CORS preflight OPTIONS는 인증 없이 통과한다") {
@@ -112,6 +116,10 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             get("/api/sessions/current-week/")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
         ).andExpect(status().isNotFound)
+        mockMvc.perform(
+            get("/api/sessions/current-week%2F")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
+        ).andExpect(status().is4xxClientError)
     }
 
     test("현재 활동 기수가 중복되면 구분 가능한 409 오류를 반환한다") {
@@ -123,6 +131,17 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
         )
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value("ACTIVE_GENERATION_CONFLICT"))
+    }
+
+    test("현재 활동 기수가 없으면 404를 반환한다") {
+        useCase.failure = CurrentGenerationNotFoundException()
+
+        mockMvc.perform(
+            get("/api/sessions/current-week")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
+        )
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("CURRENT_GENERATION_NOT_FOUND"))
     }
 
     test("이번 주 토요일 세션이 중복되면 구분 가능한 409 오류를 반환한다") {

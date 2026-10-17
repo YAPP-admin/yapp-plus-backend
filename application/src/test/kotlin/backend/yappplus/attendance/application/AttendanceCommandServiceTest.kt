@@ -24,7 +24,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
     val now = Instant.parse("2026-10-17T04:00:00Z")
     val fixedClock = Clock.fixed(now, ZoneOffset.UTC)
 
-    given("시작되지 않은 오프라인 세션") {
+    given("시작되지 않은 정규 세션") {
         val port = FakeAttendanceCommandPort()
         val generator = RecordingCodeGenerator(AttendanceCode(1_234))
         val transactionRunner = RecordingTransactionRunner()
@@ -245,7 +245,7 @@ private fun session(): GenerationSession = GenerationSession(
     id = SESSION_ID,
     generationId = GENERATION_ID,
     name = "정규 세션",
-    type = SessionType.OFFLINE,
+    type = SessionType.REGULAR,
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
     endsAt = Instant.parse("2026-10-17T08:00:00Z"),
     location = SessionLocation("세션 장소", "https://example.com/location"),

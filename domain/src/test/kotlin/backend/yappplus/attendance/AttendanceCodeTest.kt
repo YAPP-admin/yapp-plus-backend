@@ -21,7 +21,7 @@ class AttendanceCodeTest : BehaviorSpec({
         }
     }
 
-    given("권한 검증을 통과한 운영진과 오프라인 세션") {
+    given("권한 검증을 통과한 운영진과 정규 세션") {
         val issuedAt = Instant.parse("2026-10-17T04:00:00Z")
         val session = aSession()
         val staffUserId = UserId(30)
@@ -85,29 +85,27 @@ class AttendanceCodeTest : BehaviorSpec({
         }
     }
 
-    given("출석 코드를 발급할 수 없는 조건") {
+    given("팀 세션 출석 코드를 발급할 때") {
         val issuedAt = Instant.parse("2026-10-17T04:00:00Z")
 
-        then("팀 세션에는 발급할 수 없다") {
-            shouldThrow<IllegalArgumentException> {
-                SessionAttendanceCodeState.issue(
-                    session = aSession(type = SessionType.TEAM),
-                    code = AttendanceCode(1_234),
-                    issuedByUserId = UserId(30),
-                    issuedAt = issuedAt,
-                )
-            }
+        then("팀 세션도 발급할 수 있다") {
+            SessionAttendanceCodeState.issue(
+                session = aSession(type = SessionType.TEAM),
+                code = AttendanceCode(1_234),
+                issuedByUserId = UserId(30),
+                issuedAt = issuedAt,
+            ).currentCode shouldBe AttendanceCode(1_234)
         }
 
     }
 })
 
-private fun aSession(type: SessionType = SessionType.OFFLINE): GenerationSession = GenerationSession(
+private fun aSession(type: SessionType = SessionType.REGULAR): GenerationSession = GenerationSession(
     id = SessionId(10),
     generationId = GenerationId(28),
     name = "정규 세션",
     type = type,
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
     endsAt = Instant.parse("2026-10-17T08:00:00Z"),
-    location = SessionLocation("세션 장소", "https://example.com/location"),
+    location = if (type == SessionType.REGULAR) SessionLocation("세션 장소", "https://example.com/location") else null,
 )

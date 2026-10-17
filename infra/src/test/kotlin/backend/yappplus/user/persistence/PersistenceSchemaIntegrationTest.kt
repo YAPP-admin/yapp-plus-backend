@@ -782,12 +782,14 @@ private fun insertUser(
 private fun insertGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
-    VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
+    VALUES (?, ?, ?, ?)
     RETURNING id
     """.trimIndent(),
     Long::class.java,
     number,
     "${number}기",
+    java.time.LocalDate.of(1800 + number, 1, 1),
+    java.time.LocalDate.of(1800 + number, 12, 31),
 )!!
 
 private fun insertUserAndReturnId(
@@ -846,7 +848,7 @@ private fun insertSession(
     INSERT INTO sessions (
         generation_id, name, session_type, starts_at, ends_at, location_name, location_url
     ) VALUES (
-        ?, '정기 세션', 'OFFLINE',
+        ?, '정기 세션', 'REGULAR',
         TIMESTAMPTZ '2026-10-17 14:00:00+09' + (? * INTERVAL '1 day'),
         TIMESTAMPTZ '2026-10-17 18:00:00+09' + (? * INTERVAL '1 day'),
         '세션장',

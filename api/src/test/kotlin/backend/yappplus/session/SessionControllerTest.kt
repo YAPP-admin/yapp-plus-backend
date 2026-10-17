@@ -49,17 +49,27 @@ internal class SessionControllerTest @Autowired constructor(
             post("/api/admin/generations/33/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    """{"name":"정기 세션","location":"강남 모임 공간","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"OFFLINE"}""",
+                    """{"name":"정기 세션","location":"강남 모임 공간","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}""",
                 ),
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.sessionId").value(42))
     }
 
+    test("TEAM 세션은 location 없이 등록 요청할 수 있다") {
+        mockMvc.perform(
+            post("/api/admin/generations/33/sessions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"name":"팀 세션","date":"2026-10-18","startTime":"14:00","endTime":"18:00","type":"TEAM"}""",
+                ),
+        ).andExpect(status().isCreated)
+    }
+
     test("세션 목록은 필터 count와 출결 요약을 반환한다") {
         mockMvc.perform(
             get("/api/admin/generations/33/sessions")
-                .queryParam("type", "OFFLINE"),
+                .queryParam("type", "REGULAR"),
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.totalCount").value(1))
@@ -86,7 +96,7 @@ internal class SessionControllerTest @Autowired constructor(
             post("/api/admin/generations/33/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    """{"name":"중복 세션","location":"강남","date":"2026-10-17","startTime":"15:00","endTime":"18:00","type":"OFFLINE"}""",
+                    """{"name":"중복 세션","location":"강남","date":"2026-10-17","startTime":"15:00","endTime":"18:00","type":"REGULAR"}""",
                 ),
         )
             .andExpect(status().isConflict)
@@ -120,7 +130,7 @@ internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, D
     override fun find(query: SessionListQuery): SessionListView = SessionListView(
         totalCount = 1,
         allCount = 1,
-        offlineCount = 1,
+        regularCount = 1,
         teamCount = 0,
         sessions = listOf(
             backend.yappplus.session.application.SessionView(
@@ -130,7 +140,7 @@ internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, D
                 date = LocalDate.of(2026, 10, 17),
                 startTime = LocalTime.of(14, 0),
                 endTime = LocalTime.of(18, 0),
-                type = SessionType.OFFLINE,
+                type = SessionType.REGULAR,
                 attendanceSummary = SessionAttendanceSummary(
                     status = SessionAttendanceStatus.NOT_STARTED,
                     totalCount = 0,

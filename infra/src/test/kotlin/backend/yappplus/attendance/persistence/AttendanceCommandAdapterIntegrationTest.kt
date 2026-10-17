@@ -35,6 +35,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -59,7 +60,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 ) : BehaviorSpec({
     val clock = Clock.fixed(Instant.parse("2026-10-17T04:00:00Z"), ZoneOffset.UTC)
 
-    given("플레이어와 다른 상태의 멤버가 있는 오프라인 세션") {
+    given("플레이어와 다른 상태의 멤버가 있는 정규 세션") {
         val fixture = createFixture(jdbcTemplate, generationNumber = 101, subjectPrefix = "snapshot")
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "snapshot-player", "PLAYER")
         insertMember(jdbcTemplate, fixture.generationId, "snapshot-deferred", "DEFERRED")
@@ -86,7 +87,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("장소 URL이 없는 text-only 오프라인 세션") {
+    given("장소 URL이 없는 text-only 정규 세션") {
         val fixture = createFixture(jdbcTemplate, generationNumber = 105, subjectPrefix = "text-location", locationUrl = null)
         insertMember(jdbcTemplate, fixture.generationId, "text-location-player", "PLAYER")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_678), clock)
@@ -295,12 +296,14 @@ private fun createFixture(
     val generationId = jdbcTemplate.queryForObject(
         """
         INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
-        VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
+        VALUES (?, ?, ?, ?)
         RETURNING id
         """.trimIndent(),
         Long::class.java,
         generationNumber,
         "${generationNumber}기",
+        LocalDate.of(1900 + generationNumber, 1, 1),
+        LocalDate.of(1900 + generationNumber, 12, 31),
     )!!
     val staffUserId = insertUser(jdbcTemplate, "$subjectPrefix-staff")
     val sessionId = jdbcTemplate.queryForObject(
@@ -308,7 +311,7 @@ private fun createFixture(
         INSERT INTO sessions (
             generation_id, name, session_type, starts_at, ends_at, location_name, location_url
         ) VALUES (
-            ?, '정기 세션', 'OFFLINE',
+            ?, '정기 세션', 'REGULAR',
             TIMESTAMPTZ '2026-10-17 14:00:00+09',
             TIMESTAMPTZ '2026-10-17 18:00:00+09',
             '세션장',

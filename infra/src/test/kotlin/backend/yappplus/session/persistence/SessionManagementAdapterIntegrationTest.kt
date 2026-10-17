@@ -51,7 +51,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
                 GenerationSession(
                     generationId = GenerationId(generationId),
                     name = "text 장소 세션",
-                    type = SessionType.OFFLINE,
+                    type = SessionType.REGULAR,
                     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
                     endsAt = Instant.parse("2026-10-17T09:00:00Z"),
                     location = SessionLocation("강남 모임 공간"),
@@ -63,7 +63,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
             val sessions = port.findActive(GenerationId(generationId))
 
             then("URL 없이 저장된 장소와 빈 출결 요약을 반환한다") {
-                sessions.single().session.location.url shouldBe null
+                sessions.single().session.location?.url shouldBe null
                 sessions.single().attendanceStarted shouldBe false
                 sessions.single().totalCount shouldBe 0
             }
@@ -84,7 +84,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
                             GenerationSession(
                                 generationId = GenerationId(generationId),
                                 name = "동시 중복 세션",
-                                type = SessionType.OFFLINE,
+                                type = SessionType.REGULAR,
                                 startsAt = Instant.parse("2026-10-17T06:00:00Z"),
                                 endsAt = Instant.parse("2026-10-17T10:00:00Z"),
                                 location = SessionLocation("다른 장소"),
@@ -127,7 +127,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
                                 GenerationSession(
                                     generationId = GenerationId(generationId),
                                     name = "동시 세션 $number",
-                                    type = SessionType.OFFLINE,
+                                    type = SessionType.REGULAR,
                                     startsAt = Instant.parse("2026-10-24T0${4 + number}:00:00Z"),
                                     endsAt = Instant.parse("2026-10-24T0${7 + number}:00:00Z"),
                                     location = SessionLocation("장소 $number"),
@@ -162,10 +162,12 @@ internal class SessionManagementAdapterIntegrationTestApplication {
 private fun insertGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long = jdbcTemplate.queryForObject(
     """
     INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
-    VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
+    VALUES (?, ?, ?, ?)
     RETURNING id
     """.trimIndent(),
     Long::class.java,
     number,
     "${number}기",
+    LocalDate.of(1800 + number, 1, 1),
+    LocalDate.of(1800 + number, 12, 31),
 )!!

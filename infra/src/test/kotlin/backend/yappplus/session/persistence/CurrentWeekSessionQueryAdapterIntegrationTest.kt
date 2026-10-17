@@ -1,6 +1,7 @@
 package backend.yappplus.session.persistence
 
 import backend.yappplus.session.application.CurrentWeekSessionQueryPort
+import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
@@ -40,6 +41,7 @@ import javax.sql.DataSource
 @ApplyExtension(SpringExtension::class)
 internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired constructor(
     private val port: CurrentWeekSessionQueryPort,
+    private val currentGenerationPort: CurrentGenerationSessionsQueryPort,
     private val jdbcTemplate: JdbcTemplate,
     private val dataSource: DataSource,
 ) : BehaviorSpec({
@@ -86,6 +88,12 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
             sessions.map { it.id?.value } shouldContainExactly listOf(targetSessionId)
         }
 
+        then("현재 기수의 active 전체 세션을 시작 시각 순서로 조회한다") {
+            currentGenerationPort.findActiveGenerations(LocalDate.of(2026, 10, 18)).single().number shouldBe 331
+            currentGenerationPort.findActiveSessions(GenerationId(generationId)).map { it.name } shouldContainExactly
+                listOf("이번 주 세션", "다른 날짜 세션")
+        }
+
         then("현재 Generation의 Membership 상태를 조회한다") {
             port.findMembershipStatus(UserId(userId), GenerationId(generationId)) shouldBe MembershipStatus.PLAYER
             port.findMembershipStatus(UserId(userId), GenerationId(otherGenerationId)) shouldBe null
@@ -93,8 +101,8 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
     }
 
     given("토요일 세션 단일성 제약") {
-        val generationId = insertGeneration(jdbcTemplate, 333, LocalDate.of(2026, 10, 1), LocalDate.of(2027, 3, 31))
-        val otherGenerationId = insertGeneration(jdbcTemplate, 334, LocalDate.of(2026, 10, 1), LocalDate.of(2027, 3, 31))
+        val generationId = insertGeneration(jdbcTemplate, 333, LocalDate.of(2028, 1, 1), LocalDate.of(2028, 6, 30))
+        val otherGenerationId = insertGeneration(jdbcTemplate, 334, LocalDate.of(2028, 7, 1), LocalDate.of(2028, 12, 31))
         insertSession(
             jdbcTemplate,
             generationId,
@@ -217,6 +225,189 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
             ) shouldBe 0
         }
     }
+
+    given("V19까지 적용된 schema에 기존 세션 데이터가 있는 경우") {
+        val schema = "v20_session_conversion_test"
+        jdbcTemplate.execute("CREATE SCHEMA $schema")
+        val flyway = Flyway.configure()
+            .dataSource(dataSource)
+            .schemas(schema)
+            .defaultSchema(schema)
+            .locations("classpath:db/migration")
+            .target(MigrationVersion.fromVersion("19"))
+            .load()
+        flyway.migrate()
+        val generationId = jdbcTemplate.queryForObject(
+            """
+            INSERT INTO $schema.generations (number, name, activity_started_at, activity_ended_at)
+            VALUES (401, '401기', DATE '2026-10-01', DATE '2027-03-31')
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+        )!!
+        jdbcTemplate.update(
+            """
+            INSERT INTO $schema.sessions
+                (generation_id, name, session_type, starts_at, ends_at, location_name, location_url)
+            VALUES
+                (?, '정규 세션', 'OFFLINE', TIMESTAMPTZ '2026-10-17 14:00:00+09',
+                 TIMESTAMPTZ '2026-10-17 18:00:00+09', 'DMC', NULL),
+                (?, '팀 세션', 'TEAM', TIMESTAMPTZ '2026-10-18 14:00:00+09',
+                 TIMESTAMPTZ '2026-10-18 18:00:00+09', '정리 대상 장소', 'https://example.com')
+            """.trimIndent(),
+            generationId,
+            generationId,
+        )
+
+        then("V20이 OFFLINE을 REGULAR로 바꾸고 TEAM 장소를 null로 정규화한다") {
+            Flyway.configure()
+                .dataSource(dataSource)
+                .schemas(schema)
+                .defaultSchema(schema)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate()
+
+            jdbcTemplate.queryForList(
+                "SELECT session_type FROM $schema.sessions ORDER BY id",
+                String::class.java,
+            ) shouldContainExactly listOf("REGULAR", "TEAM")
+            jdbcTemplate.queryForObject(
+                "SELECT location_name IS NULL AND location_url IS NULL FROM $schema.sessions WHERE session_type = 'TEAM'",
+                Boolean::class.java,
+            ) shouldBe true
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO $schema.sessions
+                        (generation_id, name, session_type, starts_at, ends_at, location_name, location_url)
+                    VALUES (?, '장소 없는 정규 세션', 'REGULAR', TIMESTAMPTZ '2026-10-19 14:00:00+09',
+                            TIMESTAMPTZ '2026-10-19 18:00:00+09', NULL, NULL)
+                    """.trimIndent(),
+                    generationId,
+                )
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO $schema.generations (number, name, activity_started_at, activity_ended_at)
+                    VALUES (404, '404기', DATE '2027-03-31', DATE '2027-09-30')
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
+
+    given("V19 schema에 활동 기간이 겹치는 Generation이 있는 경우") {
+        val schema = "v20_overlap_rollback_test"
+        jdbcTemplate.execute("CREATE SCHEMA $schema")
+        Flyway.configure()
+            .dataSource(dataSource)
+            .schemas(schema)
+            .defaultSchema(schema)
+            .locations("classpath:db/migration")
+            .target(MigrationVersion.fromVersion("19"))
+            .load()
+            .migrate()
+        jdbcTemplate.update(
+            """
+            INSERT INTO $schema.generations (number, name, activity_started_at, activity_ended_at)
+            VALUES
+                (402, '402기', DATE '2026-01-01', DATE '2026-06-30'),
+                (403, '403기', DATE '2026-06-30', DATE '2026-12-31')
+            """.trimIndent(),
+        )
+
+        then("V20 전체를 rollback하고 exclusion constraint를 남기지 않는다") {
+            shouldThrow<FlywayException> {
+                Flyway.configure()
+                    .dataSource(dataSource)
+                    .schemas(schema)
+                    .defaultSchema(schema)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate()
+            }
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM pg_constraint
+                WHERE conname = 'ex_generations_activity_period_overlap'
+                  AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = ?)
+                """.trimIndent(),
+                Int::class.java,
+                schema,
+            ) shouldBe 0
+        }
+    }
+
+    given("V20 후반 constraint 추가가 실패하는 경우") {
+        val schema = "v20_late_failure_rollback_test"
+        jdbcTemplate.execute("CREATE SCHEMA $schema")
+        Flyway.configure()
+            .dataSource(dataSource)
+            .schemas(schema)
+            .defaultSchema(schema)
+            .locations("classpath:db/migration")
+            .target(MigrationVersion.fromVersion("19"))
+            .load()
+            .migrate()
+        val generationId = jdbcTemplate.queryForObject(
+            """
+            INSERT INTO $schema.generations (number, name, activity_started_at, activity_ended_at)
+            VALUES (405, '405기', DATE '2028-01-01', DATE '2028-12-31')
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+        )!!
+        jdbcTemplate.update(
+            """
+            INSERT INTO $schema.sessions
+                (generation_id, name, session_type, starts_at, ends_at, location_name, location_url)
+            VALUES (?, '정규 세션', 'OFFLINE', TIMESTAMPTZ '2028-10-17 14:00:00+09',
+                    TIMESTAMPTZ '2028-10-17 18:00:00+09', 'DMC', NULL)
+            """.trimIndent(),
+            generationId,
+        )
+        jdbcTemplate.execute(
+            "ALTER TABLE $schema.generations " +
+                "ADD CONSTRAINT ex_generations_activity_period_overlap CHECK (TRUE)",
+        )
+
+        then("앞선 type 변경과 nullable DDL까지 transaction rollback한다") {
+            shouldThrow<FlywayException> {
+                Flyway.configure()
+                    .dataSource(dataSource)
+                    .schemas(schema)
+                    .defaultSchema(schema)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate()
+            }
+            jdbcTemplate.queryForObject(
+                "SELECT session_type FROM $schema.sessions",
+                String::class.java,
+            ) shouldBe "OFFLINE"
+            jdbcTemplate.queryForObject(
+                """
+                SELECT attnotnull
+                FROM pg_attribute
+                WHERE attrelid = '$schema.sessions'::regclass
+                  AND attname = 'location_name'
+                """.trimIndent(),
+                Boolean::class.java,
+            ) shouldBe true
+            jdbcTemplate.queryForObject(
+                """
+                SELECT pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE conrelid = '$schema.sessions'::regclass
+                  AND conname = 'ck_sessions_type'
+                """.trimIndent(),
+                String::class.java,
+            )?.contains("OFFLINE") shouldBe true
+        }
+    }
 })
 
 @SpringBootConfiguration
@@ -286,7 +477,7 @@ private fun insertSession(
     """
     INSERT INTO sessions (
         generation_id, name, session_type, starts_at, ends_at, location_name, location_url, deleted_at
-    ) VALUES (?, ?, 'OFFLINE', ?, ?, 'DMC 첨단산업센터', NULL, ?)
+    ) VALUES (?, ?, 'REGULAR', ?, ?, 'DMC 첨단산업센터', NULL, ?)
     RETURNING id
     """.trimIndent(),
     Long::class.java,

@@ -13,7 +13,7 @@ class GenerationSessionTest : FunSpec({
             GenerationSession(
                 generationId = GenerationId(29),
                 name = "정기 세션",
-                type = SessionType.OFFLINE,
+                type = SessionType.REGULAR,
                 startsAt = startsAt,
                 endsAt = startsAt,
                 location = SessionLocation("세션장", "https://example.com/location"),
@@ -21,18 +21,29 @@ class GenerationSessionTest : FunSpec({
         }
     }
 
-    test("팀 세션에는 오프라인 출석을 열 수 없다") {
-        val session = GenerationSession(
-            generationId = GenerationId(29),
-            name = "팀 세션",
-            type = SessionType.TEAM,
-            startsAt = startsAt,
-            endsAt = startsAt.plusSeconds(3_600),
-            location = SessionLocation("온라인", "https://example.com/meeting"),
-        )
-
+    test("팀 세션에 장소를 지정할 수 없다") {
         shouldThrow<IllegalArgumentException> {
-            session.requireAttendanceSupported()
+            GenerationSession(
+                generationId = GenerationId(29),
+                name = "팀 세션",
+                type = SessionType.TEAM,
+                startsAt = startsAt,
+                endsAt = startsAt.plusSeconds(3_600),
+                location = SessionLocation("지정하면 안 되는 장소", "https://example.com/meeting"),
+            )
+        }
+    }
+
+    test("정규 세션은 장소가 필요하다") {
+        shouldThrow<IllegalArgumentException> {
+            GenerationSession(
+                generationId = GenerationId(29),
+                name = "정규 세션",
+                type = SessionType.REGULAR,
+                startsAt = startsAt,
+                endsAt = startsAt.plusSeconds(3_600),
+                location = null,
+            )
         }
     }
 })
