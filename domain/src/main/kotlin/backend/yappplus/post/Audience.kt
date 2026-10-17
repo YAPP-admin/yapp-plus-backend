@@ -18,8 +18,9 @@ enum class AudienceTargetScope {
 enum class AudienceMembershipRole {
     PLAYER,
     OB,
-    ASSOCIATE,
+    COMPLETED_MEMBER,
     DEFERRED,
+    WITHDRAWN,
     ADMIN,
 }
 

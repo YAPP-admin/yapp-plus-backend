@@ -17,7 +17,7 @@ enum class MembershipEntryRole {
 enum class MembershipStatus {
     PLAYER,
     OB,
-    ASSOCIATE,
+    COMPLETED_MEMBER,
     DEFERRED,
     WITHDRAWN,
 }
@@ -67,8 +67,12 @@ class Membership(
     fun resumeAsPlayer(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.PLAYER, changedAt)
 
+    fun markAsCompletedMember(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.COMPLETED_MEMBER, changedAt)
+
+    @Deprecated("Use markAsCompletedMember")
     fun markAsAssociate(changedAt: Instant): MembershipStatusChange =
-        transitionTo(MembershipStatus.ASSOCIATE, changedAt)
+        markAsCompletedMember(changedAt)
 
     fun withdraw(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.WITHDRAWN, changedAt)
@@ -123,17 +127,17 @@ class Membership(
         val ALLOWED_TRANSITIONS = mapOf(
             MembershipStatus.PLAYER to setOf(
                 MembershipStatus.OB,
-                MembershipStatus.ASSOCIATE,
+                MembershipStatus.COMPLETED_MEMBER,
                 MembershipStatus.DEFERRED,
                 MembershipStatus.WITHDRAWN,
             ),
             MembershipStatus.DEFERRED to setOf(
                 MembershipStatus.PLAYER,
                 MembershipStatus.OB,
-                MembershipStatus.ASSOCIATE,
+                MembershipStatus.COMPLETED_MEMBER,
                 MembershipStatus.WITHDRAWN,
             ),
-            MembershipStatus.ASSOCIATE to setOf(
+            MembershipStatus.COMPLETED_MEMBER to setOf(
                 MembershipStatus.OB,
                 MembershipStatus.WITHDRAWN,
             ),

@@ -27,6 +27,7 @@ enum class Position {
     ANDROID,
     IOS,
     WEB,
+    MOBILE,
     SERVER,
     AI_NATIVE,
 }
@@ -70,6 +71,9 @@ class Member(
         reviewedAt: Instant,
     ) {
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be approved." }
+        require(role != MemberRole.ADMIN) {
+            "ADMIN is a legacy review value; grant GenerationStaff separately."
+        }
         this.reviewStatus = MemberReviewStatus.APPROVED
         this.role = role
         this.position = position

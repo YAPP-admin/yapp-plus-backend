@@ -4,6 +4,7 @@ import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.Position
+import backend.yappplus.user.GenerationAuthorizationRequest
 import java.time.Clock
 import java.time.Instant
 
@@ -71,6 +72,13 @@ interface MemberApprovalPort {
 
 interface AdminAccessPort {
     fun authorize(accessToken: String, now: Instant): AdminAuthorization
+
+    /** Compatibility overload; new callers must provide the generation request context. */
+    fun authorize(
+        accessToken: String,
+        now: Instant,
+        request: GenerationAuthorizationRequest,
+    ): AdminAuthorization = authorize(accessToken, now)
 }
 
 sealed interface AdminAuthorization {
