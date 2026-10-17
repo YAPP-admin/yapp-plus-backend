@@ -35,7 +35,7 @@ class StaffAuthenticationInterceptor(
                 GenerationAuthorizationRequest(generationId, generationAnnotation.authority)
             }
             globalAnnotation != null -> GenerationAuthorizationRequest(null, globalAnnotation.authority)
-            request.requestURI.startsWith("/api/staff/") ->
+            request.requestURI.startsWith("/api/admin/") ->
                 return writeError(response, 403, "STAFF_REQUIRED", "Authorization declaration is required.")
             else -> return true
         }

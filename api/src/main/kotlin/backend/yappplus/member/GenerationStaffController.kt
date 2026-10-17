@@ -26,8 +26,8 @@ import org.springframework.web.bind.annotation.RestController
 data class GrantGenerationStaffRequest(val userId: Long)
 
 @RestController
-@RequestMapping("/api/staff/generations/{generationId}/staff")
-@Tag(name = "Staff Management", description = "기수별 운영진 권한 관리")
+@RequestMapping("/api/admin/generations/{generationId}/staff")
+@Tag(name = "Admin Staff Management", description = "기수별 운영진 권한 관리")
 @SecurityRequirement(name = "bearerAuth")
 @RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 internal class GenerationStaffController(

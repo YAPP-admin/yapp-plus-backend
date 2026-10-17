@@ -78,8 +78,8 @@ data class MemberMembershipResponse(
 )
 
 @RestController
-@RequestMapping("/api/staff/membership-approvals")
-@Tag(name = "Staff Members", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
+@RequestMapping("/api/admin/membership-approvals")
+@Tag(name = "Admin Membership Approvals", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
 @SecurityRequirement(name = "bearerAuth")
 @RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
 class MemberController(

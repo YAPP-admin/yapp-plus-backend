@@ -10,7 +10,7 @@ import backend.yappplus.session.application.SessionListQuery
 import backend.yappplus.session.application.SessionListView
 import backend.yappplus.session.application.SessionNotFoundException
 import backend.yappplus.session.application.SessionDeleteConflictException
-import backend.yappplus.config.StaffSessionProperties
+import backend.yappplus.config.AdminSessionProperties
 import backend.yappplus.member.RequiresGenerationAuthority
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
@@ -94,14 +94,14 @@ enum class AttendanceSummaryStatus {
 }
 
 @RestController
-@RequestMapping("/api/staff/generations/{generationId}/sessions")
-@Tag(name = "Staff Sessions", description = "기수별 세션 등록·조회·삭제")
+@RequestMapping("/api/admin/generations/{generationId}/sessions")
+@Tag(name = "Admin Sessions", description = "기수별 세션 등록·조회·삭제")
 @SecurityRequirement(name = "bearerAuth")
 class SessionController(
     private val createSession: CreateSessionUseCase,
     private val findSessions: FindSessionsUseCase,
     private val deleteSession: DeleteSessionUseCase,
-    private val properties: StaffSessionProperties,
+    private val properties: AdminSessionProperties,
 ) {
     @Operation(summary = "기수 세션 등록", description = "한 기수에 세션 한 건을 등록한다.")
     @ApiResponses(

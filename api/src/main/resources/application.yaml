@@ -16,6 +16,6 @@ springdoc:
   paths-to-match: /api/**
 
 yappplus:
-  staff:
+  admin:
     session:
       write-enabled: false

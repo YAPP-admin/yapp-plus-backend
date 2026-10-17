@@ -122,18 +122,18 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
-| `GET` | `/api/staff/membership-approvals` | 가입 대기 회원 전체 조회 |
-| `GET` | `/api/staff/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
-| `GET` | `/api/staff/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
-| `POST` | `/api/staff/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
-| `POST` | `/api/staff/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
-| `POST` | `/api/staff/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
-| `GET` | `/api/staff/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
-| `DELETE` | `/api/staff/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
-| `POST` | `/api/staff/generations/{generationId}/staff` | 기수별 STAFF 권한 부여(SUPER_STAFF 전용) |
-| `DELETE` | `/api/staff/generations/{generationId}/staff/{userId}` | 기수별 STAFF 권한 회수(SUPER_STAFF 전용) |
+| `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
+| `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
+| `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
+| `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
+| `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
+| `POST` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
+| `GET` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
+| `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
+| `POST` | `/api/admin/generations/{generationId}/staff` | 기수별 STAFF 권한 부여(SUPER_STAFF 전용) |
+| `DELETE` | `/api/admin/generations/{generationId}/staff/{userId}` | 기수별 STAFF 권한 회수(SUPER_STAFF 전용) |
 
-## STAFF 멤버십 승인
+## 백오피스 멤버십 승인
 
 모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 권한은 매 요청 현재 DB의 `SUPER_STAFF` 또는 요청 기수의 `GenerationStaff`를 기준으로 판정한다. 기수가 없는 승인 API는 `STAFF_MANAGE` global authority 정책을 적용하며 기본 정책에서는 SUPER_STAFF만 허용한다. 토큰이 없거나 유효하지 않으면 `401`, 권한이 없으면 `403`을 반환한다.
 
@@ -141,7 +141,7 @@
 
 ### 가입 대기 목록
 
-`GET /api/staff/membership-approvals?size=50&cursor={cursor}`
+`GET /api/admin/membership-approvals?size=50&cursor={cursor}`
 
 ```json
 {
@@ -160,7 +160,7 @@
 
 ### 상세 및 명단 후보
 
-`GET /api/staff/membership-approvals/{memberId}`는 가입 신청 정보와 현재 심사 상태를 반환한다. `signedUpAt`은 가입 신청일이며 화면 표시는 `yyyy.MM.dd HH:mm`으로 처리한다.
+`GET /api/admin/membership-approvals/{memberId}`는 가입 신청 정보와 현재 심사 상태를 반환한다. `signedUpAt`은 가입 신청일이며 화면 표시는 `yyyy.MM.dd HH:mm`으로 처리한다.
 
 Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이다. 따라서 상세 응답은 단일 `position` 또는 `generationIds` 대신 기수별 Membership 목록을 반환한다.
 
@@ -185,11 +185,11 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`GET /api/staff/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, 원본 전화번호와 상태를 포함한다.
+`GET /api/admin/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, 원본 전화번호와 상태를 포함한다.
 
 ### 승인
 
-`POST /api/staff/membership-approvals/{memberId}/approve`
+`POST /api/admin/membership-approvals/{memberId}/approve`
 
 명단 승인 요청:
 
@@ -213,13 +213,13 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`role`은 `PLAYER`, `OB` 중 하나이며 필수다. 운영진 권한은 별도 STAFF API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB` 중 하나이며 필수다. 운영진 권한은 별도 운영진 관리 API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
 명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
 ### 거절
 
-`POST /api/staff/membership-approvals/{memberId}/reject`
+`POST /api/admin/membership-approvals/{memberId}/reject`
 
 ```json
 { "reason": "사전 확인된 활동 대상자가 아닙니다." }
@@ -252,7 +252,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 ### STAFF 부여
 
-`POST /api/staff/generations/{generationId}/staff`
+`POST /api/admin/generations/{generationId}/staff`
 
 ```json
 { "userId": 100 }
@@ -262,7 +262,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 ### STAFF 회수
 
-`DELETE /api/staff/generations/{generationId}/staff/{userId}`
+`DELETE /api/admin/generations/{generationId}/staff/{userId}`
 
 요청자는 `STAFF_MANAGE` global authority 정책을 만족해야 한다. 회수는 `revokedAt`, `revokedByUserId` 감사 필드를 기록하며 기존 세션을 강제 로그아웃시키지는 않지만 다음 요청의 권한 판정에 반영한다. 재부여 시 이전 부여·회수 행을 수정하지 않고 새 감사 행을 추가한다.
 
@@ -281,7 +281,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 ### 세션 등록
 
-`POST /api/staff/generations/{generationId}/sessions`
+`POST /api/admin/generations/{generationId}/sessions`
 
 ```json
 {
@@ -305,7 +305,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 ### 세션 목록
 
-`GET /api/staff/generations/{generationId}/sessions?type=ALL`
+`GET /api/admin/generations/{generationId}/sessions?type=ALL`
 
 `type`은 `ALL`, `OFFLINE`, `TEAM` 중 하나이며 생략하면 `ALL`이다. 페이지네이션 없이 시작 일시 오름차순으로 반환한다.
 
@@ -346,7 +346,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 ### 세션 삭제
 
-`DELETE /api/staff/generations/{generationId}/sessions/{sessionId}`
+`DELETE /api/admin/generations/{generationId}/sessions/{sessionId}`
 
 출석 코드, 출석 레코드 또는 해당 세션에 연결된 출석 보고가 없는 세션만 soft delete할 수 있다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
 

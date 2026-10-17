@@ -40,15 +40,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/users",
             "/api/auth/session-renewals",
             "/api/auth/sessions/current",
-            "/api/staff/membership-approvals",
-            "/api/staff/membership-approvals/{memberId}",
-            "/api/staff/membership-approvals/{memberId}/roster-candidates",
-            "/api/staff/membership-approvals/{memberId}/approve",
-            "/api/staff/membership-approvals/{memberId}/reject",
-            "/api/staff/generations/{generationId}/sessions",
-            "/api/staff/generations/{generationId}/sessions/{sessionId}",
-            "/api/staff/generations/{generationId}/staff",
-            "/api/staff/generations/{generationId}/staff/{userId}",
+            "/api/admin/membership-approvals",
+            "/api/admin/membership-approvals/{memberId}",
+            "/api/admin/membership-approvals/{memberId}/roster-candidates",
+            "/api/admin/membership-approvals/{memberId}/approve",
+            "/api/admin/membership-approvals/{memberId}/reject",
+            "/api/admin/generations/{generationId}/sessions",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}",
+            "/api/admin/generations/{generationId}/staff",
+            "/api/admin/generations/{generationId}/staff/{userId}",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -72,15 +72,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/kakao/callback'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/membership-approvals'].get.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/membership-approvals/{memberId}/approve'].post.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/membership-approvals/{memberId}/reject'].post.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/sessions'].post.responses['201']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/sessions'].get.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/sessions/{sessionId}'].delete.responses['204']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/sessions/{sessionId}'].delete.responses['409']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/staff'].post.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/staff/generations/{generationId}/staff/{userId}'].delete.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/approve'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/reject'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].post.responses['201']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['204']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff/{userId}'].delete.responses['200']").exists())
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
             .andExpect(
                 jsonPath(
