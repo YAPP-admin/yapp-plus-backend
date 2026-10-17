@@ -12,13 +12,14 @@ class AudienceTest : FunSpec({
         }
     }
 
-    test("현재 기수 플레이어와 전체 OB 및 특정 사용자를 함께 대상으로 지정할 수 있다") {
+    test("현재 기수 플레이어와 STAFF, 전체 OB 및 특정 사용자를 함께 대상으로 지정할 수 있다") {
         AudienceSet(
             ownerGenerationId = GenerationId(29),
             roleTargets = setOf(
                 AudienceRoleTarget(AudienceTargetScope.GENERATION, AudienceMembershipRole.PLAYER),
                 AudienceRoleTarget(AudienceTargetScope.GLOBAL, AudienceMembershipRole.OB),
             ),
+            staffTargets = setOf(AudienceStaffTarget(AudienceTargetScope.GENERATION)),
             userTargets = setOf(AudienceUserTarget(UserId(1))),
         )
     }

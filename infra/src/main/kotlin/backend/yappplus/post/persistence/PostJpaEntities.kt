@@ -72,6 +72,29 @@ internal class AudienceRoleTargetJpaEntity(
 
 @Entity
 @Table(
+    name = "audience_staff_targets",
+    uniqueConstraints = [
+        UniqueConstraint(
+            name = "uk_audience_staff_targets_set_scope",
+            columnNames = ["audience_set_id", "target_scope"],
+        ),
+    ],
+)
+internal class AudienceStaffTargetJpaEntity(
+    @Column(name = "audience_set_id", nullable = false, updatable = false)
+    var audienceSetId: Long,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "target_scope", nullable = false, updatable = false, length = 20)
+    var targetScope: AudienceTargetScope,
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long? = null,
+)
+
+@Entity
+@Table(
     name = "audience_user_targets",
     uniqueConstraints = [
         UniqueConstraint(

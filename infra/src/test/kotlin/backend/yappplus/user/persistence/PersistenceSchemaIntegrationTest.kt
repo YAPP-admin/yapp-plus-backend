@@ -12,6 +12,7 @@ import backend.yappplus.attendance.persistence.SessionAttendanceCodeStateJpaEnti
 import backend.yappplus.post.persistence.AssignmentPostDetailJpaEntity
 import backend.yappplus.post.persistence.AudienceRoleTargetJpaEntity
 import backend.yappplus.post.persistence.AudienceSetJpaEntity
+import backend.yappplus.post.persistence.AudienceStaffTargetJpaEntity
 import backend.yappplus.post.persistence.AudienceUserTargetJpaEntity
 import backend.yappplus.post.persistence.PostAcknowledgementJpaEntity
 import backend.yappplus.post.persistence.PostCategoryJpaEntity
@@ -84,6 +85,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'post_categories',
                           'audience_sets',
                           'audience_role_targets',
+                          'audience_staff_targets',
                           'audience_user_targets',
                           'posts',
                           'assignment_post_details',
@@ -101,7 +103,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     Int::class.java,
                 )
 
-                tableCount shouldBe 28
+                tableCount shouldBe 29
             }
         }
 
@@ -132,6 +134,10 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname ILIKE '%cohort%'",
                     Int::class.java,
                 )
+                val ambiguousActiveUserIndexCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname ILIKE '%active_user%'",
+                    Int::class.java,
+                )
                 val oldFunctionBodyCount = jdbcTemplate.queryForObject(
                     """
                     SELECT COUNT(*)
@@ -147,6 +153,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 oldColumnCount shouldBe 0
                 oldConstraintCount shouldBe 0
                 oldIndexCount shouldBe 0
+                ambiguousActiveUserIndexCount shouldBe 0
                 oldFunctionBodyCount shouldBe 0
             }
         }
@@ -644,6 +651,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         PostCategoryJpaEntity::class,
         AudienceSetJpaEntity::class,
         AudienceRoleTargetJpaEntity::class,
+        AudienceStaffTargetJpaEntity::class,
         AudienceUserTargetJpaEntity::class,
         PostJpaEntity::class,
         AssignmentPostDetailJpaEntity::class,
