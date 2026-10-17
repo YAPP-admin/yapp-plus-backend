@@ -25,17 +25,9 @@ internal class GenerationStaffManagementPersistenceAdapter(
         if (membershipRepository.findByUser_IdAndCohort_Id(command.userId, command.generationId) != null) {
             throw MemberConflictException("A membership already exists for this generation.")
         }
-        val existing = staffRepository.findByUserIdAndGenerationId(command.userId, command.generationId)
-        if (existing != null && existing.revokedAt == null) {
-            throw MemberConflictException("Generation staff assignment already exists.")
-        }
+        val existing = staffRepository.findActiveForUpdate(command.userId, command.generationId)
         if (existing != null) {
-            existing.grantedAt = now
-            existing.grantedByUserId = grantedByUserId
-            existing.revokedAt = null
-            existing.revokedByUserId = null
-            existing.updatedAt = now
-            return staffRepository.save(existing).toView()
+            throw MemberConflictException("Generation staff assignment already exists.")
         }
         val saved = staffRepository.save(
             GenerationStaffJpaEntity(
@@ -50,9 +42,8 @@ internal class GenerationStaffManagementPersistenceAdapter(
 
     @Transactional
     override fun revoke(userId: Long, generationId: Long, revokedByUserId: Long, now: Instant): GenerationStaffView {
-        val staff = staffRepository.findByUserIdAndGenerationId(userId, generationId)
+        val staff = staffRepository.findActiveForUpdate(userId, generationId)
             ?: throw MemberNotFoundException(userId)
-        if (staff.revokedAt != null) throw MemberConflictException("Generation staff assignment is already revoked.")
         staff.revokedAt = now
         staff.revokedByUserId = revokedByUserId
         staff.updatedAt = now

@@ -12,7 +12,16 @@ import jakarta.persistence.LockModeType
 
 internal interface GenerationStaffJpaRepository : JpaRepository<GenerationStaffJpaEntity, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    fun findByUserIdAndGenerationId(userId: Long, generationId: Long): GenerationStaffJpaEntity?
+    @Query(
+        "select staff from GenerationStaffJpaEntity staff " +
+            "where staff.userId = :userId and staff.generationId = :generationId " +
+            "and staff.revokedAt is null",
+    )
+    fun findActiveForUpdate(
+        @Param("userId") userId: Long,
+        @Param("generationId") generationId: Long,
+    ): GenerationStaffJpaEntity?
+
     @Query(
         "select staff from GenerationStaffJpaEntity staff " +
             "where staff.userId = :userId and staff.generationId = :generationId " +

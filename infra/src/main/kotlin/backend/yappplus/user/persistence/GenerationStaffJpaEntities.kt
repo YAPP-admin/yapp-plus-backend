@@ -15,10 +15,7 @@ import jakarta.persistence.UniqueConstraint
 import java.time.Instant
 
 @Entity
-@Table(
-    name = "generation_staff",
-    uniqueConstraints = [UniqueConstraint(name = "uk_generation_staff_user_generation", columnNames = ["user_id", "generation_id"])],
-)
+@Table(name = "generation_staff")
 internal class GenerationStaffJpaEntity(
     @Column(name = "user_id", nullable = false, updatable = false)
     var userId: Long,
