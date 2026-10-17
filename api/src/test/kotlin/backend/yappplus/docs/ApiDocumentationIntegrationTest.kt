@@ -89,6 +89,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 ).exists(),
             )
             .andExpect(jsonPath("$.components.schemas.AppleBrowserCallbackRequest.properties.id_token").exists())
+            .andExpect(jsonPath("$.components.schemas.MemberDetailResponse.properties.memberships").exists())
+            .andExpect(jsonPath("$.components.schemas.MemberDetailResponse.properties.position").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.MemberDetailResponse.properties.generationIds").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.MemberMembershipResponse.properties.generationId").exists())
+            .andExpect(jsonPath("$.components.schemas.MemberMembershipResponse.properties.position").exists())
     }
 
     test("Swagger UI 진입 경로는 UI 페이지로 리다이렉트한다") {

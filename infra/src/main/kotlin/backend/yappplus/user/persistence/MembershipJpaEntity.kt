@@ -2,6 +2,7 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.Position
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -46,6 +47,10 @@ internal class MembershipJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     var status: MembershipStatus,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "position", length = 20)
+    var position: Position? = null,
 
     @Column(name = "joined_at", nullable = false, updatable = false)
     var joinedAt: Instant,

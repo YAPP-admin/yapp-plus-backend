@@ -32,6 +32,32 @@ class MembershipTest : BehaviorSpec({
         }
     }
 
+    given("같은 사용자의 서로 다른 기수 멤버십") {
+        `when`("기수마다 다른 Position으로 생성하면") {
+            val serverMembership = Membership(
+                userId = UserId(1),
+                generationId = GenerationId(28),
+                joinedAs = MembershipEntryRole.PLAYER,
+                status = MembershipStatus.PLAYER,
+                position = Position.SERVER,
+                joinedAt = joinedAt,
+            )
+            val designMembership = Membership(
+                userId = UserId(1),
+                generationId = GenerationId(29),
+                joinedAs = MembershipEntryRole.PLAYER,
+                status = MembershipStatus.PLAYER,
+                position = Position.DESIGN,
+                joinedAt = joinedAt,
+            )
+
+            then("각 Membership이 자신의 Position을 보유한다") {
+                serverMembership.position shouldBe Position.SERVER
+                designMembership.position shouldBe Position.DESIGN
+            }
+        }
+    }
+
     given("OB 멤버십") {
         `when`("탈퇴하면") {
             then("탈퇴 상태와 시각이 기록된다") {

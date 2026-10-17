@@ -9,14 +9,13 @@ class MemberTest : BehaviorSpec({
     val reviewedAt = Instant.parse("2026-10-14T00:00:00Z")
 
     given("PENDING Member") {
-        `when`("STAFF가 PLAYER를 position 없이 승인하면") {
+        `when`("STAFF가 PLAYER를 승인하면") {
             val member = Member(userId = UserId(1))
-            member.approve(MemberRole.PLAYER, null, UserId(9), reviewedAt)
+            member.approve(MemberRole.PLAYER, UserId(9), reviewedAt)
 
             then("승인 상태와 역할을 저장한다") {
                 member.reviewStatus shouldBe MemberReviewStatus.APPROVED
                 member.role shouldBe MemberRole.PLAYER
-                member.position shouldBe null
             }
         }
 
@@ -32,11 +31,11 @@ class MemberTest : BehaviorSpec({
     given("이미 승인된 Member") {
         `when`("다시 승인하면") {
             val member = Member(userId = UserId(1))
-            member.approve(MemberRole.OB, Position.AI_NATIVE, UserId(9), reviewedAt)
+            member.approve(MemberRole.OB, UserId(9), reviewedAt)
 
             then("상태 전이를 거부한다") {
                 shouldThrow<IllegalArgumentException> {
-                    member.approve(MemberRole.PLAYER, Position.SERVER, UserId(9), reviewedAt)
+                    member.approve(MemberRole.PLAYER, UserId(9), reviewedAt)
                 }
             }
         }

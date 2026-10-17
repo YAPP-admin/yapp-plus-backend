@@ -70,5 +70,5 @@ internal interface MembershipJpaRepository : JpaRepository<MembershipJpaEntity, 
         @Param("generationId") generationId: Long,
     ): MembershipJpaEntity?
 
-    fun findByMember_Id(memberId: Long): List<MembershipJpaEntity>
+    fun findByMember_IdOrderByGeneration_IdAsc(memberId: Long): List<MembershipJpaEntity>
 }

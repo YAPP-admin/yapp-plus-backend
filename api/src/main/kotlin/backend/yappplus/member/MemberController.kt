@@ -7,6 +7,7 @@ import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.member.application.MemberApprovalType
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberDetailView
+import backend.yappplus.member.application.MemberMembershipView
 import backend.yappplus.member.application.MemberNotFoundException
 import backend.yappplus.member.application.PendingMemberView
 import backend.yappplus.member.application.RejectMemberCommand
@@ -65,9 +66,15 @@ data class MemberDetailResponse(
     val signedUpAt: Instant,
     val reviewStatus: String,
     val role: MemberRole?,
-    val position: Position?,
-    val generationIds: List<Long>,
+    val memberships: List<MemberMembershipResponse>,
     val rejectionReason: String?,
+)
+
+data class MemberMembershipResponse(
+    val generationId: Long,
+    val joinedAs: String,
+    val status: String,
+    val position: Position?,
 )
 
 @RestController
@@ -156,7 +163,13 @@ private fun MemberDetailView.toResponse(): MemberDetailResponse = MemberDetailRe
     signedUpAt = signedUpAt,
     reviewStatus = reviewStatus.name,
     role = role,
-    position = position,
-    generationIds = generationIds,
+    memberships = memberships.map(MemberMembershipView::toResponse),
     rejectionReason = rejectionReason,
+)
+
+private fun MemberMembershipView.toResponse(): MemberMembershipResponse = MemberMembershipResponse(
+    generationId = generationId,
+    joinedAs = joinedAs.name,
+    status = status.name,
+    position = position,
 )

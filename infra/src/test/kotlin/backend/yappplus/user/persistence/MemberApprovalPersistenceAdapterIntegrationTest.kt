@@ -1,0 +1,194 @@
+package backend.yappplus.user.persistence
+
+import backend.yappplus.member.application.ApproveMemberCommand
+import backend.yappplus.member.application.InvalidMemberApprovalException
+import backend.yappplus.member.application.MemberApprovalPort
+import backend.yappplus.member.application.MemberApprovalType
+import backend.yappplus.user.MemberId
+import backend.yappplus.user.MemberRole
+import backend.yappplus.user.MembershipEntryRole
+import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.Position
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.SpringBootConfiguration
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.persistence.autoconfigure.EntityScan
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.annotation.Transactional
+import org.testcontainers.postgresql.PostgreSQLContainer
+import java.time.Instant
+
+@SpringBootTest(
+    classes = [MemberApprovalPersistenceAdapterIntegrationTest.TestApplication::class],
+    properties = ["spring.config.import=classpath:application-db.yml"],
+)
+@Transactional
+@ApplyExtension(SpringExtension::class)
+internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constructor(
+    private val memberApprovalPort: MemberApprovalPort,
+    private val jdbcTemplate: JdbcTemplate,
+) : BehaviorSpec({
+    val approvedAt = Instant.parse("2026-10-18T00:00:00Z")
+
+    given("SERVER Position이 등록된 기수 명단과 가입 대기 Member") {
+        `when`("명단 승인으로 Membership을 생성하면") {
+            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000001", "position-reviewer")
+            val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000002", "roster-position-applicant")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+            val generationId = insertApprovalGeneration(jdbcTemplate, 145)
+            val rosterEntryId = jdbcTemplate.queryForObject(
+                """
+                INSERT INTO generation_roster_entries (
+                    generation_id, name, phone_number, position, status, registered_by_user_id
+                ) VALUES (?, '테스트 회원', '+821010000002', 'SERVER', 'AVAILABLE', ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                generationId,
+                reviewerUserId,
+            )!!
+
+            val detail = memberApprovalPort.approve(
+                command = ApproveMemberCommand(
+                    memberId = MemberId(memberId),
+                    approvalType = MemberApprovalType.ROSTER,
+                    role = MemberRole.PLAYER,
+                    position = null,
+                    phoneNumber = null,
+                    generationId = null,
+                    rosterEntryId = rosterEntryId,
+                ),
+                reviewerUserId = reviewerUserId,
+                now = approvedAt,
+            )
+
+            then("Position 현재값은 Membership에 저장되고 승인 이력에도 snapshot으로 남는다") {
+                detail.memberships.size shouldBe 1
+                detail.memberships.single().generationId shouldBe generationId
+                detail.memberships.single().joinedAs shouldBe MembershipEntryRole.PLAYER
+                detail.memberships.single().status shouldBe MembershipStatus.PLAYER
+                detail.memberships.single().position shouldBe Position.SERVER
+                jdbcTemplate.queryForObject(
+                    "SELECT position FROM memberships WHERE member_id = ?",
+                    String::class.java,
+                    memberId,
+                ) shouldBe "SERVER"
+                jdbcTemplate.queryForObject(
+                    "SELECT position FROM member_review_histories WHERE member_id = ? AND event_type = 'APPROVED_WITH_ROSTER'",
+                    String::class.java,
+                    memberId,
+                ) shouldBe "SERVER"
+            }
+        }
+    }
+
+    given("수동 승인 대상 Member") {
+        `when`("AI_NATIVE Position으로 승인하면") {
+            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000003", "manual-position-reviewer")
+            val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000004", "manual-position-applicant")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+            val generationId = insertApprovalGeneration(jdbcTemplate, 146)
+
+            val detail = memberApprovalPort.approve(
+                command = ApproveMemberCommand(
+                    memberId = MemberId(memberId),
+                    approvalType = MemberApprovalType.MANUAL,
+                    role = MemberRole.PLAYER,
+                    position = Position.AI_NATIVE,
+                    phoneNumber = null,
+                    generationId = generationId,
+                    rosterEntryId = null,
+                ),
+                reviewerUserId = reviewerUserId,
+                now = approvedAt,
+            )
+
+            then("수동 입력 Position도 해당 기수 Membership에 저장된다") {
+                detail.memberships.single().position shouldBe Position.AI_NATIVE
+                jdbcTemplate.queryForObject(
+                    "SELECT position FROM memberships WHERE member_id = ?",
+                    String::class.java,
+                    memberId,
+                ) shouldBe "AI_NATIVE"
+            }
+        }
+    }
+
+    given("기수 없는 OB 수동 승인 대상 Member") {
+        `when`("Membership 없이 Position만 승인하려 하면") {
+            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000005", "generationless-position-reviewer")
+            val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000006", "generationless-position-applicant")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+
+            then("Position의 소유 Membership이 없으므로 승인을 거부한다") {
+                shouldThrow<InvalidMemberApprovalException> {
+                    memberApprovalPort.approve(
+                        command = ApproveMemberCommand(
+                            memberId = MemberId(memberId),
+                            approvalType = MemberApprovalType.MANUAL,
+                            role = MemberRole.OB,
+                            position = Position.SERVER,
+                            phoneNumber = null,
+                            generationId = null,
+                            rosterEntryId = null,
+                        ),
+                        reviewerUserId = reviewerUserId,
+                        now = approvedAt,
+                    )
+                }
+            }
+        }
+    }
+}) {
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    @EntityScan(basePackageClasses = [UserJpaEntity::class])
+    @EnableJpaRepositories(basePackageClasses = [MemberJpaRepository::class])
+    @Import(MemberApprovalPersistenceAdapter::class)
+    class TestApplication {
+        @Bean
+        @ServiceConnection
+        fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
+    }
+}
+
+private fun insertApprovalUser(jdbcTemplate: JdbcTemplate, phoneNumber: String, subject: String): Long =
+    jdbcTemplate.queryForObject(
+        """
+        INSERT INTO users (name, phone_number, oidc_provider, oidc_subject)
+        VALUES ('테스트 회원', ?, 'APPLE', ?)
+        RETURNING id
+        """.trimIndent(),
+        Long::class.java,
+        phoneNumber,
+        subject,
+    )!!
+
+private fun insertApprovalPendingMember(jdbcTemplate: JdbcTemplate, userId: Long): Long =
+    jdbcTemplate.queryForObject(
+        "INSERT INTO members (user_id) VALUES (?) RETURNING id",
+        Long::class.java,
+        userId,
+    )!!
+
+private fun insertApprovalGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long =
+    jdbcTemplate.queryForObject(
+        """
+        INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
+        VALUES (?, ?, DATE '2026-10-01', DATE '2027-03-31')
+        RETURNING id
+        """.trimIndent(),
+        Long::class.java,
+        number,
+        "${number}기",
+    )!!

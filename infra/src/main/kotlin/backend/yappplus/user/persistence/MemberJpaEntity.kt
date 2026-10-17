@@ -35,10 +35,6 @@ internal class MemberJpaEntity(
     @Column(name = "role", length = 20)
     var role: MemberRole? = null,
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "position", length = 20)
-    var position: Position? = null,
-
     @Column(name = "reviewed_by_user_id")
     var reviewedByUserId: Long? = null,
 

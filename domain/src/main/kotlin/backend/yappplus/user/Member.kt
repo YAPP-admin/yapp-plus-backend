@@ -20,23 +20,11 @@ enum class MemberRole {
     OB,
 }
 
-enum class Position {
-    PM,
-    DESIGN,
-    ANDROID,
-    IOS,
-    WEB,
-    MOBILE,
-    SERVER,
-    AI_NATIVE,
-}
-
 class Member(
     val id: MemberId? = null,
     val userId: UserId,
     reviewStatus: MemberReviewStatus = MemberReviewStatus.PENDING,
     role: MemberRole? = null,
-    position: Position? = null,
     reviewedByUserId: UserId? = null,
     reviewedAt: Instant? = null,
     rejectionReason: String? = null,
@@ -45,9 +33,6 @@ class Member(
         private set
 
     var role: MemberRole? = role
-        private set
-
-    var position: Position? = position
         private set
 
     var reviewedByUserId: UserId? = reviewedByUserId
@@ -65,14 +50,12 @@ class Member(
 
     fun approve(
         role: MemberRole,
-        position: Position?,
         reviewedByUserId: UserId,
         reviewedAt: Instant,
     ) {
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be approved." }
         this.reviewStatus = MemberReviewStatus.APPROVED
         this.role = role
-        this.position = position
         this.reviewedByUserId = reviewedByUserId
         this.reviewedAt = reviewedAt
         this.rejectionReason = null

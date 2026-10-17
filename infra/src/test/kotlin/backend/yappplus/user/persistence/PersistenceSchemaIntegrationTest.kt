@@ -218,6 +218,76 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 assignmentConstraintCount shouldBe 0
             }
         }
+
+        `when`("Position 소유 컬럼과 제약을 조회하면") {
+            then("현재값은 Membership에만 존재한다") {
+                val memberPositionColumnCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'members'
+                      AND column_name = 'position'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+                val membershipPositionColumnCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'memberships'
+                      AND column_name = 'position'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+                val membershipPositionConstraintCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_constraint
+                    WHERE connamespace = 'public'::regnamespace
+                      AND conname = 'ck_memberships_position'
+                    """.trimIndent(),
+                    Int::class.java,
+                )
+
+                memberPositionColumnCount shouldBe 0
+                membershipPositionColumnCount shouldBe 1
+                membershipPositionConstraintCount shouldBe 1
+            }
+        }
+    }
+
+    given("Position을 가진 Membership") {
+        `when`("허용된 Position과 legacy FLUTTER 값을 저장하면") {
+            then("허용된 값만 저장된다") {
+                val generationId = insertGeneration(jdbcTemplate, 134)
+                val serverUserId = insertUserAndReturnId(jdbcTemplate, "+821033333329", "server-position-member")
+                val flutterUserId = insertUserAndReturnId(jdbcTemplate, "+821033333328", "flutter-position-member")
+
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO memberships (
+                        user_id, generation_id, joined_as, status, position, joined_at, status_changed_at
+                    ) VALUES (?, ?, 'PLAYER', 'PLAYER', 'SERVER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """.trimIndent(),
+                    serverUserId,
+                    generationId,
+                ) shouldBe 1
+
+                shouldThrow<DataIntegrityViolationException> {
+                    jdbcTemplate.update(
+                        """
+                        INSERT INTO memberships (
+                            user_id, generation_id, joined_as, status, position, joined_at, status_changed_at
+                        ) VALUES (?, ?, 'PLAYER', 'PLAYER', 'FLUTTER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        """.trimIndent(),
+                        flutterUserId,
+                        generationId,
+                    )
+                }
+            }
+        }
     }
 
     given("서로 다른 기수의 세션과 멤버십") {

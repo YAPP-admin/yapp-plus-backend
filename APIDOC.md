@@ -162,6 +162,29 @@
 
 `GET /api/staff/membership-approvals/{memberId}`는 가입 신청 정보와 현재 심사 상태를 반환한다. `signedUpAt`은 가입 신청일이며 화면 표시는 `yyyy.MM.dd HH:mm`으로 처리한다.
 
+Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이다. 따라서 상세 응답은 단일 `position` 또는 `generationIds` 대신 기수별 Membership 목록을 반환한다.
+
+```json
+{
+  "memberId": 42,
+  "userId": 100,
+  "name": "홍길동",
+  "phoneNumber": "+821012345678",
+  "signedUpAt": "2026-10-14T10:30:00Z",
+  "reviewStatus": "APPROVED",
+  "role": "PLAYER",
+  "memberships": [
+    {
+      "generationId": 29,
+      "joinedAs": "PLAYER",
+      "status": "PLAYER",
+      "position": "SERVER"
+    }
+  ],
+  "rejectionReason": null
+}
+```
+
 `GET /api/staff/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, 원본 전화번호와 상태를 포함한다.
 
 ### 승인
@@ -184,15 +207,15 @@
 {
   "approvalType": "MANUAL",
   "role": "OB",
-  "position": "AI_NATIVE",
+  "position": null,
   "phoneNumber": null,
   "generationId": null
 }
 ```
 
-`role`은 `PLAYER`, `OB` 중 하나이며 필수다. 운영진 권한은 별도 STAFF API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 null을 허용한다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB` 중 하나이며 필수다. 운영진 권한은 별도 STAFF API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
-명단 승인 시 선택한 명단의 기수·직군(position)·전화번호를 Member에 반영하고 명단을 `MATCHED`로 기록한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다.
+명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
 ### 거절
 

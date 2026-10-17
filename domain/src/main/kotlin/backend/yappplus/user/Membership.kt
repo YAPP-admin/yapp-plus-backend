@@ -34,6 +34,7 @@ class Membership(
     val generationId: GenerationId,
     val joinedAs: MembershipEntryRole,
     status: MembershipStatus,
+    val position: Position? = null,
     val joinedAt: Instant,
     statusChangedAt: Instant = joinedAt,
     withdrawnAt: Instant? = null,

@@ -1,10 +1,12 @@
 package backend.yappplus.member.application
 
+import backend.yappplus.user.GenerationAuthorizationRequest
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
+import backend.yappplus.user.MembershipEntryRole
+import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.Position
-import backend.yappplus.user.GenerationAuthorizationRequest
 import java.time.Clock
 import java.time.Instant
 
@@ -29,9 +31,15 @@ data class MemberDetailView(
     val signedUpAt: Instant,
     val reviewStatus: MemberReviewStatus,
     val role: MemberRole?,
-    val position: Position?,
-    val generationIds: List<Long>,
+    val memberships: List<MemberMembershipView>,
     val rejectionReason: String?,
+)
+
+data class MemberMembershipView(
+    val generationId: Long,
+    val joinedAs: MembershipEntryRole,
+    val status: MembershipStatus,
+    val position: Position?,
 )
 
 data class RosterCandidateView(

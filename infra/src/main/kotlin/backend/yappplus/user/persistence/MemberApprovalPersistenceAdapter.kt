@@ -6,6 +6,7 @@ import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalType
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberDetailView
+import backend.yappplus.member.application.MemberMembershipView
 import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.PendingMemberView
 import backend.yappplus.member.application.RejectMemberCommand
@@ -104,6 +105,9 @@ internal class MemberApprovalPersistenceAdapter(
                 if (command.role == MemberRole.PLAYER && command.generationId == null) {
                     throw InvalidMemberApprovalException("generationId is required for PLAYER approval.")
                 }
+                if (command.generationId == null && command.position != null) {
+                    throw InvalidMemberApprovalException("generationId is required when position is provided.")
+                }
                 generationId = command.generationId
                 position = command.position
                 command.phoneNumber?.let { phone ->
@@ -117,10 +121,9 @@ internal class MemberApprovalPersistenceAdapter(
             }
         }
 
-        member.approve(command.role, position, UserId(reviewerUserId), now)
+        member.approve(command.role, UserId(reviewerUserId), now)
         entity.reviewStatus = member.reviewStatus
         entity.role = member.role
-        entity.position = member.position
         entity.reviewedByUserId = reviewerUserId
         entity.reviewedAt = now
         entity.updatedAt = now
@@ -143,6 +146,7 @@ internal class MemberApprovalPersistenceAdapter(
                     generation = generation,
                     joinedAs = joinedAs,
                     status = status,
+                    position = position,
                     joinedAt = now,
                     statusChangedAt = now,
                 ),
@@ -215,8 +219,15 @@ private fun MemberJpaEntity.toDetailView(membershipRepository: MembershipJpaRepo
         signedUpAt = createdAt,
         reviewStatus = reviewStatus,
         role = role,
-        position = position,
-        generationIds = id?.let { membershipRepository.findByMember_Id(it).mapNotNull { membership -> membership.generation.id } }
-            ?: emptyList(),
+        memberships = id?.let { memberId ->
+            membershipRepository.findByMember_IdOrderByGeneration_IdAsc(memberId).map { membership ->
+                MemberMembershipView(
+                    generationId = requireNotNull(membership.generation.id),
+                    joinedAs = membership.joinedAs,
+                    status = membership.status,
+                    position = membership.position,
+                )
+            }
+        } ?: emptyList(),
         rejectionReason = rejectionReason,
     )
