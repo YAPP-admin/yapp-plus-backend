@@ -21,6 +21,10 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import java.time.Clock
 import backend.yappplus.team.application.TeamManagementPort
 import backend.yappplus.team.application.TeamManagementService
+import backend.yappplus.post.application.AdminPostPort
+import backend.yappplus.post.application.AdminPostService
+import backend.yappplus.post.application.PostImageKeyGenerator
+import backend.yappplus.post.application.PostImageStoragePort
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -83,6 +87,14 @@ class AuthConfiguration {
     fun teamManagementService(port: TeamManagementPort): TeamManagementService = TeamManagementService(port)
 
     @Bean
+    @ConditionalOnBean(AdminPostPort::class, PostImageStoragePort::class, PostImageKeyGenerator::class)
+    fun adminPostService(
+        port: AdminPostPort,
+        storage: PostImageStoragePort,
+        imageKeyGenerator: PostImageKeyGenerator,
+    ): AdminPostService = AdminPostService(port, storage, imageKeyGenerator, Clock.systemUTC())
+
+    @Bean
     fun staffAuthenticationInterceptor(
         staffAccessPort: StaffAccessPort,
     ): StaffAuthenticationInterceptor = StaffAuthenticationInterceptor(staffAccessPort)
@@ -104,8 +116,8 @@ class AuthConfiguration {
                         .filter(String::isNotBlank)
                         .toTypedArray(),
                 )
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("Authorization", "Content-Type", "X-CSRF-Token")
+                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+                .allowedHeaders("Authorization", "Content-Type", "X-CSRF-Token", "Idempotency-Key")
                 .allowCredentials(true)
         }
     }

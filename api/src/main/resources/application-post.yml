@@ -1,0 +1,6 @@
+yappplus:
+  post:
+    storage:
+      bucket: ${POST_IMAGE_BUCKET:}
+      region: ${POST_IMAGE_REGION:ap-northeast-2}
+    image-cleanup-cron: ${POST_IMAGE_CLEANUP_CRON:0 20 * * * *}

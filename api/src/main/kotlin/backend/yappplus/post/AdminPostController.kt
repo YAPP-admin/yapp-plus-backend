@@ -1,0 +1,291 @@
+package backend.yappplus.post
+
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.member.RequiresGenerationAuthority
+import backend.yappplus.member.STAFF_USER_ID_ATTRIBUTE
+import backend.yappplus.post.application.AdminPostDetail
+import backend.yappplus.post.application.AdminPostListItem
+import backend.yappplus.post.application.AdminPostNotFoundException
+import backend.yappplus.post.application.AdminPostRecipient
+import backend.yappplus.post.application.AdminPostService
+import backend.yappplus.post.application.CreateAdminPostCommand
+import backend.yappplus.post.application.EmptyPostAudienceException
+import backend.yappplus.post.application.InvalidCursorException
+import backend.yappplus.post.application.InvalidPostImageException
+import backend.yappplus.post.application.PostIdempotencyConflictException
+import backend.yappplus.post.application.PostGenerationNotFoundException
+import backend.yappplus.post.application.PostImageStorageException
+import backend.yappplus.post.application.PostImageConflictException
+import backend.yappplus.post.application.PresignPostImageCommand
+import backend.yappplus.post.application.UpdateAdminPostCommand
+import backend.yappplus.user.GenerationAuthorityCode
+import backend.yappplus.user.Position
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestAttribute
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import java.time.Instant
+import java.time.LocalDate
+
+data class PresignPostImageRequest(
+    val filename: String,
+    val contentType: String,
+    val sizeBytes: Long,
+    @field:Schema(description = "Base64 encoded SHA-256 checksum")
+    val checksumSha256: String,
+)
+
+data class PresignPostImageResponse(
+    val imageKey: String,
+    val uploadUrl: String,
+    val signedHeaders: Map<String, String>,
+    val expiresAt: Instant,
+)
+
+enum class PostAudienceRequestType { GROUP, POSITION }
+
+data class PostAudienceRequest(
+    val type: PostAudienceRequestType,
+    val target: AudienceGroup? = null,
+    val positions: Set<Position> = emptySet(),
+) {
+    fun toDomain(): PostAudience = when (type) {
+        PostAudienceRequestType.GROUP -> {
+            require(positions.isEmpty()) { "GROUP audience must not contain positions." }
+            GroupAudience(requireNotNull(target) { "GROUP audience requires target." })
+        }
+        PostAudienceRequestType.POSITION -> {
+            require(target == null) { "POSITION audience must not contain a group target." }
+            AssignmentAudience(positions)
+        }
+    }
+}
+
+data class AssignmentPostRequest(
+    val deadlineDate: LocalDate,
+    val submissionUrl: String,
+    val submissionLinkText: String,
+) {
+    fun toDomain() = AssignmentPostDetails(deadlineDate, submissionUrl, submissionLinkText)
+}
+
+data class CreateAdminPostRequest(
+    val type: String,
+    val audience: PostAudienceRequest,
+    val title: String,
+    val contentMarkdown: String,
+    val imageKeys: List<String> = emptyList(),
+    val assignment: AssignmentPostRequest? = null,
+)
+
+data class UpdateAdminPostRequest(
+    val title: String,
+    val contentMarkdown: String,
+    val imageKeys: List<String> = emptyList(),
+)
+
+data class CreatedPostResponse(val postId: Long)
+
+data class PostAudienceResponse(val type: String, val target: AudienceGroup?, val positions: Set<Position>)
+data class PostImageResponse(val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long, val displayOrder: Int, val readUrl: String?)
+data class AssignmentPostResponse(val deadlineDate: LocalDate, val daysUntilDeadline: Long, val submissionUrl: String, val submissionLinkText: String)
+
+data class AdminPostListItemResponse(
+    val postId: Long,
+    val title: String,
+    val publishedAt: Instant,
+    val type: String,
+    val audience: PostAudienceResponse,
+    val recipientCount: Long,
+    val readCount: Long,
+    val deadlineDate: LocalDate?,
+    val daysUntilDeadline: Long?,
+)
+
+data class AdminPostListResponse(val totalPostCount: Long, val items: List<AdminPostListItemResponse>, val nextCursor: String?)
+
+data class AdminPostDetailResponse(
+    val postId: Long,
+    val title: String,
+    val contentMarkdown: String,
+    val type: String,
+    val audience: PostAudienceResponse,
+    val createdAt: Instant,
+    val publishedAt: Instant,
+    val updatedAt: Instant,
+    val recipientCount: Long,
+    val readCount: Long,
+    val assignment: AssignmentPostResponse?,
+    val images: List<PostImageResponse>,
+)
+
+data class AdminPostRecipientResponse(
+    val userId: Long,
+    val name: String,
+    val generationNumber: Int?,
+    val position: Position?,
+    val isRead: Boolean,
+    val readAt: Instant?,
+)
+
+data class AdminPostRecipientListResponse(
+    val asOf: Instant,
+    val recipientCount: Long,
+    val readCount: Long,
+    val items: List<AdminPostRecipientResponse>,
+    val nextCursor: String?,
+)
+
+@RestController
+@RequestMapping("/api/admin/generations/{generationId}")
+@Tag(name = "Admin Posts", description = "기수별 어드민 공지 작성·조회·수정")
+@SecurityRequirement(name = "bearerAuth")
+internal class AdminPostController(private val service: AdminPostService) {
+    @PostMapping("/post-images/presign")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
+    @Operation(summary = "공지 이미지 업로드 URL 발급", description = "15분 동안 유효한 AWS S3 presigned PUT URL을 발급한다.")
+    @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "503"))
+    fun presign(
+        @PathVariable generationId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestBody request: PresignPostImageRequest,
+    ): PresignPostImageResponse = service.presignImage(
+        PresignPostImageCommand(generationId, actorUserId, request.filename, request.contentType, request.sizeBytes, request.checksumSha256),
+    ).let { PresignPostImageResponse(it.imageKey, it.uploadUrl, it.requiredHeaders, it.expiresAt) }
+
+    @PostMapping("/posts")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
+    @Operation(summary = "공지 작성", description = "Idempotency-Key를 사용해 즉시 게시한다.")
+    @ApiResponses(ApiResponse(responseCode = "201"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
+    fun create(
+        @PathVariable generationId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @Parameter(required = true) @RequestHeader("Idempotency-Key") idempotencyKey: String,
+        @RequestBody request: CreateAdminPostRequest,
+    ): ResponseEntity<CreatedPostResponse> {
+        val postId = service.create(
+            CreateAdminPostCommand(
+                generationId, actorUserId, idempotencyKey, PostCategoryCode(request.type), request.audience.toDomain(),
+                request.title, request.contentMarkdown, request.imageKeys, request.assignment?.toDomain(),
+            ),
+        )
+        return ResponseEntity.status(HttpStatus.CREATED).body(CreatedPostResponse(postId))
+    }
+
+    @GetMapping("/posts")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
+    @Operation(summary = "공지 목록 조회", description = "20개 고정 크기로 최신 공지를 cursor 조회한다.")
+    fun list(
+        @PathVariable generationId: Long,
+        @RequestParam(defaultValue = "ALL") type: String,
+        @RequestParam(required = false) cursor: String?,
+    ): AdminPostListResponse {
+        require(type in setOf("ALL", "SESSION", "ASSIGNMENT", "OPERATION")) { "Unsupported post type filter." }
+        val category = type.takeUnless { it == "ALL" }?.let(::PostCategoryCode)
+        val result = service.findList(generationId, category, cursor)
+        return AdminPostListResponse(
+            result.totalPostCount,
+            result.items.map { it.toResponse(service) },
+            result.nextCursor,
+        )
+    }
+
+    @GetMapping("/posts/{postId}")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
+    @Operation(summary = "공지 일반 상세 조회")
+    fun detail(@PathVariable generationId: Long, @PathVariable postId: Long): AdminPostDetailResponse =
+        service.findDetail(generationId, postId).toResponse(service)
+
+    @GetMapping("/posts/{postId}/recipients")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
+    @Operation(summary = "공지 수신자·읽음 현황 조회", description = "첫 페이지의 asOf를 cursor에 고정하고 읽은 시각 오름차순, userId 오름차순으로 조회한다.")
+    fun recipients(
+        @PathVariable generationId: Long,
+        @PathVariable postId: Long,
+        @RequestParam(required = false) cursor: String?,
+    ): AdminPostRecipientListResponse {
+        val result = service.findRecipients(generationId, postId, cursor)
+        return AdminPostRecipientListResponse(
+            result.asOf, result.recipientCount, result.readCount, result.items.map(AdminPostRecipient::toResponse), result.nextCursor,
+        )
+    }
+
+    @PatchMapping("/posts/{postId}")
+    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
+    @Operation(summary = "공지 제목·본문·이미지 수정")
+    fun update(
+        @PathVariable generationId: Long,
+        @PathVariable postId: Long,
+        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestBody request: UpdateAdminPostRequest,
+    ): AdminPostDetailResponse {
+        service.update(UpdateAdminPostCommand(generationId, postId, actorUserId, request.title, request.contentMarkdown, request.imageKeys))
+        return service.findDetail(generationId, postId).toResponse(service)
+    }
+
+    @ExceptionHandler(AdminPostNotFoundException::class)
+    fun notFound(exception: AdminPostNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("POST_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(PostGenerationNotFoundException::class)
+    fun generationNotFound(exception: PostGenerationNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("GENERATION_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(InvalidCursorException::class)
+    fun invalidCursor(exception: InvalidCursorException) = ResponseEntity.badRequest().body(ErrorResponse("INVALID_POST_CURSOR", exception.message))
+
+    @ExceptionHandler(InvalidPostImageException::class)
+    fun invalidImage(exception: InvalidPostImageException) = ResponseEntity.badRequest().body(ErrorResponse("INVALID_POST_IMAGE", exception.message))
+
+    @ExceptionHandler(EmptyPostAudienceException::class)
+    fun emptyAudience(exception: EmptyPostAudienceException) = ResponseEntity.badRequest().body(ErrorResponse("EMPTY_POST_AUDIENCE", exception.message))
+
+    @ExceptionHandler(PostIdempotencyConflictException::class)
+    fun idempotencyConflict(exception: PostIdempotencyConflictException) = ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("POST_IDEMPOTENCY_CONFLICT", exception.message))
+
+    @ExceptionHandler(PostImageConflictException::class)
+    fun imageConflict(exception: PostImageConflictException) = ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("POST_IMAGE_CONFLICT", exception.message))
+
+    @ExceptionHandler(PostImageStorageException::class)
+    fun storageFailure(exception: PostImageStorageException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("POST_IMAGE_STORAGE_FAILED", exception.message))
+
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun invalidRequest(exception: IllegalArgumentException) = ResponseEntity.badRequest().body(ErrorResponse("INVALID_POST_REQUEST", exception.message))
+}
+
+private fun PostAudience.toResponse() = when (this) {
+    is GroupAudience -> PostAudienceResponse("GROUP", target, emptySet())
+    is AssignmentAudience -> PostAudienceResponse("POSITION", null, positions)
+}
+
+private fun AdminPostListItem.toResponse(service: AdminPostService) = AdminPostListItemResponse(
+    postId, title, createdAt, categoryCode.value, audience.toResponse(), recipientCount, readCount, deadlineDate,
+    deadlineDate?.let(service::dDay),
+)
+
+private fun AdminPostDetail.toResponse(service: AdminPostService): AdminPostDetailResponse {
+    val assignment = post.assignmentDetails?.let {
+        AssignmentPostResponse(it.deadlineDate, service.dDay(it.deadlineDate), it.submissionUrl, it.submissionLinkText)
+    }
+    return AdminPostDetailResponse(
+        requireNotNull(post.id).value, post.title, post.contentMarkdown, post.categoryCode.value, post.audience.toResponse(),
+        post.createdAt, post.publishedAt, post.updatedAt, recipientCount, readCount, assignment,
+        post.images.map { PostImageResponse(it.storageKey, it.originalFilename, it.contentType, it.sizeBytes, it.displayOrder, imageUrls[it.storageKey]) },
+    )
+}
+
+private fun AdminPostRecipient.toResponse() = AdminPostRecipientResponse(userId, name, generationNumber, position, read, readAt)

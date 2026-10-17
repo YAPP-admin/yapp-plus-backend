@@ -7,6 +7,7 @@ spring:
       - classpath:application-oidc.yml
       - classpath:application-auth.yml
       - classpath:application-client.yml
+      - classpath:application-post.yml
 
 springdoc:
   api-docs:

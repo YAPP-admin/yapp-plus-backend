@@ -139,6 +139,94 @@
 | `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team soft delete 및 팀원 미배정(version 없음) |
 | `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 PLAYER 팀원 후보 조회 |
 | `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
+| `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
+| `POST` | `/api/admin/generations/{generationId}/posts` | 공지 즉시 게시 |
+| `GET` | `/api/admin/generations/{generationId}/posts` | 공지 최신순 cursor 목록 조회 |
+| `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
+| `GET` | `/api/admin/generations/{generationId}/posts/{postId}/recipients` | 공지 수신자·읽음 현황 조회 |
+| `PATCH` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 제목·본문·이미지 수정 |
+
+## 백오피스 공지 관리
+
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 작성·이미지 발급·수정은 `GENERATION_WRITE`, 목록·일반 상세는 `GENERATION_READ`, 수신자 현황은 `GENERATION_SENSITIVE_READ` 권한이 필요하다.
+
+### 이미지 업로드 URL
+
+`POST /api/admin/generations/{generationId}/post-images/presign`
+
+```json
+{
+  "filename": "notice.png",
+  "contentType": "image/png",
+  "sizeBytes": 102400,
+  "checksumSha256": "base64-encoded-sha256="
+}
+```
+
+응답은 `imageKey`, 15분 동안 유효한 `uploadUrl`, `expiresAt`, 그리고 PUT에 그대로 포함할 `signedHeaders`를 반환한다. JPEG/PNG만 허용하고 파일당 최대 크기는 10 MiB다. `Content-Length`는 서명하지 않으며 공지 귀속 시 S3의 실제 크기·MIME·SHA-256·magic bytes를 검증한다. 같은 key의 두 번째 업로드는 `If-None-Match: *`로 차단한다.
+
+### 공지 작성
+
+`POST /api/admin/generations/{generationId}/posts`
+
+`Idempotency-Key` header가 필수다. 일반 공지는 다음 형태다.
+
+```json
+{
+  "type": "SESSION",
+  "audience": { "type": "GROUP", "target": "ALL_USERS" },
+  "title": "세션 안내",
+  "contentMarkdown": "본문",
+  "imageKeys": []
+}
+```
+
+과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문의 이미지는 `post-image://{imageKey}`로 참조하며 서로 다른 key는 최대 20개다. 같은 key의 본문 반복 참조는 허용한다. 성공 응답은 `201 Created`와 `postId`다.
+
+`ALL_USERS`는 승인 Member 중 Membership이 하나 이상 있는 사용자와 활성 GenerationStaff의 합집합이다. Membership과 활성 GenerationStaff가 모두 없는 승인 Member는 제외하며 userId로 중복 제거한다. 수신자와 표시용 기수·Position은 발행 시점 snapshot으로 저장된다.
+
+### 공지 목록·상세
+
+`GET /api/admin/generations/{generationId}/posts?type=ALL|SESSION|ASSIGNMENT|OPERATION&cursor={cursor}`
+
+목록 크기는 20으로 고정되고 `publishedAt DESC, postId DESC` 순서다. 응답은 현재 filter의 `totalPostCount`, `items`, `nextCursor`를 포함한다. 각 항목은 audience, 수신자/읽음 수, 과제인 경우 `deadlineDate`와 서울 날짜 기준 `daysUntilDeadline`을 포함한다.
+
+`GET /api/admin/generations/{generationId}/posts/{postId}`
+
+일반 상세는 제목·Markdown·유형·audience·시각·수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
+
+### 수신자·읽음 현황
+
+`GET /api/admin/generations/{generationId}/posts/{postId}/recipients?cursor={cursor}`
+
+목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable Position·읽음 여부/시각, `nextCursor`를 포함한다.
+
+### 공지 수정
+
+`PATCH /api/admin/generations/{generationId}/posts/{postId}`
+
+```json
+{
+  "title": "수정 제목",
+  "contentMarkdown": "수정 본문",
+  "imageKeys": ["existing-key", "new-key"]
+}
+```
+
+제목·본문·이미지만 수정한다. 제거한 이미지는 즉시 상세에서 제외하고 `DETACHED` 전환 시각으로부터 7일 뒤 정리 대상으로 만든다. `ATTACHED` 이미지는 자동 만료하지 않는다. 정리 작업 실행 주기는 삭제 기준이 아니며 각 객체의 `cleanupAfter`가 지난 미연결 객체만 삭제한다.
+
+### 공지 오류
+
+| HTTP status | code | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_POST_REQUEST` | enum/audience/assignment/본문 요청 오류 |
+| `400` | `INVALID_POST_CURSOR` | cursor 형식 또는 generation/post 불일치 |
+| `400` | `INVALID_POST_IMAGE` | 이미지 개수·MIME·크기·checksum·signature·상태 오류 |
+| `400` | `EMPTY_POST_AUDIENCE` | 발행 시점 수신자 0명 |
+| `404` | `POST_NOT_FOUND` | 해당 기수 공지 없음 |
+| `409` | `POST_IDEMPOTENCY_CONFLICT` | 같은 Idempotency-Key에 다른 payload 사용 |
+| `409` | `POST_IMAGE_CONFLICT` | 이미지 key 소유권 또는 귀속 상태 충돌 |
+| `503` | `POST_IMAGE_STORAGE_FAILED` | AWS S3 저장·검증 실패 |
 
 ## 백오피스 Team 관리
 
