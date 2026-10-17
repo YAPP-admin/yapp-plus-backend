@@ -16,10 +16,20 @@
 저장소 작업을 시작할 때 다음을 수행한다.
 
 1. 이 파일과 작업 범위 안의 추가 `AGENTS.md`를 읽는다.
-2. `/Users/jung-yonghun/Documents/Obsidian Vault/AI Agents/00 Common/Harness/`에서 작업에 필요한 운영 모델, 경계 우선순위, Codex 세션 프로토콜, 작업 생명주기를 읽는다.
-3. 명시된 task note가 있으면 읽는다. 명시되지 않은 복잡한 작업은 `/Users/jung-yonghun/Documents/Obsidian Vault/AI Agents/10 Projects/yappplus/tasks/`에 task note를 생성하거나 생성을 제안한다.
-4. 구조·행위·계약이 바뀌는 작업은 구현 전에 `00 Common/Rubrics/Plan Weakness Rubric.md`로 계획을 검토한다.
-5. 완료 전에는 `00 Common/Rubrics/Completion Checklist.md`를 적용한다. 설정, 로그, URL, 자격 증명 또는 운영 출력이 포함되면 `Security Sensitive Data Checklist.md`도 적용한다.
+2. 로컬 정책 진입점인 `.agents/policies/INDEX.md`가 있으면 읽고, 작업 유형에 따라 그 문서가 지정하는 정책을 추가로 읽는다.
+3. `/Users/jung-yonghun/Documents/Obsidian Vault/AI Agents/00 Common/Harness/`에서 작업에 필요한 운영 모델, 경계 우선순위, Codex 세션 프로토콜, 작업 생명주기를 읽는다.
+4. 명시된 task note가 있으면 읽는다. 명시되지 않은 복잡한 작업은 `/Users/jung-yonghun/Documents/Obsidian Vault/AI Agents/10 Projects/yappplus/tasks/`에 task note를 생성하거나 생성을 제안한다.
+5. 구조·행위·계약이 바뀌는 작업은 구현 전에 `00 Common/Rubrics/Plan Weakness Rubric.md`로 계획을 검토한다.
+6. 완료 전에는 `00 Common/Rubrics/Completion Checklist.md`를 적용한다. 설정, 로그, URL, 자격 증명 또는 운영 출력이 포함되면 `Security Sensitive Data Checklist.md`도 적용한다.
+
+### 로컬 정책 하네스
+
+- `.agents/policies/`는 이 저장소의 로컬 전용 정책 아카이브이며 Git에 포함하지 않는다.
+- `INDEX.md`를 정책 조회의 단일 진입점으로 사용하고, 거기에 등록된 활성 정책 중 현재 작업 범위에 해당하는 문서만 읽는다.
+- 계획과 설계에는 적용한 정책과 준수 방법을 반영한다. 구현과 검증 중에도 정책 위반 여부를 확인하며, 정책에 위반되는 설계나 변경을 진행하지 않는다.
+- 로컬 정책은 위 우선순위의 `저장소 내부 문서와 작업 규칙`에 해당한다. 현재 사용자의 직접 지시나 이 `AGENTS.md`와 충돌하면 상위 지침을 따르고 충돌 내용을 사용자에게 보고한다.
+- `INDEX.md`가 없거나 필요한 정책 파일을 읽을 수 없으면 그 사실과 영향 범위를 보고한다. 안전, 보안, 배포, 파괴적 변경 등 필수 판단에 필요한 정책이 누락된 경우에는 추측해서 진행하지 않는다.
+- 로컬 정책은 이 파일의 모듈 경계, 테스트, 안전 및 승인 규칙을 약화하거나 우회할 수 없다.
 
 공통 하네스와 개인 skill은 이 파일의 모듈 경계, 테스트, 안전 규칙을 약화하거나 우회할 수 없다. 하네스 파일에 접근할 수 없으면 그 사실을 보고하고 이 파일을 기준으로 계속 진행한다.
 
