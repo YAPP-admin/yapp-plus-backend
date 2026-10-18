@@ -6,12 +6,6 @@ on:
       - dev
       - main
   workflow_dispatch:
-    inputs:
-      run_migrations:
-        description: Apply pending forward-only Flyway migrations before deployment
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -169,11 +163,104 @@ jobs:
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
           echo "artifact_version=${artifact_version}" >> "${GITHUB_OUTPUT}"
 
+  migrate-dev:
+    if: github.ref == 'refs/heads/dev'
+    needs:
+      - build
+      - publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: dev
+      deployment: false
+
+    env:
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Validate dev migration configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/dev"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+
+      - name: Apply and verify dev Flyway migrations
+        shell: bash
+        env:
+          FLYWAY_OPERATION: MIGRATE
+        run: ./scripts/flyway/migrate.sh
+
+  migrate-prod:
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: prod
+      deployment: false
+
+    env:
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Validate production migration configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+
+      - name: Apply and verify production Flyway migrations
+        shell: bash
+        env:
+          FLYWAY_OPERATION: MIGRATE
+        run: ./scripts/flyway/migrate.sh
+
   deploy-dev:
     if: github.ref == 'refs/heads/dev'
     needs:
       - build
       - publish
+      - migrate-dev
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: dev
@@ -224,12 +311,6 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-
-      - name: Check or apply dev Flyway migrations
-        shell: bash
-        env:
-          FLYWAY_OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.run_migrations && 'MIGRATE' || 'CHECK' }}
-        run: ./scripts/flyway/migrate.sh
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -300,6 +381,7 @@ jobs:
     needs:
       - build
       - publish
+      - migrate-prod
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: prod
@@ -350,12 +432,6 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-
-      - name: Check or apply production Flyway migrations
-        shell: bash
-        env:
-          FLYWAY_OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.run_migrations && 'MIGRATE' || 'CHECK' }}
-        run: ./scripts/flyway/migrate.sh
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4

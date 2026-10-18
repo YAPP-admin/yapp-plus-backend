@@ -45,15 +45,16 @@ replace these conditions with branch wildcards.
 
 ## Database gate
 
-Every deployment validates Flyway before the application stack can change.
+Every deployment runs a branch-specific Flyway job before the application stack
+can change.
 
-- A normal push performs a read-only `CHECK`. It fails when any migration is
-  pending, so new code cannot be deployed onto an older schema.
-- To apply pending migrations, manually dispatch the workflow from the same
-  branch with `run_migrations=true`. That path validates, migrates forward,
-  validates again, and then deploys the application.
-- A failed migration or pending-migration check prevents CloudFormation
-  application deployment.
+- `dev` runs `migrate-dev` with only the `dev` environment credentials.
+- `main` runs `migrate-prod` with only the `prod` environment credentials.
+- Each job validates the existing history, applies pending forward-only
+  migrations, validates again, and requires zero pending migrations.
+- A failed migration prevents the matching CloudFormation application
+  deployment. The other environment's migration and deployment jobs stay
+  skipped because their branch guards do not match.
 
 `scripts/flyway/migrate.sh` derives the direct-session endpoint by changing the
 validated transaction-pooler port in `DB_JDBC_URL` from `6543` to `5432`. The
@@ -75,12 +76,12 @@ this baseline cutover only while its database is confirmed empty.
 3. Copy bootstrap outputs to the repository/environment secrets described below.
 4. Restrict the `dev` GitHub environment to the `dev` branch and `prod` to the
    `main` branch. Configure a required reviewer for `prod` when available.
-5. Push to `dev`. If the database gate reports pending migrations, manually
-   dispatch from `dev` with `run_migrations=true`.
+5. Push to `dev`. The workflow publishes the immutable artifact, runs the dev
+   Flyway job, and deploys only after migration verification succeeds.
 6. Verify the dev API and perform a STAFF-authenticated image presign/upload/
    inspect/download/cleanup smoke test.
-7. Merge the approved revision to `main`. If production has pending migrations,
-   manually dispatch from `main` with `run_migrations=true`.
+7. Merge the approved revision to `main`. The same workflow runs the isolated
+   production Flyway job before the production application deployment.
 8. Verify the production API and repeat the authorized image smoke test.
 
 ## GitHub configuration contract
