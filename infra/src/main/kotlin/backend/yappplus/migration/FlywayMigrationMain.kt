@@ -13,21 +13,26 @@ fun main() {
         .locations("classpath:db/migration")
         .load()
 
-    flyway.validate()
+    executeFlywayOperation(flyway, operation)
 
+    println("Flyway ${operation.name.lowercase()} completed successfully.")
+}
+
+internal fun executeFlywayOperation(flyway: Flyway, operation: FlywayOperation) {
     when (operation) {
-        FlywayOperation.CHECK -> requireNoPendingMigrations(flyway)
+        FlywayOperation.CHECK -> {
+            flyway.validate()
+            requireNoPendingMigrations(flyway)
+        }
         FlywayOperation.MIGRATE -> {
             flyway.migrate()
             flyway.validate()
             requireNoPendingMigrations(flyway)
         }
     }
-
-    println("Flyway ${operation.name.lowercase()} completed successfully.")
 }
 
-private enum class FlywayOperation {
+internal enum class FlywayOperation {
     CHECK,
     MIGRATE,
 }
