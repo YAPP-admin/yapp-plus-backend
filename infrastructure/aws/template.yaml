@@ -1,0 +1,271 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: YAPP Plus Lambda, HTTP API, image bucket, and logs for one environment.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues:
+      - dev
+      - prod
+  ArtifactBucketName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+  ArtifactKey:
+    Type: String
+    AllowedPattern: "^artifacts/[0-9a-f]{40}/[0-9a-f]{64}/yappplus-lambda.zip$"
+  ArtifactObjectVersion:
+    Type: String
+    MinLength: 1
+  ArtifactDigest:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{64}$"
+  ArtifactCodeSha256:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
+  LambdaPermissionsBoundaryArn:
+    Type: String
+    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/yappplus-lambda-boundary$"
+  DatabaseJdbcUrl:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  DatabaseUsername:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  DatabasePassword:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  EnablePublicApi:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+  PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
+
+Resources:
+  ImageBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "yappplus-${Environment}-images-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+          - Id: ExpireNoncurrentVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: cloudformation
+
+  LambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-lambda"
+      RetentionInDays: !If [IsProd, 30, 7]
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: !Ref Environment
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/yappplus-${Environment}-api"
+      RetentionInDays: !If [IsProd, 30, 7]
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: !Ref Environment
+
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-lambda-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-lambda-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${LambdaLogGroup.Arn}:*"
+        - PolicyName: access-post-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${ImageBucket.Arn}/*"
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: cloudformation
+
+  ApplicationFunction:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - LambdaLogGroup
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-lambda"
+      Description: !Sub "YAPP Plus ${Environment} API"
+      Runtime: java21
+      Architectures:
+        - x86_64
+      Handler: backend.yappplus.lambda.StreamLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Environment:
+        Variables:
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          AUTH_OIDC_ENABLED: "false"
+      Tags:
+        Project: yappplus
+        Environment: !Ref Environment
+        ManagedBy: cloudformation
+
+  ApplicationVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref ApplicationFunction
+      CodeSha256: !Ref ArtifactCodeSha256
+      Description: !Sub "Artifact ${ArtifactDigest}"
+
+  ApplicationAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref ApplicationFunction
+      FunctionVersion: !GetAtt ApplicationVersion.Version
+      Name: live
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "yappplus-${Environment}-api"
+      Description: !Sub "YAPP Plus ${Environment} HTTP API"
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: false
+      Tags:
+        Project: yappplus
+        Environment: !Ref Environment
+        ManagedBy: cloudformation
+
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: "$default"
+      AutoDeploy: true
+      DefaultRouteSettings:
+        DetailedMetricsEnabled: true
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","integrationError":"$context.integrationErrorMessage"}
+      Tags:
+        Project: yappplus
+        Environment: !Ref Environment
+        ManagedBy: cloudformation
+
+  LambdaIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: PublicApiEnabled
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub
+        - "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AliasArn}/invocations"
+        - AliasArn: !Ref ApplicationAlias
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 30000
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: PublicApiEnabled
+    Properties:
+      ApiId: !Ref HttpApi
+      AuthorizationType: NONE
+      RouteKey: "$default"
+      Target: !Sub "integrations/${LambdaIntegration}"
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: PublicApiEnabled
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ApplicationAlias
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*"
+
+Outputs:
+  HttpApiId:
+    Description: HTTP API identifier for deployment smoke tests.
+    Value: !Ref HttpApi
+  ImageBucketName:
+    Description: Private image bucket used by the application.
+    Value: !Ref ImageBucket
+  ApplicationFunctionName:
+    Description: Lambda function name used by deployment verification.
+    Value: !Ref ApplicationFunction

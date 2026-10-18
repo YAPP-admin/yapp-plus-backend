@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.JavaExec
+
 plugins {
 	`java-library`
 	kotlin("jvm")
@@ -36,4 +38,20 @@ allOpen {
 	annotation("jakarta.persistence.Entity")
 	annotation("jakarta.persistence.MappedSuperclass")
 	annotation("jakarta.persistence.Embeddable")
+}
+
+tasks.register<JavaExec>("flywayMigrate") {
+	group = "database"
+	description = "Applies forward-only Flyway migrations using externally supplied credentials."
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass.set("backend.yappplus.migration.FlywayMigrationMainKt")
+	environment("FLYWAY_OPERATION", "MIGRATE")
+}
+
+tasks.register<JavaExec>("flywayCheck") {
+	group = "database"
+	description = "Validates applied Flyway migrations and fails when pending migrations exist."
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass.set("backend.yappplus.migration.FlywayMigrationMainKt")
+	environment("FLYWAY_OPERATION", "CHECK")
 }

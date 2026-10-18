@@ -1,0 +1,9 @@
+spring:
+  config:
+    activate:
+      on-profile: lambda
+  datasource:
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 1
+      connection-timeout: 10000

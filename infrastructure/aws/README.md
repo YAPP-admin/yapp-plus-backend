@@ -1,0 +1,146 @@
+# AWS deployment foundation
+
+This directory defines the AWS deployment foundation for YAPP Plus. AWS SAM and
+CloudFormation are the source of truth. Do not create equivalent Lambda, API
+Gateway, S3, IAM, or log resources manually in the console.
+
+## Architecture
+
+- `bootstrap.yaml` is the account-level CloudFormation IaC. It creates the
+  GitHub OIDC provider, versioned artifact bucket, permissions boundary, artifact
+  publisher role, and environment-scoped deployment/execution roles.
+- `template.yaml` is the environment-level SAM/CloudFormation IaC. The
+  `yappplus-dev` and `yappplus-prod` stacks each own a Java 21 Lambda, HTTP API,
+  log groups, execution role, and private versioned image bucket.
+- Each image bucket uses AES-256 encryption, bucket-owner enforcement, full
+  public-access blocking, versioning, incomplete upload cleanup, and noncurrent
+  version expiration.
+- The matching Lambda receives `POST_IMAGE_BUCKET` and `POST_IMAGE_REGION` and
+  has object-level `GetObject`, `PutObject`, and `DeleteObject` access only to
+  that environment's image bucket.
+- A ZIP is built once per workflow run. Its SHA-256 is part of its artifact key,
+  and deployment uses an exact S3 `VersionId` plus Lambda `CodeSha256`.
+- Lambda startup never applies database migrations.
+
+The image and artifact buckets use retain policies so deleting a stack does not
+delete stored data. Noncurrent image versions expire after 30 days and
+noncurrent artifact versions after 90 days. Incomplete multipart uploads expire
+after 7 days.
+
+## Branch-to-environment contract
+
+| Git ref | GitHub environment | CloudFormation stack |
+| --- | --- | --- |
+| `refs/heads/dev` | `dev` | `yappplus-dev` |
+| `refs/heads/main` | `prod` | `yappplus-prod` |
+
+Pushes and manual dispatches are accepted only from these two branch refs. The
+workflow validates the ref, environment stack name, artifact digest, and exact
+artifact version before changing an application stack. Concurrency is serialized
+per environment and an in-progress deployment is never cancelled automatically.
+
+The publisher role trusts only the explicit `dev` and `main` ref subjects. The
+deployment roles trust only their matching GitHub environment subjects. Do not
+replace these conditions with branch wildcards.
+
+## Database gate
+
+Every deployment validates Flyway before the application stack can change.
+
+- A normal push performs a read-only `CHECK`. It fails when any migration is
+  pending, so new code cannot be deployed onto an older schema.
+- To apply pending migrations, manually dispatch the workflow from the same
+  branch with `run_migrations=true`. That path validates, migrates forward,
+  validates again, and then deploys the application.
+- A failed migration or pending-migration check prevents CloudFormation
+  application deployment.
+
+`scripts/flyway/migrate.sh` derives the direct-session endpoint by changing the
+validated transaction-pooler port in `DB_JDBC_URL` from `6543` to `5432`. The
+derived URL is masked before Flyway starts. Credentials remain in GitHub
+environment secrets.
+
+The existing V11, V12, and V16 migrations contain incompatible rename/removal
+operations. Treat their first application as a one-time cutover: inspect the
+target database, create a recovery point if it contains data, and run migration
+plus application deployment in the same approved window. Production may perform
+this baseline cutover only while its database is confirmed empty.
+
+## Deployment sequence
+
+1. Validate `bootstrap.yaml` and `template.yaml`.
+2. Review and apply a bootstrap change set. Supply the existing
+   `GitHubOidcSubjectPrefix` parameter without exposing immutable account or
+   repository identifiers.
+3. Copy bootstrap outputs to the repository/environment secrets described below.
+4. Restrict the `dev` GitHub environment to the `dev` branch and `prod` to the
+   `main` branch. Configure a required reviewer for `prod` when available.
+5. Push to `dev`. If the database gate reports pending migrations, manually
+   dispatch from `dev` with `run_migrations=true`.
+6. Verify the dev API and perform a STAFF-authenticated image presign/upload/
+   inspect/download/cleanup smoke test.
+7. Merge the approved revision to `main`. If production has pending migrations,
+   manually dispatch from `main` with `run_migrations=true`.
+8. Verify the production API and repeat the authorized image smoke test.
+
+## GitHub configuration contract
+
+Repository-level publisher settings:
+
+| Scope | Kind | Name | Source |
+| --- | --- | --- | --- |
+| Repository | Variable | `AWS_REGION` | Chosen AWS region |
+| Repository | Secret | `AWS_ARTIFACT_BUCKET_NAME` | Bootstrap output |
+| Repository | Secret | `AWS_ARTIFACT_PUBLISHER_ROLE_ARN` | Bootstrap output |
+
+Settings required in both `dev` and `prod` environments:
+
+| Kind | Name | Source |
+| --- | --- | --- |
+| Variable | `STACK_NAME` | `yappplus-dev` or `yappplus-prod` |
+| Variable | `ENABLE_PUBLIC_API` | `true` after the private bootstrap gate |
+| Secret | `AWS_ARTIFACT_BUCKET_NAME` | Bootstrap output |
+| Secret | `AWS_DEPLOY_ROLE_ARN` | Matching bootstrap role output |
+| Secret | `AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN` | Matching bootstrap output |
+| Secret | `LAMBDA_PERMISSIONS_BOUNDARY_ARN` | Bootstrap output |
+| Secret | `DB_JDBC_URL` | Environment transaction-pooler JDBC URL |
+| Secret | `DB_USERNAME` | Environment database user |
+| Secret | `DB_PASSWORD` | Environment database password |
+
+Never record secret values, account identifiers, role ARNs, bucket names,
+database hosts, tokens, or deployed private URLs in the repository, task notes,
+workflow artifacts, or logs.
+
+## Deferred browser and external-auth configuration
+
+CORS is intentionally not configured in this baseline. Neither the API client
+origins nor S3 bucket CORS rules are injected by the deployment template. Until
+the service owner provides the final exact origins, browser API calls and direct
+browser uploads through presigned S3 URLs are outside the completion criteria.
+Server-side and non-browser S3 paths can still be verified.
+
+OIDC is explicitly disabled in the Lambda environment. Kakao/Apple credentials,
+private keys, exact redirect URIs, web application origin, cookie policy, API
+CORS, and S3 CORS must be introduced together in a separately approved change.
+
+## Rollback and recovery
+
+Before production deployment, record the current stack's artifact key, S3 object
+version, artifact digest, and code SHA from CloudFormation parameters in a secure
+operations record. If only application code must be rolled back, redeploy that
+previous immutable artifact tuple through an approved CloudFormation operation.
+Do not change the Lambda alias manually because it creates stack drift.
+
+Database migrations are never rolled back. If a migration succeeds and the new
+application deployment fails, keep the retained S3 data and database intact,
+then deploy a forward-compatible fix. Already-applied versioned migrations must
+never be edited. Stack deletion is not a rollback mechanism.
+
+## Verification
+
+- `./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip`
+- `bash -n scripts/flyway/migrate.sh`
+- YAML parsing and `aws cloudformation validate-template` for both templates
+- `/v3/api-docs` must return HTTP 200 after each environment deployment
+- STAFF-authenticated S3 end-to-end smoke after CORS and external authentication
+  are separately configured
