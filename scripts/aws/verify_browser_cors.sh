@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${AWS_REGION:?AWS_REGION is required}"
+: "${STACK_NAME:?STACK_NAME is required}"
+: "${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}"
+
+api_id="$(aws cloudformation describe-stacks \
+  --stack-name "${STACK_NAME}" \
+  --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
+  --output text)"
+image_bucket="$(aws cloudformation describe-stacks \
+  --stack-name "${STACK_NAME}" \
+  --query 'Stacks[0].Outputs[?OutputKey==`ImageBucketName`].OutputValue | [0]' \
+  --output text)"
+
+test -n "${api_id}"
+test "${api_id}" != "None"
+test -n "${image_bucket}"
+test "${image_bucket}" != "None"
+
+api_base_url="https://${api_id}.execute-api.${AWS_REGION}.amazonaws.com"
+s3_probe_url="https://${image_bucket}.s3.${AWS_REGION}.amazonaws.com/cors-preflight-probe"
+
+if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+  echo "::add-mask::${api_id}"
+  echo "::add-mask::${image_bucket}"
+  echo "::add-mask::${api_base_url}"
+  echo "::add-mask::${s3_probe_url}"
+fi
+
+smoke_status=""
+for attempt in 1 2 3 4 5; do
+  smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${api_base_url}/v3/api-docs" || true)"
+  if [ "${smoke_status}" = "200" ]; then
+    break
+  fi
+  sleep 5
+done
+test "${smoke_status}" = "200"
+
+headers_file="$(mktemp)"
+trap 'rm -f "${headers_file}"' EXIT
+
+verify_allowed_preflight() {
+  local url="$1"
+  local origin="$2"
+  local method="$3"
+  local requested_headers="$4"
+  local require_credentials="$5"
+  local status
+
+  status="$(curl --silent --output /dev/null --dump-header "${headers_file}" --write-out '%{http_code}' \
+    --request OPTIONS \
+    --header "Origin: ${origin}" \
+    --header "Access-Control-Request-Method: ${method}" \
+    --header "Access-Control-Request-Headers: ${requested_headers}" \
+    "${url}" || true)"
+
+  test "${status}" = "200"
+  grep --fixed-strings --ignore-case --quiet "access-control-allow-origin: ${origin}" "${headers_file}"
+  grep --fixed-strings --ignore-case --quiet "access-control-allow-methods:" "${headers_file}"
+  grep --fixed-strings --ignore-case --quiet "access-control-allow-headers:" "${headers_file}"
+  if [ "${require_credentials}" = "true" ]; then
+    grep --fixed-strings --ignore-case --quiet "access-control-allow-credentials: true" "${headers_file}"
+  fi
+}
+
+verify_rejected_preflight() {
+  local url="$1"
+  local origin="$2"
+  local method="$3"
+  local requested_headers="$4"
+  local status
+
+  status="$(curl --silent --output /dev/null --dump-header "${headers_file}" --write-out '%{http_code}' \
+    --request OPTIONS \
+    --header "Origin: ${origin}" \
+    --header "Access-Control-Request-Method: ${method}" \
+    --header "Access-Control-Request-Headers: ${requested_headers}" \
+    "${url}" || true)"
+
+  test "${status}" != "200"
+  if grep --ignore-case --quiet '^access-control-allow-origin:' "${headers_file}"; then
+    return 1
+  fi
+}
+
+IFS=',' read -r -a allowed_origins <<< "${CORS_ALLOWED_ORIGINS}"
+for origin in "${allowed_origins[@]}"; do
+  verify_allowed_preflight \
+    "${api_base_url}/api/sessions/current-week" \
+    "${origin}" \
+    GET \
+    "authorization,content-type" \
+    true
+  verify_allowed_preflight \
+    "${s3_probe_url}" \
+    "${origin}" \
+    PUT \
+    "content-type,x-amz-checksum-sha256,if-none-match" \
+    false
+done
+
+blocked_origin="http://localhost:3005"
+verify_rejected_preflight \
+  "${api_base_url}/api/sessions/current-week" \
+  "${blocked_origin}" \
+  GET \
+  "authorization,content-type"
+verify_rejected_preflight \
+  "${s3_probe_url}" \
+  "${blocked_origin}" \
+  PUT \
+  "content-type,x-amz-checksum-sha256,if-none-match"
+
+echo "Browser API and S3 CORS verification passed for ${#allowed_origins[@]} exact origin(s)."

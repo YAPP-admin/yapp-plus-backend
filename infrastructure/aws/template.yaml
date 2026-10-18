@@ -44,6 +44,10 @@ Parameters:
     AllowedValues:
       - "true"
       - "false"
+  CorsAllowedOrigins:
+    Type: String
+    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004|https://yapp-plus-web[.]vercel[.]app)$'
+    Description: Exact comma-separated browser origins allowed by both the API and image bucket.
 
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
@@ -80,6 +84,18 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - Id: BrowserPresignedImageAccess
+            AllowedOrigins: !Split [",", !Ref CorsAllowedOrigins]
+            AllowedMethods:
+              - GET
+              - PUT
+            AllowedHeaders:
+              - Content-Type
+              - x-amz-checksum-sha256
+              - If-None-Match
+            MaxAge: 300
       Tags:
         - Key: Project
           Value: yappplus
@@ -177,6 +193,7 @@ Resources:
           SPRING_FLYWAY_ENABLED: "false"
           POST_IMAGE_BUCKET: !Ref ImageBucket
           POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
           AUTH_OIDC_ENABLED: "false"
       Tags:
         Project: yappplus
@@ -188,7 +205,7 @@ Resources:
     Properties:
       FunctionName: !Ref ApplicationFunction
       CodeSha256: !Ref ArtifactCodeSha256
-      Description: !Sub "Artifact ${ArtifactDigest}"
+      Description: !Sub "Artifact ${ArtifactDigest}; CORS ${CorsAllowedOrigins}"
 
   ApplicationAlias:
     Type: AWS::Lambda::Alias

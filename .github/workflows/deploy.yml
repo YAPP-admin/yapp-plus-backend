@@ -14,6 +14,10 @@ concurrency:
   group: ${{ github.ref == 'refs/heads/main' && 'deploy-prod' || 'deploy-dev' }}
   cancel-in-progress: false
 
+env:
+  DEV_CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004
+  PROD_CORS_ALLOWED_ORIGINS: https://yapp-plus-web.vercel.app
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -280,6 +284,7 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      CORS_ALLOWED_ORIGINS: ${{ env.DEV_CORS_ALLOWED_ORIGINS }}
 
     steps:
       - name: Check out the built commit
@@ -311,6 +316,7 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
+          test "${CORS_ALLOWED_ORIGINS}" = "${DEV_CORS_ALLOWED_ORIGINS}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -353,28 +359,11 @@ jobs:
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi="${ENABLE_PUBLIC_API}"
+              EnablePublicApi="${ENABLE_PUBLIC_API}" \
+              CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
 
-      - name: Verify the public dev API
-        shell: bash
-        run: |
-          set -euo pipefail
-          api_id="$(aws cloudformation describe-stacks \
-            --stack-name "${STACK_NAME}" \
-            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
-            --output text)"
-          test -n "${api_id}"
-          test "${api_id}" != "None"
-          smoke_url="https://${api_id}.execute-api.${AWS_REGION}.amazonaws.com/v3/api-docs"
-          echo "::add-mask::${api_id}"
-          echo "::add-mask::${smoke_url}"
-          smoke_status=""
-          for attempt in 1 2 3 4 5; do
-            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
-            if [ "${smoke_status}" = "200" ]; then break; fi
-            sleep 5
-          done
-          test "${smoke_status}" = "200"
+      - name: Verify the public dev API and browser CORS
+        run: ./scripts/aws/verify_browser_cors.sh
 
   deploy-prod:
     if: github.ref == 'refs/heads/main'
@@ -401,6 +390,7 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      CORS_ALLOWED_ORIGINS: ${{ env.PROD_CORS_ALLOWED_ORIGINS }}
 
     steps:
       - name: Check out the built commit
@@ -432,6 +422,7 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
+          test "${CORS_ALLOWED_ORIGINS}" = "${PROD_CORS_ALLOWED_ORIGINS}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -474,25 +465,8 @@ jobs:
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi="${ENABLE_PUBLIC_API}"
+              EnablePublicApi="${ENABLE_PUBLIC_API}" \
+              CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
 
-      - name: Verify the public production API
-        shell: bash
-        run: |
-          set -euo pipefail
-          api_id="$(aws cloudformation describe-stacks \
-            --stack-name "${STACK_NAME}" \
-            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
-            --output text)"
-          test -n "${api_id}"
-          test "${api_id}" != "None"
-          smoke_url="https://${api_id}.execute-api.${AWS_REGION}.amazonaws.com/v3/api-docs"
-          echo "::add-mask::${api_id}"
-          echo "::add-mask::${smoke_url}"
-          smoke_status=""
-          for attempt in 1 2 3 4 5; do
-            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
-            if [ "${smoke_status}" = "200" ]; then break; fi
-            sleep 5
-          done
-          test "${smoke_status}" = "200"
+      - name: Verify the public production API and browser CORS
+        run: ./scripts/aws/verify_browser_cors.sh

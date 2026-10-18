@@ -403,8 +403,10 @@ Resources:
         Statement:
           - Effect: Allow
             Action:
+              - s3:GetBucketCORS
               - s3:GetEncryptionConfiguration
               - s3:GetLifecycleConfiguration
+              - s3:PutBucketCORS
               - s3:PutEncryptionConfiguration
               - s3:PutLifecycleConfiguration
             Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-dev-images-${AWS::AccountId}-${AWS::Region}"
@@ -420,8 +422,10 @@ Resources:
         Statement:
           - Effect: Allow
             Action:
+              - s3:GetBucketCORS
               - s3:GetEncryptionConfiguration
               - s3:GetLifecycleConfiguration
+              - s3:PutBucketCORS
               - s3:PutEncryptionConfiguration
               - s3:PutLifecycleConfiguration
             Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"

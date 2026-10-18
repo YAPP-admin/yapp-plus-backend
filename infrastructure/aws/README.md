@@ -112,17 +112,34 @@ Never record secret values, account identifiers, role ARNs, bucket names,
 database hosts, tokens, or deployed private URLs in the repository, task notes,
 workflow artifacts, or logs.
 
-## Deferred browser and external-auth configuration
+## Browser CORS and deferred external authentication
 
-CORS is intentionally not configured in this baseline. Neither the API client
-origins nor S3 bucket CORS rules are injected by the deployment template. Until
-the service owner provides the final exact origins, browser API calls and direct
-browser uploads through presigned S3 URLs are outside the completion criteria.
-Server-side and non-browser S3 paths can still be verified.
+The deployment workflow supplies one environment-specific exact-origin CSV to
+the application stack. The stack uses that single parameter for both the Lambda
+`CORS_ALLOWED_ORIGINS` environment variable and the private image bucket CORS
+rule.
 
-OIDC is explicitly disabled in the Lambda environment. Kakao/Apple credentials,
-private keys, exact redirect URIs, web application origin, cookie policy, API
-CORS, and S3 CORS must be introduced together in a separately approved change.
+| Environment | Allowed browser origins |
+| --- | --- |
+| `dev` | `http://localhost:3000` through `http://localhost:3004` |
+| `prod` | `https://yapp-plus-web.vercel.app` |
+
+The S3 rule allows browser `PUT` and `GET` operations and only the request
+headers required by the presigned upload contract: `Content-Type`,
+`x-amz-checksum-sha256`, and `If-None-Match`. CORS does not make the bucket
+public; bucket policies, public-access blocking, object permissions, and
+presigned signatures continue to apply.
+
+Every environment deployment verifies the public API, an allowed API/S3
+preflight, and a rejected API/S3 preflight. The CORS value is also included in
+the published Lambda version description so a configuration-only change creates
+a new immutable version before the `live` alias moves.
+
+OIDC remains explicitly disabled in the Lambda environment. Kakao/Apple
+credentials, private keys, exact redirect URIs, web application origin, and
+cookie policy remain a separately approved change. Browser cookie behavior from
+localhost also depends on `SameSite`, `Secure`, and browser third-party-cookie
+policy even after CORS succeeds.
 
 ## Rollback and recovery
 
