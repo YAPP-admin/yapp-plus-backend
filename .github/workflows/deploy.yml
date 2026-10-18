@@ -15,8 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DEV_CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004
-  PROD_CORS_ALLOWED_ORIGINS: https://yapp-plus-web.vercel.app
+  CORS_ALLOWED_ORIGINS: ${{ github.ref == 'refs/heads/main' && 'https://yapp-plus-web.vercel.app' || 'http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004' }}
 
 jobs:
   build:
@@ -284,7 +283,6 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-      CORS_ALLOWED_ORIGINS: ${{ env.DEV_CORS_ALLOWED_ORIGINS }}
 
     steps:
       - name: Check out the built commit
@@ -316,7 +314,7 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-          test "${CORS_ALLOWED_ORIGINS}" = "${DEV_CORS_ALLOWED_ORIGINS}"
+          test "${CORS_ALLOWED_ORIGINS}" = "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -390,7 +388,6 @@ jobs:
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-      CORS_ALLOWED_ORIGINS: ${{ env.PROD_CORS_ALLOWED_ORIGINS }}
 
     steps:
       - name: Check out the built commit
@@ -422,7 +419,7 @@ jobs:
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
-          test "${CORS_ALLOWED_ORIGINS}" = "${PROD_CORS_ALLOWED_ORIGINS}"
+          test "${CORS_ALLOWED_ORIGINS}" = "https://yapp-plus-web.vercel.app"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
