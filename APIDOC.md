@@ -85,7 +85,16 @@
 | `400 Bad Request` | `INVALID_REQUEST` | JSON, parameter, enum 또는 전화번호 형식 등 요청 값이 올바르지 않음 |
 | `401 Unauthorized` | `AUTHENTICATION_FAILED` | Provider credential, nonce 또는 필수 인증 토큰 검증 실패 |
 | `401 Unauthorized` | `AUTHENTICATION_STATE_INVALID` | state, handoff, registration token 또는 refresh token이 만료·폐기·소비됨 |
+| `401 Unauthorized` | `STAFF_AUTHENTICATION_FAILED` | Staff 로그인 정보 또는 Staff access token 검증 실패 |
 | `409 Conflict` | `USER_ALREADY_EXISTS` | 동일 OIDC identity 또는 전화번호를 가진 User가 이미 존재함 |
+
+## 인증 경계
+
+- 일반 User는 Kakao/Apple OIDC로 인증하고 OpenAPI의 `userBearerAuth` access token을 일반 사용자 API에서 사용한다.
+- Staff는 DBA가 발급한 독립 계정으로 인증하고 `staffBearerAuth` access token을 `/api/admin/**`에서만 사용한다.
+- User와 Staff는 서로 연결되지 않으며 어느 한쪽의 access token을 다른 경계에서 사용할 수 없다.
+- `POST /api/admin/auth/sessions`만 인증 없이 호출할 수 있다. 그 밖의 `/api/admin/**` 요청은 유효한 Staff access token이 없으면 `401 STAFF_AUTHENTICATION_FAILED`로 거부된다.
+- 인증된 Staff는 기수 구분 없이 모든 어드민 기능에 접근한다. Staff 계정 생성·비밀번호 재설정·삭제 API는 제공하지 않는다.
 
 ## Cookie 계약
 
@@ -122,6 +131,8 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
+| `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
+| `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
@@ -139,8 +150,6 @@
 | `POST` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
 | `GET` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
 | `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
-| `POST` | `/api/admin/generations/{generationId}/staff` | 기수별 STAFF 권한 부여(SUPER_STAFF 전용) |
-| `DELETE` | `/api/admin/generations/{generationId}/staff/{userId}` | 기수별 STAFF 권한 회수(SUPER_STAFF 전용) |
 | `POST` | `/api/admin/generations/{generationId}/teams` | Team 생성 및 최초 팀원 배정 |
 | `GET` | `/api/admin/generations/{generationId}/teams` | 활성 Team 목록과 팀원 조회 |
 | `GET` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 상세 조회 |
@@ -247,7 +256,7 @@
 
 ## 백오피스 공지 관리
 
-공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 작성·이미지 발급·수정은 `GENERATION_WRITE`, 목록·일반 상세는 `GENERATION_READ`, 수신자 현황은 `GENERATION_SENSITIVE_READ` 권한이 필요하다.
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
 
 ### 이미지 업로드 URL
 
@@ -282,7 +291,7 @@
 
 과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문의 이미지는 `post-image://{imageKey}`로 참조하며 서로 다른 key는 최대 20개다. 같은 key의 본문 반복 참조는 허용한다. 성공 응답은 `201 Created`와 `postId`다.
 
-`ALL_USERS`는 승인 Member 중 Membership이 하나 이상 있는 사용자와 활성 GenerationStaff의 합집합이다. Membership과 활성 GenerationStaff가 모두 없는 승인 Member는 제외하며 userId로 중복 제거한다. 수신자와 표시용 기수·Position은 발행 시점 snapshot으로 저장된다.
+`ALL_USERS`는 승인 Member 중 Membership이 하나 이상 있는 일반 사용자만 포함한다. 독립 Staff 계정은 모든 공지 수신 대상에서 제외한다. Membership이 없는 승인 Member도 제외하며 userId로 중복 제거한다. 수신자와 표시용 기수·Position은 발행 시점 snapshot으로 저장된다.
 
 ### 공지 목록·상세
 
@@ -329,7 +338,7 @@
 
 ## 백오피스 Team 관리
 
-Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 `PLAYER` Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 읽기와 후보 조회는 `GENERATION_SENSITIVE_READ`, 생성·수정·팀원 교체·삭제는 `GENERATION_WRITE` 권한이 필요하다.
+Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 `PLAYER` Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 모든 Team 관리 API는 인증된 Staff가 호출할 수 있다.
 
 Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로 반환한다. 후보 조회의 `assigned`는 생략 시 전체, `true` 시 현재 활성 Team 소속, `false` 시 미배정 Membership을 의미한다. 다른 Team 소속 Membership을 생성 또는 교체 요청에 포함하면 해당 Team에서 새 Team으로 원자적으로 이동한다.
 
@@ -407,7 +416,7 @@ version을 요구하지 않는다. Team은 soft delete되고 모든 팀원은 �
 
 ## 백오피스 멤버십 승인
 
-모든 승인 API는 `Authorization: Bearer <access-token>` 헤더가 필요하다. 권한은 매 요청 현재 DB의 `SUPER_STAFF` 또는 요청 기수의 `GenerationStaff`를 기준으로 판정한다. 기수가 없는 승인 API는 `STAFF_MANAGE` global authority 정책을 적용하며 기본 정책에서는 SUPER_STAFF만 허용한다. 토큰이 없거나 유효하지 않으면 `401`, 권한이 없으면 `403`을 반환한다.
+모든 승인 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 대상 기수와 무관하게 호출할 수 있으며, 토큰이 없거나 유효하지 않으면 `401 STAFF_AUTHENTICATION_FAILED`를 반환한다.
 
 가입 완료 직후에는 `User`와 PENDING 상태의 `Member`가 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 
@@ -485,7 +494,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`role`은 `PLAYER`, `OB` 중 하나이며 필수다. 운영진 권한은 별도 운영진 관리 API에서 User+기수로 부여한다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
 명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
@@ -504,52 +513,46 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 | HTTP status | code | 의미 |
 | --- | --- | --- |
 | `400` | `INVALID_MEMBER_REQUEST` | 승인 유형, 역할, 기수, 명단 후보 또는 거절 사유가 올바르지 않음 |
-| `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
-| `403` | `STAFF_REQUIRED` | 해당 endpoint의 선언된 권한 정책을 만족하지 않음 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | Staff access token이 없거나 유효하지 않음 |
 | `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
 | `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
 
-## 기수별 STAFF 권한
+## Staff 인증
 
-### 권한 모델
+### 로그인
 
-- `GenerationStaff`는 `User + generation` 관계이며 MembershipRole이 아니다.
-- STAFF 전용 기수에는 Membership를 생성하지 않는다.
-- 동일 User+generation에 Membership와 GenerationStaff를 함께 생성할 수 없다.
-- `SUPER_STAFF`는 User 전역 권한이며 모든 기수의 조회·변경과 STAFF 부여·회수를 수행할 수 있다.
-- 일반 STAFF는 OWN 기수의 일반/민감 조회와 변경, 직전 1개 기수의 일반 운영정보 조회만 가능하다. 2개 이상 이전 기수, 미래 기수, 이전 기수 개인정보와 변경은 거부한다.
-- 권한 회수와 정책 변경은 기존 access token의 다음 요청부터 적용된다.
-- 각 보호 endpoint는 `@RequiresGenerationAuthority` 또는 `@RequiresGlobalAuthority`로 필요한 권한을 명시한다. URL 이름이나 HTTP method 문자열로 권한을 추론하지 않는다.
-- generation 권한의 대상 기수는 annotation이 지정한 Spring path variable에서 읽는다. 선언이 없거나 대상 기수를 해석할 수 없으면 fail-closed한다.
-
-### STAFF 부여
-
-`POST /api/admin/generations/{generationId}/staff`
+`POST /api/admin/auth/sessions`
 
 ```json
-{ "userId": 100 }
+{
+  "loginId": "<staff-login-id>",
+  "password": "<staff-password>"
+}
 ```
 
-요청자는 `STAFF_MANAGE` global authority 정책을 만족해야 한다. 기본 정책에서는 SUPER_STAFF만 허용한다. 대상 User가 해당 기수 Membership를 보유하면 `409 STAFF_CONFLICT`를 반환한다.
+```json
+{
+  "staff": {
+    "id": 1,
+    "displayName": "얍 운영진"
+  },
+  "accessToken": "<staff-access-token>"
+}
+```
 
-### STAFF 회수
+로그인 아이디 존재 여부와 비밀번호 불일치는 모두 `401 STAFF_AUTHENTICATION_FAILED`로 동일하게 응답한다. 비밀번호는 비어 있을 수 없고 UTF-8 기준 72 bytes 이하여야 한다. Staff access token에는 별도 만료 정책을 두지 않으며 로그아웃 또는 DBA 비밀번호 재설정으로 폐기한다.
 
-`DELETE /api/admin/generations/{generationId}/staff/{userId}`
+### 로그아웃
 
-요청자는 `STAFF_MANAGE` global authority 정책을 만족해야 한다. 회수는 `revokedAt`, `revokedByUserId` 감사 필드를 기록하며 기존 세션을 강제 로그아웃시키지는 않지만 다음 요청의 권한 판정에 반영한다. 재부여 시 이전 부여·회수 행을 수정하지 않고 새 감사 행을 추가한다.
+`DELETE /api/admin/auth/sessions/current`
 
-### STAFF 공통 오류
+`Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 성공하면 현재 토큰만 폐기하고 `204 No Content`를 반환한다.
 
-| HTTP status | code | 의미 |
-| --- | --- | --- |
-| `400` | `INVALID_STAFF_REQUEST` | User 또는 기수 식별자가 올바르지 않음 |
-| `401` | `AUTHENTICATION_FAILED` | Bearer access token이 없거나 유효하지 않음 |
-| `403` | `STAFF_REQUIRED` | `STAFF_MANAGE` global authority 정책을 만족하지 않음 |
-| `409` | `STAFF_CONFLICT` | 동일 기수 Membership와 충돌하거나 이미 처리됨 |
+Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하지 않으며 DBA가 [Staff 계정 DB 운영 절차](docs/runbooks/staff-account-management.md)에 따라 수행한다.
 
 ## 어드민 세션 관리
 
-세션 관리 API는 `Authorization: Bearer <access-token>` 헤더가 필요하며 요청 기수의 STAFF 또는 SUPER_STAFF만 호출할 수 있다. GET은 직전 1개 기수에 대해 일반 운영정보 조회만 허용하고, 개인정보 조회와 변경 API는 OWN 기수 또는 SUPER_STAFF만 허용한다. 모든 조회 범위는 path의 한 `generationId`로 제한된다.
+세션 관리 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 모든 기수의 조회·변경 API를 호출할 수 있다. 각 요청의 데이터 조회 범위는 path의 한 `generationId`로 제한된다.
 
 ### 세션 등록
 
@@ -570,8 +573,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 - `201 Created`: `{ "sessionId": 1 }`
 - `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
-- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
+- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
 - `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
@@ -612,8 +614,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 `totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 출석 코드가 없는 `NOT_STARTED`, 출석 코드가 발급된 `STARTED` 중 하나다. `TEAM`의 `location`은 null이다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
 
 - `200 OK`: 목록 응답
-- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
+- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `400 INVALID_SESSION_REQUEST`: 지원하지 않는 `type` query 값
 
@@ -624,8 +625,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 출석 코드, 출석 레코드 또는 해당 세션에 연결된 출석 보고가 없는 세션만 soft delete할 수 있다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
 
 - `204 No Content`: 삭제 성공
-- `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
-- `403 STAFF_REQUIRED`: 대상 기수에 대한 STAFF 권한이 없음
+- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
 - `409 SESSION_DELETE_CONFLICT`: 출결 또는 보고가 연결된 세션
 
