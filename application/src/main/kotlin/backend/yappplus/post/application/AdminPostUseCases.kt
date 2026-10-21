@@ -5,6 +5,7 @@ import backend.yappplus.post.Post
 import backend.yappplus.post.PostAudience
 import backend.yappplus.post.PostCategoryCode
 import backend.yappplus.post.PostImageMetadata
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.Position
 import java.nio.charset.StandardCharsets
 import java.time.Clock
@@ -20,7 +21,7 @@ enum class PostImageUploadStatus { PENDING, UPLOADED_VERIFIED, ATTACHED, REJECTE
 
 data class PresignPostImageCommand(
     val generationId: Long,
-    val actorUserId: Long,
+    val actorStaffId: Long,
     val originalFilename: String,
     val contentType: String,
     val sizeBytes: Long,
@@ -37,7 +38,7 @@ data class PresignedPostImageUpload(
 data class StoredPostImage(
     val imageKey: String,
     val generationId: Long,
-    val ownerUserId: Long,
+    val ownerStaffId: Long,
     val originalFilename: String,
     val contentType: String,
     val expectedSizeBytes: Long,
@@ -63,7 +64,7 @@ fun interface PostImageKeyGenerator {
 
 data class CreateAdminPostCommand(
     val generationId: Long,
-    val actorUserId: Long,
+    val actorStaffId: Long,
     val idempotencyKey: String,
     val categoryCode: PostCategoryCode,
     val audience: PostAudience,
@@ -76,7 +77,7 @@ data class CreateAdminPostCommand(
 data class UpdateAdminPostCommand(
     val generationId: Long,
     val postId: Long,
-    val actorUserId: Long,
+    val actorStaffId: Long,
     val title: String,
     val contentMarkdown: String,
     val imageKeys: List<String>,
@@ -149,7 +150,7 @@ data class RecipientCursor(val generationId: Long, val postId: Long, val asOf: I
 
 interface AdminPostPort {
     fun generationExists(generationId: Long): Boolean
-    fun findCreatedPostId(generationId: Long, actorUserId: Long, idempotencyKey: String, requestFingerprint: String): Long?
+    fun findCreatedPostId(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long?
     fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant)
     fun findImagesForUpdate(imageKeys: Set<String>): List<StoredPostImage>
     fun findEligibleRecipients(generationId: Long, audience: PostAudience): List<EligiblePostRecipient>
@@ -176,7 +177,7 @@ class AdminPostService(
     private val cleanupDelay: Duration = Duration.ofDays(7),
 ) {
     fun presignImage(command: PresignPostImageCommand): PresignedPostImageUpload {
-        require(command.generationId > 0 && command.actorUserId > 0) { "Invalid generation or actor." }
+        require(command.generationId > 0 && command.actorStaffId > 0) { "Invalid generation or actor." }
         requireGeneration(command.generationId)
         validateImageInput(command.originalFilename, command.contentType, command.sizeBytes, command.checksumSha256)
         val now = clock.instant()
@@ -186,7 +187,7 @@ class AdminPostService(
             StoredPostImage(
                 imageKey,
                 command.generationId,
-                command.actorUserId,
+                command.actorStaffId,
                 command.originalFilename,
                 command.contentType,
                 command.sizeBytes,
@@ -203,12 +204,12 @@ class AdminPostService(
         requireGeneration(command.generationId)
         require(command.idempotencyKey.isNotBlank() && command.idempotencyKey.length <= 100) { "A valid Idempotency-Key is required." }
         val requestFingerprint = fingerprint(command)
-        port.findCreatedPostId(command.generationId, command.actorUserId, command.idempotencyKey, requestFingerprint)?.let { return it }
+        port.findCreatedPostId(command.generationId, command.actorStaffId, command.idempotencyKey, requestFingerprint)?.let { return it }
         val now = clock.instant()
-        val images = verifyImages(command.generationId, command.actorUserId, orderedImageKeys(command.contentMarkdown, command.imageKeys))
+        val images = verifyImages(command.generationId, command.actorStaffId, orderedImageKeys(command.contentMarkdown, command.imageKeys))
         val post = Post(
             generationId = backend.yappplus.user.GenerationId(command.generationId),
-            authorUserId = backend.yappplus.user.UserId(command.actorUserId),
+            authorStaffId = StaffId(command.actorStaffId),
             categoryCode = command.categoryCode,
             audience = command.audience,
             title = command.title,
@@ -226,10 +227,10 @@ class AdminPostService(
     fun update(command: UpdateAdminPostCommand) {
         requireGeneration(command.generationId)
         val existing = port.findPost(command.generationId, command.postId) ?: throw AdminPostNotFoundException(command.postId)
-        require(existing.authorUserId.value > 0 && command.actorUserId > 0) { "Invalid actor." }
+        require(existing.authorStaffId.value > 0 && command.actorStaffId > 0) { "Invalid actor." }
         val verified = verifyImages(
             command.generationId,
-            command.actorUserId,
+            command.actorStaffId,
             orderedImageKeys(command.contentMarkdown, command.imageKeys),
             existing.images.map { it.storageKey }.toSet(),
         )
@@ -296,13 +297,13 @@ class AdminPostService(
         if (!port.generationExists(generationId)) throw PostGenerationNotFoundException(generationId)
     }
 
-    private fun verifyImages(generationId: Long, actorUserId: Long, keys: List<String>, alreadyAttached: Set<String> = emptySet()): List<PostImageMetadata> {
+    private fun verifyImages(generationId: Long, actorStaffId: Long, keys: List<String>, alreadyAttached: Set<String> = emptySet()): List<PostImageMetadata> {
         require(keys.size <= 20 && keys.distinct().size == keys.size) { "Image keys must be unique and contain at most 20 entries." }
         if (keys.isEmpty()) return emptyList()
         val records = port.findImagesForUpdate(keys.toSet()).associateBy { it.imageKey }
         return keys.mapIndexed { index, key ->
             val record = records[key] ?: throw InvalidPostImageException("Unknown image key: $key")
-            if (record.generationId != generationId || (record.ownerUserId != actorUserId && key !in alreadyAttached)) {
+            if (record.generationId != generationId || (record.ownerStaffId != actorStaffId && key !in alreadyAttached)) {
                 throw PostImageConflictException("The image does not belong to this request context.")
             }
             if (key !in alreadyAttached && record.status != PostImageUploadStatus.PENDING) {
@@ -371,7 +372,7 @@ class AdminPostService(
         }.orEmpty()
         val canonical = listOf(
             command.generationId,
-            command.actorUserId,
+            command.actorStaffId,
             command.categoryCode.value,
             audience,
             command.title,

@@ -15,7 +15,7 @@ import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.session.SessionId
 import backend.yappplus.transaction.SpringTransactionRunner
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -69,11 +69,11 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 
         `when`("출석을 시작한 뒤 새 PLAYER를 추가하고 코드를 재발급하면") {
             val started = service.startAttendance(
-                StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
+                StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
             )
             insertMember(jdbcTemplate, fixture.generationId, "snapshot-late-player", "PLAYER")
             service.reissueAttendanceCode(
-                ReissueAttendanceCodeCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
+                ReissueAttendanceCodeCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
             )
 
             then("시작 시점의 플레이어만 출석 대상으로 남는다") {
@@ -94,7 +94,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 
         `when`("출석을 시작하면") {
             val started = service.startAttendance(
-                StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
+                StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
             )
 
             then("기존 출결 adapter가 nullable URL 세션을 정상적으로 읽는다") {
@@ -117,7 +117,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         then("부분 스냅샷을 허용하지 않고 출석 코드 상태까지 롤백한다") {
             shouldThrow<AttendancePersistenceException> {
                 service.startAttendance(
-                    StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
+                    StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
                 )
             }
             countRows(jdbcTemplate, "session_attendance_code_states", "session_id", fixture.sessionId) shouldBe 0
@@ -130,7 +130,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "verify-player", "PLAYER")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(3_456), clock)
         service.startAttendance(
-            StartAttendanceCommand(SessionId(fixture.sessionId), UserId(fixture.staffUserId)),
+            StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
         )
 
         then("틀린 코드는 상태를 바꾸지 않고 올바른 코드는 한 번만 출석 처리한다") {
@@ -193,7 +193,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                         service.startAttendance(
                             StartAttendanceCommand(
                                 SessionId(fixture.sessionId),
-                                UserId(fixture.staffUserId),
+                                StaffId(fixture.staffId),
                             ),
                         )
                     }
@@ -281,7 +281,7 @@ private fun attendanceStatus(
 
 private data class AttendanceFixture(
     val generationId: Long,
-    val staffUserId: Long,
+    val staffId: Long,
     val sessionId: Long,
 )
 
@@ -305,7 +305,7 @@ private fun createFixture(
         LocalDate.of(1900 + generationNumber, 1, 1),
         LocalDate.of(1900 + generationNumber, 12, 31),
     )!!
-    val staffUserId = insertUser(jdbcTemplate, "$subjectPrefix-staff")
+    val staffId = insertStaff(jdbcTemplate, "$subjectPrefix-staff")
     val sessionId = jdbcTemplate.queryForObject(
         """
         INSERT INTO sessions (
@@ -323,7 +323,7 @@ private fun createFixture(
         generationId,
         locationUrl,
     )!!
-    return AttendanceFixture(generationId, staffUserId, sessionId)
+    return AttendanceFixture(generationId, staffId, sessionId)
 }
 
 private fun insertMember(
@@ -359,4 +359,15 @@ private fun insertUser(jdbcTemplate: JdbcTemplate, oidcSubject: String): Long =
         Long::class.java,
         "+8210${phoneSequence.incrementAndGet()}",
         oidcSubject,
+    )!!
+
+private fun insertStaff(jdbcTemplate: JdbcTemplate, loginId: String): Long =
+    jdbcTemplate.queryForObject(
+        """
+        INSERT INTO staff (login_id, password_hash)
+        VALUES (?, crypt('test-password', gen_salt('bf', 12)))
+        RETURNING id
+        """.trimIndent(),
+        Long::class.java,
+        loginId,
     )!!

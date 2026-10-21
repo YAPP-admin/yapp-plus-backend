@@ -42,8 +42,8 @@ internal class GenerationRosterEntryJpaEntity(
     @Column(name = "status", nullable = false, length = 20)
     var status: GenerationRosterEntryStatus = GenerationRosterEntryStatus.AVAILABLE,
 
-    @Column(name = "registered_by_user_id", nullable = false, updatable = false)
-    var registeredByUserId: Long,
+    @Column(name = "registered_by_staff_id", nullable = false, updatable = false)
+    var registeredByStaffId: Long,
 
     @Column(name = "matched_at")
     var matchedAt: Instant? = null,
@@ -81,8 +81,8 @@ internal class MembershipApplicationJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "reviewed_by_user_id")
-    var reviewedByUserId: Long? = null,
+    @Column(name = "reviewed_by_staff_id")
+    var reviewedByStaffId: Long? = null,
 
     @Column(name = "reviewed_at")
     var reviewedAt: Instant? = null,

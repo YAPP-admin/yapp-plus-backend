@@ -9,6 +9,7 @@ import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
@@ -47,7 +48,7 @@ internal class PostgresAttendanceCommandAdapter(
                     revision,
                     first_issued_at,
                     last_issued_at,
-                    last_issued_by_user_id
+                    last_issued_by_staff_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
                 state.sessionId.value,
@@ -56,7 +57,7 @@ internal class PostgresAttendanceCommandAdapter(
                 state.revision,
                 Timestamp.from(state.firstIssuedAt),
                 Timestamp.from(state.lastIssuedAt),
-                state.lastIssuedByUserId.value,
+                state.lastIssuedByStaffId.value,
             )
         }
     }
@@ -71,7 +72,7 @@ internal class PostgresAttendanceCommandAdapter(
             SET current_code = ?,
                 revision = ?,
                 last_issued_at = ?,
-                last_issued_by_user_id = ?,
+                last_issued_by_staff_id = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE session_id = ?
               AND revision = ?
@@ -79,7 +80,7 @@ internal class PostgresAttendanceCommandAdapter(
             state.currentCode.value,
             state.revision,
             Timestamp.from(state.lastIssuedAt),
-            state.lastIssuedByUserId.value,
+            state.lastIssuedByStaffId.value,
             state.sessionId.value,
             expectedRevision,
         ) == 1
@@ -184,7 +185,7 @@ internal class PostgresAttendanceCommandAdapter(
         jdbcTemplate.query(
             """
             SELECT session_id, generation_id, current_code, revision,
-                   first_issued_at, last_issued_at, last_issued_by_user_id
+                   first_issued_at, last_issued_at, last_issued_by_staff_id
             FROM session_attendance_code_states
             WHERE session_id = ?
             $lockingClause
@@ -218,7 +219,7 @@ internal class PostgresAttendanceCommandAdapter(
                 revision = resultSet.getLong("revision"),
                 firstIssuedAt = resultSet.getTimestamp("first_issued_at").toInstant(),
                 lastIssuedAt = resultSet.getTimestamp("last_issued_at").toInstant(),
-                lastIssuedByUserId = UserId(resultSet.getLong("last_issued_by_user_id")),
+                lastIssuedByStaffId = StaffId(resultSet.getLong("last_issued_by_staff_id")),
             )
         }
     }

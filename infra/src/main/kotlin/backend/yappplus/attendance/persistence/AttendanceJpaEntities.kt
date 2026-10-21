@@ -51,8 +51,8 @@ internal class AttendanceRecordJpaEntity(
     @Column(name = "excused_absence_reason", columnDefinition = "TEXT")
     var excusedAbsenceReason: String? = null,
 
-    @Column(name = "excused_by_user_id")
-    var excusedByUserId: Long? = null,
+    @Column(name = "excused_by_staff_id")
+    var excusedByStaffId: Long? = null,
 
     @Column(name = "excused_at")
     var excusedAt: Instant? = null,
@@ -111,8 +111,8 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Column(name = "excused_absence_reason", updatable = false, columnDefinition = "TEXT")
     var excusedAbsenceReason: String? = null,
 
-    @Column(name = "excused_by_user_id", updatable = false)
-    var excusedByUserId: Long? = null,
+    @Column(name = "excused_by_staff_id", updatable = false)
+    var excusedByStaffId: Long? = null,
 
     @Column(name = "excused_at", updatable = false)
     var excusedAt: Instant? = null,
@@ -120,8 +120,8 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,
 
-    @Column(name = "changed_by_user_id", nullable = false, updatable = false)
-    var changedByUserId: Long,
+    @Column(name = "changed_by_staff_id", nullable = false, updatable = false)
+    var changedByStaffId: Long,
 
     @Column(name = "changed_at", nullable = false, updatable = false)
     var changedAt: Instant,
@@ -187,8 +187,8 @@ internal class AttendanceReportJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "resolved_by_user_id")
-    var resolvedByUserId: Long? = null,
+    @Column(name = "resolved_by_staff_id")
+    var resolvedByStaffId: Long? = null,
 
     @Column(name = "resolved_at")
     var resolvedAt: Instant? = null,
@@ -240,8 +240,8 @@ internal class AttendanceReportHistoryJpaEntity(
     @Column(name = "target_session_id", updatable = false)
     var targetSessionId: Long? = null,
 
-    @Column(name = "resolved_by_user_id", updatable = false)
-    var resolvedByUserId: Long? = null,
+    @Column(name = "resolved_by_staff_id", updatable = false)
+    var resolvedByStaffId: Long? = null,
 
     @Column(name = "resolved_at", updatable = false)
     var resolvedAt: Instant? = null,
@@ -249,8 +249,8 @@ internal class AttendanceReportHistoryJpaEntity(
     @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
     var changeReason: String,
 
-    @Column(name = "changed_by_user_id", nullable = false, updatable = false)
-    var changedByUserId: Long,
+    @Column(name = "changed_by_staff_id", nullable = false, updatable = false)
+    var changedByStaffId: Long,
 
     @Column(name = "changed_at", nullable = false, updatable = false)
     var changedAt: Instant,

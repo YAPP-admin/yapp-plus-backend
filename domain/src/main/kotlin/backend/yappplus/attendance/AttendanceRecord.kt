@@ -3,7 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 
 @JvmInline
@@ -48,7 +48,7 @@ class AttendanceRecord(
     verificationMethod: AttendanceVerificationMethod? = null,
     incidents: Set<AttendanceIncident> = emptySet(),
     excusedAbsenceReason: String? = null,
-    excusedByUserId: UserId? = null,
+    excusedByStaffId: StaffId? = null,
     excusedAt: Instant? = null,
 ) {
     var presenceStatus: AttendancePresenceStatus = presenceStatus
@@ -63,7 +63,7 @@ class AttendanceRecord(
     var excusedAbsenceReason: String? = excusedAbsenceReason
         private set
 
-    var excusedByUserId: UserId? = excusedByUserId
+    var excusedByStaffId: StaffId? = excusedByStaffId
         private set
 
     var excusedAt: Instant? = excusedAt
@@ -93,7 +93,7 @@ class AttendanceRecord(
         presenceStatus = AttendancePresenceStatus.ABSENT
     }
 
-    fun markExcusedAbsence(reason: String, excusedByUserId: UserId, excusedAt: Instant) {
+    fun markExcusedAbsence(reason: String, excusedByStaffId: StaffId, excusedAt: Instant) {
         require(presenceStatus == AttendancePresenceStatus.UNDECIDED) {
             "Only undecided attendance can be marked as an excused absence."
         }
@@ -103,7 +103,7 @@ class AttendanceRecord(
         }
         presenceStatus = AttendancePresenceStatus.EXCUSED_ABSENCE
         excusedAbsenceReason = reason
-        this.excusedByUserId = excusedByUserId
+        this.excusedByStaffId = excusedByStaffId
         this.excusedAt = excusedAt
     }
 
@@ -137,7 +137,7 @@ class AttendanceRecord(
                 require(checkedInAt != null && verificationMethod != null) {
                     "Present attendance must have check-in details."
                 }
-                require(excusedAbsenceReason == null && excusedByUserId == null && excusedAt == null) {
+                require(excusedAbsenceReason == null && excusedByStaffId == null && excusedAt == null) {
                     "Present attendance must not have excused absence details."
                 }
             }
@@ -151,7 +151,7 @@ class AttendanceRecord(
                 require(mutableIncidents.isEmpty()) {
                     "Only present attendance can have attendance incidents."
                 }
-                require(excusedAbsenceReason == null && excusedByUserId == null && excusedAt == null) {
+                require(excusedAbsenceReason == null && excusedByStaffId == null && excusedAt == null) {
                     "Only excused absence can have approval details."
                 }
             }
@@ -161,7 +161,7 @@ class AttendanceRecord(
                 require(checkedInAt == null && verificationMethod == null && mutableIncidents.isEmpty()) {
                     "Excused absence must not have check-in or incident details."
                 }
-                require(!currentReason.isNullOrBlank() && excusedByUserId != null && excusedAt != null) {
+                require(!currentReason.isNullOrBlank() && excusedByStaffId != null && excusedAt != null) {
                     "Excused absence must have reason and approval details."
                 }
                 require(currentReason.length <= MAX_EXCUSED_ABSENCE_REASON_LENGTH) {

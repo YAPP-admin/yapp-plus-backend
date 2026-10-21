@@ -8,7 +8,7 @@ import backend.yappplus.post.application.AdminPostPort
 import backend.yappplus.post.application.PersistAdminPostCommand
 import backend.yappplus.post.application.PostIdempotencyConflictException
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -38,16 +38,18 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
 ) : BehaviorSpec({
     given("승인된 PLAYER가 있는 기수") {
         val generationId = insertPostGeneration(jdbc, 401)
-        val actorId = insertPostUser(jdbc, "+821040100001", "post-actor")
+        val actorId = insertPostStaff(jdbc, "post-actor")
         val playerId = insertPostUser(jdbc, "+821040100002", "post-player")
         approveMember(jdbc, playerId, actorId)
         insertPlayerMembership(jdbc, playerId, generationId)
+        val approvedWithoutMembershipId = insertPostUser(jdbc, "+821040100003", "approved-without-membership")
+        approveMember(jdbc, approvedWithoutMembershipId, actorId)
         val audience = GroupAudience(AudienceGroup.PLAYER)
         val recipients = port.findEligibleRecipients(generationId, audience)
         val now = Instant.parse("2026-10-18T03:00:00Z")
         val post = Post(
             generationId = GenerationId(generationId),
-            authorUserId = UserId(actorId),
+            authorStaffId = StaffId(actorId),
             categoryCode = PostCategoryCode.SESSION,
             audience = audience,
             title = "공지",
@@ -55,6 +57,11 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             createdAt = now,
             publishedAt = now,
         )
+
+        then("ALL_USERS는 Membership이 있는 일반 User만 포함하고 Staff와 Membership 없는 승인 Member를 제외한다") {
+            port.findEligibleRecipients(generationId, GroupAudience(AudienceGroup.ALL_USERS)).map { it.userId } shouldBe
+                listOf(playerId)
+        }
 
         `when`("동일한 멱등 키와 payload로 두 번 생성하면") {
             val command = PersistAdminPostCommand(post, "idem-1", "a".repeat(64), recipients)
@@ -95,9 +102,15 @@ private fun insertPostUser(jdbc: JdbcTemplate, phone: String, subject: String): 
     Long::class.java, subject, phone, subject,
 )!!
 
+private fun insertPostStaff(jdbc: JdbcTemplate, loginId: String): Long = jdbc.queryForObject(
+    "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+    Long::class.java,
+    loginId,
+)!!
+
 private fun approveMember(jdbc: JdbcTemplate, userId: Long, reviewerId: Long) {
     jdbc.update(
-        """INSERT INTO members (user_id, review_status, role, reviewed_by_user_id, reviewed_at)
+        """INSERT INTO members (user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
             VALUES (?, 'APPROVED', 'PLAYER', ?, CURRENT_TIMESTAMP)""".trimIndent(),
         userId, reviewerId,
     )

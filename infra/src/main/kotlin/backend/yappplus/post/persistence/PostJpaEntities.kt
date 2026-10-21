@@ -35,8 +35,8 @@ internal class AudienceSetJpaEntity(
     @Column(name = "owner_generation_id", nullable = false, updatable = false)
     var ownerGenerationId: Long,
 
-    @Column(name = "created_by_user_id", nullable = false, updatable = false)
-    var createdByUserId: Long,
+    @Column(name = "created_by_staff_id", nullable = false, updatable = false)
+    var createdByStaffId: Long,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -72,29 +72,6 @@ internal class AudienceRoleTargetJpaEntity(
 
 @Entity
 @Table(
-    name = "audience_staff_targets",
-    uniqueConstraints = [
-        UniqueConstraint(
-            name = "uk_audience_staff_targets_set_scope",
-            columnNames = ["audience_set_id", "target_scope"],
-        ),
-    ],
-)
-internal class AudienceStaffTargetJpaEntity(
-    @Column(name = "audience_set_id", nullable = false, updatable = false)
-    var audienceSetId: Long,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "target_scope", nullable = false, updatable = false, length = 20)
-    var targetScope: AudienceTargetScope,
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-)
-
-@Entity
-@Table(
     name = "audience_user_targets",
     uniqueConstraints = [
         UniqueConstraint(
@@ -121,8 +98,8 @@ internal class PostJpaEntity(
     @Column(name = "generation_id", nullable = false, updatable = false)
     var generationId: Long,
 
-    @Column(name = "author_user_id", nullable = false, updatable = false)
-    var authorUserId: Long,
+    @Column(name = "author_staff_id", nullable = false, updatable = false)
+    var authorStaffId: Long,
 
     @Column(name = "visibility_audience_set_id", updatable = false)
     var visibilityAudienceSetId: Long? = null,

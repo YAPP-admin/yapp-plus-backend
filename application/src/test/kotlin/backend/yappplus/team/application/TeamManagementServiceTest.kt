@@ -26,7 +26,7 @@ private open class UnusedTeamPort : TeamManagementPort {
     override fun findAll(generationId: Long): List<TeamView> = error("unused")
     override fun find(generationId: Long, teamId: Long): TeamView = error("unused")
     override fun update(command: UpdateTeamCommand): TeamView = error("unused")
-    override fun delete(generationId: Long, teamId: Long, actorUserId: Long) = error("unused")
+    override fun delete(generationId: Long, teamId: Long, actorStaffId: Long) = error("unused")
     override fun findCandidates(generationId: Long, assigned: Boolean?) = error("unused")
     override fun replaceMembers(command: ReplaceTeamMembersCommand): TeamView = error("unused")
 }

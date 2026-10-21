@@ -3,7 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 
 @JvmInline
@@ -27,7 +27,7 @@ class SessionAttendanceCodeState(
     revision: Long,
     val firstIssuedAt: Instant,
     lastIssuedAt: Instant,
-    lastIssuedByUserId: UserId,
+    lastIssuedByStaffId: StaffId,
 ) {
     var currentCode: AttendanceCode = currentCode
         private set
@@ -38,7 +38,7 @@ class SessionAttendanceCodeState(
     var lastIssuedAt: Instant = lastIssuedAt
         private set
 
-    var lastIssuedByUserId: UserId = lastIssuedByUserId
+    var lastIssuedByStaffId: StaffId = lastIssuedByStaffId
         private set
 
     init {
@@ -52,7 +52,7 @@ class SessionAttendanceCodeState(
 
     fun reissue(
         newCode: AttendanceCode,
-        issuedByUserId: UserId,
+        issuedByStaffId: StaffId,
         issuedAt: Instant,
     ) {
         require(newCode != currentCode) { "Reissued attendance code must differ from the current code." }
@@ -61,7 +61,7 @@ class SessionAttendanceCodeState(
         currentCode = newCode
         revision += 1
         lastIssuedAt = issuedAt
-        lastIssuedByUserId = issuedByUserId
+        lastIssuedByStaffId = issuedByStaffId
     }
 
     companion object {
@@ -70,7 +70,7 @@ class SessionAttendanceCodeState(
         fun issue(
             session: GenerationSession,
             code: AttendanceCode,
-            issuedByUserId: UserId,
+            issuedByStaffId: StaffId,
             issuedAt: Instant,
         ): SessionAttendanceCodeState {
             val sessionId = requireNotNull(session.id) { "Session must be persisted before issuing an attendance code." }
@@ -81,7 +81,7 @@ class SessionAttendanceCodeState(
                 revision = INITIAL_REVISION,
                 firstIssuedAt = issuedAt,
                 lastIssuedAt = issuedAt,
-                lastIssuedByUserId = issuedByUserId,
+                lastIssuedByStaffId = issuedByStaffId,
             )
         }
     }

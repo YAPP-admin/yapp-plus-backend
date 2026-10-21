@@ -3,7 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 import java.time.LocalDate
 
@@ -52,7 +52,7 @@ class AttendanceReport(
     val submittedAt: Instant,
     resolutionStatus: AttendanceReportResolutionStatus = AttendanceReportResolutionStatus.PENDING,
     targetSessionId: SessionId? = null,
-    resolvedByUserId: UserId? = null,
+    resolvedByStaffId: StaffId? = null,
     resolvedAt: Instant? = null,
 ) {
     var resolutionStatus: AttendanceReportResolutionStatus = resolutionStatus
@@ -61,7 +61,7 @@ class AttendanceReport(
     var targetSessionId: SessionId? = targetSessionId
         private set
 
-    var resolvedByUserId: UserId? = resolvedByUserId
+    var resolvedByStaffId: StaffId? = resolvedByStaffId
         private set
 
     var resolvedAt: Instant? = resolvedAt
@@ -80,7 +80,7 @@ class AttendanceReport(
 
     fun linkToSession(
         sessionId: SessionId,
-        resolvedByUserId: UserId,
+        resolvedByStaffId: StaffId,
         resolvedAt: Instant,
     ) {
         require(resolutionStatus == AttendanceReportResolutionStatus.PENDING) {
@@ -89,19 +89,19 @@ class AttendanceReport(
         require(resolvedAt >= submittedAt) { "Resolution time must not be before submission time." }
         resolutionStatus = AttendanceReportResolutionStatus.LINKED_TO_SESSION
         targetSessionId = sessionId
-        this.resolvedByUserId = resolvedByUserId
+        this.resolvedByStaffId = resolvedByStaffId
         this.resolvedAt = resolvedAt
     }
 
     private fun validateResolution() {
         when (resolutionStatus) {
             AttendanceReportResolutionStatus.PENDING -> require(
-                targetSessionId == null && resolvedByUserId == null && resolvedAt == null,
+                targetSessionId == null && resolvedByStaffId == null && resolvedAt == null,
             ) { "A pending attendance report must not have resolution details." }
 
             AttendanceReportResolutionStatus.LINKED_TO_SESSION -> {
                 val currentResolvedAt = resolvedAt
-                require(targetSessionId != null && resolvedByUserId != null && currentResolvedAt != null) {
+                require(targetSessionId != null && resolvedByStaffId != null && currentResolvedAt != null) {
                     "A resolved attendance report must have resolution details."
                 }
                 require(currentResolvedAt >= submittedAt) { "Resolution time must not be before submission time." }

@@ -2,7 +2,7 @@ package backend.yappplus.post
 
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.Position
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -47,7 +47,7 @@ class PostTest : FunSpec({
         shouldThrow<IllegalArgumentException> {
             Post(
                 generationId = GenerationId(29),
-                authorUserId = UserId(1),
+                authorStaffId = StaffId(1),
                 categoryCode = PostCategoryCode.SESSION,
                 audience = GroupAudience(AudienceGroup.ALL_USERS),
                 title = "공지",
@@ -121,7 +121,7 @@ private fun aPost(
     images: List<PostImageMetadata> = emptyList(),
 ) = Post(
     generationId = GenerationId(29),
-    authorUserId = UserId(1),
+    authorStaffId = StaffId(1),
     categoryCode = categoryCode,
     audience = audience,
     title = "공지",

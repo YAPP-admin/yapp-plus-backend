@@ -3,7 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -75,11 +75,11 @@ class AttendanceRecordTest : BehaviorSpec({
                 val attendance = anAttendanceRecord()
                 val excusedAt = checkedInAt.plusSeconds(60)
 
-                attendance.markExcusedAbsence("병원 진료", UserId(7), excusedAt)
+                attendance.markExcusedAbsence("병원 진료", StaffId(7), excusedAt)
 
                 attendance.presenceStatus shouldBe AttendancePresenceStatus.EXCUSED_ABSENCE
                 attendance.excusedAbsenceReason shouldBe "병원 진료"
-                attendance.excusedByUserId shouldBe UserId(7)
+                attendance.excusedByStaffId shouldBe StaffId(7)
                 attendance.excusedAt shouldBe excusedAt
                 attendance.checkedInAt shouldBe null
                 attendance.verificationMethod shouldBe null
@@ -90,7 +90,7 @@ class AttendanceRecordTest : BehaviorSpec({
         `when`("공백 사유로 공결을 승인하면") {
             then("승인을 거부한다") {
                 shouldThrow<IllegalArgumentException> {
-                    anAttendanceRecord().markExcusedAbsence(" ", UserId(7), checkedInAt)
+                    anAttendanceRecord().markExcusedAbsence(" ", StaffId(7), checkedInAt)
                 }
             }
         }

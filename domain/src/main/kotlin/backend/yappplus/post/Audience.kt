@@ -50,10 +50,6 @@ data class AudienceRoleTarget(
     val role: AudienceMembershipRole,
 )
 
-data class AudienceStaffTarget(
-    val scope: AudienceTargetScope,
-)
-
 data class AudienceUserTarget(
     val userId: UserId,
 )
@@ -62,11 +58,10 @@ data class AudienceSet(
     val id: AudienceSetId? = null,
     val ownerGenerationId: GenerationId,
     val roleTargets: Set<AudienceRoleTarget> = emptySet(),
-    val staffTargets: Set<AudienceStaffTarget> = emptySet(),
     val userTargets: Set<AudienceUserTarget> = emptySet(),
 ) {
     init {
-        require(roleTargets.isNotEmpty() || staffTargets.isNotEmpty() || userTargets.isNotEmpty()) {
+        require(roleTargets.isNotEmpty() || userTargets.isNotEmpty()) {
             "Audience set must contain at least one target."
         }
     }

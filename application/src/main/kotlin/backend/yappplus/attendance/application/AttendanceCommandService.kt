@@ -24,7 +24,7 @@ class AttendanceCommandService(
         val state = SessionAttendanceCodeState.issue(
             session = session,
             code = attendanceCodeGenerator.generate(excluding = null),
-            issuedByUserId = command.issuedByUserId,
+            issuedByStaffId = command.issuedByStaffId,
             issuedAt = issuedAt,
         )
 
@@ -53,7 +53,7 @@ class AttendanceCommandService(
         val expectedRevision = state.revision
         state.reissue(
             newCode = attendanceCodeGenerator.generate(excluding = state.currentCode),
-            issuedByUserId = command.issuedByUserId,
+            issuedByStaffId = command.issuedByStaffId,
             issuedAt = clock.instant(),
         )
         if (!attendanceCommandPort.updateCodeState(state, expectedRevision)) {
@@ -69,7 +69,7 @@ class AttendanceCommandService(
                 ?: throw AttendanceSessionNotFoundException(command.sessionId)
             requireGeneration(session, command.generationId)
             attendanceCommandPort.findCodeStateForShare(command.sessionId)?.let { state ->
-                AttendanceCodeView(AttendanceCodeStatus.ISSUED, state.currentCode, state.revision, state.lastIssuedAt, state.lastIssuedByUserId)
+                AttendanceCodeView(AttendanceCodeStatus.ISSUED, state.currentCode, state.revision, state.lastIssuedAt, state.lastIssuedByStaffId)
             } ?: AttendanceCodeView(AttendanceCodeStatus.NOT_ISSUED, null, null, null, null)
         }
 

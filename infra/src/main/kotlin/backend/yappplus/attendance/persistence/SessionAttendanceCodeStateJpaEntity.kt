@@ -28,6 +28,6 @@ internal class SessionAttendanceCodeStateJpaEntity(
     @Column(name = "last_issued_at", nullable = false)
     var lastIssuedAt: Instant,
 
-    @Column(name = "last_issued_by_user_id", nullable = false)
-    var lastIssuedByUserId: Long,
+    @Column(name = "last_issued_by_staff_id", nullable = false)
+    var lastIssuedByStaffId: Long,
 )

@@ -3,7 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -27,11 +27,11 @@ class AttendanceReportTest : BehaviorSpec({
                     submittedAt = submittedAt,
                 )
 
-                report.linkToSession(SessionId(1), UserId(2), submittedAt.plusSeconds(60))
+                report.linkToSession(SessionId(1), StaffId(2), submittedAt.plusSeconds(60))
 
                 report.resolutionStatus shouldBe AttendanceReportResolutionStatus.LINKED_TO_SESSION
                 report.targetSessionId shouldBe SessionId(1)
-                report.resolvedByUserId shouldBe UserId(2)
+                report.resolvedByStaffId shouldBe StaffId(2)
             }
         }
     }

@@ -23,9 +23,9 @@ import backend.yappplus.post.application.PostImageUploadStatus
 import backend.yappplus.post.application.PostListCursor
 import backend.yappplus.post.application.RecipientCursor
 import backend.yappplus.post.application.StoredPostImage
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.Position
-import backend.yappplus.user.UserId
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.support.GeneratedKeyHolder
@@ -43,11 +43,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
 
     override fun findCreatedPostId(
         generationId: Long,
-        actorUserId: Long,
+        actorStaffId: Long,
         idempotencyKey: String,
         requestFingerprint: String,
     ): Long? {
-        val prior = findCreationRequest(generationId, actorUserId, idempotencyKey) ?: return null
+        val prior = findCreationRequest(generationId, actorStaffId, idempotencyKey) ?: return null
         if (prior.second != requestFingerprint) throw PostIdempotencyConflictException()
         return prior.first
     }
@@ -56,10 +56,10 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         try {
             jdbc.update(
                 """INSERT INTO post_image_uploads
-                    (storage_key, generation_id, owner_user_id, original_filename, expected_content_type,
+                    (storage_key, generation_id, owner_staff_id, original_filename, expected_content_type,
                      expected_size_bytes, expected_checksum_sha256, status, upload_expires_at, cleanup_after)
                     VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)""".trimIndent(),
-                image.imageKey, image.generationId, image.ownerUserId, image.originalFilename, image.contentType,
+                image.imageKey, image.generationId, image.ownerStaffId, image.originalFilename, image.contentType,
                 image.expectedSizeBytes, image.expectedChecksumSha256, Timestamp.from(expiresAt), Timestamp.from(cleanupAfter),
             )
         } catch (exception: org.springframework.dao.DuplicateKeyException) {
@@ -71,7 +71,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         if (imageKeys.isEmpty()) return emptyList()
         val placeholders = imageKeys.joinToString(",") { "?" }
         return jdbc.query(
-            """SELECT storage_key, generation_id, owner_user_id, original_filename, expected_content_type,
+            """SELECT storage_key, generation_id, owner_staff_id, original_filename, expected_content_type,
                       expected_size_bytes, expected_checksum_sha256, status
                FROM post_image_uploads WHERE storage_key IN ($placeholders)""".trimIndent(),
             imageRowMapper,
@@ -100,8 +100,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 AudienceGroup.ALL_USERS -> """SELECT DISTINCT member.user_id
                     FROM members member
                     WHERE member.review_status = 'APPROVED'
-                      AND (EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = member.user_id)
-                           OR EXISTS (SELECT 1 FROM generation_staff gs WHERE gs.user_id = member.user_id AND gs.revoked_at IS NULL))""".trimIndent() to emptyList()
+                      AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = member.user_id)""".trimIndent() to emptyList()
             }
         }
         val (candidateSql, arguments) = candidate
@@ -122,15 +121,12 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             FROM candidates c
             JOIN users u ON u.id = c.user_id
             LEFT JOIN LATERAL (
-                SELECT source.number, source.position FROM (
-                    SELECT g.number, m.position, m.id sort_id
-                    FROM memberships m JOIN generations g ON g.id = m.generation_id WHERE m.user_id = u.id $snapshotFilter
-                    UNION ALL
-                    SELECT g.number, NULL::VARCHAR position, gs.id sort_id
-                    FROM generation_staff gs JOIN generations g ON g.id = gs.generation_id
-                    WHERE gs.user_id = u.id AND gs.revoked_at IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id)
-                ) source ORDER BY source.number DESC, source.sort_id DESC LIMIT 1
+                SELECT g.number, m.position
+                FROM memberships m
+                JOIN generations g ON g.id = m.generation_id
+                WHERE m.user_id = u.id $snapshotFilter
+                ORDER BY g.number DESC, m.id DESC
+                LIMIT 1
             ) latest ON TRUE
             ORDER BY u.id""".trimIndent()
         return jdbc.query(sql, recipientSnapshotMapper, *(arguments + snapshotArguments).toTypedArray())
@@ -142,9 +138,9 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         jdbc.query(
             "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
             { _, _ -> Unit },
-            "${post.generationId.value}:${post.authorUserId.value}:${command.idempotencyKey}",
+            "${post.generationId.value}:${post.authorStaffId.value}:${command.idempotencyKey}",
         )
-        val prior = findCreationRequest(post.generationId.value, post.authorUserId.value, command.idempotencyKey)
+        val prior = findCreationRequest(post.generationId.value, post.authorStaffId.value, command.idempotencyKey)
         if (prior != null) {
             if (prior.second != command.requestFingerprint) throw PostIdempotencyConflictException()
             return prior.first
@@ -154,13 +150,13 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         jdbc.update({ connection ->
             connection.prepareStatement(
                 """INSERT INTO posts
-                    (generation_id, author_user_id, visibility_audience_set_id, category_code, audience_kind,
+                    (generation_id, author_staff_id, visibility_audience_set_id, category_code, audience_kind,
                      audience_group, title, content_markdown, published_at, created_at, updated_at)
                     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)""".trimIndent(),
                 arrayOf("id"),
             ).apply {
                 setLong(1, post.generationId.value)
-                setLong(2, post.authorUserId.value)
+                setLong(2, post.authorStaffId.value)
                 setString(3, post.categoryCode.value)
                 setString(4, if (post.audience is AssignmentAudience) "POSITIONS" else "GROUP")
                 setString(5, (post.audience as? GroupAudience)?.target?.name)
@@ -174,8 +170,8 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         val postId = requireNotNull(keyHolder.key).toLong()
         insertPostChildren(postId, post, command.recipients)
         jdbc.update(
-            "INSERT INTO post_creation_requests (generation_id, actor_user_id, idempotency_key, request_fingerprint, post_id) VALUES (?, ?, ?, ?, ?)",
-            post.generationId.value, post.authorUserId.value, command.idempotencyKey, command.requestFingerprint, postId,
+            "INSERT INTO post_creation_requests (generation_id, actor_staff_id, idempotency_key, request_fingerprint, post_id) VALUES (?, ?, ?, ?, ?)",
+            post.generationId.value, post.authorStaffId.value, command.idempotencyKey, command.requestFingerprint, postId,
         )
         return postId
     }
@@ -342,11 +338,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         if (post.images.isNotEmpty()) attachImages(post.images.map { it.storageKey }.toSet(), postId)
     }
 
-    private fun findCreationRequest(generationId: Long, actorUserId: Long, idempotencyKey: String): Pair<Long, String>? = jdbc.query(
+    private fun findCreationRequest(generationId: Long, actorStaffId: Long, idempotencyKey: String): Pair<Long, String>? = jdbc.query(
         """SELECT post_id, request_fingerprint FROM post_creation_requests
-           WHERE generation_id = ? AND actor_user_id = ? AND idempotency_key = ?""".trimIndent(),
+           WHERE generation_id = ? AND actor_staff_id = ? AND idempotency_key = ?""".trimIndent(),
         { rs, _ -> rs.getLong("post_id") to rs.getString("request_fingerprint") },
-        generationId, actorUserId, idempotencyKey,
+        generationId, actorStaffId, idempotencyKey,
     ).firstOrNull()
 
     private fun insertImages(postId: Long, images: List<PostImageMetadata>) {
@@ -396,7 +392,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 AssignmentPostDetails(it, rs.getString("submission_url"), rs.getString("submission_link_text"))
             }
             Post(
-                PostId(id), GenerationId(rs.getLong("generation_id")), UserId(rs.getLong("author_user_id")),
+                PostId(id), GenerationId(rs.getLong("generation_id")), StaffId(rs.getLong("author_staff_id")),
                 PostCategoryCode(rs.getString("category_code")), audienceFor(id, rs.getString("audience_kind"), rs.getString("audience_group")),
                 rs.getString("title"), rs.getString("content_markdown"), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("published_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), details, loadImages(id),
@@ -416,7 +412,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
 
     private val imageRowMapper = RowMapper { rs, _ ->
         StoredPostImage(
-            rs.getString("storage_key"), rs.getLong("generation_id"), rs.getLong("owner_user_id"), rs.getString("original_filename"),
+            rs.getString("storage_key"), rs.getLong("generation_id"), rs.getLong("owner_staff_id"), rs.getString("original_filename"),
             rs.getString("expected_content_type"), rs.getLong("expected_size_bytes"), rs.getString("expected_checksum_sha256"),
             PostImageUploadStatus.valueOf(rs.getString("status")),
         )

@@ -1,6 +1,5 @@
 package backend.yappplus.member.application
 
-import backend.yappplus.user.GenerationAuthorizationRequest
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
@@ -74,22 +73,8 @@ interface MemberApprovalPort {
     fun findPending(pageSize: Int, cursor: Long?): PendingMemberPage
     fun findDetail(memberId: MemberId): MemberDetailView?
     fun findRosterCandidates(memberId: MemberId, generationId: Long): List<RosterCandidateView>
-    fun approve(command: ApproveMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView
-    fun reject(command: RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView
-}
-
-interface StaffAccessPort {
-    fun authorize(
-        accessToken: String,
-        now: Instant,
-        request: GenerationAuthorizationRequest,
-    ): StaffAuthorization
-}
-
-sealed interface StaffAuthorization {
-    data class Authorized(val userId: Long) : StaffAuthorization
-    data object Unauthorized : StaffAuthorization
-    data object Forbidden : StaffAuthorization
+    fun approve(command: ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView
+    fun reject(command: RejectMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView
 }
 
 class MemberApprovalService(
@@ -111,11 +96,11 @@ class MemberApprovalService(
         return port.findRosterCandidates(MemberId(memberId), generationId)
     }
 
-    fun approve(command: ApproveMemberCommand, reviewerUserId: Long): MemberDetailView =
-        port.approve(command, reviewerUserId, clock.instant())
+    fun approve(command: ApproveMemberCommand, reviewerStaffId: Long): MemberDetailView =
+        port.approve(command, reviewerStaffId, clock.instant())
 
-    fun reject(command: RejectMemberCommand, reviewerUserId: Long): MemberDetailView =
-        port.reject(command, reviewerUserId, clock.instant())
+    fun reject(command: RejectMemberCommand, reviewerStaffId: Long): MemberDetailView =
+        port.reject(command, reviewerStaffId, clock.instant())
 }
 
 class MemberNotFoundException(memberId: Long) : RuntimeException("Member was not found: $memberId")

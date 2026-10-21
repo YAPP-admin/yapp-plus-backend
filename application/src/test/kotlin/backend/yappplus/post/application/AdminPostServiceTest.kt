@@ -81,7 +81,7 @@ private fun service(port: FakeAdminPostPort, now: Instant) = AdminPostService(
 
 private fun createCommand() = CreateAdminPostCommand(
     generationId = 29,
-    actorUserId = 1,
+    actorStaffId = 1,
     idempotencyKey = "request-1",
     categoryCode = PostCategoryCode.SESSION,
     audience = GroupAudience(AudienceGroup.ALL_USERS),
@@ -106,7 +106,7 @@ private class FakeAdminPostPort(
     var created: PersistAdminPostCommand? = null
     var listRows: List<AdminPostListItem> = emptyList()
     override fun generationExists(generationId: Long) = true
-    override fun findCreatedPostId(generationId: Long, actorUserId: Long, idempotencyKey: String, requestFingerprint: String): Long? = null
+    override fun findCreatedPostId(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long? = null
     override fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant) = Unit
     override fun findImagesForUpdate(imageKeys: Set<String>) = emptyList<StoredPostImage>()
     override fun findEligibleRecipients(generationId: Long, audience: backend.yappplus.post.PostAudience) = recipients

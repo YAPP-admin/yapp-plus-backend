@@ -11,7 +11,7 @@ import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -32,7 +32,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         `when`("운영진이 출석을 시작하면") {
             val result = service.startAttendance(
-                StartAttendanceCommand(SESSION_ID, STAFF_USER_ID),
+                StartAttendanceCommand(SESSION_ID, STAFF_ID),
             )
 
             then("코드 상태와 플레이어 대상 스냅샷을 같은 트랜잭션 흐름에서 만든다") {
@@ -59,7 +59,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         then("중복 시작을 거부하고 출석 대상 스냅샷을 다시 만들지 않는다") {
             shouldThrow<AttendanceAlreadyStartedException> {
-                service.startAttendance(StartAttendanceCommand(SESSION_ID, STAFF_USER_ID))
+                service.startAttendance(StartAttendanceCommand(SESSION_ID, STAFF_ID))
             }
             port.snapshotCallCount shouldBe 0
             generator.exclusions shouldBe emptyList()
@@ -74,7 +74,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
         `when`("운영진이 코드를 재발급하면") {
             val result = service.reissueAttendanceCode(
-                ReissueAttendanceCodeCommand(SESSION_ID, STAFF_USER_ID),
+                ReissueAttendanceCodeCommand(SESSION_ID, STAFF_ID),
             )
 
             then("현재 코드를 제외해 생성하고 출석 대상은 다시 만들지 않는다") {
@@ -157,7 +157,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
 
 private val SESSION_ID = SessionId(10)
 private val GENERATION_ID = GenerationId(28)
-private val STAFF_USER_ID = UserId(30)
+private val STAFF_ID = StaffId(30)
 private val PLAYER_MEMBERSHIP_ID = MembershipId(21)
 private val ISSUED_AT: Instant = Instant.parse("2026-10-17T03:00:00Z")
 
@@ -258,5 +258,5 @@ private fun issuedState(): SessionAttendanceCodeState = SessionAttendanceCodeSta
     revision = 1,
     firstIssuedAt = ISSUED_AT,
     lastIssuedAt = ISSUED_AT,
-    lastIssuedByUserId = STAFF_USER_ID,
+    lastIssuedByStaffId = STAFF_ID,
 )

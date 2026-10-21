@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -37,5 +38,5 @@ private fun aRosterEntry() = GenerationRosterEntry(
     generationId = GenerationId(29),
     name = "플레이어",
     phoneNumber = PhoneNumber("+821012345678"),
-    registeredByUserId = UserId(2),
+    registeredByStaffId = StaffId(2),
 )

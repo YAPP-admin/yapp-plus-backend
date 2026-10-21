@@ -11,6 +11,7 @@ import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.PendingMemberView
 import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.member.application.RosterCandidateView
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationRosterEntryStatus
 import backend.yappplus.user.Member
 import backend.yappplus.user.MemberId
@@ -67,7 +68,7 @@ internal class MemberApprovalPersistenceAdapter(
     }
 
     @Transactional
-    override fun approve(command: ApproveMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView {
+    override fun approve(command: ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView {
         val entity = memberRepository.findForUpdate(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
@@ -121,10 +122,10 @@ internal class MemberApprovalPersistenceAdapter(
             }
         }
 
-        member.approve(command.role, UserId(reviewerUserId), now)
+        member.approve(command.role, StaffId(reviewerStaffId), now)
         entity.reviewStatus = member.reviewStatus
         entity.role = member.role
-        entity.reviewedByUserId = reviewerUserId
+        entity.reviewedByStaffId = reviewerStaffId
         entity.reviewedAt = now
         entity.updatedAt = now
 
@@ -162,7 +163,7 @@ internal class MemberApprovalPersistenceAdapter(
                 } else {
                     "APPROVED_MANUALLY"
                 },
-                reviewedByUserId = reviewerUserId,
+                reviewedByStaffId = reviewerStaffId,
                 role = command.role,
                 position = position,
                 generationId = generationId,
@@ -174,7 +175,7 @@ internal class MemberApprovalPersistenceAdapter(
     }
 
     @Transactional
-    override fun reject(command: RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView {
+    override fun reject(command: RejectMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView {
         val entity = memberRepository.findForUpdate(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
@@ -184,9 +185,9 @@ internal class MemberApprovalPersistenceAdapter(
             id = MemberId(requireNotNull(entity.id)),
             userId = UserId(requireNotNull(entity.user.id)),
         )
-        member.reject(command.reason, UserId(reviewerUserId), now)
+        member.reject(command.reason, StaffId(reviewerStaffId), now)
         entity.reviewStatus = member.reviewStatus
-        entity.reviewedByUserId = reviewerUserId
+        entity.reviewedByStaffId = reviewerStaffId
         entity.reviewedAt = now
         entity.rejectionReason = member.rejectionReason
         entity.updatedAt = now
@@ -194,7 +195,7 @@ internal class MemberApprovalPersistenceAdapter(
             MemberReviewHistoryJpaEntity(
                 memberId = requireNotNull(entity.id),
                 eventType = "REJECTED",
-                reviewedByUserId = reviewerUserId,
+                reviewedByStaffId = reviewerStaffId,
                 rejectionReason = command.reason,
                 createdAt = now,
             ),

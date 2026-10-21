@@ -12,7 +12,7 @@ data class CreateTeamCommand(
     val name: String,
     val serviceName: String?,
     val members: List<TeamMemberCommand>,
-    val actorUserId: Long,
+    val actorStaffId: Long,
 )
 
 data class UpdateTeamCommand(
@@ -21,7 +21,7 @@ data class UpdateTeamCommand(
     val expectedVersion: Long,
     val name: String,
     val serviceName: String?,
-    val actorUserId: Long,
+    val actorStaffId: Long,
 )
 
 data class ReplaceTeamMembersCommand(
@@ -29,7 +29,7 @@ data class ReplaceTeamMembersCommand(
     val teamId: Long,
     val expectedVersion: Long,
     val members: List<TeamMemberCommand>,
-    val actorUserId: Long,
+    val actorStaffId: Long,
 )
 
 data class TeamMemberView(
@@ -62,14 +62,14 @@ interface TeamManagementPort {
     fun findAll(generationId: Long): List<TeamView>
     fun find(generationId: Long, teamId: Long): TeamView
     fun update(command: UpdateTeamCommand): TeamView
-    fun delete(generationId: Long, teamId: Long, actorUserId: Long)
+    fun delete(generationId: Long, teamId: Long, actorStaffId: Long)
     fun findCandidates(generationId: Long, assigned: Boolean?): List<TeamMemberCandidateView>
     fun replaceMembers(command: ReplaceTeamMembersCommand): TeamView
 }
 
 class TeamManagementService(private val port: TeamManagementPort) {
     fun create(command: CreateTeamCommand): TeamView {
-        validateGenerationAndActor(command.generationId, command.actorUserId)
+        validateGenerationAndActor(command.generationId, command.actorStaffId)
         validateMembers(command.members, requireAtLeastOne = true)
         return port.create(command.copy(name = command.name.trim()))
     }
@@ -85,16 +85,16 @@ class TeamManagementService(private val port: TeamManagementPort) {
     }
 
     fun update(command: UpdateTeamCommand): TeamView {
-        validateGenerationAndActor(command.generationId, command.actorUserId)
+        validateGenerationAndActor(command.generationId, command.actorStaffId)
         require(command.teamId > 0 && command.expectedVersion >= 0) { "Invalid team update identifiers." }
         require(command.name.isNotBlank()) { "Team name must not be blank." }
         return port.update(command.copy(name = command.name.trim()))
     }
 
-    fun delete(generationId: Long, teamId: Long, actorUserId: Long) {
-        validateGenerationAndActor(generationId, actorUserId)
+    fun delete(generationId: Long, teamId: Long, actorStaffId: Long) {
+        validateGenerationAndActor(generationId, actorStaffId)
         require(teamId > 0) { "teamId must be positive." }
-        port.delete(generationId, teamId, actorUserId)
+        port.delete(generationId, teamId, actorStaffId)
     }
 
     fun findCandidates(generationId: Long, assigned: Boolean?): List<TeamMemberCandidateView> {
@@ -103,7 +103,7 @@ class TeamManagementService(private val port: TeamManagementPort) {
     }
 
     fun replaceMembers(command: ReplaceTeamMembersCommand): TeamView {
-        validateGenerationAndActor(command.generationId, command.actorUserId)
+        validateGenerationAndActor(command.generationId, command.actorStaffId)
         require(command.teamId > 0 && command.expectedVersion >= 0) { "Invalid team member replacement identifiers." }
         validateMembers(command.members, requireAtLeastOne = false)
         return port.replaceMembers(command)
@@ -119,8 +119,8 @@ class TeamManagementService(private val port: TeamManagementPort) {
         }
     }
 
-    private fun validateGenerationAndActor(generationId: Long, actorUserId: Long) {
-        require(generationId > 0 && actorUserId > 0) { "generationId and actorUserId must be positive." }
+    private fun validateGenerationAndActor(generationId: Long, actorStaffId: Long) {
+        require(generationId > 0 && actorStaffId > 0) { "generationId and actorStaffId must be positive." }
     }
 }
 

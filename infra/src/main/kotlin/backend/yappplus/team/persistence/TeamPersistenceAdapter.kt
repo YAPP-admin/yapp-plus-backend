@@ -78,7 +78,7 @@ internal class TeamPersistenceAdapter(
         }
         ensureExpectedAssignments(memberships, command.members)
         memberships.forEach { it.team = team }
-        writeLog("team.created", command.actorUserId, command.generationId, requireNotNull(team.id), memberships.map { requireNotNull(it.id) })
+        writeLog("team.created", command.actorStaffId, command.generationId, requireNotNull(team.id), memberships.map { requireNotNull(it.id) })
         return team.toView(memberships)
     }
 
@@ -114,12 +114,12 @@ internal class TeamPersistenceAdapter(
             throw TeamNameConflictException("An active team with the same name already exists in this generation.")
         }
         val members = membershipRepository.findByTeam(command.generationId, command.teamId)
-        writeLog("team.metadata_updated", command.actorUserId, command.generationId, command.teamId, members.map { requireNotNull(it.id) })
+        writeLog("team.metadata_updated", command.actorStaffId, command.generationId, command.teamId, members.map { requireNotNull(it.id) })
         return team.toView(members)
     }
 
     @Transactional
-    override fun delete(generationId: Long, teamId: Long, actorUserId: Long) {
+    override fun delete(generationId: Long, teamId: Long, actorStaffId: Long) {
         requireGeneration(generationId)
         val team = teamRepository.findForUpdate(teamId, generationId)
             ?.takeIf { it.deletedAt == null }
@@ -128,7 +128,7 @@ internal class TeamPersistenceAdapter(
         members.forEach { it.team = null }
         team.deletedAt = Instant.now()
         team.updatedAt = Instant.now()
-        writeLog("team.deleted", actorUserId, generationId, teamId, members.map { requireNotNull(it.id) })
+        writeLog("team.deleted", actorStaffId, generationId, teamId, members.map { requireNotNull(it.id) })
     }
 
     @Transactional(readOnly = true)
@@ -166,7 +166,7 @@ internal class TeamPersistenceAdapter(
         command.members.forEach { byId.getValue(it.membershipId).team = team }
         team.updatedAt = Instant.now()
         teamRepository.flush()
-        writeLog("team.members_replaced", command.actorUserId, command.generationId, command.teamId, command.members.map { it.membershipId })
+        writeLog("team.members_replaced", command.actorStaffId, command.generationId, command.teamId, command.members.map { it.membershipId })
         return team.toView(membershipRepository.findByTeam(command.generationId, command.teamId))
     }
 
@@ -201,8 +201,8 @@ internal class TeamPersistenceAdapter(
         }
     }
 
-    private fun writeLog(event: String, actorUserId: Long, generationId: Long, teamId: Long, membershipIds: List<Long>) {
-        logger.info("event={} actorUserId={} generationId={} teamId={} membershipIds={}", event, actorUserId, generationId, teamId, membershipIds.sorted())
+    private fun writeLog(event: String, actorStaffId: Long, generationId: Long, teamId: Long, membershipIds: List<Long>) {
+        logger.info("event={} actorStaffId={} generationId={} teamId={} membershipIds={}", event, actorStaffId, generationId, teamId, membershipIds.sorted())
     }
 
     companion object {

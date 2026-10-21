@@ -35,8 +35,8 @@ internal class MemberJpaEntity(
     @Column(name = "role", length = 20)
     var role: MemberRole? = null,
 
-    @Column(name = "reviewed_by_user_id")
-    var reviewedByUserId: Long? = null,
+    @Column(name = "reviewed_by_staff_id")
+    var reviewedByStaffId: Long? = null,
 
     @Column(name = "reviewed_at")
     var reviewedAt: Instant? = null,
@@ -64,8 +64,8 @@ internal class MemberReviewHistoryJpaEntity(
     @Column(name = "event_type", nullable = false, length = 40, updatable = false)
     var eventType: String,
 
-    @Column(name = "reviewed_by_user_id", updatable = false)
-    var reviewedByUserId: Long? = null,
+    @Column(name = "reviewed_by_staff_id", updatable = false)
+    var reviewedByStaffId: Long? = null,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "role", length = 20, updatable = false)

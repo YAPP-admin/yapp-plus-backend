@@ -5,7 +5,7 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -24,13 +24,13 @@ class AttendanceCodeTest : BehaviorSpec({
     given("권한 검증을 통과한 운영진과 정규 세션") {
         val issuedAt = Instant.parse("2026-10-17T04:00:00Z")
         val session = aSession()
-        val staffUserId = UserId(30)
+        val staffId = StaffId(30)
 
         `when`("출석 코드를 최초 발급하면") {
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedByUserId = staffUserId,
+                issuedByStaffId = staffId,
                 issuedAt = issuedAt,
             )
 
@@ -41,7 +41,7 @@ class AttendanceCodeTest : BehaviorSpec({
                 state.revision shouldBe 1
                 state.firstIssuedAt shouldBe issuedAt
                 state.lastIssuedAt shouldBe issuedAt
-                state.lastIssuedByUserId shouldBe staffUserId
+                state.lastIssuedByStaffId shouldBe staffId
                 state.matches(AttendanceCode(1_234)) shouldBe true
             }
         }
@@ -50,18 +50,18 @@ class AttendanceCodeTest : BehaviorSpec({
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedByUserId = staffUserId,
+                issuedByStaffId = staffId,
                 issuedAt = issuedAt,
             )
             val reissuedAt = issuedAt.plusSeconds(60)
-            state.reissue(AttendanceCode(5_678), staffUserId, reissuedAt)
+            state.reissue(AttendanceCode(5_678), staffId, reissuedAt)
 
             then("현재값만 교체하고 리비전과 마지막 발급 정보를 갱신한다") {
                 state.currentCode shouldBe AttendanceCode(5_678)
                 state.revision shouldBe 2
                 state.firstIssuedAt shouldBe issuedAt
                 state.lastIssuedAt shouldBe reissuedAt
-                state.lastIssuedByUserId shouldBe staffUserId
+                state.lastIssuedByStaffId shouldBe staffId
                 state.matches(AttendanceCode(1_234)) shouldBe false
             }
         }
@@ -70,16 +70,16 @@ class AttendanceCodeTest : BehaviorSpec({
             val state = SessionAttendanceCodeState.issue(
                 session = session,
                 code = AttendanceCode(1_234),
-                issuedByUserId = staffUserId,
+                issuedByStaffId = staffId,
                 issuedAt = issuedAt,
             )
 
             then("재발급을 거부한다") {
                 shouldThrow<IllegalArgumentException> {
-                    state.reissue(AttendanceCode(1_234), staffUserId, issuedAt.plusSeconds(1))
+                    state.reissue(AttendanceCode(1_234), staffId, issuedAt.plusSeconds(1))
                 }
                 shouldThrow<IllegalArgumentException> {
-                    state.reissue(AttendanceCode(5_678), staffUserId, issuedAt.minusSeconds(1))
+                    state.reissue(AttendanceCode(5_678), staffId, issuedAt.minusSeconds(1))
                 }
             }
         }
@@ -92,7 +92,7 @@ class AttendanceCodeTest : BehaviorSpec({
             SessionAttendanceCodeState.issue(
                 session = aSession(type = SessionType.TEAM),
                 code = AttendanceCode(1_234),
-                issuedByUserId = UserId(30),
+                issuedByStaffId = StaffId(30),
                 issuedAt = issuedAt,
             ).currentCode shouldBe AttendanceCode(1_234)
         }

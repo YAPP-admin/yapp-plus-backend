@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 
 @JvmInline
@@ -25,7 +26,7 @@ class Member(
     val userId: UserId,
     reviewStatus: MemberReviewStatus = MemberReviewStatus.PENDING,
     role: MemberRole? = null,
-    reviewedByUserId: UserId? = null,
+    reviewedByStaffId: StaffId? = null,
     reviewedAt: Instant? = null,
     rejectionReason: String? = null,
 ) {
@@ -35,7 +36,7 @@ class Member(
     var role: MemberRole? = role
         private set
 
-    var reviewedByUserId: UserId? = reviewedByUserId
+    var reviewedByStaffId: StaffId? = reviewedByStaffId
         private set
 
     var reviewedAt: Instant? = reviewedAt
@@ -50,13 +51,13 @@ class Member(
 
     fun approve(
         role: MemberRole,
-        reviewedByUserId: UserId,
+        reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be approved." }
         this.reviewStatus = MemberReviewStatus.APPROVED
         this.role = role
-        this.reviewedByUserId = reviewedByUserId
+        this.reviewedByStaffId = reviewedByStaffId
         this.reviewedAt = reviewedAt
         this.rejectionReason = null
         validateState()
@@ -64,7 +65,7 @@ class Member(
 
     fun reject(
         reason: String,
-        reviewedByUserId: UserId,
+        reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
         require(reason.isNotBlank()) { "Member rejection reason must not be blank." }
@@ -73,7 +74,7 @@ class Member(
         }
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be rejected." }
         this.reviewStatus = MemberReviewStatus.REJECTED
-        this.reviewedByUserId = reviewedByUserId
+        this.reviewedByStaffId = reviewedByStaffId
         this.reviewedAt = reviewedAt
         this.rejectionReason = reason
         validateState()
@@ -82,15 +83,15 @@ class Member(
     private fun validateState() {
         when (reviewStatus) {
             MemberReviewStatus.PENDING -> require(
-                role == null && reviewedByUserId == null && reviewedAt == null && rejectionReason == null,
+                role == null && reviewedByStaffId == null && reviewedAt == null && rejectionReason == null,
             ) { "A pending member must not have review details." }
 
             MemberReviewStatus.APPROVED -> require(
-                role != null && reviewedByUserId != null && reviewedAt != null && rejectionReason == null,
+                role != null && reviewedByStaffId != null && reviewedAt != null && rejectionReason == null,
             ) { "An approved member must have approval details." }
 
             MemberReviewStatus.REJECTED -> require(
-                reviewedByUserId != null && reviewedAt != null && !rejectionReason.isNullOrBlank(),
+                reviewedByStaffId != null && reviewedAt != null && !rejectionReason.isNullOrBlank(),
             ) { "A rejected member must have rejection details." }
         }
     }

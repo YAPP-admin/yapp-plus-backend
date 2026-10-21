@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -14,13 +15,13 @@ class MembershipApplicationTest : BehaviorSpec({
             then("승인 결과가 기록된다") {
                 val application = anApplication(submittedAt)
                 val playerMembership = persistedPlayerMembership()
-                val reviewerUserId = UserId(2)
+                val reviewerStaffId = StaffId(2)
 
-                application.approveAsPlayer(playerMembership, reviewerUserId, reviewedAt)
+                application.approveAsPlayer(playerMembership, reviewerStaffId, reviewedAt)
 
                 application.status shouldBe MembershipApplicationStatus.APPROVED
                 application.approvedMembershipId shouldBe playerMembership.id
-                application.reviewedByUserId shouldBe reviewerUserId
+                application.reviewedByStaffId shouldBe reviewerStaffId
             }
         }
 
@@ -29,7 +30,7 @@ class MembershipApplicationTest : BehaviorSpec({
                 val application = anApplication(submittedAt)
 
                 shouldThrow<IllegalArgumentException> {
-                    application.approveAsPlayer(persistedObMembership(), UserId(2), reviewedAt)
+                    application.approveAsPlayer(persistedObMembership(), StaffId(2), reviewedAt)
                 }
             }
         }
@@ -39,9 +40,9 @@ class MembershipApplicationTest : BehaviorSpec({
         `when`("운영진이 사유와 함께 거절하면") {
             then("거절 결과가 기록된다") {
                 val application = anApplication(submittedAt)
-                val reviewerUserId = UserId(2)
+                val reviewerStaffId = StaffId(2)
 
-                application.reject("명단과 정보 불일치", reviewerUserId, reviewedAt)
+                application.reject("명단과 정보 불일치", reviewerStaffId, reviewedAt)
 
                 application.status shouldBe MembershipApplicationStatus.REJECTED
                 application.rejectionReason shouldBe "명단과 정보 불일치"

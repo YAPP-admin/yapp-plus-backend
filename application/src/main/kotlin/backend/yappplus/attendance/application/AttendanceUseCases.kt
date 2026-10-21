@@ -2,6 +2,7 @@ package backend.yappplus.attendance.application
 
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.session.SessionId
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
 import backend.yappplus.user.GenerationId
@@ -9,7 +10,7 @@ import java.time.Instant
 
 data class StartAttendanceCommand(
     val sessionId: SessionId,
-    val issuedByUserId: UserId,
+    val issuedByStaffId: StaffId,
     val generationId: GenerationId? = null,
 )
 
@@ -26,7 +27,7 @@ fun interface StartAttendanceUseCase {
 
 data class ReissueAttendanceCodeCommand(
     val sessionId: SessionId,
-    val issuedByUserId: UserId,
+    val issuedByStaffId: StaffId,
     val generationId: GenerationId? = null,
 )
 
@@ -48,7 +49,7 @@ data class AttendanceCodeView(
     val code: AttendanceCode?,
     val revision: Long?,
     val issuedAt: Instant?,
-    val issuedByUserId: UserId?,
+    val issuedByStaffId: StaffId?,
 )
 
 fun interface GetAttendanceCodeUseCase {

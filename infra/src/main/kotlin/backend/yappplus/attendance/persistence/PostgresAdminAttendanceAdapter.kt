@@ -4,9 +4,9 @@ import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AdminAttendanceList
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceRow
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -38,20 +38,20 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         return AdminAttendanceList(rows.take(size), rows.drop(size).firstOrNull()?.membershipId)
     }
 
-    override fun overrideStatus(sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: UserId) {
+    override fun overrideStatus(sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) {
         jdbc.update("""
-            UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?, staff_override_by_user_id = ?, staff_override_at = CURRENT_TIMESTAMP, early_leave_at = ? WHERE session_id = ? AND membership_id = ?
+            UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?, staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP, early_leave_at = ? WHERE session_id = ? AND membership_id = ?
         """.trimIndent(), status.name, status.name, reason, actor.value, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
     }
 
-    override fun toggleBadge(sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: UserId) {
+    override fun toggleBadge(sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
         jdbc.update("""
-            UPDATE attendance_records SET badge_verified_by_user_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?
+            UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?
         """.trimIndent(), if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
     }
 
     @Transactional
-    override fun close(sessionId: Long, actor: UserId) {
+    override fun close(sessionId: Long, actor: StaffId) {
         jdbc.update("UPDATE sessions SET attendance_closed_at = CURRENT_TIMESTAMP WHERE id = ? AND attendance_closed_at IS NULL", sessionId)
         jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND presence_status = 'UNDECIDED'", sessionId)
         jdbc.update("""
@@ -67,7 +67,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
     }
 
     @Transactional
-    override fun cancelClose(sessionId: Long, actor: UserId) {
+    override fun cancelClose(sessionId: Long, actor: StaffId) {
         val reopened = jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ? AND attendance_closed_at IS NOT NULL AND CURRENT_TIMESTAMP < (SELECT ends_at FROM sessions WHERE id = ?)", sessionId, sessionId)
         if (reopened == 1) {
             jdbc.update("UPDATE attendance_records SET presence_status = 'UNDECIDED', close_generated_at = NULL, score_delta = NULL, score_calculated_at = NULL WHERE session_id = ? AND close_generated_at IS NOT NULL", sessionId)

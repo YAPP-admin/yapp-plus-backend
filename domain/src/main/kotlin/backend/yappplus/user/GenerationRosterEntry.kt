@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 
 @JvmInline
@@ -21,7 +22,7 @@ class GenerationRosterEntry(
     val name: String,
     val phoneNumber: PhoneNumber,
     val position: Position? = null,
-    val registeredByUserId: UserId,
+    val registeredByStaffId: StaffId,
     status: GenerationRosterEntryStatus = GenerationRosterEntryStatus.AVAILABLE,
     matchedAt: Instant? = null,
     cancelledAt: Instant? = null,

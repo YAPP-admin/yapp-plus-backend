@@ -1,7 +1,7 @@
 package backend.yappplus.post
 
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import java.net.URI
 import java.time.Instant
 import java.time.LocalDate
@@ -88,7 +88,7 @@ data class PostImageMetadata(
 data class Post(
     val id: PostId? = null,
     val generationId: GenerationId,
-    val authorUserId: UserId,
+    val authorStaffId: StaffId,
     val categoryCode: PostCategoryCode,
     val audience: PostAudience,
     val title: String,

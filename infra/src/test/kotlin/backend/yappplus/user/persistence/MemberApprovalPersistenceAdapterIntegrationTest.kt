@@ -43,20 +43,20 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
 
     given("SERVER Position이 등록된 기수 명단과 가입 대기 Member") {
         `when`("명단 승인으로 Membership을 생성하면") {
-            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000001", "position-reviewer")
+            val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "position-reviewer")
             val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000002", "roster-position-applicant")
             val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
             val generationId = insertApprovalGeneration(jdbcTemplate, 145)
             val rosterEntryId = jdbcTemplate.queryForObject(
                 """
                 INSERT INTO generation_roster_entries (
-                    generation_id, name, phone_number, position, status, registered_by_user_id
+                    generation_id, name, phone_number, position, status, registered_by_staff_id
                 ) VALUES (?, '테스트 회원', '+821010000002', 'SERVER', 'AVAILABLE', ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
                 generationId,
-                reviewerUserId,
+                reviewerStaffId,
             )!!
 
             val detail = memberApprovalPort.approve(
@@ -69,7 +69,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
                     generationId = null,
                     rosterEntryId = rosterEntryId,
                 ),
-                reviewerUserId = reviewerUserId,
+                reviewerStaffId = reviewerStaffId,
                 now = approvedAt,
             )
 
@@ -95,7 +95,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
 
     given("수동 승인 대상 Member") {
         `when`("AI_NATIVE Position으로 승인하면") {
-            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000003", "manual-position-reviewer")
+            val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "manual-position-reviewer")
             val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000004", "manual-position-applicant")
             val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
             val generationId = insertApprovalGeneration(jdbcTemplate, 146)
@@ -110,7 +110,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
                     generationId = generationId,
                     rosterEntryId = null,
                 ),
-                reviewerUserId = reviewerUserId,
+                reviewerStaffId = reviewerStaffId,
                 now = approvedAt,
             )
 
@@ -127,7 +127,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
 
     given("기수 없는 OB 수동 승인 대상 Member") {
         `when`("Membership 없이 Position만 승인하려 하면") {
-            val reviewerUserId = insertApprovalUser(jdbcTemplate, "+821010000005", "generationless-position-reviewer")
+            val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "generationless-position-reviewer")
             val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000006", "generationless-position-applicant")
             val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
 
@@ -143,7 +143,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
                             generationId = null,
                             rosterEntryId = null,
                         ),
-                        reviewerUserId = reviewerUserId,
+                        reviewerStaffId = reviewerStaffId,
                         now = approvedAt,
                     )
                 }
@@ -173,6 +173,13 @@ private fun insertApprovalUser(jdbcTemplate: JdbcTemplate, phoneNumber: String, 
         Long::class.java,
         phoneNumber,
         subject,
+    )!!
+
+private fun insertApprovalStaff(jdbcTemplate: JdbcTemplate, loginId: String): Long =
+    jdbcTemplate.queryForObject(
+        "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+        Long::class.java,
+        loginId,
     )!!
 
 private fun insertApprovalPendingMember(jdbcTemplate: JdbcTemplate, userId: Long): Long =

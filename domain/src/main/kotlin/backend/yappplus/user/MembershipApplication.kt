@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.staff.StaffId
 import java.time.Instant
 
 @JvmInline
@@ -24,7 +25,7 @@ class MembershipApplication(
     val appliedPhoneNumber: PhoneNumber,
     val submittedAt: Instant,
     status: MembershipApplicationStatus = MembershipApplicationStatus.PENDING,
-    reviewedByUserId: UserId? = null,
+    reviewedByStaffId: StaffId? = null,
     reviewedAt: Instant? = null,
     rejectionReason: String? = null,
     approvedMembershipId: MembershipId? = null,
@@ -32,7 +33,7 @@ class MembershipApplication(
     var status: MembershipApplicationStatus = status
         private set
 
-    var reviewedByUserId: UserId? = reviewedByUserId
+    var reviewedByStaffId: StaffId? = reviewedByStaffId
         private set
 
     var reviewedAt: Instant? = reviewedAt
@@ -54,7 +55,7 @@ class MembershipApplication(
 
     fun approveAsPlayer(
         approvedMembership: Membership,
-        reviewedByUserId: UserId,
+        reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
         requirePendingReview(reviewedAt)
@@ -71,14 +72,14 @@ class MembershipApplication(
         }
 
         status = MembershipApplicationStatus.APPROVED
-        this.reviewedByUserId = reviewedByUserId
+        this.reviewedByStaffId = reviewedByStaffId
         this.reviewedAt = reviewedAt
         approvedMembershipId = approvedMembership.id
     }
 
     fun reject(
         reason: String,
-        reviewedByUserId: UserId,
+        reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
         require(reason.isNotBlank()) { "Membership application rejection reason must not be blank." }
@@ -88,7 +89,7 @@ class MembershipApplication(
         requirePendingReview(reviewedAt)
 
         status = MembershipApplicationStatus.REJECTED
-        this.reviewedByUserId = reviewedByUserId
+        this.reviewedByStaffId = reviewedByStaffId
         this.reviewedAt = reviewedAt
         rejectionReason = reason
     }
@@ -103,17 +104,17 @@ class MembershipApplication(
         val currentRejectionReason = rejectionReason
         when (status) {
             MembershipApplicationStatus.PENDING -> require(
-                reviewedByUserId == null && reviewedAt == null &&
+                reviewedByStaffId == null && reviewedAt == null &&
                     rejectionReason == null && approvedMembershipId == null,
             ) { "A pending application must not have review details." }
 
             MembershipApplicationStatus.APPROVED -> require(
-                reviewedByUserId != null && reviewedAt != null &&
+                reviewedByStaffId != null && reviewedAt != null &&
                     rejectionReason == null && approvedMembershipId != null,
             ) { "An approved application must have approval details." }
 
             MembershipApplicationStatus.REJECTED -> require(
-                reviewedByUserId != null && reviewedAt != null &&
+                reviewedByStaffId != null && reviewedAt != null &&
                     !rejectionReason.isNullOrBlank() && approvedMembershipId == null,
             ) { "A rejected application must have rejection details." }
         }
