@@ -4,7 +4,7 @@ import backend.yappplus.auth.persistence.SecureRandomTokenGenerator
 import backend.yappplus.staff.StaffId
 import backend.yappplus.staff.StaffLoginId
 import backend.yappplus.staff.application.StaffAccessTokenAuthenticationPort
-import backend.yappplus.staff.application.StaffCredentialPort
+import backend.yappplus.staff.application.StaffLoginPort
 import backend.yappplus.staff.application.StaffSessionPort
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -31,7 +31,7 @@ import java.time.Instant
 @Transactional
 @ApplyExtension(SpringExtension::class)
 internal class StaffPersistenceAdapterIntegrationTest @Autowired constructor(
-    private val credentialPort: StaffCredentialPort,
+    private val loginPort: StaffLoginPort,
     private val sessionPort: StaffSessionPort,
     private val accessTokenPort: StaffAccessTokenAuthenticationPort,
     private val jdbcTemplate: JdbcTemplate,
@@ -42,15 +42,27 @@ internal class StaffPersistenceAdapterIntegrationTest @Autowired constructor(
         val staffId = insertStaff(jdbcTemplate, "ExactCaseStaff", "correct-password")
 
         then("정확한 로그인 아이디와 비밀번호만 인증한다") {
-            credentialPort.authenticate(StaffLoginId("ExactCaseStaff"), "correct-password")?.id shouldBe StaffId(staffId)
-            credentialPort.authenticate(StaffLoginId("exactcasestaff"), "correct-password") shouldBe null
-            credentialPort.authenticate(StaffLoginId("ExactCaseStaff"), "wrong-password") shouldBe null
-            credentialPort.authenticate(StaffLoginId("unknown-staff"), "wrong-password") shouldBe null
+            loginPort.authenticateAndIssue(
+                StaffLoginId("ExactCaseStaff"),
+                "correct-password",
+                now,
+            )?.staff?.id shouldBe StaffId(staffId)
+            loginPort.authenticateAndIssue(StaffLoginId("exactcasestaff"), "correct-password", now) shouldBe null
+            loginPort.authenticateAndIssue(StaffLoginId("ExactCaseStaff"), "wrong-password", now) shouldBe null
+            loginPort.authenticateAndIssue(StaffLoginId("unknown-staff"), "wrong-password", now) shouldBe null
         }
 
         `when`("복수 Staff 세션을 발급하고 하나를 로그아웃하면") {
-            val first = sessionPort.issue(StaffId(staffId), now)
-            val second = sessionPort.issue(StaffId(staffId), now.plusSeconds(1))
+            val first = loginPort.authenticateAndIssue(
+                StaffLoginId("ExactCaseStaff"),
+                "correct-password",
+                now,
+            )!!.accessToken
+            val second = loginPort.authenticateAndIssue(
+                StaffLoginId("ExactCaseStaff"),
+                "correct-password",
+                now.plusSeconds(1),
+            )!!.accessToken
 
             then("원문 token은 저장하지 않고 현재 세션만 폐기한다") {
                 jdbcTemplate.queryForObject(
@@ -68,6 +80,30 @@ internal class StaffPersistenceAdapterIntegrationTest @Autowired constructor(
                 accessTokenPort.authenticate(second) shouldBe StaffId(staffId)
             }
         }
+
+        `when`("DBA가 비밀번호를 재설정하고 기존 세션을 폐기하면") {
+            val previousToken = loginPort.authenticateAndIssue(
+                StaffLoginId("ExactCaseStaff"),
+                "correct-password",
+                now,
+            )!!.accessToken
+            jdbcTemplate.update(
+                "UPDATE staff SET password_hash = crypt(?, gen_salt('bf', 12)) WHERE id = ?",
+                "new-password",
+                staffId,
+            )
+            jdbcTemplate.update("DELETE FROM staff_sessions WHERE staff_id = ?", staffId)
+
+            then("기존 비밀번호와 token을 거부하고 새 비밀번호로만 세션을 발급한다") {
+                accessTokenPort.authenticate(previousToken) shouldBe null
+                loginPort.authenticateAndIssue(StaffLoginId("ExactCaseStaff"), "correct-password", now) shouldBe null
+                loginPort.authenticateAndIssue(
+                    StaffLoginId("ExactCaseStaff"),
+                    "new-password",
+                    now,
+                )?.staff?.id shouldBe StaffId(staffId)
+            }
+        }
     }
 
     given("일반 User access token 문자열") {
@@ -82,7 +118,7 @@ internal class StaffPersistenceAdapterIntegrationTest @Autowired constructor(
     @EnableJpaRepositories(basePackageClasses = [StaffSessionJpaRepository::class])
     @Import(
         SecureRandomTokenGenerator::class,
-        PostgresStaffCredentialAdapter::class,
+        PostgresStaffLoginAdapter::class,
         JpaStaffSessionAdapter::class,
         StaffSessionJpaEntity::class,
     )

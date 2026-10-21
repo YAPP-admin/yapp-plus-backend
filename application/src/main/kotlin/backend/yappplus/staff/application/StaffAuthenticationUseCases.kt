@@ -17,12 +17,15 @@ data class StaffLoginResult(
     val accessToken: String,
 )
 
-interface StaffCredentialPort {
-    fun authenticate(loginId: StaffLoginId, password: String): Staff?
+interface StaffLoginPort {
+    fun authenticateAndIssue(
+        loginId: StaffLoginId,
+        password: String,
+        now: Instant,
+    ): StaffLoginResult?
 }
 
 interface StaffSessionPort {
-    fun issue(staffId: StaffId, now: Instant): String
     fun revoke(accessToken: String)
 }
 
@@ -31,7 +34,7 @@ fun interface StaffAccessTokenAuthenticationPort {
 }
 
 class StaffAuthenticationService(
-    private val credentialPort: StaffCredentialPort,
+    private val loginPort: StaffLoginPort,
     private val sessionPort: StaffSessionPort,
     private val clock: Clock,
 ) {
@@ -42,10 +45,8 @@ class StaffAuthenticationService(
             "Staff password must be $MAX_BCRYPT_PASSWORD_BYTES UTF-8 bytes or fewer."
         }
 
-        val staff = credentialPort.authenticate(loginId, command.password)
+        return loginPort.authenticateAndIssue(loginId, command.password, clock.instant())
             ?: throw StaffAuthenticationFailedException()
-        val staffId = requireNotNull(staff.id) { "Authenticated staff must have an id." }
-        return StaffLoginResult(staff, sessionPort.issue(staffId, clock.instant()))
     }
 
     fun logout(accessToken: String) {

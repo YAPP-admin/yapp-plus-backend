@@ -6,21 +6,28 @@ import backend.yappplus.staff.Staff
 import backend.yappplus.staff.StaffId
 import backend.yappplus.staff.StaffLoginId
 import backend.yappplus.staff.application.StaffAccessTokenAuthenticationPort
-import backend.yappplus.staff.application.StaffCredentialPort
+import backend.yappplus.staff.application.StaffLoginPort
+import backend.yappplus.staff.application.StaffLoginResult
 import backend.yappplus.staff.application.StaffSessionPort
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
 @Repository
-internal class PostgresStaffCredentialAdapter(
+internal class PostgresStaffLoginAdapter(
     private val jdbcTemplate: JdbcTemplate,
-) : StaffCredentialPort {
+    private val tokenGenerator: RandomTokenGenerator,
+) : StaffLoginPort {
     @Transactional
-    override fun authenticate(loginId: StaffLoginId, password: String): Staff? =
-        jdbcTemplate.query(
+    override fun authenticateAndIssue(
+        loginId: StaffLoginId,
+        password: String,
+        now: Instant,
+    ): StaffLoginResult? {
+        val staff = jdbcTemplate.query(
             """
             WITH candidate AS MATERIALIZED (
                 SELECT id, login_id, password_hash, display_name
@@ -51,27 +58,28 @@ internal class PostgresStaffCredentialAdapter(
             loginId.value,
             password,
         ).singleOrNull()
+            ?: return null
+
+        val staffId = requireNotNull(staff.id)
+        val accessToken = tokenGenerator.generate()
+        jdbcTemplate.update(
+            """
+            INSERT INTO staff_sessions (session_id, staff_id, access_token_hash, created_at)
+            VALUES (?, ?, ?, ?)
+            """.trimIndent(),
+            UUID.randomUUID(),
+            staffId.value,
+            sha256(accessToken),
+            Timestamp.from(now),
+        )
+        return StaffLoginResult(staff, accessToken)
+    }
 }
 
 @Repository
 internal class JpaStaffSessionAdapter(
     private val repository: StaffSessionJpaRepository,
-    private val tokenGenerator: RandomTokenGenerator,
 ) : StaffSessionPort, StaffAccessTokenAuthenticationPort {
-    @Transactional
-    override fun issue(staffId: StaffId, now: Instant): String {
-        val accessToken = tokenGenerator.generate()
-        repository.save(
-            StaffSessionJpaEntity(
-                sessionId = UUID.randomUUID(),
-                staffId = staffId.value,
-                accessTokenHash = sha256(accessToken),
-                createdAt = now,
-            ),
-        )
-        return accessToken
-    }
-
     @Transactional
     override fun revoke(accessToken: String) {
         repository.deleteByAccessTokenHash(sha256(accessToken))

@@ -16,8 +16,9 @@ class StaffAuthenticationServiceTest : BehaviorSpec({
     given("유효한 운영진 자격 증명이 주어지면") {
         val staff = Staff(StaffId(1), StaffLoginId("staff-1"))
         val sessions = FakeStaffSessions()
+        val loginPort = FakeStaffLogin(StaffLoginResult(staff, "staff-access-token"))
         val service = StaffAuthenticationService(
-            credentialPort = FakeStaffCredentials(staff),
+            loginPort = loginPort,
             sessionPort = sessions,
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
@@ -27,15 +28,15 @@ class StaffAuthenticationServiceTest : BehaviorSpec({
 
             then("Staff 전용 세션을 발급한다") {
                 result shouldBe StaffLoginResult(staff, "staff-access-token")
-                sessions.issuedStaffId shouldBe StaffId(1)
-                sessions.issuedAt shouldBe now
+                loginPort.authenticatedLoginId shouldBe StaffLoginId("staff-1")
+                loginPort.authenticatedAt shouldBe now
             }
         }
     }
 
     given("존재하지 않거나 비밀번호가 틀린 운영진 자격 증명이 주어지면") {
         val service = StaffAuthenticationService(
-            credentialPort = FakeStaffCredentials(null),
+            loginPort = FakeStaffLogin(null),
             sessionPort = FakeStaffSessions(),
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
@@ -49,7 +50,7 @@ class StaffAuthenticationServiceTest : BehaviorSpec({
 
     given("bcrypt 입력 한도를 넘는 비밀번호가 주어지면") {
         val service = StaffAuthenticationService(
-            credentialPort = FakeStaffCredentials(null),
+            loginPort = FakeStaffLogin(null),
             sessionPort = FakeStaffSessions(),
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
@@ -64,7 +65,7 @@ class StaffAuthenticationServiceTest : BehaviorSpec({
     given("현재 운영진 access token이 주어지면") {
         val sessions = FakeStaffSessions()
         val service = StaffAuthenticationService(
-            credentialPort = FakeStaffCredentials(null),
+            loginPort = FakeStaffLogin(null),
             sessionPort = sessions,
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
@@ -79,20 +80,23 @@ class StaffAuthenticationServiceTest : BehaviorSpec({
     }
 })
 
-private class FakeStaffCredentials(private val staff: Staff?) : StaffCredentialPort {
-    override fun authenticate(loginId: StaffLoginId, password: String): Staff? = staff
+private class FakeStaffLogin(private val result: StaffLoginResult?) : StaffLoginPort {
+    var authenticatedLoginId: StaffLoginId? = null
+    var authenticatedAt: Instant? = null
+
+    override fun authenticateAndIssue(
+        loginId: StaffLoginId,
+        password: String,
+        now: Instant,
+    ): StaffLoginResult? {
+        authenticatedLoginId = loginId
+        authenticatedAt = now
+        return result
+    }
 }
 
 private class FakeStaffSessions : StaffSessionPort {
-    var issuedStaffId: StaffId? = null
-    var issuedAt: Instant? = null
     var revokedToken: String? = null
-
-    override fun issue(staffId: StaffId, now: Instant): String {
-        issuedStaffId = staffId
-        issuedAt = now
-        return "staff-access-token"
-    }
 
     override fun revoke(accessToken: String) {
         revokedToken = accessToken

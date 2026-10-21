@@ -11,7 +11,7 @@ import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.staff.StaffAuthenticationFilter
 import backend.yappplus.staff.application.StaffAccessTokenAuthenticationPort
 import backend.yappplus.staff.application.StaffAuthenticationService
-import backend.yappplus.staff.application.StaffCredentialPort
+import backend.yappplus.staff.application.StaffLoginPort
 import backend.yappplus.staff.application.StaffSessionPort
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -91,11 +91,11 @@ class AuthConfiguration {
     ): AdminPostService = AdminPostService(port, storage, imageKeyGenerator, Clock.systemUTC())
 
     @Bean
-    @ConditionalOnBean(StaffCredentialPort::class, StaffSessionPort::class)
+    @ConditionalOnBean(StaffLoginPort::class, StaffSessionPort::class)
     fun staffAuthenticationService(
-        credentialPort: StaffCredentialPort,
+        loginPort: StaffLoginPort,
         sessionPort: StaffSessionPort,
-    ): StaffAuthenticationService = StaffAuthenticationService(credentialPort, sessionPort, Clock.systemUTC())
+    ): StaffAuthenticationService = StaffAuthenticationService(loginPort, sessionPort, Clock.systemUTC())
 
     @Bean
     @ConditionalOnBean(StaffAccessTokenAuthenticationPort::class)
