@@ -62,7 +62,7 @@ enum class CurrentWeekAttendanceStatusResponse {
 @RestController
 @RequestMapping("/api/sessions")
 @Tag(name = "User Sessions", description = "사용자 앱 세션 조회")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "userBearerAuth")
 class CurrentWeekSessionController(
     private val findCurrentWeekSession: FindCurrentWeekSessionUseCase,
 ) {

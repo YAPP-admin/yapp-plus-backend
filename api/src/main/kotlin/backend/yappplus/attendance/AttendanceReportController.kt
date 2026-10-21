@@ -27,7 +27,7 @@ data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.t
 @RestController
 @RequestMapping("/api/attendance-reports")
 @Tag(name = "User Attendance Reports", description = "사용자 사전 출결 보고")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "userBearerAuth")
 internal class AttendanceReportController(
     private val submit: SubmitAttendanceReportUseCase,
 ) {

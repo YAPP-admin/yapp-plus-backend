@@ -1,8 +1,7 @@
 package backend.yappplus.post
 
 import backend.yappplus.auth.ErrorResponse
-import backend.yappplus.member.RequiresGenerationAuthority
-import backend.yappplus.member.STAFF_USER_ID_ATTRIBUTE
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.post.application.AdminPostDetail
 import backend.yappplus.post.application.AdminPostListItem
 import backend.yappplus.post.application.AdminPostNotFoundException
@@ -18,7 +17,6 @@ import backend.yappplus.post.application.PostImageStorageException
 import backend.yappplus.post.application.PostImageConflictException
 import backend.yappplus.post.application.PresignPostImageCommand
 import backend.yappplus.post.application.UpdateAdminPostCommand
-import backend.yappplus.user.GenerationAuthorityCode
 import backend.yappplus.user.Position
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -155,33 +153,31 @@ data class AdminPostRecipientListResponse(
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}")
 @Tag(name = "Admin Posts", description = "기수별 어드민 공지 작성·조회·수정")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "staffBearerAuth")
 internal class AdminPostController(private val service: AdminPostService) {
     @PostMapping("/post-images/presign")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "공지 이미지 업로드 URL 발급", description = "15분 동안 유효한 AWS S3 presigned PUT URL을 발급한다.")
     @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "503"))
     fun presign(
         @PathVariable generationId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @RequestBody request: PresignPostImageRequest,
     ): PresignPostImageResponse = service.presignImage(
-        PresignPostImageCommand(generationId, actorUserId, request.filename, request.contentType, request.sizeBytes, request.checksumSha256),
+        PresignPostImageCommand(generationId, actorStaffId, request.filename, request.contentType, request.sizeBytes, request.checksumSha256),
     ).let { PresignPostImageResponse(it.imageKey, it.uploadUrl, it.requiredHeaders, it.expiresAt) }
 
     @PostMapping("/posts")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "공지 작성", description = "Idempotency-Key를 사용해 즉시 게시한다.")
     @ApiResponses(ApiResponse(responseCode = "201"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun create(
         @PathVariable generationId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @Parameter(required = true) @RequestHeader("Idempotency-Key") idempotencyKey: String,
         @RequestBody request: CreateAdminPostRequest,
     ): ResponseEntity<CreatedPostResponse> {
         val postId = service.create(
             CreateAdminPostCommand(
-                generationId, actorUserId, idempotencyKey, PostCategoryCode(request.type), request.audience.toDomain(),
+                generationId, actorStaffId, idempotencyKey, PostCategoryCode(request.type), request.audience.toDomain(),
                 request.title, request.contentMarkdown, request.imageKeys, request.assignment?.toDomain(),
             ),
         )
@@ -189,7 +185,6 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @GetMapping("/posts")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
     @Operation(summary = "공지 목록 조회", description = "20개 고정 크기로 최신 공지를 cursor 조회한다.")
     fun list(
         @PathVariable generationId: Long,
@@ -207,13 +202,11 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @GetMapping("/posts/{postId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
     @Operation(summary = "공지 일반 상세 조회")
     fun detail(@PathVariable generationId: Long, @PathVariable postId: Long): AdminPostDetailResponse =
         service.findDetail(generationId, postId).toResponse(service)
 
     @GetMapping("/posts/{postId}/recipients")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
     @Operation(summary = "공지 수신자·읽음 현황 조회", description = "첫 페이지의 asOf를 cursor에 고정하고 읽은 시각 오름차순, userId 오름차순으로 조회한다.")
     fun recipients(
         @PathVariable generationId: Long,
@@ -227,15 +220,14 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @PatchMapping("/posts/{postId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "공지 제목·본문·이미지 수정")
     fun update(
         @PathVariable generationId: Long,
         @PathVariable postId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @RequestBody request: UpdateAdminPostRequest,
     ): AdminPostDetailResponse {
-        service.update(UpdateAdminPostCommand(generationId, postId, actorUserId, request.title, request.contentMarkdown, request.imageKeys))
+        service.update(UpdateAdminPostCommand(generationId, postId, actorStaffId, request.title, request.contentMarkdown, request.imageKeys))
         return service.findDetail(generationId, postId).toResponse(service)
     }
 

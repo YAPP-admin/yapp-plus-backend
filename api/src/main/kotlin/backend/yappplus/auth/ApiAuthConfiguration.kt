@@ -6,12 +6,13 @@ import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
-import backend.yappplus.member.StaffAuthenticationInterceptor
-import backend.yappplus.member.application.StaffAccessPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
-import backend.yappplus.member.application.GenerationStaffManagementPort
-import backend.yappplus.member.application.GenerationStaffManagementService
+import backend.yappplus.staff.StaffAuthenticationFilter
+import backend.yappplus.staff.application.StaffAccessTokenAuthenticationPort
+import backend.yappplus.staff.application.StaffAuthenticationService
+import backend.yappplus.staff.application.StaffCredentialPort
+import backend.yappplus.staff.application.StaffSessionPort
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -78,12 +79,6 @@ class AuthConfiguration {
     ): MemberApprovalService = MemberApprovalService(memberApprovalPort, Clock.systemUTC())
 
     @Bean
-    @ConditionalOnBean(GenerationStaffManagementPort::class)
-    fun generationStaffManagementService(
-        port: GenerationStaffManagementPort,
-    ): GenerationStaffManagementService = GenerationStaffManagementService(port, Clock.systemUTC())
-
-    @Bean
     @ConditionalOnBean(TeamManagementPort::class)
     fun teamManagementService(port: TeamManagementPort): TeamManagementService = TeamManagementService(port)
 
@@ -96,9 +91,17 @@ class AuthConfiguration {
     ): AdminPostService = AdminPostService(port, storage, imageKeyGenerator, Clock.systemUTC())
 
     @Bean
-    fun staffAuthenticationInterceptor(
-        staffAccessPort: StaffAccessPort,
-    ): StaffAuthenticationInterceptor = StaffAuthenticationInterceptor(staffAccessPort)
+    @ConditionalOnBean(StaffCredentialPort::class, StaffSessionPort::class)
+    fun staffAuthenticationService(
+        credentialPort: StaffCredentialPort,
+        sessionPort: StaffSessionPort,
+    ): StaffAuthenticationService = StaffAuthenticationService(credentialPort, sessionPort, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(StaffAccessTokenAuthenticationPort::class)
+    fun staffAuthenticationFilter(
+        authenticationPort: StaffAccessTokenAuthenticationPort,
+    ): StaffAuthenticationFilter = StaffAuthenticationFilter(authenticationPort)
 
     @Bean
     @ConditionalOnBean(AccessTokenAuthenticationPort::class)
@@ -110,12 +113,7 @@ class AuthConfiguration {
     @Bean
     fun authCorsConfigurer(
         properties: ApiClientProperties,
-        staffAuthenticationInterceptor: StaffAuthenticationInterceptor,
     ): WebMvcConfigurer = object : WebMvcConfigurer {
-        override fun addInterceptors(registry: org.springframework.web.servlet.config.annotation.InterceptorRegistry) {
-            registry.addInterceptor(staffAuthenticationInterceptor)
-        }
-
         override fun addCorsMappings(registry: CorsRegistry) {
             registry.addMapping("/api/**")
                 .allowedOrigins(

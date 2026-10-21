@@ -1,8 +1,7 @@
 package backend.yappplus.team
 
 import backend.yappplus.auth.ErrorResponse
-import backend.yappplus.member.RequiresGenerationAuthority
-import backend.yappplus.member.STAFF_USER_ID_ATTRIBUTE
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.team.application.CreateTeamCommand
 import backend.yappplus.team.application.CurrentTeamView
 import backend.yappplus.team.application.GenerationNotFoundForTeamException
@@ -19,7 +18,6 @@ import backend.yappplus.team.application.TeamNotFoundException
 import backend.yappplus.team.application.TeamVersionConflictException
 import backend.yappplus.team.application.TeamView
 import backend.yappplus.team.application.UpdateTeamCommand
-import backend.yappplus.user.GenerationAuthorityCode
 import backend.yappplus.user.Position
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -96,55 +94,49 @@ data class CurrentTeamResponse(val teamId: Long, val name: String)
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}")
 @Tag(name = "Admin Teams", description = "기수별 Team 생성·조회·수정·삭제와 팀원 관리")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "staffBearerAuth")
 internal class TeamController(private val service: TeamManagementService) {
     @PostMapping("/teams")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "Team 생성", description = "같은 기수의 PLAYER Membership 하나 이상으로 Team을 생성한다.")
     @ApiResponses(value = [ApiResponse(responseCode = "201", description = "생성 성공"), ApiResponse(responseCode = "400", description = "요청 오류"), ApiResponse(responseCode = "409", description = "팀명 또는 팀원 상태 충돌")])
     fun create(
         @PathVariable generationId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @RequestBody request: CreateTeamRequest,
     ): ResponseEntity<TeamResponse> = ResponseEntity.status(HttpStatus.CREATED).body(
-        service.create(CreateTeamCommand(generationId, request.name, request.serviceName, request.members.toCommands(), actorUserId)).toResponse(),
+        service.create(CreateTeamCommand(generationId, request.name, request.serviceName, request.members.toCommands(), actorStaffId)).toResponse(),
     )
 
     @GetMapping("/teams")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
     @Operation(summary = "Team 목록 조회", description = "활성 Team과 팀원을 ID 오름차순으로 조회한다.")
     fun findAll(@PathVariable generationId: Long): List<TeamResponse> = service.findAll(generationId).map(TeamView::toResponse)
 
     @GetMapping("/teams/{teamId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
     @Operation(summary = "Team 상세 조회")
     fun find(@PathVariable generationId: Long, @PathVariable teamId: Long): TeamResponse = service.find(generationId, teamId).toResponse()
 
     @PutMapping("/teams/{teamId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "Team 정보 수정")
     fun update(
         @PathVariable generationId: Long,
         @PathVariable teamId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @RequestBody request: UpdateTeamRequest,
-    ): TeamResponse = service.update(UpdateTeamCommand(generationId, teamId, request.expectedVersion, request.name, request.serviceName, actorUserId)).toResponse()
+    ): TeamResponse = service.update(UpdateTeamCommand(generationId, teamId, request.expectedVersion, request.name, request.serviceName, actorStaffId)).toResponse()
 
     @DeleteMapping("/teams/{teamId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "Team 삭제", description = "version 없이 Team을 soft delete하고 팀원을 미배정으로 만든다.")
     @ApiResponse(responseCode = "204", description = "삭제 성공")
     fun delete(
         @PathVariable generationId: Long,
         @PathVariable teamId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
     ): ResponseEntity<Void> {
-        service.delete(generationId, teamId, actorUserId)
+        service.delete(generationId, teamId, actorStaffId)
         return ResponseEntity.noContent().build()
     }
 
     @GetMapping("/team-member-candidates")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
     @Operation(summary = "Team member 후보 조회", description = "해당 기수의 PLAYER Membership을 현재 소속 여부로 필터링한다.")
     fun candidates(
         @PathVariable generationId: Long,
@@ -153,14 +145,13 @@ internal class TeamController(private val service: TeamManagementService) {
     ): List<TeamMemberCandidateResponse> = service.findCandidates(generationId, assigned).map(TeamMemberCandidateView::toResponse)
 
     @PutMapping("/teams/{teamId}/members")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "Team 팀원 전체 교체", description = "선택한 팀원으로 전체 교체하며 다른 Team 소속자는 원자적으로 이동한다.")
     fun replaceMembers(
         @PathVariable generationId: Long,
         @PathVariable teamId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actorUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
         @RequestBody request: ReplaceTeamMembersRequest,
-    ): TeamResponse = service.replaceMembers(ReplaceTeamMembersCommand(generationId, teamId, request.expectedVersion, request.members.toCommands(), actorUserId)).toResponse()
+    ): TeamResponse = service.replaceMembers(ReplaceTeamMembersCommand(generationId, teamId, request.expectedVersion, request.members.toCommands(), actorStaffId)).toResponse()
 
     @ExceptionHandler(GenerationNotFoundForTeamException::class)
     fun generationNotFound(exception: GenerationNotFoundForTeamException): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("GENERATION_NOT_FOUND", exception.message))

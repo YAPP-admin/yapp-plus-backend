@@ -42,6 +42,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/users",
             "/api/auth/session-renewals",
             "/api/auth/sessions/current",
+            "/api/admin/auth/sessions",
+            "/api/admin/auth/sessions/current",
             "/api/admin/membership-approvals",
             "/api/admin/membership-approvals/{memberId}",
             "/api/admin/membership-approvals/{memberId}/roster-candidates",
@@ -49,8 +51,6 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/reject",
             "/api/admin/generations/{generationId}/sessions",
             "/api/admin/generations/{generationId}/sessions/{sessionId}",
-            "/api/admin/generations/{generationId}/staff",
-            "/api/admin/generations/{generationId}/staff/{userId}",
             "/api/admin/generations/{generationId}/teams",
             "/api/admin/generations/{generationId}/teams/{teamId}",
             "/api/admin/generations/{generationId}/teams/{teamId}/members",
@@ -101,8 +101,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions/{sessionId}'].delete.responses['409']").exists())
-            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff'].post.responses['200']").exists())
-            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff/{userId}'].delete.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/auth/sessions'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/auth/sessions'].post.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/auth/sessions/current'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['401']").exists())
@@ -112,7 +113,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/generations/current/sessions'].get.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentGenerationSessionItemResponse.properties.location").exists())
-            .andExpect(jsonPath("$.components.securitySchemes.bearerAuth").exists())
+            .andExpect(jsonPath("$.components.securitySchemes.userBearerAuth").exists())
+            .andExpect(jsonPath("$.components.securitySchemes.staffBearerAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/sessions'].get.security[0].staffBearerAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.security[0].userBearerAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/staff']").doesNotExist())
             .andExpect(
                 jsonPath(
                     "$.paths['/api/auth/oidc/apple/callback'].post.requestBody.content" +

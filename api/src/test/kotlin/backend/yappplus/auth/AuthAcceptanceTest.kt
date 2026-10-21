@@ -14,15 +14,12 @@ import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
-import backend.yappplus.member.application.StaffAccessPort
-import backend.yappplus.member.application.StaffAuthorization
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberDetailView
 import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.OidcProvider
-import backend.yappplus.user.GenerationAuthorizationRequest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -168,18 +165,8 @@ internal class StubAuthTestConfiguration {
         override fun findPending(size: Int, cursor: Long?): PendingMemberPage = PendingMemberPage(emptyList(), null)
         override fun findDetail(memberId: MemberId): MemberDetailView = error("not used")
         override fun findRosterCandidates(memberId: MemberId, generationId: Long): List<RosterCandidateView> = emptyList()
-        override fun approve(command: backend.yappplus.member.application.ApproveMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView = error("not used")
-        override fun reject(command: backend.yappplus.member.application.RejectMemberCommand, reviewerUserId: Long, now: Instant): MemberDetailView = error("not used")
-    }
-
-    @Bean
-    @Primary
-    fun staffAccessStub(): StaffAccessPort = object : StaffAccessPort {
-        override fun authorize(
-            accessToken: String,
-            now: Instant,
-            request: GenerationAuthorizationRequest,
-        ): StaffAuthorization = StaffAuthorization.Unauthorized
+        override fun approve(command: backend.yappplus.member.application.ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView = error("not used")
+        override fun reject(command: backend.yappplus.member.application.RejectMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView = error("not used")
     }
 }
 

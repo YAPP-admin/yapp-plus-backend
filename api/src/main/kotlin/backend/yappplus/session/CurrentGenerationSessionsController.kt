@@ -45,7 +45,7 @@ data class CurrentGenerationSessionItemResponse(
 @RestController
 @RequestMapping("/api/generations/current/sessions")
 @Tag(name = "User Sessions", description = "사용자 앱 세션 조회")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "userBearerAuth")
 class CurrentGenerationSessionsController(
     private val findCurrentGenerationSessions: FindCurrentGenerationSessionsUseCase,
 ) {

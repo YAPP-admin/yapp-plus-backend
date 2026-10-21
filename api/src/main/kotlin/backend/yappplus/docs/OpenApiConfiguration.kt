@@ -22,10 +22,17 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme
     ],
 )
 @SecurityScheme(
-    name = "bearerAuth",
+    name = "userBearerAuth",
     type = SecuritySchemeType.HTTP,
     scheme = "bearer",
     bearerFormat = "opaque access token",
     description = "YAPP Plus authenticated user API access token",
+)
+@SecurityScheme(
+    name = "staffBearerAuth",
+    type = SecuritySchemeType.HTTP,
+    scheme = "bearer",
+    bearerFormat = "opaque staff access token",
+    description = "독립 Staff 계정이 /api/admin/**에서 사용하는 access token",
 )
 class OpenApiConfiguration

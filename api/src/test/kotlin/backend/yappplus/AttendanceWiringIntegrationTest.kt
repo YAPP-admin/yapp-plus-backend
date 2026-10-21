@@ -5,7 +5,7 @@ import backend.yappplus.attendance.application.StartAttendanceCommand
 import backend.yappplus.attendance.application.StartAttendanceUseCase
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.UserId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
@@ -44,7 +44,7 @@ class AttendanceWiringIntegrationTest @Autowired constructor(
             startAttendanceUseCase.startAttendance(
                 StartAttendanceCommand(
                     sessionId = SessionId(Long.MAX_VALUE),
-                    issuedByUserId = UserId(Long.MAX_VALUE),
+                    issuedByStaffId = StaffId(Long.MAX_VALUE),
                 ),
             )
         }

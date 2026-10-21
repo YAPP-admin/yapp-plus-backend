@@ -12,10 +12,8 @@ import backend.yappplus.session.application.SessionNotFoundException
 import backend.yappplus.session.application.SessionDeleteConflictException
 import backend.yappplus.session.application.SessionDateConflictException
 import backend.yappplus.config.AdminSessionProperties
-import backend.yappplus.member.RequiresGenerationAuthority
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -96,7 +94,7 @@ enum class AttendanceSummaryStatus {
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}/sessions")
 @Tag(name = "Admin Sessions", description = "기수별 세션 등록·조회·삭제")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "staffBearerAuth")
 class SessionController(
     private val createSession: CreateSessionUseCase,
     private val findSessions: FindSessionsUseCase,
@@ -116,7 +114,6 @@ class SessionController(
         ],
     )
     @PostMapping
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     fun create(
         @PathVariable generationId: Long,
         @RequestBody request: CreateSessionRequest,
@@ -146,7 +143,6 @@ class SessionController(
         ],
     )
     @GetMapping
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_READ)
     fun find(
         @PathVariable generationId: Long,
         @Parameter(
@@ -169,7 +165,6 @@ class SessionController(
         ],
     )
     @DeleteMapping("/{sessionId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(
         @PathVariable generationId: Long,

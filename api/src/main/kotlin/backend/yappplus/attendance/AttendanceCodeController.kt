@@ -14,11 +14,9 @@ import backend.yappplus.attendance.application.ReissueAttendanceCodeUseCase
 import backend.yappplus.attendance.application.StartAttendanceCommand
 import backend.yappplus.attendance.application.StartAttendanceUseCase
 import backend.yappplus.auth.ErrorResponse
-import backend.yappplus.member.RequiresGenerationAuthority
-import backend.yappplus.member.STAFF_USER_ID_ATTRIBUTE
-import backend.yappplus.user.GenerationAuthorityCode
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
-import backend.yappplus.user.UserId
 import backend.yappplus.session.SessionId
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
@@ -39,31 +37,29 @@ data class AttendanceCodeResponse(
     val code: Int?,
     val revision: Long?,
     val issuedAt: Instant?,
-    val issuedByUserId: Long?,
+    val issuedByStaffId: Long?,
 )
 
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code")
 @Tag(name = "Admin Attendance Code", description = "세션 출석 코드 발급·조회·재발급")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "staffBearerAuth")
 internal class AttendanceCodeController(
     private val startAttendance: StartAttendanceUseCase,
     private val getAttendanceCode: GetAttendanceCodeUseCase,
     private val reissueAttendanceCode: ReissueAttendanceCodeUseCase,
 ) {
     @PostMapping
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "세션 출석 코드 발급 및 출석 대상 생성")
     fun start(
         @PathVariable generationId: Long,
         @PathVariable sessionId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) userId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long,
     ): AttendanceCodeResponse = startAttendance.startAttendance(
-        StartAttendanceCommand(SessionId(sessionId), UserId(userId), GenerationId(generationId)),
-    ).let { AttendanceCodeResponse(AttendanceCodeStatus.ISSUED, it.code.value, it.revision, it.issuedAt, userId) }
+        StartAttendanceCommand(SessionId(sessionId), StaffId(staffId), GenerationId(generationId)),
+    ).let { AttendanceCodeResponse(AttendanceCodeStatus.ISSUED, it.code.value, it.revision, it.issuedAt, staffId) }
 
     @GetMapping
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
     @Operation(summary = "세션 현재 출석 코드 조회")
     fun get(
         @PathVariable generationId: Long,
@@ -73,15 +69,14 @@ internal class AttendanceCodeController(
     ).toResponse()
 
     @PostMapping("/reissue")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
     @Operation(summary = "세션 출석 코드 재발급")
     fun reissue(
         @PathVariable generationId: Long,
         @PathVariable sessionId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) userId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long,
     ): AttendanceCodeResponse = reissueAttendanceCode.reissueAttendanceCode(
-        ReissueAttendanceCodeCommand(SessionId(sessionId), UserId(userId), GenerationId(generationId)),
-    ).let { AttendanceCodeResponse(AttendanceCodeStatus.ISSUED, it.code.value, it.revision, it.issuedAt, userId) }
+        ReissueAttendanceCodeCommand(SessionId(sessionId), StaffId(staffId), GenerationId(generationId)),
+    ).let { AttendanceCodeResponse(AttendanceCodeStatus.ISSUED, it.code.value, it.revision, it.issuedAt, staffId) }
 
     @ExceptionHandler(AttendanceSessionNotFoundException::class)
     fun notFound(exception: RuntimeException): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -105,5 +100,5 @@ private fun AttendanceCodeView.toResponse() = AttendanceCodeResponse(
     code = code?.value,
     revision = revision,
     issuedAt = issuedAt,
-    issuedByUserId = issuedByUserId?.value,
+    issuedByStaffId = issuedByStaffId?.value,
 )

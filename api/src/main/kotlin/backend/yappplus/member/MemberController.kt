@@ -12,9 +12,9 @@ import backend.yappplus.member.application.MemberNotFoundException
 import backend.yappplus.member.application.PendingMemberView
 import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.member.application.RosterCandidateView
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.Position
-import backend.yappplus.user.GenerationAuthorityCode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -80,8 +80,7 @@ data class MemberMembershipResponse(
 @RestController
 @RequestMapping("/api/admin/membership-approvals")
 @Tag(name = "Admin Membership Approvals", description = "가입 대기 회원의 명단 매칭·수동 승인·거절")
-@SecurityRequirement(name = "bearerAuth")
-@RequiresGlobalAuthority(GenerationAuthorityCode.STAFF_MANAGE)
+@SecurityRequirement(name = "staffBearerAuth")
 class MemberController(
     private val service: MemberApprovalService,
 ) {
@@ -116,7 +115,7 @@ class MemberController(
     @PostMapping("/{memberId}/approve")
     fun approve(
         @PathVariable memberId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) reviewerUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) reviewerStaffId: Long,
         @RequestBody request: ApproveMemberRequest,
     ): MemberDetailResponse = service.approve(
         ApproveMemberCommand(
@@ -128,18 +127,18 @@ class MemberController(
             generationId = request.generationId,
             rosterEntryId = request.rosterEntryId,
         ),
-        reviewerUserId,
+        reviewerStaffId,
     ).toResponse()
 
     @Operation(summary = "가입 대기 회원 거절")
     @PostMapping("/{memberId}/reject")
     fun reject(
         @PathVariable memberId: Long,
-        @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) reviewerUserId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) reviewerStaffId: Long,
         @RequestBody request: RejectMemberRequest,
     ): MemberDetailResponse = service.reject(
         RejectMemberCommand(backend.yappplus.user.MemberId(memberId), request.reason),
-        reviewerUserId,
+        reviewerStaffId,
     ).toResponse()
 
     @ExceptionHandler(MemberNotFoundException::class)

@@ -30,7 +30,7 @@ data class VerifyAttendanceCodeResponse(val verified: Boolean, val checkedInAt: 
 @RestController
 @RequestMapping("/api/attendance-verifications")
 @Tag(name = "User Attendance Verification", description = "사용자 4자리 출석 코드 인증")
-@SecurityRequirement(name = "bearerAuth")
+@SecurityRequirement(name = "userBearerAuth")
 internal class AttendanceVerificationController(
     private val verify: VerifyAttendanceCodeUseCase,
 ) {

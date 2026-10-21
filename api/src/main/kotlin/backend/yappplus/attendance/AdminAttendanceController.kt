@@ -2,12 +2,10 @@ package backend.yappplus.attendance
 
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AdminAttendanceService
-import backend.yappplus.member.RequiresGenerationAuthority
-import backend.yappplus.member.STAFF_USER_ID_ATTRIBUTE
-import backend.yappplus.user.GenerationAuthorityCode
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
+import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
-import backend.yappplus.user.UserId
 import backend.yappplus.attendance.AttendancePresenceStatus
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
@@ -30,8 +28,7 @@ data class BadgeRequest(val enabled: Boolean)
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance")
 @Tag(name = "Admin Attendance", description = "어드민 세션 출석 운영·마감")
-@SecurityRequirement(name = "bearerAuth")
-@RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_SENSITIVE_READ)
+@SecurityRequirement(name = "staffBearerAuth")
 internal class AdminAttendanceController(private val service: AdminAttendanceService) {
     @GetMapping
     @Operation(summary = "세션 출석 현황 조회")
@@ -39,20 +36,16 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
     @PatchMapping("/{membershipId}")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
-    fun override(@PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) =
-        service.overrideStatus(sessionId, MembershipId(membershipId), request.status, request.reason, request.earlyLeaveAt, UserId(actor))
+    fun override(@PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) =
+        service.overrideStatus(sessionId, MembershipId(membershipId), request.status, request.reason, request.earlyLeaveAt, StaffId(actor))
 
     @PatchMapping("/{membershipId}/badge")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
-    fun badge(@PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actor: Long, @RequestBody request: BadgeRequest) =
-        service.toggleBadge(sessionId, MembershipId(membershipId), request.enabled, UserId(actor))
+    fun badge(@PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: BadgeRequest) =
+        service.toggleBadge(sessionId, MembershipId(membershipId), request.enabled, StaffId(actor))
 
     @PostMapping("/close")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
-    fun close(@PathVariable sessionId: Long, @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actor: Long) = service.close(sessionId, UserId(actor))
+    fun close(@PathVariable sessionId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long) = service.close(sessionId, StaffId(actor))
 
     @PostMapping("/close/cancel")
-    @RequiresGenerationAuthority(GenerationAuthorityCode.GENERATION_WRITE)
-    fun cancel(@PathVariable sessionId: Long, @RequestAttribute(STAFF_USER_ID_ATTRIBUTE) actor: Long) = service.cancelClose(sessionId, UserId(actor))
+    fun cancel(@PathVariable sessionId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long) = service.cancelClose(sessionId, StaffId(actor))
 }
