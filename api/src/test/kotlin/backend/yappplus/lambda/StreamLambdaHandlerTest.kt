@@ -1,14 +1,18 @@
 package backend.yappplus.lambda
 
+import com.fasterxml.jackson.databind.json.JsonMapper
 import com.amazonaws.services.lambda.runtime.ClientContext
 import com.amazonaws.services.lambda.runtime.CognitoIdentity
 import com.amazonaws.services.lambda.runtime.Context
 import com.amazonaws.services.lambda.runtime.LambdaLogger
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.webjars.WebJarVersionLocator
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 
 class StreamLambdaHandlerTest : FunSpec({
     val postgres = PostgreSQLContainer("postgres:17-alpine")
@@ -78,6 +82,61 @@ class StreamLambdaHandlerTest : FunSpec({
 
         val response = output.toString(Charsets.UTF_8)
         response shouldContain "\"statusCode\":404"
+    }
+
+    test("Swagger 정적 자산의 원본 바이트를 HTTP API v2 응답으로 전달한다") {
+        val mapper = JsonMapper.builder().build()
+        val locator = WebJarVersionLocator()
+
+        listOf("swagger-ui-bundle.js", "swagger-ui-standalone-preset.js", "swagger-ui.css").forEach { filename ->
+            val path = "/swagger-ui/$filename"
+            val input = ByteArrayInputStream(
+                """
+                {
+                  "version": "2.0",
+                  "routeKey": "${'$'}default",
+                  "rawPath": "$path",
+                  "rawQueryString": "",
+                  "headers": {
+                    "host": "example.execute-api.ap-northeast-2.amazonaws.com",
+                    "x-forwarded-proto": "https"
+                  },
+                  "requestContext": {
+                    "accountId": "anonymous",
+                    "apiId": "test-api",
+                    "domainName": "example.execute-api.ap-northeast-2.amazonaws.com",
+                    "domainPrefix": "example",
+                    "http": {
+                      "method": "GET",
+                      "path": "$path",
+                      "protocol": "HTTP/1.1",
+                      "sourceIp": "127.0.0.1",
+                      "userAgent": "JUnit"
+                    },
+                    "requestId": "test-request",
+                    "routeKey": "${'$'}default",
+                    "stage": "${'$'}default",
+                    "time": "01/Jan/2026:00:00:00 +0000",
+                    "timeEpoch": 1767225600000
+                  },
+                  "isBase64Encoded": false
+                }
+                """.trimIndent().toByteArray(),
+            )
+            val output = ByteArrayOutputStream()
+
+            StreamLambdaHandler().handleRequest(input, output, TestContext)
+
+            val response = mapper.readTree(output.toByteArray())
+            response.path("statusCode").asInt() shouldBe 200
+            check(response.path("isBase64Encoded").asBoolean()) {
+                "$filename was not encoded as binary: ${response.path("multiValueHeaders")}"
+            }
+            val actual = Base64.getDecoder().decode(response.path("body").asText())
+            val resourcePath = requireNotNull(locator.fullPath("swagger-ui", filename))
+            val expected = requireNotNull(javaClass.classLoader.getResourceAsStream(resourcePath)).use { it.readBytes() }
+            actual.contentEquals(expected) shouldBe true
+        }
     }
 
 })

@@ -40,7 +40,18 @@ done
 test "${smoke_status}" = "200"
 
 headers_file="$(mktemp)"
-trap 'rm -f "${headers_file}"' EXIT
+swagger_asset_file="$(mktemp)"
+trap 'rm -f "${headers_file}" "${swagger_asset_file}"' EXIT
+
+for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
+  curl --fail --silent --show-error \
+    --output "${swagger_asset_file}" \
+    "${api_base_url}/swagger-ui/${filename}"
+  if ! node --check "${swagger_asset_file}" >/dev/null 2>&1; then
+    echo "Swagger UI JavaScript is invalid: ${filename}" >&2
+    exit 1
+  fi
+done
 
 verify_allowed_preflight() {
   local url="$1"
@@ -114,4 +125,4 @@ verify_rejected_preflight \
   PUT \
   "content-type,x-amz-checksum-sha256,if-none-match"
 
-echo "Browser API and S3 CORS verification passed for ${#allowed_origins[@]} exact origin(s)."
+echo "Swagger UI JavaScript, browser API, and S3 CORS verification passed for ${#allowed_origins[@]} exact origin(s)."
