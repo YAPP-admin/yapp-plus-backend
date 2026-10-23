@@ -23,16 +23,16 @@ data class AdminAttendanceList(val items: List<AdminAttendanceRow>, val nextCurs
 
 interface AdminAttendancePort {
     fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList
-    fun overrideStatus(sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId)
-    fun toggleBadge(sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId)
-    fun close(sessionId: Long, actor: StaffId)
-    fun cancelClose(sessionId: Long, actor: StaffId)
+    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId)
+    fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId)
+    fun close(generationId: GenerationId, sessionId: Long, actor: StaffId)
+    fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId)
 }
 
 class AdminAttendanceService(private val port: AdminAttendancePort) {
     fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int = 20) = port.list(generationId, sessionId, cursor, size)
-    fun overrideStatus(sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) = port.overrideStatus(sessionId, membershipId, status, reason, earlyLeaveAt, actor)
-    fun toggleBadge(sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) = port.toggleBadge(sessionId, membershipId, enabled, actor)
-    fun close(sessionId: Long, actor: StaffId) = port.close(sessionId, actor)
-    fun cancelClose(sessionId: Long, actor: StaffId) = port.cancelClose(sessionId, actor)
+    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) = port.overrideStatus(generationId, sessionId, membershipId, status, reason, earlyLeaveAt, actor)
+    fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) = port.toggleBadge(generationId, sessionId, membershipId, enabled, actor)
+    fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.close(generationId, sessionId, actor)
+    fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.cancelClose(generationId, sessionId, actor)
 }

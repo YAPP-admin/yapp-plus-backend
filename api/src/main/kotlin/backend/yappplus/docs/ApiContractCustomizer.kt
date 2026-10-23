@@ -1,0 +1,136 @@
+package backend.yappplus.docs
+
+import backend.yappplus.auth.ApiErrorCode
+import io.swagger.v3.oas.annotations.media.Schema as SchemaAnnotation
+import io.swagger.v3.oas.models.Operation
+import io.swagger.v3.oas.models.media.ComposedSchema
+import io.swagger.v3.oas.models.media.Content
+import io.swagger.v3.oas.models.media.MediaType
+import io.swagger.v3.oas.models.media.Schema
+import io.swagger.v3.oas.models.responses.ApiResponse
+import org.springdoc.core.customizers.OpenApiCustomizer
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import kotlin.reflect.full.primaryConstructor
+
+/** Fixes contracts which springdoc cannot infer from Kotlin defaults and controller-local exception handlers. */
+@Configuration(proxyBeanMethods = false)
+class ApiContractCustomizer {
+    @Bean
+    fun apiContract(): OpenApiCustomizer = OpenApiCustomizer { document ->
+        document.components.schemas.forEach { (name, schema) ->
+            val model = schemaClass(name)
+            val parameters = model?.kotlin?.primaryConstructor?.parameters.orEmpty()
+            val isRequest = name.endsWith("Request")
+            parameters.forEach { parameter ->
+                val kotlinName = parameter.name ?: return@forEach
+                val fieldName = model?.declaredFields?.firstOrNull { it.name == kotlinName }
+                    ?.getAnnotation(SchemaAnnotation::class.java)?.name?.takeIf(String::isNotBlank) ?: kotlinName
+                if (fieldName in schema.properties.orEmpty() && (!isRequest || !parameter.isOptional)) {
+                    schema.addRequiredItem(fieldName)
+                }
+            }
+            schema.properties?.toMap()?.forEach { (fieldName, property) ->
+                if (property.types?.contains("null") == true && !property.`enum`.isNullOrEmpty() && property.`enum`?.contains(null) != true) {
+                    property.types = property.types.filterNot { it == "null" }.toMutableSet()
+                    val nullSchema = Schema<Any>().apply { types = mutableSetOf("null") }
+                    schema.properties[fieldName] = ComposedSchema().apply { oneOf = listOf(property, nullSchema) }
+                }
+            }
+        }
+        document.components.schemas["ErrorResponse"]?.properties?.get("code")?.let { code ->
+            code.`enum` = ApiErrorCode.entries.map { it.name }
+        }
+
+        document.paths.forEach { (path, item) ->
+            item.readOperationsMap().forEach { (method, operation) ->
+                val key = "${method.name} $path"
+                val errors = operationErrors[key].orEmpty().toMutableMap()
+                if (path.startsWith("/api/admin/") && key != "POST /api/admin/auth/sessions") {
+                    errors["401"] = "STAFF_AUTHENTICATION_FAILED"
+                } else if (operation.security?.any { it.containsKey("userBearerAuth") } == true) {
+                    errors["401"] = "AUTHENTICATION_FAILED"
+                }
+                operation.responses.filterKeys { it.firstOrNull() in listOf('4', '5') }.forEach { (status, response) ->
+                    if (status != "403" || errors.containsKey(status)) {
+                        setErrorContent(response)
+                    }
+                }
+                errors.forEach { (status, code) ->
+                    val response = operation.responses[status] ?: ApiResponse().description(code).also {
+                        operation.responses.addApiResponse(status, it)
+                    }
+                    response.description = code
+                    setErrorContent(response)
+                }
+                operation.responses.filterKeys { it.firstOrNull() == '2' }.values.forEach(::setJsonContent)
+            }
+        }
+    }
+
+    private fun setErrorContent(response: ApiResponse) {
+        response.content = Content().addMediaType(
+            "application/json",
+            MediaType().schema(Schema<Any>().apply { `$ref` = "#/components/schemas/ErrorResponse" }),
+        )
+    }
+
+    private fun setJsonContent(response: ApiResponse) {
+        val body = response.content?.get("*/*") ?: return
+        response.content.remove("*/*")
+        response.content.addMediaType("application/json", body)
+    }
+
+    private fun schemaClass(name: String): Class<*>? = schemaPackages.firstNotNullOfOrNull { packageName ->
+        runCatching { Class.forName("$packageName.$name") }.getOrNull()
+    }
+
+    private companion object {
+        val schemaPackages = listOf(
+            "backend.yappplus.auth",
+            "backend.yappplus.staff",
+            "backend.yappplus.session",
+            "backend.yappplus.team",
+            "backend.yappplus.member",
+            "backend.yappplus.post",
+            "backend.yappplus.attendance",
+            "backend.yappplus.member.application",
+            "backend.yappplus.attendance.application",
+        )
+
+        val operationErrors = mapOf(
+            "POST /api/admin/auth/sessions" to mapOf("400" to "INVALID_STAFF_AUTHENTICATION_REQUEST", "401" to "STAFF_AUTHENTICATION_FAILED"),
+            "GET /api/admin/generations/{generationId}/sessions" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "GENERATION_NOT_FOUND"),
+            "POST /api/admin/generations/{generationId}/sessions" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "SESSION_DATE_CONFLICT", "503" to "SESSION_MANAGEMENT_DISABLED"),
+            "DELETE /api/admin/generations/{generationId}/sessions/{sessionId}" to mapOf("404" to "SESSION_NOT_FOUND", "409" to "SESSION_DELETE_CONFLICT"),
+            "GET /api/admin/membership-approvals" to mapOf("400" to "INVALID_MEMBER_REQUEST"),
+            "GET /api/admin/membership-approvals/{memberId}" to mapOf("404" to "MEMBER_NOT_FOUND"),
+            "GET /api/admin/membership-approvals/{memberId}/roster-candidates" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND"),
+            "POST /api/admin/membership-approvals/{memberId}/approve" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND", "409" to "MEMBER_CONFLICT"),
+            "POST /api/admin/membership-approvals/{memberId}/reject" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND", "409" to "MEMBER_CONFLICT"),
+            "POST /api/admin/generations/{generationId}/teams" to mapOf("400" to "INVALID_TEAM_REQUEST", "404" to "GENERATION_NOT_FOUND|TEAM_MEMBER_NOT_FOUND", "409" to "TEAM_NAME_CONFLICT|TEAM_MEMBER_INELIGIBLE|TEAM_ASSIGNMENT_STALE"),
+            "GET /api/admin/generations/{generationId}/teams" to mapOf("404" to "GENERATION_NOT_FOUND"),
+            "GET /api/admin/generations/{generationId}/teams/{teamId}" to mapOf("404" to "GENERATION_NOT_FOUND|TEAM_NOT_FOUND"),
+            "PUT /api/admin/generations/{generationId}/teams/{teamId}" to mapOf("400" to "INVALID_TEAM_REQUEST", "404" to "GENERATION_NOT_FOUND|TEAM_NOT_FOUND", "409" to "TEAM_NAME_CONFLICT|TEAM_VERSION_CONFLICT"),
+            "DELETE /api/admin/generations/{generationId}/teams/{teamId}" to mapOf("404" to "GENERATION_NOT_FOUND|TEAM_NOT_FOUND"),
+            "GET /api/admin/generations/{generationId}/team-member-candidates" to mapOf("404" to "GENERATION_NOT_FOUND"),
+            "PUT /api/admin/generations/{generationId}/teams/{teamId}/members" to mapOf("400" to "INVALID_TEAM_REQUEST", "404" to "GENERATION_NOT_FOUND|TEAM_NOT_FOUND|TEAM_MEMBER_NOT_FOUND", "409" to "TEAM_MEMBER_INELIGIBLE|TEAM_VERSION_CONFLICT|TEAM_ASSIGNMENT_STALE"),
+            "POST /api/admin/generations/{generationId}/post-images/presign" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_IMAGE", "404" to "GENERATION_NOT_FOUND", "503" to "POST_IMAGE_STORAGE_FAILED"),
+            "POST /api/admin/generations/{generationId}/posts" to mapOf("400" to "INVALID_POST_REQUEST|EMPTY_POST_AUDIENCE|INVALID_POST_IMAGE", "404" to "GENERATION_NOT_FOUND", "409" to "POST_IDEMPOTENCY_CONFLICT|POST_IMAGE_CONFLICT", "503" to "POST_IMAGE_STORAGE_FAILED"),
+            "GET /api/admin/generations/{generationId}/posts" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_CURSOR", "404" to "GENERATION_NOT_FOUND"),
+            "GET /api/admin/generations/{generationId}/posts/{postId}" to mapOf("404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND"),
+            "GET /api/admin/generations/{generationId}/posts/{postId}/recipients" to mapOf("400" to "INVALID_POST_CURSOR", "404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND"),
+            "PATCH /api/admin/generations/{generationId}/posts/{postId}" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_IMAGE", "404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND", "409" to "POST_IMAGE_CONFLICT", "503" to "POST_IMAGE_STORAGE_FAILED"),
+            "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND|ATTENDANCE_CODE_NOT_ISSUED"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_CODE_CONFLICT|ATTENDANCE_CODE_UPDATE_FAILED"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_CODE_CONFLICT|ATTENDANCE_CODE_UPDATE_FAILED"),
+            "POST /api/attendance-reports" to mapOf("403" to "ATTENDANCE_REPORT_NOT_ELIGIBLE", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_REPORT_UNAVAILABLE"),
+            "POST /api/attendance-verifications" to mapOf("400" to "INVALID_ATTENDANCE_CODE", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_UNAVAILABLE"),
+        )
+    }
+}

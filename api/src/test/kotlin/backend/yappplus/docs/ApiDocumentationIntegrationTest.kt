@@ -175,4 +175,68 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(html.contains("swagger-ui-bundle.js?v=binary-encoding-1"))
         check(html.contains("swagger-ui-standalone-preset.js?v=binary-encoding-1"))
     }
+    test("클라이언트 생성용 OpenAPI의 세션 참조와 출석 경로 인자가 일치한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        check(schemas.has("AuthSessionResponse") && schemas.has("AdminSessionResponse"))
+        check(!schemas.has("SessionResponse"))
+        check(schemas.path("SessionListResponse").at("/properties/sessions/items/\$ref").asText() == "#/components/schemas/AdminSessionResponse")
+        check(schemas.path("AuthenticationResponse").at("/properties/session/oneOf/0/\$ref").asText() == "#/components/schemas/AuthSessionResponse")
+
+        listOf(
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to "post",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel" to "post",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to "patch",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to "patch",
+        ).forEach { (path, method) ->
+            val parameters = document.path("paths").path(path).path(method).path("parameters")
+            check(parameters.any { it.path("in").asText() == "path" && it.path("name").asText() == "generationId" && it.path("required").asBoolean() }) {
+                "$method $path 에 필수 generationId path parameter가 없습니다."
+            }
+        }
+    }
+
+    test("오류 응답은 ErrorResponse를 사용하고 이전 Staff 권한 오류는 없다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        document.path("paths").fields().forEachRemaining { (path, pathItem) ->
+            pathItem.fields().forEachRemaining { (method, operation) ->
+                if (method in setOf("get", "post", "put", "patch", "delete")) {
+                    operation.path("responses").fields().forEachRemaining { (statusCode, response) ->
+                        if (statusCode.startsWith("4") || statusCode.startsWith("5")) {
+                            val ref = response.at("/content/application~1json/schema/\$ref").asText()
+                            check(ref == "#/components/schemas/ErrorResponse") { "$method $path $statusCode: $ref" }
+                        }
+                    }
+                    if (path.startsWith("/api/admin/") && !(method == "post" && path == "/api/admin/auth/sessions")) {
+                        check(operation.at("/responses/401/description").asText() == "STAFF_AUTHENTICATION_FAILED")
+                        check(!operation.path("responses").has("403")) { "$method $path 에 이전 Staff 권한 403이 남았습니다." }
+                    }
+                }
+            }
+        }
+        val codes = document.at("/components/schemas/ErrorResponse/properties/code/enum").map { it.asText() }
+        listOf("CURRENT_GENERATION_NOT_FOUND", "SESSION_DATE_CONFLICT", "STAFF_AUTHENTICATION_FAILED", "MEMBER_CONFLICT", "POST_NOT_FOUND")
+            .forEach { check(it in codes) { "ErrorResponse.code에서 $it 누락" } }
+    }
+
+    test("필수 필드와 nullable enum이 생성 타입에서 모순되지 않는다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        check(schemas.path("RegisterUserRequest").path("required").map { it.asText() }.containsAll(listOf("name", "phoneNumber")))
+        check("registrationToken" !in schemas.path("RegisterUserRequest").path("required").map { it.asText() })
+        check("location" in schemas.path("CreateSessionRequest").path("required").map { it.asText() })
+        check(schemas.path("StaffLoginRequest").path("required").map { it.asText() }.containsAll(listOf("loginId", "password")))
+        check(schemas.path("SessionListResponse").path("required").map { it.asText() }.size == 5)
+
+        schemas.fields().forEachRemaining { (schemaName, schema) ->
+            schema.path("properties").fields().forEachRemaining { (fieldName, property) ->
+                if (property.path("type").isArray && property.path("type").any { it.asText() == "null" }) {
+                    check(!property.path("enum").isArray || property.path("enum").any { it.isNull }) {
+                        "$schemaName.$fieldName: nullable type과 enum이 충돌합니다."
+                    }
+                }
+            }
+        }
+        check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
+    }
 })

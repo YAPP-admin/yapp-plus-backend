@@ -23,6 +23,8 @@
 - API path, method, request/response field, 필수 여부, enum, status, error code, cookie/header, 인증 또는 redirect가 바뀌면 Swagger와 이 파일을 같은 작업에서 수정한다.
 - 공유 DTO, 공통 오류, OIDC 상태, cookie 또는 session 정책 변경이 다른 API에 미치는 영향도 함께 확인한다.
 - 예시의 `<...>` 값은 실제 credential이 아닌 placeholder다.
+- OpenAPI 컴포넌트에서 인증 토큰 DTO는 `AuthSessionResponse`, 어드민 일정 항목 DTO는 `AdminSessionResponse`다. `SessionListResponse.sessions[]`는 `AdminSessionResponse`를 참조한다.
+- OpenAPI `required`는 JSON에 필드가 존재해야 함을 뜻한다. `null`을 허용하는 필드는 필수 필드여도 `null`이 될 수 있으며, nullable enum은 enum 값 또는 JSON `null`을 허용한다. 기본값이 있는 요청 필드는 생략할 수 있다.
 
 ## 공통 응답 모델
 
@@ -79,6 +81,7 @@
 ```
 
 클라이언트는 `message` 문자열이 아니라 `code`로 분기한다.
+4xx/5xx 응답 본문은 별도 표기가 없으면 이 `ErrorResponse` 형식이다. OpenAPI의 `code` enum에는 실제 HTTP 경계에서 반환하는 세션·출석·팀·공지·회원 승인·인증 오류 코드가 포함된다. 각 operation의 오류 상태와 가능한 코드는 OpenAPI 응답 설명에서 확인한다.
 
 | HTTP status | code | 의미 |
 | --- | --- | --- |
@@ -166,6 +169,8 @@
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 출석 코드 발급 및 PLAYER 출석 대상 생성 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 현재 출석 코드 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue` | 세션 출석 코드 재발급 |
+
+어드민 출석 조회와 네 변경 API의 `generationId`와 `sessionId`는 모두 필수 path parameter다. 세션이 해당 기수에 속하지 않거나 삭제됐다면 `404 ATTENDANCE_SESSION_NOT_FOUND`를 반환하며, 다른 기수의 출석 데이터는 조회·변경하지 않는다. 이 API는 `staffBearerAuth`가 필요하고 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
 
 ## 사용자 앱 이번 주 세션
 

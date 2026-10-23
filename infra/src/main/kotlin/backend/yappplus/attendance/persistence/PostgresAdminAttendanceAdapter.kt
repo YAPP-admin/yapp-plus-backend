@@ -4,6 +4,8 @@ import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AdminAttendanceList
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceRow
+import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
+import backend.yappplus.session.SessionId
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
@@ -16,6 +18,7 @@ import java.time.Instant
 @Repository
 internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : AdminAttendancePort {
     override fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList {
+        requireSession(generationId, sessionId)
         val rows = jdbc.query(
             """
             SELECT ar.membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
@@ -28,7 +31,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
                 WHERE x.session_id = ar.session_id AND x.membership_id = ar.membership_id
                 ORDER BY x.submitted_at DESC, x.id DESC LIMIT 1
             ) r ON TRUE
-            WHERE ar.session_id = ? AND (? IS NULL OR ar.membership_id > ?)
+            WHERE ar.session_id = ? AND (?::bigint IS NULL OR ar.membership_id > ?)
             ORDER BY ar.membership_id
             LIMIT ?
             """.trimIndent(),
@@ -38,20 +41,23 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         return AdminAttendanceList(rows.take(size), rows.drop(size).firstOrNull()?.membershipId)
     }
 
-    override fun overrideStatus(sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) {
+    override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) {
+        requireSession(generationId, sessionId)
         jdbc.update("""
             UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?, staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP, early_leave_at = ? WHERE session_id = ? AND membership_id = ?
         """.trimIndent(), status.name, status.name, reason, actor.value, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
     }
 
-    override fun toggleBadge(sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
+    override fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
+        requireSession(generationId, sessionId)
         jdbc.update("""
             UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?
         """.trimIndent(), if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
     }
 
     @Transactional
-    override fun close(sessionId: Long, actor: StaffId) {
+    override fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) {
+        requireSession(generationId, sessionId)
         jdbc.update("UPDATE sessions SET attendance_closed_at = CURRENT_TIMESTAMP WHERE id = ? AND attendance_closed_at IS NULL", sessionId)
         jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND presence_status = 'UNDECIDED'", sessionId)
         jdbc.update("""
@@ -67,10 +73,21 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
     }
 
     @Transactional
-    override fun cancelClose(sessionId: Long, actor: StaffId) {
+    override fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) {
+        requireSession(generationId, sessionId)
         val reopened = jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ? AND attendance_closed_at IS NOT NULL AND CURRENT_TIMESTAMP < (SELECT ends_at FROM sessions WHERE id = ?)", sessionId, sessionId)
         if (reopened == 1) {
             jdbc.update("UPDATE attendance_records SET presence_status = 'UNDECIDED', close_generated_at = NULL, score_delta = NULL, score_calculated_at = NULL WHERE session_id = ? AND close_generated_at IS NOT NULL", sessionId)
         }
+    }
+
+    private fun requireSession(generationId: GenerationId, sessionId: Long) {
+        val exists = jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND generation_id = ? AND deleted_at IS NULL)",
+            Boolean::class.java,
+            sessionId,
+            generationId.value,
+        ) ?: false
+        if (!exists) throw AttendanceSessionNotFoundException(SessionId(sessionId))
     }
 }

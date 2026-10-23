@@ -106,7 +106,7 @@ data class AuthenticationResponse(
     @field:Schema(description = "SIGNED_IN일 때의 사용자", nullable = true)
     val user: UserResponse? = null,
     @field:Schema(description = "SIGNED_IN일 때의 세션", nullable = true)
-    val session: SessionResponse? = null,
+    val session: AuthSessionResponse? = null,
     @field:Schema(
         description = "SIGNUP_REQUIRED일 때의 일회용 가입 토큰. Web에서는 HttpOnly cookie로 전달될 수 있다.",
         example = "<registration-token>",
@@ -126,7 +126,7 @@ data class UserResponse(
     val phoneNumber: String,
 )
 
-data class SessionResponse(
+data class AuthSessionResponse(
     @field:Schema(description = "YAPP Plus access token", example = "<access-token>")
     val accessToken: String,
     @field:Schema(
@@ -629,38 +629,6 @@ class AuthController(
     private fun redirect(uri: URI): ResponseEntity<Void> = ResponseEntity.status(HttpStatus.FOUND).location(uri).build()
 }
 
-data class ErrorResponse(
-    @field:Schema(
-        description = "기계 판독용 오류 코드",
-        allowableValues = [
-            "AUTHENTICATION_FAILED",
-            "AUTHENTICATION_STATE_INVALID",
-            "USER_ALREADY_EXISTS",
-            "INVALID_REQUEST",
-            "GENERATION_NOT_FOUND",
-            "SESSION_NOT_FOUND",
-            "SESSION_DELETE_CONFLICT",
-            "INVALID_SESSION_REQUEST",
-            "SESSION_MANAGEMENT_DISABLED",
-            "INVALID_TEAM_REQUEST",
-            "TEAM_NOT_FOUND",
-            "TEAM_MEMBER_NOT_FOUND",
-            "TEAM_NAME_CONFLICT",
-            "TEAM_MEMBER_INELIGIBLE",
-            "TEAM_VERSION_CONFLICT",
-            "TEAM_ASSIGNMENT_STALE",
-        ],
-        example = "AUTHENTICATION_STATE_INVALID",
-    )
-    val code: String,
-    @field:Schema(
-        description = "디버깅용 오류 설명. 클라이언트 분기는 code를 사용한다.",
-        example = "Authentication state is invalid or expired.",
-        nullable = true,
-    )
-    val message: String?,
-)
-
 private fun AuthenticationResult.toResponse(exposeRefreshToken: Boolean = true): AuthenticationResponse = when (this) {
     is AuthenticationResult.SignedIn -> AuthenticationResponse(
         result = "SIGNED_IN",
@@ -674,7 +642,7 @@ private fun AuthenticationResult.toResponse(exposeRefreshToken: Boolean = true):
     )
 }
 
-private fun backend.yappplus.auth.application.SessionTokens.toResponse(exposeRefreshToken: Boolean = true): SessionResponse = SessionResponse(
+private fun backend.yappplus.auth.application.SessionTokens.toResponse(exposeRefreshToken: Boolean = true): AuthSessionResponse = AuthSessionResponse(
     accessToken = accessToken,
     refreshToken = refreshToken.takeIf { exposeRefreshToken },
     expiresIn = Duration.between(java.time.Instant.now(), accessExpiresAt).seconds,

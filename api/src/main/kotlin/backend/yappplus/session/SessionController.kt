@@ -62,10 +62,10 @@ data class SessionListResponse(
     val allCount: Int,
     val regularCount: Int,
     val teamCount: Int,
-    val sessions: List<SessionResponse>,
+    val sessions: List<AdminSessionResponse>,
 )
 
-data class SessionResponse(
+data class AdminSessionResponse(
     val sessionId: Long,
     val name: String,
     val location: String?,
@@ -107,7 +107,6 @@ class SessionController(
             ApiResponse(responseCode = "201", description = "등록 성공"),
             ApiResponse(responseCode = "400", description = "세션 입력값 오류"),
             ApiResponse(responseCode = "401", description = "인증 실패"),
-            ApiResponse(responseCode = "403", description = "GENERATION_WRITE 권한 없음"),
             ApiResponse(responseCode = "404", description = "기수 없음"),
             ApiResponse(responseCode = "409", description = "SESSION_DATE_CONFLICT"),
             ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
@@ -138,7 +137,6 @@ class SessionController(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공"),
             ApiResponse(responseCode = "401", description = "인증 실패"),
-            ApiResponse(responseCode = "403", description = "GENERATION_READ 권한 없음"),
             ApiResponse(responseCode = "404", description = "기수 없음"),
         ],
     )
@@ -159,7 +157,6 @@ class SessionController(
         value = [
             ApiResponse(responseCode = "204", description = "삭제 성공"),
             ApiResponse(responseCode = "401", description = "인증 실패"),
-            ApiResponse(responseCode = "403", description = "GENERATION_WRITE 권한 없음"),
             ApiResponse(responseCode = "404", description = "세션 없음"),
             ApiResponse(responseCode = "409", description = "출결 또는 보고가 연결된 세션"),
         ],
@@ -223,7 +220,7 @@ private fun SessionListView.toResponse(): SessionListResponse = SessionListRespo
     regularCount = regularCount,
     teamCount = teamCount,
     sessions = sessions.map {
-        SessionResponse(
+        AdminSessionResponse(
             sessionId = it.sessionId.value,
             name = it.name,
             location = it.location,
