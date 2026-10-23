@@ -47,9 +47,14 @@ for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
   swagger_asset_file="${swagger_asset_dir}/${filename}"
   swagger_asset_valid=false
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if curl --fail --silent --show-error \
+    if [ "$(curl --fail --silent --show-error \
       --output "${swagger_asset_file}" \
-      "${api_base_url}/swagger-ui/${filename}" &&
+      --dump-header "${headers_file}" \
+      --write-out '%{http_code}' \
+      --header 'If-Modified-Since: Fri, 1 Feb 1980 00:00:00 GMT' \
+      --header 'If-None-Match: old-swagger-asset' \
+      "${api_base_url}/swagger-ui/${filename}" || true)" = "200" ] &&
+      grep --fixed-strings --ignore-case --quiet 'cache-control: no-store' "${headers_file}" &&
       node --check "${swagger_asset_file}" >/dev/null 2>&1; then
       swagger_asset_valid=true
       break

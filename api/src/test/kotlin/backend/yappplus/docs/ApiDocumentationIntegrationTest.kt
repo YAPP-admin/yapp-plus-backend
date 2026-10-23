@@ -10,8 +10,10 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
@@ -151,5 +153,17 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("Swagger UI 진입 경로는 UI 페이지로 리다이렉트한다") {
         mockMvc.perform(get("/swagger-ui.html"))
             .andExpect(status().is3xxRedirection)
+    }
+
+    test("Swagger UI 정적 자산은 이전 캐시의 조건부 요청에도 새 본문을 제공한다") {
+        listOf("index.html", "swagger-ui-bundle.js", "swagger-ui-standalone-preset.js").forEach { filename ->
+            mockMvc.perform(
+                get("/swagger-ui/$filename")
+                    .header(HttpHeaders.IF_MODIFIED_SINCE, "Fri, 1 Feb 1980 00:00:00 GMT")
+                    .header(HttpHeaders.IF_NONE_MATCH, "old-swagger-asset"),
+            )
+                .andExpect(status().isOk)
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+        }
     }
 })
