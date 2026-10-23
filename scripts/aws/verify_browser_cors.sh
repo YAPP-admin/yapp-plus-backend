@@ -41,7 +41,7 @@ test "${smoke_status}" = "200"
 
 headers_file="$(mktemp)"
 swagger_asset_dir="$(mktemp -d)"
-trap 'rm -f "${headers_file}" "${swagger_asset_dir}/swagger-ui-bundle.js" "${swagger_asset_dir}/swagger-ui-standalone-preset.js"; rmdir "${swagger_asset_dir}"' EXIT
+trap 'rm -f "${headers_file}" "${swagger_asset_dir}/index.html" "${swagger_asset_dir}/swagger-ui-bundle.js" "${swagger_asset_dir}/swagger-ui-standalone-preset.js"; rmdir "${swagger_asset_dir}"' EXIT
 
 for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
   swagger_asset_file="${swagger_asset_dir}/${filename}"
@@ -68,6 +68,12 @@ for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
     exit 1
   fi
 done
+
+curl --fail --silent --show-error \
+  --output "${swagger_asset_dir}/index.html" \
+  "${api_base_url}/swagger-ui/index.html"
+grep --fixed-strings --quiet 'swagger-ui-bundle.js?v=binary-encoding-1' "${swagger_asset_dir}/index.html"
+grep --fixed-strings --quiet 'swagger-ui-standalone-preset.js?v=binary-encoding-1' "${swagger_asset_dir}/index.html"
 
 verify_allowed_preflight() {
   local url="$1"

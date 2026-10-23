@@ -166,4 +166,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
         }
     }
+
+    test("Swagger UI 페이지는 손상된 이전 JavaScript 캐시와 다른 URL을 사용한다") {
+        val html = mockMvc.perform(get("/swagger-ui/index.html"))
+            .andExpect(status().isOk)
+            .andReturn().response.contentAsString
+
+        check(html.contains("swagger-ui-bundle.js?v=binary-encoding-1"))
+        check(html.contains("swagger-ui-standalone-preset.js?v=binary-encoding-1"))
+    }
 })
