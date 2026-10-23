@@ -40,10 +40,11 @@ done
 test "${smoke_status}" = "200"
 
 headers_file="$(mktemp)"
-swagger_asset_file="$(mktemp)"
-trap 'rm -f "${headers_file}" "${swagger_asset_file}"' EXIT
+swagger_asset_dir="$(mktemp -d)"
+trap 'rm -f "${headers_file}" "${swagger_asset_dir}/swagger-ui-bundle.js" "${swagger_asset_dir}/swagger-ui-standalone-preset.js"; rmdir "${swagger_asset_dir}"' EXIT
 
 for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
+  swagger_asset_file="${swagger_asset_dir}/${filename}"
   swagger_asset_valid=false
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if curl --fail --silent --show-error \
