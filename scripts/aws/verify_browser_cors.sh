@@ -44,10 +44,20 @@ swagger_asset_file="$(mktemp)"
 trap 'rm -f "${headers_file}" "${swagger_asset_file}"' EXIT
 
 for filename in swagger-ui-bundle.js swagger-ui-standalone-preset.js; do
-  curl --fail --silent --show-error \
-    --output "${swagger_asset_file}" \
-    "${api_base_url}/swagger-ui/${filename}"
-  if ! node --check "${swagger_asset_file}" >/dev/null 2>&1; then
+  swagger_asset_valid=false
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if curl --fail --silent --show-error \
+      --output "${swagger_asset_file}" \
+      "${api_base_url}/swagger-ui/${filename}" &&
+      node --check "${swagger_asset_file}" >/dev/null 2>&1; then
+      swagger_asset_valid=true
+      break
+    fi
+    if [ "${attempt}" -lt 12 ]; then
+      sleep 5
+    fi
+  done
+  if [ "${swagger_asset_valid}" != true ]; then
     echo "Swagger UI JavaScript is invalid: ${filename}" >&2
     exit 1
   fi
