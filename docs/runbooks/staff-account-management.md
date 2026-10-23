@@ -9,6 +9,8 @@ Staff 계정은 일반 User와 완전히 분리되어 있으며 공개 생성·�
 - 표시명은 DB 기본값과 제약 조건에 따라 항상 `얍 운영진`이다.
 - SQL client의 bind parameter 또는 secret 입력 기능을 사용한다. 아래 `:login_id`, `:password`는 placeholder다.
 
+V25 적용 전에 존재하던 legacy Staff 감사 주체는 업무 데이터의 제약과 감사 연속성을 보존하기 위해 `__legacy_audit__` 계정 하나로 치환된다. 이 계정의 비밀번호는 migration이 무작위로 생성해 폐기하므로 로그인에 사용할 수 없다. 일반 운영진에게 전달하거나 비밀번호를 재설정해 활성 계정으로 사용하지 않는다.
+
 ## 계정 생성
 
 ```sql

@@ -1,9 +1,36 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+CREATE TEMPORARY TABLE legacy_staff_user_ids (
+    user_id BIGINT PRIMARY KEY
+) ON COMMIT DROP;
+
+CREATE TEMPORARY TABLE legacy_actor_migration_state (
+    has_actor_data BOOLEAN NOT NULL
+) ON COMMIT DROP;
+
+INSERT INTO legacy_actor_migration_state (has_actor_data) VALUES (FALSE);
+
+INSERT INTO legacy_staff_user_ids (user_id)
+SELECT legacy_actor.user_id
+FROM (
+    SELECT user_id FROM generation_staff
+    UNION
+    SELECT granted_by_user_id FROM generation_staff
+    UNION
+    SELECT revoked_by_user_id FROM generation_staff WHERE revoked_by_user_id IS NOT NULL
+    UNION
+    SELECT user_id FROM user_global_authorities
+    UNION
+    SELECT granted_by_user_id FROM user_global_authorities
+    UNION
+    SELECT revoked_by_user_id FROM user_global_authorities WHERE revoked_by_user_id IS NOT NULL
+) legacy_actor;
+
 DO $$
 DECLARE
     actor_mapping RECORD;
     has_actor_data BOOLEAN;
+    has_non_staff_actor_data BOOLEAN;
 BEGIN
     FOR actor_mapping IN
         SELECT * FROM (VALUES
@@ -33,8 +60,28 @@ BEGIN
         ) INTO has_actor_data;
 
         IF has_actor_data THEN
+            UPDATE legacy_actor_migration_state SET has_actor_data = TRUE;
+        END IF;
+
+        EXECUTE format(
+            'SELECT EXISTS (
+                SELECT 1
+                FROM %I actor_source
+                WHERE actor_source.%I IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM legacy_staff_user_ids legacy_staff
+                      WHERE legacy_staff.user_id = actor_source.%I
+                  )
+            )',
+            actor_mapping.table_name,
+            actor_mapping.column_name,
+            actor_mapping.column_name
+        ) INTO has_non_staff_actor_data;
+
+        IF has_non_staff_actor_data THEN
             RAISE EXCEPTION
-                'V25 cannot automatically convert %.%; clear or explicitly migrate legacy User actor data first',
+                'V25 found a non-Staff legacy actor in %.%; inspect and explicitly migrate that User actor first',
                 actor_mapping.table_name,
                 actor_mapping.column_name;
         END IF;
@@ -69,6 +116,13 @@ CREATE TABLE staff_sessions (
 );
 
 CREATE INDEX ix_staff_sessions_staff_id ON staff_sessions (staff_id);
+
+INSERT INTO staff (login_id, password_hash)
+SELECT
+    '__legacy_audit__',
+    crypt(encode(gen_random_bytes(32), 'hex'), gen_salt('bf', 12))
+FROM legacy_actor_migration_state
+WHERE has_actor_data;
 
 DO $$
 DECLARE
@@ -117,6 +171,14 @@ BEGIN
             'ALTER TABLE %I RENAME COLUMN %I TO %I',
             actor_mapping.table_name,
             actor_mapping.old_column_name,
+            actor_mapping.new_column_name
+        );
+        EXECUTE format(
+            'UPDATE %I
+             SET %I = (SELECT id FROM staff WHERE login_id = ''__legacy_audit__'')
+             WHERE %I IS NOT NULL',
+            actor_mapping.table_name,
+            actor_mapping.new_column_name,
             actor_mapping.new_column_name
         );
         EXECUTE format(
