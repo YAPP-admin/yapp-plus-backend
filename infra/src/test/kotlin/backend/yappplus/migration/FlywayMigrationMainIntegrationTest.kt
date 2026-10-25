@@ -21,7 +21,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
         postgres.stop()
     }
 
-    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V25까지 적용하고 검증한다") {
+    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V26까지 적용하고 Google provider 제약을 검증한다") {
         Flyway.configure()
             .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
             .locations("classpath:db/migration")
@@ -36,8 +36,23 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
         executeFlywayOperation(flyway, FlywayOperation.MIGRATE)
 
-        flyway.info().current()?.version?.version shouldBe "25"
+        flyway.info().current()?.version?.version shouldBe "26"
         flyway.info().pending().size shouldBe 0
+        val jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        listOf(
+            "ck_users_oidc_provider",
+            "ck_registration_tokens_provider",
+            "ck_oidc_attempts_provider",
+            "ck_oidc_handoffs_provider",
+            "ck_oidc_consumptions_provider",
+        ).forEach { constraint ->
+            val definition = jdbcTemplate.queryForObject(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = ?",
+                String::class.java,
+                constraint,
+            )!!
+            check("GOOGLE" in definition) { "$constraint 제약에 GOOGLE이 없습니다: $definition" }
+        }
     }
 
     test("V25는 legacy Staff가 남긴 감사 주체를 제거하고 독립 Staff schema로 전환한다") {
@@ -80,7 +95,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
             upgrade.migrate()
 
-            upgrade.info().current()?.version?.version shouldBe "25"
+            upgrade.info().current()?.version?.version shouldBe "26"
             jdbcTemplate.queryForObject(
                 "SELECT reviewed_by_staff_id FROM members WHERE user_id = ?",
                 Long::class.java,

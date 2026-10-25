@@ -75,6 +75,44 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.session.accessToken").value("access-token-1"))
     }
 
+    test("Google 네이티브 OIDC 로그인은 기존 사용자에게 세션을 반환한다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "google-subject", "google@example.com")
+        userStub.seed(identity)
+        oidcStub.identity = identity
+
+        mockMvc.perform(
+            post("/api/auth/oidc/google/native-authentications")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"google-id-token","nonce":"raw-nonce"}"""),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNED_IN"))
+            .andExpect(jsonPath("$.user.id").exists())
+            .andExpect(jsonPath("$.session.accessToken").exists())
+    }
+
+    test("Google 웹 로그인 시작은 인증 제공자로 이동한다") {
+        mockMvc.perform(get("/api/auth/oidc/google/authorization-requests"))
+            .andExpect(status().isFound)
+            .andExpect(header().string("Location", "https://provider.example.test/authorize"))
+    }
+
+    test("Google 웹 콜백은 기존 사용자를 갱신 쿠키와 함께 리다이렉트한다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "google-web-subject", "google-web@example.com")
+        userStub.seed(identity)
+        oidcStub.identity = identity
+
+        mockMvc.perform(
+            get("/api/auth/oidc/google/callback")
+                .queryParam("code", "provider-code")
+                .queryParam("state", "state-from-provider"),
+        )
+            .andExpect(status().isFound)
+            .andExpect(header().string("Location", "https://web.example.test/auth/callback?result=SIGNED_IN"))
+            .andExpect(cookie().exists("yapp_refresh_token"))
+            .andExpect(cookie().httpOnly("yapp_refresh_token", true))
+    }
+
     test("네이티브 OIDC 신규 사용자는 가입 토큰으로 사용자를 생성한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "new-subject", "new@example.com")
         oidcStub.identity = identity

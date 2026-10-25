@@ -28,6 +28,7 @@ data class User(
 enum class OidcProvider {
     KAKAO,
     APPLE,
+    GOOGLE,
 }
 
 @JvmInline

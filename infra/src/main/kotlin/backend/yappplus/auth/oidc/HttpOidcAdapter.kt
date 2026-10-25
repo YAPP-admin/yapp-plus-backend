@@ -49,10 +49,12 @@ internal class HttpOidcAdapter(
         val token = when (credential.provider) {
             OidcProvider.KAKAO -> credential.idToken
             OidcProvider.APPLE -> exchangeAppleCodeIfPresent(credential)
+            OidcProvider.GOOGLE -> credential.idToken
         }
         val expectedAudience = when (credential.provider) {
             OidcProvider.KAKAO -> oidcProperties.kakao.nativeAppKey
             OidcProvider.APPLE -> oidcProperties.apple.iosClientId
+            OidcProvider.GOOGLE -> oidcProperties.google.webClientId
         }
         val identity = verifyIdToken(credential.provider, token, sha256(credential.rawNonce), null, expectedAudience)
         consumeCredential(token, credential.provider)
@@ -64,7 +66,7 @@ internal class HttpOidcAdapter(
         val state = tokenGenerator.generate()
         val rawNonce = tokenGenerator.generate()
         val providerNonce = sha256(rawNonce)
-        val codeVerifier = if (provider == OidcProvider.KAKAO) tokenGenerator.generate() else null
+        val codeVerifier = if (provider != OidcProvider.APPLE) tokenGenerator.generate() else null
         stateStore.createAuthorizationAttempt(
             stateHash = sha256(state),
             provider = provider,
@@ -81,21 +83,21 @@ internal class HttpOidcAdapter(
             "state" to state,
             "nonce" to providerNonce,
         )
-        if (provider == OidcProvider.KAKAO) {
-            query["scope"] = "openid"
+        if (provider != OidcProvider.APPLE) {
+            query["scope"] = if (provider == OidcProvider.GOOGLE) "openid email" else "openid"
             query["code_challenge"] = codeVerifier!!.toCodeChallenge()
             query["code_challenge_method"] = "S256"
         } else {
             query["response_mode"] = "form_post"
             query["scope"] = "name email"
         }
-        val endpoint = if (provider == OidcProvider.KAKAO) {
-            "https://kauth.kakao.com/oauth/authorize"
-        } else {
-            "https://appleid.apple.com/auth/authorize"
+        val endpoint = when (provider) {
+            OidcProvider.KAKAO -> "https://kauth.kakao.com/oauth/authorize"
+            OidcProvider.APPLE -> "https://appleid.apple.com/auth/authorize"
+            OidcProvider.GOOGLE -> "https://accounts.google.com/o/oauth2/v2/auth"
         }
         return BrowserAuthorization(
-            redirectUri = URI.create(endpoint + query.toQueryString()),
+            redirectUri = URI.create(endpoint + "?" + query.toQueryString()),
             state = state,
         )
     }
@@ -110,10 +112,12 @@ internal class HttpOidcAdapter(
         val token = when (callback.provider) {
             OidcProvider.KAKAO -> exchangeKakaoCode(callback.code, attempt.pkceVerifier)
             OidcProvider.APPLE -> exchangeAppleCode(callback.code, attempt.clientType)
+            OidcProvider.GOOGLE -> exchangeGoogleCode(callback.code, attempt.pkceVerifier)
         }
         val expectedAudience = when (callback.provider) {
             OidcProvider.KAKAO -> oidcProperties.kakao.restApiKey
             OidcProvider.APPLE -> clientId(OidcProvider.APPLE, attempt.clientType)
+            OidcProvider.GOOGLE -> oidcProperties.google.webClientId
         }
         val identity = verifyIdToken(callback.provider, token, attempt.expectedNonce, callback.idToken, expectedAudience)
 
@@ -138,6 +142,19 @@ internal class HttpOidcAdapter(
                 "redirect_uri" to oidcProperties.kakao.redirectUri,
                 "code" to code,
                 "code_verifier" to codeVerifier.orEmpty(),
+            ),
+        ).requiredText("id_token")
+
+    private fun exchangeGoogleCode(code: String, codeVerifier: String?): String =
+        postForm(
+            URI.create("https://oauth2.googleapis.com/token"),
+            linkedMapOf(
+                "grant_type" to "authorization_code",
+                "client_id" to oidcProperties.google.webClientId,
+                "client_secret" to oidcProperties.google.webClientSecret,
+                "redirect_uri" to oidcProperties.google.redirectUri,
+                "code" to code,
+                "code_verifier" to (codeVerifier ?: throw OidcAuthenticationException("OIDC PKCE verifier is missing.")),
             ),
         ).requiredText("id_token")
 
@@ -181,8 +198,12 @@ internal class HttpOidcAdapter(
             throw OidcAuthenticationException("OIDC ID Token is not a JWT.", exception)
         }
         val claims = signedJwt.jwtClaimsSet
-        val expectedIssuer = if (provider == OidcProvider.KAKAO) "https://kauth.kakao.com" else "https://appleid.apple.com"
-        if (claims.issuer != expectedIssuer) throw OidcAuthenticationException("OIDC issuer is invalid.")
+        val validIssuers = when (provider) {
+            OidcProvider.KAKAO -> setOf("https://kauth.kakao.com")
+            OidcProvider.APPLE -> setOf("https://appleid.apple.com")
+            OidcProvider.GOOGLE -> setOf("https://accounts.google.com", "accounts.google.com")
+        }
+        if (claims.issuer !in validIssuers) throw OidcAuthenticationException("OIDC issuer is invalid.")
         if (expectedAudience.isBlank() || !claims.audience.contains(expectedAudience)) {
             throw OidcAuthenticationException("OIDC audience is invalid.")
         }
@@ -190,16 +211,17 @@ internal class HttpOidcAdapter(
             throw OidcAuthenticationException("OIDC ID Token is expired.")
         }
         if (claims.getStringClaim("nonce") != expectedNonce) throw OidcAuthenticationException("OIDC nonce is invalid.")
+        if (provider == OidcProvider.GOOGLE && signedJwt.header.algorithm != JWSAlgorithm.RS256) {
+            throw OidcAuthenticationException("OIDC signing algorithm is invalid.")
+        }
         if (provider == OidcProvider.APPLE && callbackIdToken != null && callbackIdToken != token) {
             verifyIdToken(provider, callbackIdToken, expectedNonce, null, expectedAudience)
         }
-        val jwkJson = httpGet(
-            if (provider == OidcProvider.KAKAO) {
-                "https://kauth.kakao.com/.well-known/jwks.json"
-            } else {
-                "https://appleid.apple.com/auth/keys"
-            },
-        )
+        val jwkJson = httpGet(when (provider) {
+            OidcProvider.KAKAO -> "https://kauth.kakao.com/.well-known/jwks.json"
+            OidcProvider.APPLE -> "https://appleid.apple.com/auth/keys"
+            OidcProvider.GOOGLE -> "https://www.googleapis.com/oauth2/v3/certs"
+        })
         val key = JWKSet.parse(jwkJson).keys.firstOrNull { it.keyID == signedJwt.header.keyID } as? RSAKey
             ?: throw OidcAuthenticationException("OIDC signing key is not found.")
         val verifier: JWSVerifier = RSASSAVerifier(key.toRSAPublicKey())
@@ -286,11 +308,13 @@ internal class HttpOidcAdapter(
         } else {
             oidcProperties.apple.iosClientId
         }
+        OidcProvider.GOOGLE -> oidcProperties.google.webClientId
     }
 
     private fun redirectUri(provider: OidcProvider): String = when (provider) {
         OidcProvider.KAKAO -> oidcProperties.kakao.redirectUri
         OidcProvider.APPLE -> oidcProperties.apple.redirectUri
+        OidcProvider.GOOGLE -> oidcProperties.google.redirectUri
     }
 
     private fun requireEnabled() {

@@ -93,7 +93,7 @@
 
 ## 인증 경계
 
-- 일반 User는 Kakao/Apple OIDC로 인증하고 OpenAPI의 `userBearerAuth` access token을 일반 사용자 API에서 사용한다.
+- 일반 User는 Kakao/Apple/Google OIDC로 인증하고 OpenAPI의 `userBearerAuth` access token을 일반 사용자 API에서 사용한다.
 - Staff는 DBA가 발급한 독립 계정으로 인증하고 `staffBearerAuth` access token을 `/api/admin/**`에서만 사용한다.
 - User와 Staff는 서로 연결되지 않으며 어느 한쪽의 access token을 다른 경계에서 사용할 수 없다.
 - `POST /api/admin/auth/sessions`만 인증 없이 호출할 수 있다. 그 밖의 `/api/admin/**` 요청은 유효한 Staff access token이 없으면 `401 STAFF_AUTHENTICATION_FAILED`로 거부된다.
@@ -114,21 +114,24 @@
 
 ## 플랫폼별 OIDC 진입점
 
-| 플랫폼 | Kakao | Apple |
-| --- | --- | --- |
-| Android Native | Native ID Token endpoint | Browser authorization → Android handoff |
-| iOS Native | Native ID Token endpoint | Native ID Token + authorization code endpoint |
-| Web | Browser authorization/callback | Browser authorization/form_post callback |
+| 플랫폼 | Kakao | Apple | Google |
+| --- | --- | --- | --- |
+| Android Native | Native ID Token endpoint | Browser authorization → Android handoff | Native ID Token endpoint |
+| iOS Native | Native ID Token endpoint | Native ID Token + authorization code endpoint | Native ID Token endpoint |
+| Web | Browser authorization/callback | Browser authorization/form_post callback | Browser authorization/callback |
 
 ## API 목록
 
 | Method | Path | 설명 |
 | --- | --- | --- |
 | `POST` | `/api/auth/oidc/kakao/native-authentications` | Kakao Native OIDC 인증 |
+| `POST` | `/api/auth/oidc/google/native-authentications` | Google Android/iOS Native OIDC 인증 |
 | `POST` | `/api/auth/oidc/apple/native-authentications` | Apple iOS Native OIDC 인증 |
 | `GET` | `/api/auth/oidc/kakao/authorization-requests` | Kakao Web 로그인 시작 |
+| `GET` | `/api/auth/oidc/google/authorization-requests` | Google Web 로그인 시작 |
 | `GET` | `/api/auth/oidc/apple/authorization-requests` | Apple Web/Android 로그인 시작 |
 | `GET` | `/api/auth/oidc/kakao/callback` | Kakao Web callback |
+| `GET` | `/api/auth/oidc/google/callback` | Google Web callback |
 | `POST` | `/api/auth/oidc/apple/callback` | Apple Web/Android form_post callback |
 | `POST` | `/api/auth/oidc/mobile-handoffs` | Android handoff code 소비 |
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
@@ -692,6 +695,28 @@ iOS 클라이언트가 Apple에서 받은 ID Token, authorization code와 원본
 - `400 INVALID_REQUEST`: JSON 또는 요청 값 오류
 - `401 AUTHENTICATION_FAILED`: ID Token/code/nonce 검증 실패 또는 credential 재사용
 
+## Google Native OIDC 인증
+
+`POST /api/auth/oidc/google/native-authentications`
+
+Android/iOS 클라이언트는 Google 로그인에 사용할 원본 nonce를 생성하고, UTF-8 바이트의 SHA-256 소문자 16진수 해시값을 Google SDK에 전달한다. Google에서 받은 ID Token과 원본 nonce를 서버에 전달한다. 서버는 서명, issuer, Web Client ID audience, 만료, nonce 및 credential 재사용을 검증한다.
+
+```json
+{
+  "idToken": "<google-id-token>",
+  "nonce": "<raw-nonce>"
+}
+```
+
+| field | type | required | 설명 |
+| --- | --- | --- | --- |
+| `idToken` | string | yes | Web Client ID를 audience로 발급받은 Google ID Token |
+| `nonce` | string | yes | Google 요청에 해시하여 전달한 nonce의 원본 |
+
+- `200 OK`: `AuthenticationResponse` (`SIGNED_IN` 또는 `SIGNUP_REQUIRED`)
+- `400 INVALID_REQUEST`: JSON 또는 요청 값 오류
+- `401 AUTHENTICATION_FAILED`: ID Token/nonce 검증 실패 또는 credential 재사용
+
 ## 3. Kakao Web 로그인 시작
 
 `GET /api/auth/oidc/kakao/authorization-requests`
@@ -751,6 +776,12 @@ Kakao가 호출하는 callback이다. 클라이언트가 직접 credential을 �
 - `400 INVALID_REQUEST`: callback parameter 또는 결과 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
 - `401 AUTHENTICATION_STATE_INVALID`: state 만료 또는 재사용
+
+## Google Web 로그인
+
+`GET /api/auth/oidc/google/authorization-requests`는 요청 body·query 없이 호출한다. 서버는 state, nonce, PKCE를 저장하고 `302 Found`와 `Location: https://accounts.google.com/...`로 응답한다. 브라우저는 이 URL로 이동한다. `401 AUTHENTICATION_FAILED`는 OIDC 비활성화, `400 INVALID_REQUEST`는 authorization 요청 생성 실패다.
+
+Google은 등록된 `GET /api/auth/oidc/google/callback?code={code}&state={state}`로 돌아온다. `code`와 `state`는 필수 query parameter다. 서버가 Google code를 교환하고 ID Token을 검증한 뒤 `302 Found`로 `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN` 또는 `?result=SIGNUP_REQUIRED`로 이동시킨다. 기존 사용자는 `Set-Cookie: yapp_refresh_token=...; HttpOnly`, 신규 사용자는 `Set-Cookie: yapp_registration_token=...; HttpOnly`를 받는다. callback 오류는 `400 INVALID_REQUEST`(parameter), `401 AUTHENTICATION_FAILED`(code/token), `401 AUTHENTICATION_STATE_INVALID`(state 만료·재사용)다. 클라이언트가 callback을 직접 호출하거나 client secret을 보유하지 않는다.
 
 ## 6. Apple Browser callback
 

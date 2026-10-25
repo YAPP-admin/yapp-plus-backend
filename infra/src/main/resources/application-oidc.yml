@@ -13,5 +13,9 @@ yappplus:
       ios-client-id: ${APPLE_IOS_CLIENT_ID:}
       service-id: ${APPLE_SERVICE_ID:}
       redirect-uri: ${APPLE_REDIRECT_URI:}
+    google:
+      web-client-id: ${GOOGLE_WEB_CLIENT_ID:}
+      web-client-secret: ${GOOGLE_WEB_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:}
     authorization-attempt-ttl-seconds: ${OIDC_AUTHORIZATION_ATTEMPT_TTL_SECONDS:300}
     mobile-handoff-ttl-seconds: ${OIDC_MOBILE_HANDOFF_TTL_SECONDS:60}

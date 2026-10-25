@@ -24,8 +24,12 @@ class UserTest : FunSpec({
         }
     }
 
-    test("카카오와 애플만 OIDC 제공자로 사용할 수 있다") {
-        OidcProvider.entries shouldContainExactlyInAnyOrder setOf(OidcProvider.KAKAO, OidcProvider.APPLE)
+    test("카카오, 애플, 구글을 OIDC 제공자로 사용할 수 있다") {
+        OidcProvider.entries shouldContainExactlyInAnyOrder setOf(
+            OidcProvider.KAKAO,
+            OidcProvider.APPLE,
+            OidcProvider.GOOGLE,
+        )
     }
 
     test("OIDC 주체 식별자는 비어 있을 수 없다") {

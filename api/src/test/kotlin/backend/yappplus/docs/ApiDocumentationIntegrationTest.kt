@@ -38,10 +38,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",
+            "/api/auth/oidc/google/native-authentications",
             "/api/auth/oidc/apple/native-authentications",
             "/api/auth/oidc/kakao/authorization-requests",
+            "/api/auth/oidc/google/authorization-requests",
             "/api/auth/oidc/apple/authorization-requests",
             "/api/auth/oidc/kakao/callback",
+            "/api/auth/oidc/google/callback",
             "/api/auth/oidc/apple/callback",
             "/api/auth/oidc/mobile-handoffs",
             "/api/users",
@@ -97,6 +100,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/users'].post.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/kakao/callback'].get.responses['302']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/google/native-authentications'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/google/authorization-requests'].get.responses['302']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/google/callback'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/approve'].post.responses['200']").exists())

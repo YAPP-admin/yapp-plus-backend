@@ -7,6 +7,7 @@ class OidcProperties {
     var enabled: Boolean = true
     var kakao: Kakao = Kakao()
     var apple: Apple = Apple()
+    var google: Google = Google()
     var authorizationAttemptTtlSeconds: Long = 300
     var mobileHandoffTtlSeconds: Long = 60
 
@@ -23,6 +24,12 @@ class OidcProperties {
         var privateKeyP8Base64: String = ""
         var iosClientId: String = ""
         var serviceId: String = ""
+        var redirectUri: String = ""
+    }
+
+    class Google {
+        var webClientId: String = ""
+        var webClientSecret: String = ""
         var redirectUri: String = ""
     }
 }

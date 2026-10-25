@@ -51,6 +51,13 @@ data class KakaoNativeAuthenticationRequest(
     val nonce: String,
 )
 
+data class GoogleNativeAuthenticationRequest(
+    @field:Schema(description = "Google OIDC ID Token", example = "<google-id-token>")
+    val idToken: String,
+    @field:Schema(description = "Google 로그인 요청에 사용한 원본 nonce. Google SDK에는 SHA-256 소문자 16진수 해시값을 전달한다.", example = "<raw-nonce>")
+    val nonce: String,
+)
+
 data class AppleNativeAuthenticationRequest(
     @field:Schema(description = "Apple OIDC ID Token", example = "<apple-id-token>")
     val idToken: String,
@@ -186,6 +193,30 @@ class AuthController(
         ).toResponse()
 
     @Operation(
+        summary = "Google Native OIDC 인증",
+        description = "Android/iOS가 Web Client ID를 audience로 받아온 Google ID Token과 원본 nonce를 검증한다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "기존 User는 SIGNED_IN, 신규 User는 SIGNUP_REQUIRED", content = [Content(schema = Schema(implementation = AuthenticationResponse::class))]),
+            ApiResponse(responseCode = "400", description = "요청 형식 또는 값이 올바르지 않음", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+            ApiResponse(responseCode = "401", description = "ID Token/nonce 검증 실패 또는 재사용된 credential", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ],
+    )
+    @PostMapping("/auth/oidc/google/native-authentications")
+    fun authenticateGoogle(
+        @OpenApiRequestBody(
+            description = "Google Native OIDC credential",
+            required = true,
+            content = [Content(schema = Schema(implementation = GoogleNativeAuthenticationRequest::class))],
+        )
+        @RequestBody request: GoogleNativeAuthenticationRequest,
+    ): AuthenticationResponse =
+        authService.authenticateNative(
+            AuthenticateNativeCommand(NativeOidcCredential(OidcProvider.GOOGLE, request.idToken, null, request.nonce)),
+        ).toResponse()
+
+    @Operation(
         summary = "Apple Native OIDC 인증",
         description = "iOS가 Apple에서 받은 ID Token, authorization code와 원본 nonce를 검증한다.",
     )
@@ -249,6 +280,22 @@ class AuthController(
     @GetMapping("/auth/oidc/kakao/authorization-requests")
     fun startKakaoAuthorization(): ResponseEntity<Void> = redirect(
         authService.startBrowser(OidcProvider.KAKAO, ClientType.WEB).redirectUri,
+    )
+
+    @Operation(
+        summary = "Google Web 로그인 시작",
+        description = "서버가 일회용 state, nonce와 PKCE를 저장하고 Google authorization endpoint로 리다이렉트한다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "302", description = "Google authorization endpoint로 리다이렉트", headers = [Header(name = "Location", description = "Google authorization URL")]),
+            ApiResponse(responseCode = "400", description = "OIDC authorization 요청 생성 실패", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+            ApiResponse(responseCode = "401", description = "OIDC 로그인이 비활성화됨", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ],
+    )
+    @GetMapping("/auth/oidc/google/authorization-requests")
+    fun startGoogleAuthorization(): ResponseEntity<Void> = redirect(
+        authService.startBrowser(OidcProvider.GOOGLE, ClientType.WEB).redirectUri,
     )
 
     @Operation(
@@ -321,6 +368,32 @@ class AuthController(
         response: HttpServletResponse,
     ): ResponseEntity<Void> = completeBrowser(
         authService.completeBrowser(BrowserCallback(OidcProvider.KAKAO, code, null, state)),
+        response,
+    )
+
+    @Operation(
+        summary = "Google Web callback 처리",
+        description = "Google authorization code와 state를 검증한 뒤 Web 앱으로 인증 결과를 리다이렉트한다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "302", description = "Web 앱의 auth callback으로 리다이렉트", headers = [
+                Header(name = "Location", description = "SIGNED_IN 또는 SIGNUP_REQUIRED 결과를 포함한 Web URL"),
+                Header(name = "Set-Cookie", description = "HttpOnly refresh 또는 registration cookie"),
+            ]),
+            ApiResponse(responseCode = "400", description = "callback parameter 또는 처리 결과가 올바르지 않음", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+            ApiResponse(responseCode = "401", description = "state가 만료·사용되었거나 code/token 검증 실패", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ],
+    )
+    @GetMapping("/auth/oidc/google/callback")
+    fun completeGoogleAuthorization(
+        @Parameter(description = "Google authorization code", required = true)
+        @RequestParam code: String,
+        @Parameter(description = "로그인 시작 시 서버가 발급한 일회용 state", required = true)
+        @RequestParam state: String,
+        response: HttpServletResponse,
+    ): ResponseEntity<Void> = completeBrowser(
+        authService.completeBrowser(BrowserCallback(OidcProvider.GOOGLE, code, null, state)),
         response,
     )
 

@@ -135,11 +135,20 @@ preflight, and a rejected API/S3 preflight. The CORS value is also included in
 the published Lambda version description so a configuration-only change creates
 a new immutable version before the `live` alias moves.
 
-OIDC remains explicitly disabled in the Lambda environment. Kakao/Apple
-credentials, private keys, exact redirect URIs, web application origin, and
-cookie policy remain a separately approved change. Browser cookie behavior from
-localhost also depends on `SameSite`, `Secure`, and browser third-party-cookie
-policy even after CORS succeeds.
+OIDC is enabled in the Lambda environment. The deploy jobs require one shared
+repository variable `GOOGLE_WEB_CLIENT_ID`, one shared repository secret
+`GOOGLE_WEB_CLIENT_SECRET`, and an environment variable `GOOGLE_REDIRECT_URI`
+and `WEB_APP_ORIGIN` in each of the `dev` and `prod` GitHub environments. The
+web app origin is the absolute browser origin used after the OAuth callback;
+it must have no path or trailing slash. Register both exact HTTPS
+redirect URIs on the same Google Web OAuth client. The Google secret is only
+used by the backend for the browser authorization code exchange; native apps
+receive the Web Client ID and their platform OAuth client ID, never the secret.
+The Google Auth Platform audience must include test users while the app is in
+Testing; public login requires a published app with completed branding.
+Kakao/Apple credentials must still be supplied for their respective flows.
+Browser cookie behavior from localhost also depends on `SameSite`, `Secure`,
+and browser third-party-cookie policy.
 
 ## Rollback and recovery
 

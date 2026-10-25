@@ -38,6 +38,19 @@ Parameters:
     Type: String
     NoEcho: true
     MinLength: 1
+  GoogleWebClientId:
+    Type: String
+    MinLength: 1
+  GoogleWebClientSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  GoogleRedirectUri:
+    Type: String
+    AllowedPattern: '^https://[^ ]+/api/auth/oidc/google/callback$'
+  WebAppOrigin:
+    Type: String
+    AllowedPattern: '^https?://[^/ ]+$'
   EnablePublicApi:
     Type: String
     Default: "false"
@@ -194,7 +207,11 @@ Resources:
           POST_IMAGE_BUCKET: !Ref ImageBucket
           POST_IMAGE_REGION: !Ref AWS::Region
           CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
-          AUTH_OIDC_ENABLED: "false"
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
       Tags:
         Project: yappplus
         Environment: !Ref Environment
@@ -205,7 +222,7 @@ Resources:
     Properties:
       FunctionName: !Ref ApplicationFunction
       CodeSha256: !Ref ArtifactCodeSha256
-      Description: !Sub "Artifact ${ArtifactDigest}; CORS ${CorsAllowedOrigins}"
+      Description: !Sub "Artifact ${ArtifactDigest}; CORS ${CorsAllowedOrigins}; Web ${WebAppOrigin}"
 
   ApplicationAlias:
     Type: AWS::Lambda::Alias
