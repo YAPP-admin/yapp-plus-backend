@@ -138,7 +138,7 @@ data class AdminPostRecipientResponse(
     val name: String,
     val generationNumber: Int?,
     val position: Position?,
-    val isRead: Boolean,
+    val read: Boolean,
     val readAt: Instant?,
 )
 

@@ -2,6 +2,7 @@ package backend.yappplus.docs
 
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
+import backend.yappplus.post.AdminPostRecipientResponse
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
@@ -16,6 +17,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.Instant
 
 @SpringBootTest(
     classes = [YappplusApplication::class],
@@ -30,6 +32,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 @ApplyExtension(SpringExtension::class)
 internal class ApiDocumentationIntegrationTest @Autowired constructor(
     private val mockMvc: MockMvc,
+    private val responseMapper: tools.jackson.databind.ObjectMapper,
 ) : FunSpec({
     val objectMapper = JsonMapper.builder().build()
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
@@ -238,5 +241,22 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             }
         }
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
+    }
+
+    test("공지 수신자의 JSON read 필드는 OpenAPI에서도 필수이다") {
+        listOf(true, false).forEach { read ->
+            val response = AdminPostRecipientResponse(1, "수신자", null, null, read, Instant.EPOCH)
+            val json = objectMapper.readTree(responseMapper.writeValueAsString(response))
+            check(json.path("read").asBoolean() == read) { "실제 직렬화 결과: $json" }
+            check(!json.has("isRead"))
+        }
+
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schema = document.at("/components/schemas/AdminPostRecipientResponse")
+        check(schema.path("properties").has("read"))
+        check(!schema.path("properties").has("isRead"))
+        check("read" in schema.path("required").map { it.asText() }) {
+            "AdminPostRecipientResponse.read가 필수 응답 필드로 선언되지 않았습니다."
+        }
     }
 })

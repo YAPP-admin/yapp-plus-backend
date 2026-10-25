@@ -314,6 +314,8 @@
 
 목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable Position·읽음 여부/시각, `nextCursor`를 포함한다.
 
+각 수신자 항목의 `read`는 생략되지 않는 Boolean 필드다. 읽지 않았으면 `false`이며, 읽은 시각 `readAt`은 `null`일 수 있다.
+
 ### 공지 수정
 
 `PATCH /api/admin/generations/{generationId}/posts/{postId}`
