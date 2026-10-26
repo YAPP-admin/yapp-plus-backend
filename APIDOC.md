@@ -139,6 +139,7 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
+| `DELETE` | `/api/users/me` | 계정·동아리 통합 탈퇴 |
 | `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
@@ -158,6 +159,7 @@
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
+| `GET` | `/api/admin/users/{userId}/retained-history` | 탈퇴 사용자 보존 사유 이력 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
@@ -194,9 +196,9 @@
 
 `GET /api/attendance-scores/me`는 사용자 `Authorization: Bearer <access-token>`으로 현재 활동 기수의 PLAYER 본인만 조회한다. 요청 body·query·cookie는 없다. 성공 응답은 `200 application/json`이며 예시는 `{ "generationId": 12, "totalScore": 86, "attendanceCount": 3, "lateCount": 1, "absentCount": 0, "earlyLeaveCount": 1 }`이다. 총점은 100점에 삭제되지 않은 마감 세션의 확정 `scoreDelta`를 합산해 0점 하한을 적용한다. 공결은 출석 1회, 최종 결석은 결석 1회만 센다. 지각과 조퇴가 함께 확정되면 출석·지각·조퇴를 각각 1회 센다. 현재 기수가 없으면 `404 CURRENT_GENERATION_NOT_FOUND`, 활동 기수가 중복되면 `409 ACTIVE_GENERATION_CONFLICT`, 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_SCORE_NOT_ELIGIBLE`, 확정 기록·점수 또는 당시 자격의 무결성을 입증할 수 없으면 `500 ATTENDANCE_SCORE_INCONSISTENT`다. 인증 실패는 `401 AUTHENTICATION_FAILED`다. 내부 식별자와 DB 값은 오류 응답에 포함하지 않는다.
 
-TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
+TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. 새 PUT URL은 5분 동안 유효하다. 탈퇴 후 이미 발급된 URL로 S3 업로드에 성공해도 최종 제출은 거절된다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
 
-팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 운영진 `staffBearerAuth`로만 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl`과 `members[]`의 회원 ID·이름·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 승인하면 선택 팀원은 출석, 미선택 팀원은 결석이며 운영진의 개인별 정정이 우선한다. 미판단 사진이 있으면 출석 마감은 `409 TEAM_ATTENDANCE_PENDING`이다.
+팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 인증된 모든 Staff가 `staffBearerAuth`로 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl` (탈퇴자의 이름은 `null`)과 `members[]`의 회원 ID·이름 (탈퇴자는 `null`)·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 승인하면 선택 팀원은 출석, 미선택 팀원은 결석이며 운영진의 개인별 정정이 우선한다. 미판단 사진이 있으면 출석 마감은 `409 TEAM_ATTENDANCE_PENDING`이다.
 
 운영진 출결 정정 `PATCH .../attendance/{membershipId}`는 기존 `200` 빈 본문을 유지한다. JSON `{ "status", "reason?", "checkedInAt?", "earlyLeaveAt?" }`로 실제 도착·퇴장 시각을 정정할 수 있으며, 이미 마감된 기록의 점수는 다시 계산한다. 실제 시각 누락·역전, 공결 사유 누락 등 잘못된 요청은 `400 INVALID_ATTENDANCE_REQUEST`다. 출결 목록의 `scoreDelta`는 미마감 시 예상값, 마감 후 저장된 확정값이다.
 
@@ -314,7 +316,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 }
 ```
 
-응답은 `imageKey`, 15분 동안 유효한 `uploadUrl`, `expiresAt`, 그리고 PUT에 그대로 포함할 `signedHeaders`를 반환한다. JPEG/PNG만 허용하고 파일당 최대 크기는 10 MiB다. `Content-Length`는 서명하지 않으며 공지 귀속 시 S3의 실제 크기·MIME·SHA-256·magic bytes를 검증한다. 같은 key의 두 번째 업로드는 `If-None-Match: *`로 차단한다.
+응답은 `imageKey`, 5분 동안 유효한 `uploadUrl`, `expiresAt`, 그리고 PUT에 그대로 포함할 `signedHeaders`를 반환한다. JPEG/PNG만 허용하고 파일당 최대 크기는 10 MiB다. `Content-Length`는 서명하지 않으며 공지 귀속 시 S3의 실제 크기·MIME·SHA-256·magic bytes를 검증한다. 같은 key의 두 번째 업로드는 `If-None-Match: *`로 차단한다.
 
 ### 사용자 공지 목록
 
@@ -530,6 +532,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
   "userId": 100,
   "name": "홍길동",
   "phoneNumber": "+821012345678",
+  "accountDeleted": false,
   "signedUpAt": "2026-10-14T10:30:00Z",
   "reviewStatus": "APPROVED",
   "role": "PLAYER",
@@ -544,6 +547,8 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
   "rejectionReason": null
 }
 ```
+
+탈퇴한 계정은 상세 조회에서 `name`과 `phoneNumber`가 `null`, `accountDeleted`가 `true`다. 심사 대기 목록과 명단 후보에서는 제외되며 승인·거절 요청은 `409 MEMBER_CONFLICT`로 거절된다.
 
 `GET /api/admin/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, 원본 전화번호와 상태를 포함한다.
 
@@ -1006,6 +1011,22 @@ body 없이 HttpOnly refresh cookie를 전송한다.
 - `400 INVALID_REQUEST`: JSON 오류
 
 Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반환한다.
+
+## 11. 계정·동아리 통합 탈퇴
+
+`DELETE /api/users/me`
+
+`Authorization: Bearer <access-token>`이 필요하다. 요청 본문은 없다. 현재 계정에 연결된 모든 기수 Membership을 `WITHDRAWN`으로 바꾸고 모든 사용자 세션을 폐기한다. 이름, 전화번호, OIDC subject/email, 가입 신청 및 명단·공지 수신자·팀 사진 명단에 복제된 이름과 전화번호를 비식별화하며 User와 운영·출결·심사 이력의 연결 ID는 보존한다. 기수 Membership이 없거나 가입 심사가 대기·거절 상태여도 탈퇴할 수 있다. Web refresh cookie가 있으면 만료된 `Set-Cookie`를 반환한다. Native 앱은 보관한 token을 삭제한다.
+
+- `204 No Content`: 탈퇴 완료. 응답 본문 없음
+- `401 AUTHENTICATION_FAILED`: access token 누락·만료·폐기, 또는 이미 탈퇴한 계정의 token
+- `503 USER_WITHDRAWAL_FAILED`: 저장소 오류로 탈퇴가 완료되지 않음
+
+재가입은 새 User와 새 승인 절차로 시작한다. 기존 이력은 새 계정에 연결하지 않는다. 이전에 발급된 presigned GET/PUT URL은 만료 시각까지 S3에서 철회할 수 없다. 새 URL의 유효 시간은 최대 5분이다. 배포 전에 발급된 15분 URL은 해당 URL의 만료 시각까지 사용할 수 있으나, 탈퇴 후 팀 사진 최종 제출은 거절된다.
+
+`GET /api/admin/users/{userId}/retained-history?cursor=&size=20`
+
+인증된 모든 Staff에게 `staffBearerAuth`로 보존된 자유 입력 사유를 제공한다. `userId`는 필수 path parameter, `cursor`는 직전 응답의 `nextCursor`, `size`는 1–100이다. `200` 응답은 `{ "items": [{ "sourceType", "sourceId", "occurredAt", "reason" }], "nextCursor": null }` 형식이다. 이력은 최신 시각부터 정렬하며 이름·전화번호·OIDC 식별자는 반환하지 않는다. 이력이 없으면 빈 배열을 반환한다. `400 INVALID_HISTORY_REQUEST`는 잘못된 cursor/size, `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증 실패, `404 USER_NOT_FOUND`는 존재하지 않는 User, `503 RETAINED_HISTORY_UNAVAILABLE`은 저장소 오류다. 보존된 팀 사진 원본은 기존 Staff 전용 팀 사진 조회 API의 `readUrl`로 열람한다.
 
 ## API 변경 체크리스트
 

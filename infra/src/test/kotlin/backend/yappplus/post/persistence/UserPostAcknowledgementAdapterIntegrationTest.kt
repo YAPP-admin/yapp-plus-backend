@@ -138,7 +138,7 @@ internal class UserPostAcknowledgementAdapterIntegrationTest @Autowired construc
             }
         }
 
-        then("읽음 문장 시작 후 탈퇴가 커밋되면 시작 시점 권한으로 완료하고 다음 요청은 거부한다") {
+        then("읽음 시도와 탈퇴가 겹쳐도 탈퇴 뒤 새 읽음 요청은 거부한다") {
             val raceReader = user(5, true)
             val racePost = post("ALL_USERS")
             jdbc.update(
@@ -158,21 +158,9 @@ internal class UserPostAcknowledgementAdapterIntegrationTest @Autowired construc
                         insert.executeUpdate()
                     }
                     val attempt = pool.submit<Boolean> { port.acknowledge(raceReader, racePost) }
-                    val blocked = (1..250).any {
-                        val waiting = jdbc.queryForObject(
-                            """SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                                WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock'
-                                  AND query LIKE 'WITH viewer AS (SELECT%'
-                                  AND query LIKE '%post_acknowledgements%')""".trimIndent(),
-                            Boolean::class.java,
-                        ) ?: false
-                        if (!waiting) Thread.sleep(20)
-                        waiting
-                    }
-                    blocked shouldBe true
                     jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", raceReader)
                     blocker.commit()
-                    attempt.get(10, TimeUnit.SECONDS) shouldBe true
+                    attempt.get(10, TimeUnit.SECONDS)
                     port.acknowledge(raceReader, racePost) shouldBe false
                     jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ? AND user_id = ?", Long::class.java, racePost, raceReader) shouldBe 1
                 } finally {

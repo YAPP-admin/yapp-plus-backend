@@ -56,6 +56,7 @@ class UserPostAcknowledgementService(private val port: UserPostAcknowledgementPo
 
 /** The same access decision is used by list, detail, and acknowledgement use cases. */
 interface UserPostAccessPort {
+    fun <T : Any> withActiveUser(userId: Long, block: () -> T): T = block()
     fun canRead(userId: Long, postId: Long): Boolean
     fun findVisiblePage(userId: Long, type: PostCategoryCode?, cursor: UserPostCursor?, size: Int): UserPostPage
     fun findVisibleDetail(userId: Long, postId: Long): UserPostDetailRecord?
@@ -64,7 +65,11 @@ interface UserPostAccessPort {
 class UserPostService(private val port: UserPostAccessPort, private val storage: PostImageStoragePort, private val clock: Clock) {
     fun canRead(userId: Long, postId: Long): Boolean = port.canRead(userId, postId)
 
-    fun findDetail(userId: Long, postId: Long): UserPostDetailView {
+    fun findDetail(userId: Long, postId: Long): UserPostDetailView = port.withActiveUser(userId) {
+        findDetailAuthorized(userId, postId)
+    }
+
+    private fun findDetailAuthorized(userId: Long, postId: Long): UserPostDetailView {
         require(userId > 0) { "userId must be positive." }
         val detail = port.findVisibleDetail(userId, postId) ?: throw UserPostNotFoundException()
         return UserPostDetailView(

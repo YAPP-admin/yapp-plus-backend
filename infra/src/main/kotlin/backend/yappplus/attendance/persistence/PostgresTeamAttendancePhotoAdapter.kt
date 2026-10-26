@@ -11,6 +11,7 @@ import java.time.Instant
 @Repository
 internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate) : TeamPhotoPort {
     override fun reserve(command: TeamPhotoPresignCommand, imageKey: String, expiresAt: Instant) {
+        requireActiveUser(command.userId.value)
         val session = session(command.sessionId, lock = true)
         val member = member(session.generationId, command.userId.value)
         requireOpenTeam(session)
@@ -27,6 +28,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         val upload = jdbc.query(
             """SELECT u.session_id, m.user_id, u.image_key, u.content_type, u.size_bytes, u.checksum_sha256
                 FROM team_attendance_photo_uploads u JOIN memberships m ON m.id = u.uploader_membership_id
+                JOIN users account ON account.id = m.user_id AND account.deleted_at IS NULL
                 WHERE u.image_key = ? AND u.session_id = ? AND m.user_id = ? AND u.submitted_at IS NULL
                   AND u.expires_at > clock_timestamp()""",
             { rs, _ -> TeamPhotoUploadReservation(rs.getLong(1), command.userId, rs.getString(3), rs.getString(4), rs.getLong(5), rs.getString(6)) },
@@ -36,6 +38,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
     }
 
     override fun submit(command: TeamPhotoSubmitCommand, inspected: TeamPhotoInspect): TeamPhotoSubmitted {
+        requireActiveUser(command.userId.value)
         val session = session(command.sessionId, lock = true)
         requireOpenTeam(session)
         val member = member(session.generationId, command.userId.value)
@@ -47,7 +50,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         ).singleOrNull() ?: throw TeamPhotoUnavailableException("Upload reservation is unavailable.")
         if (reservation.second != member.teamId) throw TeamPhotoUnavailableException("Team has changed.")
         val roster = jdbc.query(
-            """SELECT m.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id
+            """SELECT m.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
                 WHERE m.generation_id = ? AND m.team_id = ? AND m.status = 'PLAYER' ORDER BY m.id FOR SHARE OF m""",
             { rs, _ -> rs.getLong(1) to rs.getString(2) }, session.generationId, member.teamId,
         )
@@ -199,6 +202,14 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         "SELECT id, team_id FROM memberships WHERE generation_id = ? AND user_id = ? AND status = 'PLAYER' AND team_id IS NOT NULL FOR SHARE",
         { rs, _ -> Member(rs.getLong(1), rs.getLong(2)) }, generationId, userId,
     ).singleOrNull() ?: throw TeamPhotoNotEligibleException()
+
+    private fun requireActiveUser(userId: Long) {
+        val active = jdbc.query(
+            "SELECT deleted_at FROM users WHERE id = ? FOR UPDATE",
+            { rs, _ -> rs.getTimestamp(1) == null }, userId,
+        ).singleOrNull() == true
+        if (!active) throw TeamPhotoNotEligibleException()
+    }
 
     private fun dbNow(): Instant = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
     private data class Session(val id: Long, val generationId: Long, val type: String, val startsAt: Instant, val endsAt: Instant, val closedAt: Instant?)

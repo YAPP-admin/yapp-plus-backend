@@ -97,6 +97,7 @@ class ApiContractCustomizer {
             "backend.yappplus.attendance",
             "backend.yappplus.member.application",
             "backend.yappplus.attendance.application",
+            "backend.yappplus.user.application",
         )
 
         val operationErrors = mapOf(
@@ -108,6 +109,8 @@ class ApiContractCustomizer {
             "DELETE /api/admin/generations/{generationId}/sessions/{sessionId}" to mapOf("404" to "SESSION_NOT_FOUND", "409" to "SESSION_DELETE_CONFLICT"),
             "GET /api/admin/membership-approvals" to mapOf("400" to "INVALID_MEMBER_REQUEST"),
             "GET /api/admin/membership-approvals/{memberId}" to mapOf("404" to "MEMBER_NOT_FOUND"),
+            "GET /api/admin/users/{userId}/retained-history" to mapOf("400" to "INVALID_HISTORY_REQUEST", "404" to "USER_NOT_FOUND", "503" to "RETAINED_HISTORY_UNAVAILABLE"),
+            "DELETE /api/users/me" to mapOf("503" to "USER_WITHDRAWAL_FAILED"),
             "GET /api/admin/membership-approvals/{memberId}/roster-candidates" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND"),
             "POST /api/admin/membership-approvals/{memberId}/approve" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND", "409" to "MEMBER_CONFLICT"),
             "POST /api/admin/membership-approvals/{memberId}/reject" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND", "409" to "MEMBER_CONFLICT"),

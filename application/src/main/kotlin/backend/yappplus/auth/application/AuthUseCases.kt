@@ -30,6 +30,7 @@ class AuthService(
     private val sessionPort: SessionPort,
     private val clock: Clock,
     private val registrationTokenTtlSeconds: Long = 600,
+    private val authenticationDecisionPort: AuthenticationDecisionPort? = null,
 ) {
     fun authenticateNative(command: AuthenticateNativeCommand): AuthenticationResult {
         val now = clock.instant()
@@ -78,6 +79,7 @@ class AuthService(
     }
 
     private fun authenticate(identity: OidcIdentity, now: java.time.Instant): AuthenticationResult {
+        authenticationDecisionPort?.let { return it.authenticate(identity, now, registrationTokenTtlSeconds) }
         val user = userPort.find(identity.provider, identity.subject)
         return if (user == null) {
             AuthenticationResult.SignupRequired(

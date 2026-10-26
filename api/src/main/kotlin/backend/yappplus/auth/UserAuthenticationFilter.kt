@@ -18,6 +18,7 @@ class UserAuthenticationFilter(
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
         (request.requestPath() !in USER_SESSION_PATHS &&
             !request.requestPath().startsWith("/api/posts/") &&
+            request.requestPath() != "/api/users/me" &&
             !TEAM_PHOTO_PATH.matches(request.requestPath())) ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in authenticatedMethods(request.requestPath())
@@ -63,6 +64,7 @@ class UserAuthenticationFilter(
         fun authenticatedMethods(path: String): Set<String> =
             when {
                 path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path) -> READ_METHODS + HttpMethod.POST.name()
+                path == "/api/users/me" -> setOf(HttpMethod.DELETE.name())
                 POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
                 else -> READ_METHODS
             }

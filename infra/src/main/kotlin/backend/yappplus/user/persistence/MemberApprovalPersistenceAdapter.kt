@@ -51,10 +51,11 @@ internal class MemberApprovalPersistenceAdapter(
     @Transactional(readOnly = true)
     override fun findRosterCandidates(memberId: MemberId, generationId: Long): List<RosterCandidateView> {
         val member = memberRepository.findById(memberId.value).orElse(null) ?: return emptyList()
+        if (member.user.deletedAt != null) return emptyList()
         return rosterRepository.findByGenerationIdAndNameAndPhoneNumberAndStatus(
             generationId = generationId,
-            name = member.user.name.trim(),
-            phoneNumber = member.user.phoneNumber,
+            name = requireNotNull(member.user.name).trim(),
+            phoneNumber = requireNotNull(member.user.phoneNumber),
             status = GenerationRosterEntryStatus.AVAILABLE,
         ).map { entry ->
             RosterCandidateView(
@@ -69,8 +70,14 @@ internal class MemberApprovalPersistenceAdapter(
 
     @Transactional
     override fun approve(command: ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView {
+        val userId = memberRepository.findUserId(command.memberId.value)
+            ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
+        val user = userRepository.findForUpdate(userId)
+            ?: throw MemberConflictException("Member account is unavailable.")
+        if (user.deletedAt != null) throw MemberConflictException("Member account has been withdrawn.")
         val entity = memberRepository.findForUpdate(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
+        if (entity.user.id != user.id) throw MemberConflictException("Member account changed during approval.")
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
             throw MemberConflictException("Member has already been reviewed.")
         }
@@ -89,7 +96,7 @@ internal class MemberApprovalPersistenceAdapter(
                 if (roster.status != GenerationRosterEntryStatus.AVAILABLE) {
                     throw MemberConflictException("Roster entry is not available.")
                 }
-                if (roster.name.trim() != entity.user.name.trim() || roster.phoneNumber != entity.user.phoneNumber) {
+                if (roster.name?.trim() != requireNotNull(entity.user.name).trim() || roster.phoneNumber != entity.user.phoneNumber) {
                     throw InvalidMemberApprovalException("Roster entry does not match the member.")
                 }
                 generationId = roster.generationId
@@ -133,7 +140,6 @@ internal class MemberApprovalPersistenceAdapter(
             InvalidMemberApprovalException("Generation was not found: $it")
         } }
         if (generation != null) {
-            userRepository.findForUpdate(requireNotNull(entity.user.id))
             val existing = membershipRepository.findByMember_IdAndGeneration_Id(requireNotNull(entity.id), requireNotNull(generation.id))
             if (existing != null) throw MemberConflictException("Membership already exists for this generation.")
             val (joinedAs, status) = when (command.role) {
@@ -176,8 +182,14 @@ internal class MemberApprovalPersistenceAdapter(
 
     @Transactional
     override fun reject(command: RejectMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView {
+        val userId = memberRepository.findUserId(command.memberId.value)
+            ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
+        val user = userRepository.findForUpdate(userId)
+            ?: throw MemberConflictException("Member account is unavailable.")
+        if (user.deletedAt != null) throw MemberConflictException("Member account has been withdrawn.")
         val entity = memberRepository.findForUpdate(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
+        if (entity.user.id != user.id) throw MemberConflictException("Member account changed during review.")
         if (entity.reviewStatus != MemberReviewStatus.PENDING) {
             throw MemberConflictException("Member has already been reviewed.")
         }
@@ -207,8 +219,8 @@ internal class MemberApprovalPersistenceAdapter(
 private fun MemberJpaEntity.toPendingView(): PendingMemberView = PendingMemberView(
     memberId = requireNotNull(id),
     userId = requireNotNull(user.id),
-    name = user.name,
-    phoneNumber = user.phoneNumber,
+    name = requireNotNull(user.name),
+    phoneNumber = requireNotNull(user.phoneNumber),
     signedUpAt = createdAt,
 )
 
@@ -218,6 +230,7 @@ private fun MemberJpaEntity.toDetailView(membershipRepository: MembershipJpaRepo
         userId = requireNotNull(user.id),
         name = user.name,
         phoneNumber = user.phoneNumber,
+    accountDeleted = user.deletedAt != null,
         signedUpAt = createdAt,
         reviewStatus = reviewStatus,
         role = role,
