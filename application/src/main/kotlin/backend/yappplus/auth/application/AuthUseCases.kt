@@ -31,6 +31,7 @@ class AuthService(
     private val clock: Clock,
     private val registrationTokenTtlSeconds: Long = 600,
     private val authenticationDecisionPort: AuthenticationDecisionPort? = null,
+    private val handoffAuthenticationPort: HandoffAuthenticationPort? = null,
 ) {
     fun authenticateNative(command: AuthenticateNativeCommand): AuthenticationResult {
         val now = clock.instant()
@@ -53,6 +54,7 @@ class AuthService(
 
     fun authenticateHandoff(command: AuthenticateHandoffCommand): AuthenticationResult {
         val now = clock.instant()
+        handoffAuthenticationPort?.let { return it.authenticate(command.code, now, registrationTokenTtlSeconds) }
         return authenticate(oidcPort.consumeMobileHandoff(command.code), now)
     }
 

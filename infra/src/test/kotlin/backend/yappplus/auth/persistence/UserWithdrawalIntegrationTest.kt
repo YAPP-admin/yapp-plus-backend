@@ -1,6 +1,8 @@
 package backend.yappplus.auth.persistence
 
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
+import backend.yappplus.auth.application.AuthenticationDecisionPort
+import backend.yappplus.auth.application.AuthenticationResult
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionInvalidException
@@ -43,6 +45,7 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
     private val sessions: SessionPort,
     private val registrations: RegistrationTokenPort,
     private val authentication: AccessTokenAuthenticationPort,
+    private val decision: AuthenticationDecisionPort,
     private val withdrawal: UserWithdrawalPort,
     private val retainedHistory: RetainedHistoryPort,
     private val photos: TeamPhotoPort,
@@ -58,6 +61,7 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
     val teamIds = mutableListOf<Long>()
 
     afterSpec {
+        jdbc.update("DELETE FROM registration_tokens WHERE oidc_subject LIKE 'withdrawal-%'")
         createdIds.forEach { id ->
             jdbc.update("DELETE FROM team_attendance_photo_members WHERE membership_id IN (SELECT id FROM memberships WHERE user_id = ?)", id)
             jdbc.update("DELETE FROM team_attendance_photos WHERE uploader_membership_id IN (SELECT id FROM memberships WHERE user_id = ?)", id)
@@ -227,6 +231,41 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
                     jdbc.queryForObject("SELECT COUNT(*) FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL", Long::class.java, raceUser.id) shouldBe 0L
                     authentication.authenticate(initial.accessToken, now.plusSeconds(3)) shouldBe null
                     renewed.getOrNull()?.let { authentication.authenticate(it.accessToken, now.plusSeconds(3)) shouldBe null }
+                }
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    given("OIDC 로그인 판정과 계정 탈퇴가 동시에 시작되면") {
+        val raceIdentity = OidcIdentity(OidcProvider.KAKAO, "withdrawal-login-race", null)
+        val raceUser = users.create("로그인 경합 사용자", "+821099990678", raceIdentity)
+        createdIds += raceUser.id
+
+        `when`("두 요청을 같은 시작 신호로 실행하면") {
+            val executor = Executors.newFixedThreadPool(2)
+            val start = CountDownLatch(1)
+            try {
+                val login = executor.submit<AuthenticationResult> {
+                    start.await()
+                    decision.authenticate(raceIdentity, now.plusSeconds(1), 600)
+                }
+                val deletion = executor.submit {
+                    start.await()
+                    withdrawal.withdraw(UserId(raceUser.id), now.plusSeconds(2))
+                }
+                start.countDown()
+                val loginResult = login.get(15, TimeUnit.SECONDS)
+                deletion.get(15, TimeUnit.SECONDS)
+
+                then("이전 계정의 세션은 남지 않고 후행 로그인은 새 가입으로 처리한다") {
+                    when (loginResult) {
+                        is AuthenticationResult.SignedIn -> loginResult.user.id shouldBe raceUser.id
+                        is AuthenticationResult.SignupRequired -> loginResult.grant.identity shouldBe raceIdentity
+                    }
+                    users.find(raceIdentity.provider, raceIdentity.subject) shouldBe null
+                    jdbc.queryForObject("SELECT COUNT(*) FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL", Long::class.java, raceUser.id) shouldBe 0L
                 }
             } finally {
                 executor.shutdownNow()

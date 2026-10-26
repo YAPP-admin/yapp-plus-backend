@@ -86,6 +86,26 @@ class AuthServiceTest : FunSpec({
         error.reason shouldBe "REQUIRED"
         registrations.consumedCount shouldBe 0
     }
+
+    test("모바일 handoff 인증은 소비와 로그인 판정을 묶은 포트에 위임한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "handoff-subject", null)
+        val grant = RegistrationGrant("new-registration", identity, now.plusSeconds(600))
+        var receivedCode: String? = null
+        val service = AuthService(
+            FakeOidc(identity), FakeUsers(null), FakeRegistrations(),
+            RegistrationCompletionPort { _, _, _, _ -> error("사용하지 않음") },
+            FakeSessions(), clock,
+            handoffAuthenticationPort = HandoffAuthenticationPort { code, at, ttl ->
+                receivedCode = code
+                at shouldBe now
+                ttl shouldBe 600
+                AuthenticationResult.SignupRequired(grant)
+            },
+        )
+
+        service.authenticateHandoff(AuthenticateHandoffCommand("handoff-code")) shouldBe AuthenticationResult.SignupRequired(grant)
+        receivedCode shouldBe "handoff-code"
+    }
 }) {
     companion object {
         private fun service(

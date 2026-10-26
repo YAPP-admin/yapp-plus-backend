@@ -79,6 +79,10 @@ fun interface AuthenticationDecisionPort {
     fun authenticate(identity: OidcIdentity, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult
 }
 
+fun interface HandoffAuthenticationPort {
+    fun authenticate(code: String, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult
+}
+
 /** Commits the token consumption, user creation, and session issuance as one unit. */
 fun interface RegistrationCompletionPort {
     fun complete(token: String, name: String, phoneNumber: String, now: Instant): RegistrationCompletion

@@ -6,7 +6,16 @@ import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.member.application.ApproveMemberCommand
+import backend.yappplus.member.application.MemberApprovalPort
+import backend.yappplus.member.application.MemberApprovalType
+import backend.yappplus.member.application.MemberConflictException
+import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.MemberId
+import backend.yappplus.user.MemberRole
+import backend.yappplus.user.UserId
+import backend.yappplus.user.application.UserWithdrawalPort
 import backend.yappplus.staff.application.StaffAuthenticationService
 import backend.yappplus.staff.application.StaffLoginCommand
 import io.kotest.core.extensions.ApplyExtension
@@ -25,6 +34,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(
     classes = [YappplusApplication::class],
@@ -42,18 +54,24 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
     private val users: UserPort,
     private val sessions: SessionPort,
     private val authentication: AccessTokenAuthenticationPort,
+    private val withdrawal: UserWithdrawalPort,
+    private val approval: MemberApprovalPort,
     private val staffAuthentication: StaffAuthenticationService,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     val ids = mutableListOf<Long>()
     val staffIds = mutableListOf<Long>()
+    val generationIds = mutableListOf<Long>()
     afterSpec {
         ids.forEach { id ->
             jdbc.update("DELETE FROM auth_sessions WHERE user_id = ?", id)
+            jdbc.update("DELETE FROM membership_status_histories WHERE membership_id IN (SELECT id FROM memberships WHERE user_id = ?)", id)
+            jdbc.update("DELETE FROM memberships WHERE user_id = ?", id)
             jdbc.update("DELETE FROM member_review_histories WHERE member_id IN (SELECT id FROM members WHERE user_id = ?)", id)
             jdbc.update("DELETE FROM members WHERE user_id = ?", id)
             jdbc.update("DELETE FROM users WHERE id = ?", id)
         }
+        generationIds.forEach { jdbc.update("DELETE FROM generations WHERE id = ?", it) }
         staffIds.forEach { id ->
             jdbc.update("DELETE FROM staff_sessions WHERE staff_id = ?", id)
             jdbc.update("DELETE FROM staff WHERE id = ?", id)
@@ -109,6 +127,62 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken"))
                     .andExpect(status().isNotFound)
                     .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"))
+            }
+        }
+    }
+
+    listOf("승인", "거절").forEach { reviewType ->
+        given("심사 $reviewType 요청과 계정 탈퇴가 동시에 시작되면") {
+            val user = users.create(
+                "심사 경합 사용자", if (reviewType == "승인") "+821099990179" else "+821099990279",
+                OidcIdentity(OidcProvider.KAKAO, "withdrawal-review-${reviewType}", null),
+            )
+            ids += user.id
+            val memberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, user.id)!!
+            val staffId = jdbc.queryForObject(
+                "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+                Long::class.java, "withdrawal-review-${user.id}",
+            )!!
+            staffIds += staffId
+            val generationId = if (reviewType == "승인") jdbc.queryForObject(
+                "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (?, '심사 경합 기수', '2026-01-01', '2026-12-31') RETURNING id",
+                Long::class.java, user.id + 200000,
+            )!!.also { generationIds += it } else null
+
+            `when`("같은 시작 신호로 두 요청을 실행하면") {
+                val executor = Executors.newFixedThreadPool(2)
+                val start = CountDownLatch(1)
+                try {
+                    val review = executor.submit<kotlin.Result<Unit>> {
+                        start.await()
+                        runCatching {
+                            if (reviewType == "승인") {
+                                approval.approve(
+                                    ApproveMemberCommand(MemberId(memberId), MemberApprovalType.MANUAL, MemberRole.PLAYER, null, null, generationId, null),
+                                    staffId, Instant.now(),
+                                )
+                            } else {
+                                approval.reject(RejectMemberCommand(MemberId(memberId), "심사 경합 사유"), staffId, Instant.now())
+                            }
+                            Unit
+                        }
+                    }
+                    val deletion = executor.submit {
+                        start.await()
+                        withdrawal.withdraw(UserId(user.id), Instant.now())
+                    }
+                    start.countDown()
+                    val reviewResult = review.get(15, TimeUnit.SECONDS)
+                    deletion.get(15, TimeUnit.SECONDS)
+
+                    then("탈퇴 커밋 뒤 활성 Membership이 남지 않고 심사 요청은 직렬화된다") {
+                        reviewResult.exceptionOrNull()?.let { (it is MemberConflictException) shouldBe true }
+                        jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM users WHERE id = ?", Boolean::class.java, user.id) shouldBe true
+                        jdbc.queryForObject("SELECT COUNT(*) FROM memberships WHERE user_id = ? AND status <> 'WITHDRAWN'", Long::class.java, user.id) shouldBe 0L
+                    }
+                } finally {
+                    executor.shutdownNow()
+                }
             }
         }
     }

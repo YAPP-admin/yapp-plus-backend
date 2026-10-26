@@ -8,6 +8,7 @@ import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.AuthenticationDecisionPort
+import backend.yappplus.auth.application.HandoffAuthenticationPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.staff.StaffAuthenticationFilter
@@ -33,6 +34,7 @@ import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.post.application.UserPostAcknowledgementPort
 import backend.yappplus.post.application.UserPostAcknowledgementService
 import backend.yappplus.post.application.UserPostService
+import org.springframework.beans.factory.ObjectProvider
 import backend.yappplus.user.application.UserWithdrawalPort
 import backend.yappplus.user.application.UserWithdrawalService
 import backend.yappplus.user.application.RetainedHistoryPort
@@ -84,6 +86,7 @@ class AuthConfiguration {
         registrationCompletionPort: RegistrationCompletionPort,
         sessionPort: SessionPort,
         authenticationDecisionPort: AuthenticationDecisionPort,
+        handoffAuthenticationPort: ObjectProvider<HandoffAuthenticationPort>,
         properties: ApiAuthProperties,
     ): AuthService = AuthService(
         oidcPort = oidcPort,
@@ -94,6 +97,7 @@ class AuthConfiguration {
         clock = Clock.systemUTC(),
         registrationTokenTtlSeconds = properties.token.registrationTtlSeconds,
         authenticationDecisionPort = authenticationDecisionPort,
+        handoffAuthenticationPort = handoffAuthenticationPort.getIfAvailable(),
     )
 
     @Bean
