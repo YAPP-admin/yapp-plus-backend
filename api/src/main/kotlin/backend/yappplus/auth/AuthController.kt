@@ -351,7 +351,7 @@ class AuthController(
                 description = "Web 앱의 auth callback으로 리다이렉트",
                 headers = [
                     Header(name = "Location", description = "SIGNED_IN 또는 SIGNUP_REQUIRED 결과를 포함한 Web URL"),
-                    Header(name = "Set-Cookie", description = "HttpOnly refresh 또는 registration cookie"),
+                    Header(name = "Set-Cookie", description = "SIGNED_IN: 기존 registration cookie 만료와 HttpOnly refresh cookie 발급. SIGNUP_REQUIRED: HttpOnly registration cookie 발급"),
                 ],
             ),
             ApiResponse(
@@ -386,7 +386,7 @@ class AuthController(
         value = [
             ApiResponse(responseCode = "302", description = "Web 앱의 auth callback으로 리다이렉트", headers = [
                 Header(name = "Location", description = "SIGNED_IN 또는 SIGNUP_REQUIRED 결과를 포함한 Web URL"),
-                Header(name = "Set-Cookie", description = "HttpOnly refresh 또는 registration cookie"),
+                Header(name = "Set-Cookie", description = "SIGNED_IN: 기존 registration cookie 만료와 HttpOnly refresh cookie 발급. SIGNUP_REQUIRED: HttpOnly registration cookie 발급"),
             ]),
             ApiResponse(responseCode = "400", description = "callback parameter 또는 처리 결과가 올바르지 않음", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
             ApiResponse(responseCode = "401", description = "state가 만료·사용되었거나 code/token 검증 실패", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
@@ -425,7 +425,7 @@ class AuthController(
                 description = "Web auth callback 또는 Android custom scheme으로 리다이렉트",
                 headers = [
                     Header(name = "Location", description = "Web 결과 URL 또는 Android handoffCode URI"),
-                    Header(name = "Set-Cookie", description = "Web 흐름에서만 설정되는 HttpOnly refresh 또는 registration cookie"),
+                    Header(name = "Set-Cookie", description = "Web SIGNED_IN: 기존 registration cookie 만료와 HttpOnly refresh cookie 발급. Web SIGNUP_REQUIRED: HttpOnly registration cookie 발급. Android: 설정 없음"),
                 ],
             ),
             ApiResponse(
@@ -490,7 +490,7 @@ class AuthController(
 
     @Operation(
         summary = "User 가입 완료",
-        description = "이름·전화번호가 유효하고 User 저장에 성공하면 일회용 가입 토큰을 소비해 세션을 발급한다. 입력 오류나 저장 충돌 후에는 만료 전 토큰으로 재시도할 수 있다.",
+        description = "가입 토큰 소비, User/Member 생성, 세션 저장을 한 트랜잭션으로 완료한다. 입력 오류·저장 충돌·세션 저장 실패로 롤백되면 만료 전 토큰으로 재시도할 수 있다. 커밋 후 응답이 유실되면 새 OIDC 로그인으로 기존 User 세션을 발급받는다.",
     )
     @ApiResponses(
         value = [
@@ -517,7 +517,7 @@ class AuthController(
             ),
             ApiResponse(
                 responseCode = "500",
-                description = "USER_REGISTRATION_FAILED. 분류할 수 없는 가입 영속성 오류",
+                description = "USER_REGISTRATION_FAILED. 가입 또는 세션 저장·커밋 오류",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
         ],
@@ -717,6 +717,7 @@ class AuthController(
         val outcome = result.result ?: throw OidcAuthenticationException("Browser authentication result is missing.")
         val redirectPath = when (outcome) {
             is AuthenticationResult.SignedIn -> {
+                response.addHeader(HttpHeaders.SET_COOKIE, expiredCookie(authProperties.cookie.registrationName).toString())
                 response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(outcome.session.refreshToken).toString())
                 "auth/callback?result=SIGNED_IN"
             }

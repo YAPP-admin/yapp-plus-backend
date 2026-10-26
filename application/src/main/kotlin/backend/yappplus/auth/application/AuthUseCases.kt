@@ -67,8 +67,8 @@ class AuthService(
         } catch (_: IllegalArgumentException) {
             throw InvalidRegistrationFieldException("phoneNumber", "INVALID_FORMAT")
         }
-        val user = registrationCompletionPort.complete(command.registrationToken, name.value, phoneNumber.value, now)
-        return AuthenticationResult.SignedIn(user, sessionPort.issue(user.id, now))
+        val completion = registrationCompletionPort.complete(command.registrationToken, name.value, phoneNumber.value, now)
+        return AuthenticationResult.SignedIn(completion.user, completion.session)
     }
 
     fun renew(command: RenewSessionCommand): SessionTokens = sessionPort.renew(command.refreshToken, clock.instant())

@@ -98,7 +98,8 @@ class AuthServiceTest : FunSpec({
             users,
             registrations,
             RegistrationCompletionPort { token, name, phoneNumber, now ->
-                users.create(name, phoneNumber, registrations.consume(token, now))
+                val user = users.create(name, phoneNumber, registrations.consume(token, now))
+                RegistrationCompletion(user, sessions.issue(user.id, now))
             },
             sessions,
             Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),

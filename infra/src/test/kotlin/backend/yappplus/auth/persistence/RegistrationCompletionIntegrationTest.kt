@@ -2,20 +2,13 @@ package backend.yappplus.auth.persistence
 
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
-import backend.yappplus.auth.application.AuthService
-import backend.yappplus.auth.application.BrowserAuthentication
-import backend.yappplus.auth.application.BrowserAuthorization
-import backend.yappplus.auth.application.BrowserCallback
-import backend.yappplus.auth.application.ClientType
-import backend.yappplus.auth.application.NativeOidcCredential
-import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
-import backend.yappplus.auth.application.RegisterUserCommand
 import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.RegistrationTokenInvalidException
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
+import backend.yappplus.auth.application.UserRegistrationPersistenceException
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.user.OidcProvider
 import io.kotest.assertions.throwables.shouldThrow
@@ -23,12 +16,15 @@ import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
+import jakarta.persistence.EntityManager
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
-import java.time.Clock
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.TransactionSystemException
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -46,6 +42,9 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
     private val completion: RegistrationCompletionPort,
     private val registrations: RegistrationTokenPort,
     private val users: UserPort,
+    private val sessions: SessionPort,
+    private val transactionManager: PlatformTransactionManager,
+    private val entityManager: EntityManager,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-14T00:00:00Z")
@@ -53,6 +52,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
     fun cleanRegistrationRows() {
         val matchingUsers = "SELECT id FROM users WHERE oidc_subject LIKE 'field-error-%'"
         jdbc.update("DELETE FROM member_review_histories WHERE member_id IN (SELECT id FROM members WHERE user_id IN ($matchingUsers))")
+        jdbc.update("DELETE FROM auth_sessions WHERE user_id IN ($matchingUsers)")
         jdbc.update("DELETE FROM members WHERE user_id IN ($matchingUsers)")
         jdbc.update("DELETE FROM users WHERE oidc_subject LIKE 'field-error-%'")
         jdbc.update("DELETE FROM registration_tokens WHERE oidc_subject LIKE 'field-error-%'")
@@ -79,7 +79,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                     sha256(newToken),
                 ) shouldBe 1
 
-                completion.complete(newToken, "새 사용자", "+821011110002", now).phoneNumber shouldBe "+821011110002"
+                completion.complete(newToken, "새 사용자", "+821011110002", now).user.phoneNumber shouldBe "+821011110002"
                 shouldThrow<RegistrationTokenInvalidException> {
                     completion.complete(newToken, "새 사용자", "+821011110003", now)
                 }
@@ -115,7 +115,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                 val results = listOf("+821011110006", "+821011110007").map { phone ->
                     executor.submit<Result<Long>> {
                         start.await()
-                        runCatching { completion.complete(token, "동시 사용자", phone, now).id }
+                        runCatching { completion.complete(token, "동시 사용자", phone, now).user.id }
                     }
                 }
                 start.countDown()
@@ -132,44 +132,140 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                     Int::class.java,
                     identity.subject,
                 ) shouldBe 1
+                jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE oidc_subject = ?)",
+                    Int::class.java,
+                    identity.subject,
+                ) shouldBe 1
             } finally {
                 executor.shutdownNow()
             }
         }
     }
 
-    given("User 저장이 끝난 후 세션 발급이 실패하는 가입 요청") {
+    given("세션 저장 직후 예외가 발생하는 가입 요청") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-session-failure", null)
         val token = registrations.issue(identity, now.plusSeconds(600)).token
-        val service = AuthService(
-            oidcPort = object : OidcPort {
-                override fun verifyNative(credential: NativeOidcCredential): OidcIdentity = error("사용하지 않는 경로")
-                override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization = error("사용하지 않는 경로")
-                override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication = error("사용하지 않는 경로")
-                override fun consumeMobileHandoff(code: String): OidcIdentity = error("사용하지 않는 경로")
-            },
-            userPort = users,
-            registrationTokenPort = registrations,
-            registrationCompletionPort = completion,
-            sessionPort = object : SessionPort {
-                override fun issue(userId: Long, now: Instant): SessionTokens = error("세션 발급 실패")
-                override fun renew(refreshToken: String, now: Instant): SessionTokens = error("사용하지 않는 경로")
-                override fun revoke(refreshToken: String, now: Instant) = error("사용하지 않는 경로")
-            },
-            clock = Clock.fixed(now, ZoneOffset.UTC),
-        )
+        var issuedUserId: Long? = null
+        val failingSessions = object : SessionPort by sessions {
+            override fun issue(userId: Long, now: Instant): SessionTokens {
+                sessions.issue(userId, now)
+                entityManager.flush()
+                issuedUserId = userId
+                jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM auth_sessions WHERE user_id = ?",
+                    Int::class.java,
+                    userId,
+                ) shouldBe 1
+                error("세션 저장 직후 실패")
+            }
+        }
+        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, failingSessions, transactionManager)
 
-        then("User와 소비된 토큰이 커밋된 상태로 남는다") {
-            shouldThrow<IllegalStateException> {
-                service.register(RegisterUserCommand(token, "세션 실패 사용자", "+821011110008"))
+        then("가입 관련 행과 세션을 모두 롤백하고 같은 토큰으로 재시도한다") {
+            shouldThrow<UserRegistrationPersistenceException> {
+                failingCompletion.complete(token, "세션 실패 사용자", "+821011110008", now)
             }
             jdbc.queryForObject(
                 "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
                 Int::class.java,
                 identity.subject,
-            ) shouldBe 1
+            ) shouldBe 0
             jdbc.queryForObject(
-                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NOT NULL",
+                "SELECT COUNT(*) FROM members WHERE user_id IN (SELECT id FROM users WHERE oidc_subject = ?)",
+                Int::class.java,
+                identity.subject,
+            ) shouldBe 0
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM auth_sessions WHERE user_id = ?",
+                Int::class.java,
+                requireNotNull(issuedUserId),
+            ) shouldBe 0
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NULL",
+                Int::class.java,
+                sha256(token),
+            ) shouldBe 1
+            completion.complete(token, "세션 실패 사용자", "+821011110008", now).user.id shouldBe
+                users.find(identity.provider, identity.subject)?.id
+        }
+    }
+
+    given("가입 완료 포트의 커밋 단계가 실패하는 요청") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-commit-failure", null)
+        val token = registrations.issue(identity, now.plusSeconds(600)).token
+        val failingCommitManager = object : PlatformTransactionManager by transactionManager {
+            override fun commit(status: TransactionStatus) {
+                transactionManager.rollback(status)
+                throw TransactionSystemException("커밋 단계 실패 주입")
+            }
+        }
+        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, sessions, failingCommitManager)
+
+        then("커밋 단계 예외를 가입 실패로 변환하고 토큰과 저장 행을 롤백한다") {
+            shouldThrow<UserRegistrationPersistenceException> {
+                failingCompletion.complete(token, "커밋 실패 사용자", "+821011110009", now)
+            }
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
+                Int::class.java,
+                identity.subject,
+            ) shouldBe 0
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NULL",
+                Int::class.java,
+                sha256(token),
+            ) shouldBe 1
+        }
+    }
+
+    given("참여한 세션 저장 단계가 트랜잭션을 rollback-only로 표시하는 요청") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-rollback-only", null)
+        val token = registrations.issue(identity, now.plusSeconds(600)).token
+        val rollbackSessions = object : SessionPort by sessions {
+            override fun issue(userId: Long, now: Instant): SessionTokens =
+                requireNotNull(TransactionTemplate(transactionManager).execute { status ->
+                    val issued = sessions.issue(userId, now)
+                    status.setRollbackOnly()
+                    issued
+                })
+        }
+        val rollbackCompletion = JpaRegistrationCompletionPort(registrations, users, rollbackSessions, transactionManager)
+
+        then("성공을 반환하지 않고 가입 실패로 변환해 모든 변경을 롤백한다") {
+            shouldThrow<UserRegistrationPersistenceException> {
+                rollbackCompletion.complete(token, "롤백 사용자", "+821011110011", now)
+            }
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
+                Int::class.java,
+                identity.subject,
+            ) shouldBe 0
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NULL",
+                Int::class.java,
+                sha256(token),
+            ) shouldBe 1
+        }
+    }
+
+    given("상위 트랜잭션이 이미 열린 가입 요청") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-ambient-transaction", null)
+        val token = registrations.issue(identity, now.plusSeconds(600)).token
+
+        then("가입 완료 포트가 쓰기 전에 거부하고 토큰을 보존한다") {
+            TransactionTemplate(transactionManager).execute {
+                shouldThrow<UserRegistrationPersistenceException> {
+                    completion.complete(token, "상위 트랜잭션 사용자", "+821011110010", now)
+                }
+            }
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
+                Int::class.java,
+                identity.subject,
+            ) shouldBe 0
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NULL",
                 Int::class.java,
                 sha256(token),
             ) shouldBe 1

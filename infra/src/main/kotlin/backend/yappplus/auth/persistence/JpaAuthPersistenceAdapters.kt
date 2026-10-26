@@ -7,6 +7,7 @@ import backend.yappplus.auth.application.RegistrationGrant
 import backend.yappplus.auth.application.RegistrationTokenInvalidException
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.RegistrationCompletionPort
+import backend.yappplus.auth.application.RegistrationCompletion
 import backend.yappplus.auth.application.SessionInvalidException
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
@@ -27,6 +28,9 @@ import org.hibernate.exception.ConstraintViolationException
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -92,13 +96,32 @@ internal class JpaUserPort(
 internal class JpaRegistrationCompletionPort(
     private val registrationTokenPort: RegistrationTokenPort,
     private val userPort: UserPort,
+    private val sessionPort: SessionPort,
+    transactionManager: PlatformTransactionManager,
 ) : RegistrationCompletionPort {
-    @Transactional
-    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord = try {
-        val identity = registrationTokenPort.consume(token, now)
-        userPort.create(name, phoneNumber, identity)
-    } catch (_: DataAccessException) {
-        throw UserRegistrationPersistenceException()
+    private val transactionTemplate = TransactionTemplate(transactionManager)
+
+    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): RegistrationCompletion {
+        // The port returns only after commit, so a caller-owned transaction is not supported.
+        if (TransactionSynchronizationManager.isActualTransactionActive()) throw UserRegistrationPersistenceException()
+        return try {
+            requireNotNull(transactionTemplate.execute {
+                val identity = registrationTokenPort.consume(token, now)
+                val user = userPort.create(name, phoneNumber, identity)
+                RegistrationCompletion(user, sessionPort.issue(user.id, now))
+            })
+        } catch (exception: RegistrationTokenInvalidException) {
+            throw exception
+        } catch (exception: PhoneNumberAlreadyExistsException) {
+            throw exception
+        } catch (exception: OidcIdentityAlreadyExistsException) {
+            throw exception
+        } catch (exception: UserRegistrationPersistenceException) {
+            throw exception
+        } catch (_: RuntimeException) {
+            // Includes failures raised while TransactionTemplate commits or rolls back.
+            throw UserRegistrationPersistenceException()
+        }
     }
 }
 

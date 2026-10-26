@@ -301,6 +301,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
+    test("회원가입 복구와 웹 콜백 쿠키 계약이 OpenAPI에 표시된다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val register = document.path("paths").path("/api/users").path("post")
+        check("세션 저장" in register.path("description").asText())
+        check("OIDC 로그인" in register.path("description").asText())
+        check("세션 저장" in register.at("/responses/500/description").asText())
+        check(register.path("responses").has("401"))
+        listOf(
+            "/api/auth/oidc/kakao/callback" to "get",
+            "/api/auth/oidc/google/callback" to "get",
+            "/api/auth/oidc/apple/callback" to "post",
+        ).forEach { (path, method) ->
+            val cookieDescription = document.path("paths").path(path).path(method)
+                .at("/responses/302/headers/Set-Cookie/description").asText()
+            check("registration cookie 만료" in cookieDescription) { "$method $path: $cookieDescription" }
+            check("refresh cookie 발급" in cookieDescription) { "$method $path: $cookieDescription" }
+        }
+    }
+
     test("공지 수신자의 JSON read 필드는 OpenAPI에서도 필수이다") {
         listOf(true, false).forEach { read ->
             val response = AdminPostRecipientResponse(1, "수신자", null, null, read, Instant.EPOCH)

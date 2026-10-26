@@ -73,9 +73,11 @@ interface RegistrationTokenPort {
     fun consume(token: String, now: Instant): OidcIdentity
 }
 
-/** Consumes the registration token and creates the user in one persistence transaction. */
+data class RegistrationCompletion(val user: UserRecord, val session: SessionTokens)
+
+/** Commits the token consumption, user creation, and session issuance as one unit. */
 fun interface RegistrationCompletionPort {
-    fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord
+    fun complete(token: String, name: String, phoneNumber: String, now: Instant): RegistrationCompletion
 }
 
 data class SessionTokens(

@@ -828,7 +828,7 @@ Kakao가 호출하는 callback이다. 클라이언트가 직접 credential을 �
 - `302 Found`
   - 기존 User `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN`
   - 신규 User `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNUP_REQUIRED`
-  - 기존 User: `Set-Cookie`로 refresh cookie 발급
+  - 기존 User: `Set-Cookie`로 남아 있는 registration cookie 만료 및 refresh cookie 발급
   - 신규 User: `Set-Cookie`로 registration cookie 발급
 - `400 INVALID_REQUEST`: callback parameter 또는 결과 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
@@ -838,7 +838,7 @@ Kakao가 호출하는 callback이다. 클라이언트가 직접 credential을 �
 
 `GET /api/auth/oidc/google/authorization-requests`는 요청 body·query 없이 호출한다. 서버는 state, nonce, PKCE를 저장하고 `302 Found`와 `Location: https://accounts.google.com/...`로 응답한다. 브라우저는 이 URL로 이동한다. `401 AUTHENTICATION_FAILED`는 OIDC 비활성화, `400 INVALID_REQUEST`는 authorization 요청 생성 실패다.
 
-Google은 등록된 `GET /api/auth/oidc/google/callback?code={code}&state={state}`로 돌아온다. `code`와 `state`는 필수 query parameter다. 서버가 Google code를 교환하고 ID Token을 검증한 뒤 `302 Found`로 `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN` 또는 `?result=SIGNUP_REQUIRED`로 이동시킨다. 기존 사용자는 `Set-Cookie: yapp_refresh_token=...; HttpOnly`, 신규 사용자는 `Set-Cookie: yapp_registration_token=...; HttpOnly`를 받는다. callback 오류는 `400 INVALID_REQUEST`(parameter), `401 AUTHENTICATION_FAILED`(code/token), `401 AUTHENTICATION_STATE_INVALID`(state 만료·재사용)다. 클라이언트가 callback을 직접 호출하거나 client secret을 보유하지 않는다.
+Google은 등록된 `GET /api/auth/oidc/google/callback?code={code}&state={state}`로 돌아온다. `code`와 `state`는 필수 query parameter다. 서버가 Google code를 교환하고 ID Token을 검증한 뒤 `302 Found`로 `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN` 또는 `?result=SIGNUP_REQUIRED`로 이동시킨다. 기존 사용자는 `Set-Cookie`로 남아 있는 registration cookie를 만료하고 HttpOnly refresh cookie를 받는다. 신규 사용자는 `Set-Cookie: yapp_registration_token=...; HttpOnly`를 받는다. callback 오류는 `400 INVALID_REQUEST`(parameter), `401 AUTHENTICATION_FAILED`(code/token), `401 AUTHENTICATION_STATE_INVALID`(state 만료·재사용)다. 클라이언트가 callback을 직접 호출하거나 client secret을 보유하지 않는다.
 
 ## 6. Apple Browser callback
 
@@ -859,7 +859,7 @@ Content-Type은 Apple callback의 `application/x-www-form-urlencoded`다.
 ### Response
 
 - `302 Found`
-  - Web: Kakao callback과 같은 결과 URL 및 HttpOnly cookie
+  - Web: Kakao callback과 같은 결과 URL 및 HttpOnly cookie. 기존 User `SIGNED_IN`이면 남아 있는 registration cookie를 만료하고 refresh cookie를 발급한다.
   - Android: `{ANDROID_AUTH_RETURN_URI}?handoffCode=<handoff-code>`
 - `400 INVALID_REQUEST`: callback parameter 또는 반환 URI 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
@@ -893,7 +893,7 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 
 `POST /api/users`
 
-OIDC 인증 후 발급된 registration token을 소비해 User를 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. Membership 승인 처리는 별도 기능이다.
+OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. Membership 승인 처리는 별도 기능이다.
 
 ### Request — Native
 
@@ -931,7 +931,7 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 - `401 AUTHENTICATION_FAILED`: registration token이 body/cookie 모두 없음
 - `401 AUTHENTICATION_STATE_INVALID`: registration token 만료 또는 재사용
 - `409 USER_ALREADY_EXISTS`: 전화번호 중복이면 `phoneNumber / ALREADY_EXISTS` field error 포함. OIDC identity 중복이면 `fieldErrors` 없음
-- `500 USER_REGISTRATION_FAILED`: 분류할 수 없는 가입 영속성 오류
+- `500 USER_REGISTRATION_FAILED`: 가입 저장 또는 세션 저장·커밋 실패. 입력 오류 `400`과 구분한다.
 
 `fieldErrors`의 `field`는 `name` 또는 `phoneNumber`다. `code`는 `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG`, `ALREADY_EXISTS` 중 하나다. 클라이언트는 `field`와 `code`로 입력 화면과 메시지를 결정하고 응답의 `message` 문자열을 파싱하지 않는다.
 
@@ -944,7 +944,7 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 | 전화번호가 문자열이 아니거나 E.164 위반 | `phoneNumber` | `INVALID_FORMAT` |
 | 전화번호 중복 | `phoneNumber` | `ALREADY_EXISTS` |
 
-이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 이름·전화번호 오류 또는 DB 중복으로 가입이 실패하면 만료 전 동일 token으로 수정 후 재시도할 수 있다. 성공한 token은 다시 사용할 수 없다. Web 가입 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다.
+이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 입력 오류, DB 중복, 세션 저장 실패로 가입 트랜잭션이 롤백되면 만료 전 동일 token으로 수정 또는 재시도할 수 있다. 실패한 Web 응답은 registration cookie를 만료시키거나 refresh cookie를 발급하지 않는다. 성공한 token은 다시 사용할 수 없으며, Web 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다. DB 커밋은 성공했지만 HTTP 응답만 유실됐거나 커밋 결과를 확인할 수 없다면, 소비된 token의 멱등 재사용을 기대하지 않고 새 OIDC 로그인을 시작한다. 기존 User로 확인되면 Native/Web/Android handoff의 `SIGNED_IN` 경로에서 새 세션을 받으며 Web callback은 남아 있는 registration cookie를 만료한다.
 
 ## 9. 세션 갱신
 

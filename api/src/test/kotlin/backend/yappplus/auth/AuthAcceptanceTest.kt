@@ -10,6 +10,7 @@ import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RandomTokenGenerator
 import backend.yappplus.auth.application.RegistrationGrant
 import backend.yappplus.auth.application.RegistrationCompletionPort
+import backend.yappplus.auth.application.RegistrationCompletion
 import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
 import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
 import backend.yappplus.auth.application.UserRegistrationPersistenceException
@@ -35,6 +36,7 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -176,6 +178,36 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(cookie().httpOnly("yapp_refresh_token", true))
     }
 
+    test("기존 사용자의 Kakao·Google·Apple 웹 콜백은 가입 쿠키를 만료하고 갱신 쿠키를 발급한다") {
+        val cases = listOf(
+            OidcProvider.KAKAO to "/api/auth/oidc/kakao/callback",
+            OidcProvider.GOOGLE to "/api/auth/oidc/google/callback",
+            OidcProvider.APPLE to "/api/auth/oidc/apple/callback",
+        )
+        cases.forEach { (provider, path) ->
+            val identity = OidcIdentity(provider, "existing-web-${provider.name.lowercase()}", null)
+            userStub.seed(identity)
+            oidcStub.identity = identity
+            val request = if (provider == OidcProvider.APPLE) {
+                post(path).param("code", "provider-code").param("state", "state-from-provider")
+            } else {
+                get(path).queryParam("code", "provider-code").queryParam("state", "state-from-provider")
+            }
+            val response = mockMvc.perform(request.cookie(Cookie("yapp_registration_token", "stale-registration")))
+                .andExpect(status().isFound)
+                .andExpect(cookie().maxAge("yapp_registration_token", 0))
+                .andExpect(cookie().httpOnly("yapp_registration_token", true))
+                .andExpect(cookie().path("yapp_registration_token", "/"))
+                .andExpect(cookie().exists("yapp_refresh_token"))
+                .andExpect(cookie().httpOnly("yapp_refresh_token", true))
+                .andExpect(cookie().path("yapp_refresh_token", "/"))
+                .andReturn().response
+            val cookies = response.getHeaders(HttpHeaders.SET_COOKIE)
+            check(cookies.size == 2)
+            check(cookies.all { "SameSite=LAX" in it })
+        }
+    }
+
     test("가입 토큰은 한 번 소비되면 같은 가입 요청을 거부한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "single-use-subject", null)
         oidcStub.identity = identity
@@ -193,6 +225,27 @@ internal class AuthAcceptanceTest @Autowired constructor(
         mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTHENTICATION_STATE_INVALID"))
+    }
+
+    test("가입 응답 유실 후 소비된 토큰 대신 새 OIDC 인증으로 기존 계정에 로그인한다") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "response-lost-subject", null)
+        oidcStub.identity = identity
+        val token = issueRegistrationToken(identity.subject)
+        val body = """{"registrationToken":"$token","name":"응답 유실 사용자","phoneNumber":"+821011118001"}"""
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk)
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_STATE_INVALID"))
+        mockMvc.perform(post("/api/auth/oidc/kakao/native-authentications")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""{"idToken":"fresh-provider-id-token","nonce":"fresh-nonce"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNED_IN"))
+        mockMvc.perform(post("/api/auth/oidc/mobile-handoffs")
+            .contentType(MediaType.APPLICATION_JSON).content("""{"code":"fresh-handoff"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.result").value("SIGNED_IN"))
     }
 
     test("이름과 전화번호의 여러 입력 오류를 필드별로 반환하고 토큰 재시도를 허용한다") {
@@ -285,6 +338,24 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.session.refreshToken").value(null))
     }
 
+    test("세션 저장 실패 응답은 웹 가입 쿠키를 건드리지 않고 같은 쿠키 재시도를 허용한다") {
+        val token = issueRegistrationToken("web-session-failure")
+        val requestBody = """{"name":"웹 재시도 사용자","phoneNumber":"+821011118002"}"""
+        registrationCompletionStub.nextFailure = UserRegistrationPersistenceException()
+        val failure = mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
+            .cookie(Cookie("yapp_registration_token", token)).content(requestBody))
+            .andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("USER_REGISTRATION_FAILED"))
+            .andReturn().response
+        check(failure.getHeaders(HttpHeaders.SET_COOKIE).isEmpty())
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
+            .cookie(Cookie("yapp_registration_token", token)).content(requestBody))
+            .andExpect(status().isOk)
+            .andExpect(cookie().maxAge("yapp_registration_token", 0))
+            .andExpect(cookie().exists("yapp_refresh_token"))
+    }
+
     test("body 가입 토큰은 웹 쿠키보다 우선하며 토큰 부재와 재사용은 기존 401로 반환한다") {
         val token = issueRegistrationToken("body-token-priority")
         val body = """{"registrationToken":"$token","name":"우선 토큰","phoneNumber":"+821011117777"}"""
@@ -331,7 +402,8 @@ internal class StubAuthTestConfiguration {
     fun registrationCompletionStub(
         registrationTokenPort: RegistrationTokenPort,
         userPort: UserPort,
-    ): StubRegistrationCompletionPort = StubRegistrationCompletionPort(registrationTokenPort, userPort)
+        sessionPort: SessionPort,
+    ): StubRegistrationCompletionPort = StubRegistrationCompletionPort(registrationTokenPort, userPort, sessionPort)
 
     @Bean
     @Primary
@@ -411,15 +483,17 @@ internal class StubRegistrationTokenPort : RegistrationTokenPort {
 internal class StubRegistrationCompletionPort(
     private val registrations: RegistrationTokenPort,
     private val users: UserPort,
+    private val sessions: SessionPort,
 ) : RegistrationCompletionPort {
     var nextFailure: RuntimeException? = null
 
-    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord {
+    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): RegistrationCompletion {
         nextFailure?.let { failure ->
             nextFailure = null
             throw failure
         }
-        return users.create(name, phoneNumber, registrations.consume(token, now))
+        val user = users.create(name, phoneNumber, registrations.consume(token, now))
+        return RegistrationCompletion(user, sessions.issue(user.id, now))
     }
 }
 
