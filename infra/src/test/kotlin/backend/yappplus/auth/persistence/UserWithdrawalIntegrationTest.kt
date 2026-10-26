@@ -14,6 +14,8 @@ import backend.yappplus.attendance.application.TeamPhotoNotEligibleException
 import backend.yappplus.attendance.application.TeamPhotoPort
 import backend.yappplus.attendance.application.TeamPhotoSubmitCommand
 import backend.yappplus.attendance.application.TeamPhotoUnavailableException
+import backend.yappplus.post.application.UserPostAccessPort
+import backend.yappplus.post.application.UserPostNotFoundException
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.UserWithdrawalPort
@@ -49,6 +51,7 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
     private val withdrawal: UserWithdrawalPort,
     private val retainedHistory: RetainedHistoryPort,
     private val photos: TeamPhotoPort,
+    private val postAccess: UserPostAccessPort,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-26T00:00:00Z")
@@ -238,6 +241,37 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
         }
     }
 
+    given("세션 발급과 계정 탈퇴가 동시에 시작되면") {
+        val raceUser = users.create("발급 경합 사용자", "+821099990778", OidcIdentity(OidcProvider.KAKAO, "withdrawal-issue-race", null))
+        createdIds += raceUser.id
+
+        `when`("두 요청을 같은 시작 신호로 실행하면") {
+            val executor = Executors.newFixedThreadPool(2)
+            val start = CountDownLatch(1)
+            try {
+                val issue = executor.submit<kotlin.Result<backend.yappplus.auth.application.SessionTokens>> {
+                    start.await()
+                    runCatching { sessions.issue(raceUser.id, now.plusSeconds(1)) }
+                }
+                val deletion = executor.submit {
+                    start.await()
+                    withdrawal.withdraw(UserId(raceUser.id), now.plusSeconds(2))
+                }
+                start.countDown()
+                val issued = issue.get(15, TimeUnit.SECONDS)
+                deletion.get(15, TimeUnit.SECONDS)
+
+                then("탈퇴 커밋 뒤에는 경합 중 발급된 세션도 유효하지 않다") {
+                    issued.exceptionOrNull()?.let { (it is SessionInvalidException) shouldBe true }
+                    jdbc.queryForObject("SELECT COUNT(*) FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL", Long::class.java, raceUser.id) shouldBe 0L
+                    issued.getOrNull()?.let { authentication.authenticate(it.accessToken, now.plusSeconds(3)) shouldBe null }
+                }
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
     given("OIDC 로그인 판정과 계정 탈퇴가 동시에 시작되면") {
         val raceIdentity = OidcIdentity(OidcProvider.KAKAO, "withdrawal-login-race", null)
         val raceUser = users.create("로그인 경합 사용자", "+821099990678", raceIdentity)
@@ -268,6 +302,47 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
                     jdbc.queryForObject("SELECT COUNT(*) FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL", Long::class.java, raceUser.id) shouldBe 0L
                 }
             } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    given("공지 상세 조회가 사용자 잠금을 유지하는 동안 탈퇴가 시작되면") {
+        val raceUser = users.create("조회 경합 사용자", "+821099990878", OidcIdentity(OidcProvider.KAKAO, "withdrawal-post-race", null))
+        createdIds += raceUser.id
+
+        `when`("조회 트랜잭션 안에서 URL 발급을 완료할 때까지 탈퇴를 기다리게 하면") {
+            val executor = Executors.newFixedThreadPool(2)
+            val readStarted = CountDownLatch(1)
+            val finishRead = CountDownLatch(1)
+            try {
+                val read = executor.submit<String> {
+                    postAccess.withActiveUser(raceUser.id) {
+                        readStarted.countDown()
+                        finishRead.await(15, TimeUnit.SECONDS)
+                        "발급된 URL"
+                    }
+                }
+                readStarted.await(15, TimeUnit.SECONDS) shouldBe true
+                val withdrawalStarted = CountDownLatch(1)
+                val deletion = executor.submit {
+                    withdrawalStarted.countDown()
+                    withdrawal.withdraw(UserId(raceUser.id), now.plusSeconds(2))
+                }
+                withdrawalStarted.await(15, TimeUnit.SECONDS) shouldBe true
+
+                then("조회가 끝나기 전 탈퇴는 커밋되지 않고 그 뒤 새 조회는 차단된다") {
+                    try {
+                        deletion.isDone shouldBe false
+                    } finally {
+                        finishRead.countDown()
+                    }
+                    read.get(15, TimeUnit.SECONDS) shouldBe "발급된 URL"
+                    deletion.get(15, TimeUnit.SECONDS)
+                    shouldThrow<UserPostNotFoundException> { postAccess.withActiveUser(raceUser.id) { "새 URL" } }
+                }
+            } finally {
+                finishRead.countDown()
                 executor.shutdownNow()
             }
         }
