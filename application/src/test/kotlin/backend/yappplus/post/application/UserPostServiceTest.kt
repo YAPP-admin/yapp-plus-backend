@@ -81,3 +81,31 @@ internal class UserPostServiceTest : BehaviorSpec({
         }
     }
 })
+
+internal class UserPostAcknowledgementServiceTest : BehaviorSpec({
+    val accepted = mutableSetOf<Pair<Long, Long>>()
+    var authorized = true
+    val service = UserPostAcknowledgementService(object : UserPostAcknowledgementPort {
+        override fun acknowledge(userId: Long, postId: Long): Boolean {
+            if (!authorized) return false
+            accepted += userId to postId
+            return true
+        }
+    })
+
+    given("회원에게 현재 공지 열람 권한이 있을 때") {
+        `when`("같은 공지를 반복해서 읽음 처리하면") {
+            service.acknowledge(7, 42)
+            service.acknowledge(7, 42)
+            then("모두 성공하고 포트에는 같은 회원과 공지 ID가 전달된다") {
+                accepted shouldBe setOf(7L to 42L)
+            }
+        }
+        `when`("이전에 읽은 뒤 현재 권한을 잃으면") {
+            authorized = false
+            then("기록 유무와 관계없이 공지를 찾을 수 없다는 오류를 반환한다") {
+                shouldThrow<UserPostNotFoundException> { service.acknowledge(7, 42) }
+            }
+        }
+    }
+})

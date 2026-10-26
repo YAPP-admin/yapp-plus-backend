@@ -172,6 +172,7 @@
 | `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
 | `GET` | `/api/posts` | 사용자 열람 가능 공지 목록 조회 |
 | `GET` | `/api/posts/{postId}` | 사용자 공지 상세 조회 |
+| `PUT` | `/api/posts/{postId}/read` | 사용자 공지 읽음 처리 |
 | `POST` | `/api/admin/generations/{generationId}/posts` | 공지 즉시 게시 |
 | `GET` | `/api/admin/generations/{generationId}/posts` | 공지 최신순 cursor 목록 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
@@ -324,6 +325,16 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 권한 판정은 목록과 같다. 공지 내용·제출 링크·이미지 URL은 권한 확인 뒤에만 반환한다. DB 단일 조회 시작 시점의 권한과 읽음 상태를 사용한다. 모든 Membership의 탈퇴가 커밋된 뒤 시작한 새 조회는 차단되어 새 이미지 URL을 발급하지 않는다. 이미 발급된 presigned 이미지 URL은 탈퇴 직후에도 남은 만료 시간(발급 시점부터 최대 5분) 동안 사용될 수 있다. `readUrlExpiresAt`은 그 만료 시각이다.
 
 오류: `400 INVALID_POST_REQUEST`(정수가 아닌 postId), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효), `404 POST_NOT_FOUND`(글이 없거나 현재 열람 권한 없음), `503 POST_IMAGE_STORAGE_FAILED`(이미지 URL 발급 실패). 오류 응답은 공통 `ErrorResponse` JSON이며 404에는 글 존재 여부를 노출하지 않는다.
+
+### 사용자 공지 읽음 처리
+
+`PUT /api/posts/{postId}/read`
+
+`Authorization: Bearer {accessToken}`이 필수다. `postId`는 정수 path parameter이며 전체 기수에서 고유하다. query parameter, 요청 body, cookie와 추가 요청 header는 없다. 서버는 토큰의 사용자 ID로 현재 열람 권한을 판정한다. `GET /api/posts/{postId}`만 호출하면 읽음 처리되지 않는다.
+
+현재 열람 권한이 있는 최초 요청과 반복 요청은 모두 `204 No Content`다. 응답 body, `Content-Type`, 전용 응답 header와 cookie는 없다. 최초 읽은 시각은 반복 요청으로 변경되지 않는다. 같은 사용자의 동시 요청도 읽음 기록을 한 건만 만든다. 이후 상세 GET의 `read`와 현재 권한자 `readCount`에서 결과를 확인할 수 있다.
+
+오류: `400 INVALID_POST_REQUEST`(정수가 아닌 postId), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효), `404 POST_NOT_FOUND`(글이 없거나 현재 열람 권한 없음). 오류 응답은 공통 `ErrorResponse` JSON이다. 기존 읽음 기록이 있어도 현재 권한을 잃은 요청은 404이며, 글 존재 여부를 노출하지 않는다. 읽음 취소 API는 없다.
 
 ### 공지 작성
 

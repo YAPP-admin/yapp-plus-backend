@@ -7,6 +7,7 @@ import backend.yappplus.post.application.PostImageStorageException
 import backend.yappplus.post.application.UserPostDetailView
 import backend.yappplus.post.application.UserPostListItemView
 import backend.yappplus.post.application.UserPostNotFoundException
+import backend.yappplus.post.application.UserPostAcknowledgementService
 import backend.yappplus.post.application.UserPostService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -20,10 +21,12 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Instant
 import java.time.LocalDate
@@ -74,9 +77,23 @@ data class UserPostDetailResponse(
 
 @RestController
 @RequestMapping("/api/posts")
-@Tag(name = "User Posts", description = "사용자 공지 조회")
+@Tag(name = "User Posts", description = "사용자 공지 조회·읽음 처리")
 @SecurityRequirement(name = "userBearerAuth")
-internal class UserPostController(private val service: UserPostService) {
+internal class UserPostController(
+    private val service: UserPostService,
+    private val acknowledgementService: UserPostAcknowledgementService,
+) {
+    @PutMapping("/{postId}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "사용자 공지 읽음 처리", description = "현재 열람 권한이 있는 공지를 명시적으로 읽음 처리한다. 반복 요청도 성공하며 최초 읽은 시각은 변경하지 않는다.")
+    @ApiResponses(ApiResponse(responseCode = "204", description = "읽음 처리 완료. 응답 본문 없음"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "404"))
+    fun acknowledge(
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(description = "읽음 처리할 공지 ID") @PathVariable postId: Long,
+    ) {
+        acknowledgementService.acknowledge(userId, postId)
+    }
+
     @GetMapping("/{postId}")
     @Operation(summary = "사용자 공지 상세 조회", description = "현재 열람 권한을 확인해 본문·과제 제출 정보·첨부 이미지를 반환한다. 조회는 읽음 상태를 변경하지 않는다. 이미 발급된 이미지 URL은 탈퇴 후에도 남은 유효 시간 동안 사용할 수 있다.")
     @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "404"), ApiResponse(responseCode = "503"))

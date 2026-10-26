@@ -29,6 +29,8 @@ import backend.yappplus.post.application.AdminPostService
 import backend.yappplus.post.application.PostImageKeyGenerator
 import backend.yappplus.post.application.PostImageStoragePort
 import backend.yappplus.post.application.UserPostAccessPort
+import backend.yappplus.post.application.UserPostAcknowledgementPort
+import backend.yappplus.post.application.UserPostAcknowledgementService
 import backend.yappplus.post.application.UserPostService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
@@ -99,6 +101,11 @@ class AuthConfiguration {
     @ConditionalOnBean(UserPostAccessPort::class, PostImageStoragePort::class)
     fun userPostService(port: UserPostAccessPort, storage: PostImageStoragePort): UserPostService =
         UserPostService(port, storage, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(UserPostAcknowledgementPort::class)
+    fun userPostAcknowledgementService(port: UserPostAcknowledgementPort): UserPostAcknowledgementService =
+        UserPostAcknowledgementService(port)
 
     @Bean
     @ConditionalOnBean(StaffLoginPort::class, StaffSessionPort::class)

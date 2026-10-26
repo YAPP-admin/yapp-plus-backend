@@ -6,6 +6,8 @@ import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.post.application.UserPostCursor
 import backend.yappplus.post.application.UserPostPage
 import backend.yappplus.post.application.UserPostService
+import backend.yappplus.post.application.UserPostAcknowledgementPort
+import backend.yappplus.post.application.UserPostAcknowledgementService
 import backend.yappplus.post.application.PostImageStoragePort
 import backend.yappplus.post.application.PresignedPostImageDownload
 import backend.yappplus.post.application.PresignedPostImageUpload
@@ -16,6 +18,7 @@ import backend.yappplus.user.UserId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -24,6 +27,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Clock
@@ -66,6 +70,34 @@ internal class UserPostControllerTest @Autowired constructor(private val mockMvc
             .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
     }
 
+    test("현재 읽을 수 있는 공지를 명시적으로 읽음 처리하면 204와 빈 본문을 반환한다") {
+        mockMvc.perform(put("/api/posts/42/read").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isNoContent)
+            .andExpect { result -> result.response.contentAsString shouldBe "" }
+            .andExpect { result -> result.response.contentType shouldBe null }
+    }
+
+    test("읽음 처리 경로의 인증과 잘못된 공지 ID를 구분한다") {
+        mockMvc.perform(put("/api/posts/42/read"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(put("/api/posts/42/read").header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
+            .andExpect(status().isUnauthorized)
+        mockMvc.perform(put("/api/posts/43/read").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+        mockMvc.perform(put("/api/posts/bad/read").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
+    }
+
+    test("읽음 처리와 무관한 PUT 경로는 사용자 인증 필터의 범위를 넓히지 않는다") {
+        mockMvc.perform(put("/api/posts/42/other"))
+            .andExpect(status().isNotFound)
+        mockMvc.perform(put("/api/posts/42/read/extra"))
+            .andExpect(status().isNotFound)
+    }
+
     test("잘못된 유형과 cursor는 각각 구분되는 400 오류를 반환한다") {
         mockMvc.perform(get("/api/posts?type=OTHER").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
             .andExpect(status().isBadRequest)
@@ -103,4 +135,10 @@ internal class UserPostControllerTestConfiguration {
         override fun readPrefix(imageKey: String, maximumBytes: Int): ByteArray = error("unused")
         override fun delete(imageKey: String) = Unit
     }, clock)
+
+    @Bean
+    fun userPostAcknowledgementService(): UserPostAcknowledgementService =
+        UserPostAcknowledgementService(object : UserPostAcknowledgementPort {
+            override fun acknowledge(userId: Long, postId: Long) = userId == 7L && postId == 42L
+        })
 }

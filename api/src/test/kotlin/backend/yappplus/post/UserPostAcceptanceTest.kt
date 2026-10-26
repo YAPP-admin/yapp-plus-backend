@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.security.MessageDigest
@@ -94,6 +95,22 @@ internal class UserPostAcceptanceTest @Autowired constructor(
             jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, allUsersPostId) shouldBe 0
         }
 
+        `when`("승인 회원이 과거 전체 공지를 명시적으로 두 번 읽음 처리하면") {
+            then("두 요청 모두 204 무본문이고 상세의 read와 현재 readCount만 바뀐다") {
+                repeat(2) {
+                    mockMvc.perform(put("/api/posts/$allUsersPostId/read").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                        .andExpect(status().isNoContent)
+                        .andExpect { result -> result.response.contentAsString shouldBe "" }
+                        .andExpect { result -> result.response.contentType shouldBe null }
+                }
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, allUsersPostId) shouldBe 1
+                mockMvc.perform(get("/api/posts/$allUsersPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.read").value(true))
+                    .andExpect(jsonPath("$.readCount").value(1))
+            }
+        }
+
         `when`("기존 정적 수신 공지가 있고 모든 Membership이 탈퇴 상태가 되면") {
             val staticPostId = jdbc.queryForObject(
                 """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind, audience_group,
@@ -118,6 +135,10 @@ internal class UserPostAcceptanceTest @Autowired constructor(
                 mockMvc.perform(get("/api/posts/$allUsersPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isNotFound)
                     .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+                mockMvc.perform(put("/api/posts/$allUsersPostId/read").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isNotFound)
+                    .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, allUsersPostId) shouldBe 1
                 mockMvc.perform(get("/api/posts/$staticPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isNotFound)
             }

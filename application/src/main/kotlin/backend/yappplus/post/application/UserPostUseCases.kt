@@ -40,6 +40,19 @@ data class UserPostDetailView(
     val readCount: Long, val read: Boolean,
 )
 class UserPostNotFoundException : RuntimeException("공지 글을 찾을 수 없습니다.")
+class UserPostAcknowledgementFailedException(cause: Throwable) : RuntimeException("공지 읽음 처리에 실패했습니다.", cause)
+
+interface UserPostAcknowledgementPort {
+    /** Returns false when the post is absent or the user is not currently entitled to read it. */
+    fun acknowledge(userId: Long, postId: Long): Boolean
+}
+
+class UserPostAcknowledgementService(private val port: UserPostAcknowledgementPort) {
+    fun acknowledge(userId: Long, postId: Long) {
+        require(userId > 0) { "userId must be positive." }
+        if (!port.acknowledge(userId, postId)) throw UserPostNotFoundException()
+    }
+}
 
 /** The same access decision is used by list, detail, and acknowledgement use cases. */
 interface UserPostAccessPort {

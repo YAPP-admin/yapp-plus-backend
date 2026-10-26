@@ -70,6 +70,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
             "/api/posts",
             "/api/posts/{postId}",
+            "/api/posts/{postId}/read",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
@@ -236,6 +237,18 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 "$method $path 에 필수 generationId path parameter가 없습니다."
             }
         }
+    }
+
+    test("공지 읽음 처리 OpenAPI는 204 무본문과 인증·권한 오류를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/posts/{postId}/read").path("put")
+        check(!operation.isMissingNode)
+        check(operation.path("parameters").any { it.path("in").asText() == "path" && it.path("name").asText() == "postId" })
+        check(!operation.has("requestBody"))
+        check(!operation.path("responses").path("204").has("content"))
+        check(operation.at("/responses/400/description").asText() == "INVALID_POST_REQUEST")
+        check(operation.at("/responses/401/description").asText() == "AUTHENTICATION_FAILED")
+        check(operation.at("/responses/404/description").asText() == "POST_NOT_FOUND")
     }
 
     test("오류 응답은 ErrorResponse를 사용하고 이전 Staff 권한 오류는 없다") {

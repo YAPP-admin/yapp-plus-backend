@@ -56,9 +56,14 @@ class UserAuthenticationFilter(
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
         val TEAM_PHOTO_PATH = Regex("^/api/sessions/[0-9]+/team-attendance-photos(?:/presign)?$")
+        val POST_READ_PATH = Regex("^/api/posts/[^/]+/read$")
 
         fun authenticatedMethods(path: String): Set<String> =
-            if (path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path)) READ_METHODS + setOf(HttpMethod.POST.name()) else READ_METHODS
+            when {
+                path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path) -> READ_METHODS + HttpMethod.POST.name()
+                POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
+                else -> READ_METHODS
+            }
     }
 }
 
