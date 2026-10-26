@@ -143,6 +143,7 @@
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
+| `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
 | `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
 | `POST` | `/api/attendance-verifications` | 사용자 앱 4자리 출석 코드 인증 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos/presign` | TEAM 출석 사진 업로드 URL 발급 |
@@ -188,13 +189,21 @@
 
 `POST /api/attendance-reports`는 사용자 `Authorization: Bearer <access-token>`과 JSON `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": "선택, 최대 30자" }`를 받는다. 성공하면 `200`과 `{ "sessionId": 42, "submittedAt": "2026-10-24T05:00:00Z" }`를 반환한다. 보고 시각은 서버 DB 시각이다. 토요일 당일 세션 종료 시각까지는 그 세션, 이후에는 다음 토요일 세션을 대상으로 한다. 후보가 여러 개면 `409 ATTENDANCE_REPORT_SESSION_CONFLICT`, 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`다. 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_REPORT_NOT_ELIGIBLE`, 이미 실제 도착·퇴장했거나 마감된 보고는 `409 ATTENDANCE_REPORT_UNAVAILABLE`, 잘못된 종류·사유는 `400 INVALID_ATTENDANCE_REPORT`다. 같은 종류의 최신 보고가 감점 판정에 적용되며 이전 제출 이력은 보존된다. 사용자는 보고를 취소할 수 없다.
 
-출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 두 사건은 합산한다. 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 지각 보고는 실제 도착 전, 조퇴 보고는 실제 퇴장 전이어야 사전 보고로 인정된다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다.
+출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 수동 정정이 없으면 두 사건은 합산하고, 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 지각 보고는 실제 도착 전, 조퇴 보고는 실제 퇴장 전이어야 사전 보고로 인정된다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다. STAFF 수동 정정은 최종 상태와 점수에 우선한다. 수동 `PRESENT`는 과거 시각을 감사 이력으로 보존해도 0점이다. 수동 지각·조퇴는 선택한 사건 하나만 감점하며 실제 시간이 60초 미만이면 1분 구간, 3시간 초과이면 3시간 구간으로 계산한다. 유효한 같은 종류 사전 보고에 따라 각각 `-4/-10` 또는 `-8/-14`다. 반대 종류의 과거 사건 시각은 추가 감점하지 않는다.
 
 TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
 
 팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 운영진 `staffBearerAuth`로만 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl`과 `members[]`의 회원 ID·이름·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 승인하면 선택 팀원은 출석, 미선택 팀원은 결석이며 운영진의 개인별 정정이 우선한다. 미판단 사진이 있으면 출석 마감은 `409 TEAM_ATTENDANCE_PENDING`이다.
 
 운영진 출결 정정 `PATCH .../attendance/{membershipId}`는 기존 `200` 빈 본문을 유지한다. JSON `{ "status", "reason?", "checkedInAt?", "earlyLeaveAt?" }`로 실제 도착·퇴장 시각을 정정할 수 있으며, 이미 마감된 기록의 점수는 다시 계산한다. 실제 시각 누락·역전, 공결 사유 누락 등 잘못된 요청은 `400 INVALID_ATTENDANCE_REQUEST`다. 출결 목록의 `scoreDelta`는 미마감 시 예상값, 마감 후 저장된 확정값이다.
+
+### 사용자 앱 출석 이력 및 진행 요약
+
+`GET /api/attendance-history?cursor={cursor}`는 `Authorization: Bearer <access-token>`이 필수이며 요청 body, cookie, 사용자 ID parameter는 없다. `cursor`는 선택 사항인 URL-safe 불투명 문자열이다. 성공하면 `200 OK`, `Content-Type: application/json`을 반환하며 전용 응답 header나 cookie는 없다. 기본 페이지 크기는 20건이고 `startsAt DESC, sessionId DESC` 순서다. `nextCursor`가 `null`이면 마지막 페이지다. cursor는 요청 사용자와 기수에 묶이며 형식·대상·세션 기준점이 맞지 않으면 `400 INVALID_ATTENDANCE_HISTORY_CURSOR`다. 페이지 사이에 세션 시작 또는 출결 정정이 발생할 수 있으므로 새로고침은 첫 페이지부터 시작한다.
+
+`summary.totalSessionCount`는 현재 기수의 삭제되지 않은 REGULAR·TEAM 전체 세션 수이고 `startedSessionCount`는 그중 서버 조회 시각에 시작한 세션 수다. `items`에는 시작한 세션의 `{sessionId,sessionName,attendanceStatus,staffDecisionStatus}`만 담는다. `attendanceStatus`는 `UNDECIDED|PRESENT|LATE|EARLY_LEAVE|LATE_AND_EARLY_LEAVE|ABSENT|EXCUSED_ABSENCE`다. STAFF가 수동 정정했다면 그 최종 상태가 표시와 감점에 우선한다. 단, 수동 `PRESENT`에서 1분 이상의 지각·조퇴 실제 시각이 모두 남아 있다면 이력에는 `LATE_AND_EARLY_LEAVE`를 표시하며 감점은 0점이다. 수동 정정이 없으면 실제 지각·조퇴 사건을 조합하고, 최종 결석은 `ABSENT`다. REGULAR의 `staffDecisionStatus`는 `null`; TEAM은 최신 유효 사진에 따라 `NOT_SUBMITTED|NOT_SELECTED|PENDING|APPROVED|REJECTED`다. 사진, URL, 점수와 보고 사유는 반환하지 않는다.
+
+현재 활성 기수가 없거나 해당 기수의 요청자 Membership이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
 TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
 
