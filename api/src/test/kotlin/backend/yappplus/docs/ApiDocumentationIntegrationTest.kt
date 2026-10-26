@@ -77,6 +77,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
             "/api/generations/current/sessions",
+            "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-verifications",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",

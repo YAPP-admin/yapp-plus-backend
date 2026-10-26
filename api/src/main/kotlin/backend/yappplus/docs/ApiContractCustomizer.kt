@@ -101,6 +101,7 @@ class ApiContractCustomizer {
         )
 
         val operationErrors = mapOf(
+            "GET /api/attendance-history" to mapOf("400" to "INVALID_ATTENDANCE_HISTORY_CURSOR", "409" to "ACTIVE_GENERATION_CONFLICT"),
             "POST /api/admin/auth/sessions" to mapOf("400" to "INVALID_STAFF_AUTHENTICATION_REQUEST", "401" to "STAFF_AUTHENTICATION_FAILED"),
             "GET /api/admin/generations/{generationId}/sessions" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "GENERATION_NOT_FOUND"),
             "POST /api/admin/generations/{generationId}/sessions" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "SESSION_DATE_CONFLICT", "503" to "SESSION_MANAGEMENT_DISABLED"),

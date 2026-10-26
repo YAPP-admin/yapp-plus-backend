@@ -53,6 +53,7 @@ class UserAuthenticationFilter(
             "/api/generations/current/sessions",
             "/api/attendance-reports",
             "/api/attendance-verifications",
+            "/api/attendance-history",
             "/api/posts",
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())

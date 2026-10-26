@@ -26,7 +26,8 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         val rows = jdbc.query(
             """
             SELECT ar.membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
-                   ar.presence_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
+                   ar.presence_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at,
+                   ar.staff_override_status
             FROM memberships m
             JOIN users u ON u.id = m.user_id
             LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
@@ -43,9 +44,10 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
                 val memberId = rs.getLong("membership_id")
                 val checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant()
                 val status = AttendancePresenceStatus.valueOf(rs.getString("presence_status") ?: "UNDECIDED")
-                val storedScore = rs.getObject("score_delta", Int::class.java)
+                val storedScore = rs.getObject("score_delta") as? Int
                 val earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant()
-                val score = if (session.closedAt != null && storedScore != null) storedScore else score(session, memberId, status, checkedInAt, earlyLeaveAt, false)
+                val override = rs.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf)
+                val score = if (session.closedAt != null && storedScore != null) storedScore else score(session, memberId, status, checkedInAt, earlyLeaveAt, false, override)
                 val reportType = rs.getString("report_type")?.let { if (it == "ONE_HOUR_LATE" || it == "THREE_HOUR_LATE") "LATE" else it }
                 AdminAttendanceRow(memberId, rs.getString("name"), rs.getString("position"), reportType, rs.getString("reason"), checkedInAt, earlyLeaveAt, status, score, rs.getTimestamp("badge_verified_at") != null, rs.getTimestamp("badge_verified_at")?.toInstant())
             },
@@ -124,8 +126,10 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
     }
 
     private fun recalculateOne(session: SessionRow, membershipId: Long) {
-        val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ -> Triple(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant()) }, session.id, membershipId).singleOrNull() ?: return
-        val delta = score(session, membershipId, record.first, record.second, record.third, true)
+        val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at, staff_override_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ ->
+            ScoreRecord(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant(), rs.getString(4)?.let(AttendancePresenceStatus::valueOf))
+        }, session.id, membershipId).singleOrNull() ?: return
+        val delta = score(session, membershipId, record.status, record.checkedInAt, record.earlyLeaveAt, true, record.override)
         check(delta != null) { "Actual attendance time is required to calculate the final score." }
         jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND membership_id = ?", delta, session.id, membershipId)
     }
@@ -138,7 +142,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
             session.generationId, session.id, session.generationId)
     }
 
-    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean): Int? {
+    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus? = null): Int? {
         val reports = jdbc.query(
             """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
                       report_type, submitted_at FROM attendance_report_submissions
@@ -155,6 +159,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
             earlyLeaveAt = earlyLeaveAt,
             reports = AttendanceReportTimes(reports["LATE"], reports["EARLY_LEAVE"], reports["ABSENT"]),
             closed = closed,
+            staffOverrideStatus = override,
         ))
     }
 
@@ -166,4 +171,5 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         ).singleOrNull() ?: throw AttendanceSessionNotFoundException(SessionId(sessionId))
 
     private data class SessionRow(val id: Long, val generationId: Long, val startsAt: Instant, val endsAt: Instant, val closedAt: Instant?)
+    private data class ScoreRecord(val status: AttendancePresenceStatus, val checkedInAt: Instant?, val earlyLeaveAt: Instant?, val override: AttendancePresenceStatus?)
 }

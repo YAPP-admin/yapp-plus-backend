@@ -56,4 +56,36 @@ class AttendanceScoreTest : FunSpec({
     test("공결은 감점하지 않는다") {
         AttendanceScore.delta(input(arrivedAt = null, status = AttendancePresenceStatus.EXCUSED_ABSENCE)) shouldBe 0
     }
+
+    test("운영진 PRESENT 정정은 지각과 조퇴 시각을 이력에 표시해도 감점하지 않는다") {
+        val value = input(arrivedAt = start.plusSeconds(3600), leftAt = end.minusSeconds(3600))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.PRESENT)
+        AttendanceScore.delta(value) shouldBe 0
+        AttendanceScore.displayStatus(value) shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+    }
+
+    test("운영진 지각 정정은 1분 미만과 3시간 초과를 각각 지각 감점 구간으로 묶는다") {
+        val short = input(arrivedAt = start.plusSeconds(59)).copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)
+        val long = input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.LATE_THREE_HOUR)
+        AttendanceScore.delta(short) shouldBe -10
+        AttendanceScore.delta(long) shouldBe -14
+        AttendanceScore.displayStatus(long) shouldBe AttendanceDisplayStatus.LATE
+        AttendanceScore.delta(long.copy(reports = AttendanceReportTimes(late = start.minusSeconds(1)))) shouldBe -8
+    }
+
+    test("운영진 조퇴 정정은 1분 미만과 3시간 초과에도 조퇴 구간만 감점한다") {
+        val short = input(leftAt = end.minusSeconds(59)).copy(staffOverrideStatus = AttendancePresenceStatus.EARLY_LEAVE)
+        val long = input(arrivedAt = start.plusSeconds(60), leftAt = end.minusSeconds(10801))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.EARLY_LEAVE)
+        AttendanceScore.delta(short) shouldBe -10
+        AttendanceScore.delta(long) shouldBe -14
+        AttendanceScore.displayStatus(long) shouldBe AttendanceDisplayStatus.EARLY_LEAVE
+        AttendanceScore.delta(long.copy(reports = AttendanceReportTimes(earlyLeave = start.minusSeconds(1)))) shouldBe -8
+    }
+
+    test("수동 정정이 없으면 동시 지각과 조퇴, 최종 결석을 실제 시각대로 표시한다") {
+        AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(60), leftAt = end.minusSeconds(60))) shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+        AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))) shouldBe AttendanceDisplayStatus.ABSENT
+    }
 })
