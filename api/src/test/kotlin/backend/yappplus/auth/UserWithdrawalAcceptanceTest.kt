@@ -4,6 +4,7 @@ import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -40,6 +41,7 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val users: UserPort,
     private val sessions: SessionPort,
+    private val authentication: AccessTokenAuthenticationPort,
     private val staffAuthentication: StaffAuthenticationService,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
@@ -72,6 +74,19 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
         val staffToken = staffAuthentication.login(StaffLoginCommand(staffLoginId, "test-password")).accessToken
         val first = sessions.issue(user.id, Instant.now())
         val second = sessions.issue(user.id, Instant.now())
+        val logoutOnly = sessions.issue(user.id, Instant.now())
+
+        then("현재 세션 로그아웃은 반복해도 204이며 다른 세션은 유지한다") {
+            repeat(2) {
+                mockMvc.perform(delete("/api/auth/sessions/current")
+                    .contentType("application/json")
+                    .content("{\"refreshToken\":\"${logoutOnly.refreshToken}\"}"))
+                    .andExpect(status().isNoContent)
+            }
+            authentication.authenticate(logoutOnly.accessToken, Instant.now()) shouldBe null
+            authentication.authenticate(first.accessToken, Instant.now()) shouldBe backend.yappplus.user.UserId(user.id)
+            authentication.authenticate(second.accessToken, Instant.now()) shouldBe backend.yappplus.user.UserId(user.id)
+        }
 
         `when`("첫 세션으로 통합 탈퇴를 요청하면") {
             then("204를 반환하고 두 세션의 다음 요청을 모두 401로 거절한다") {
@@ -88,6 +103,8 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
                     .andExpect(status().isOk)
                     .andExpect(jsonPath("$.items[0].reason").value("Staff 보존 사유"))
                     .andExpect(jsonPath("$.items[0].sourceType").value("MEMBER_REVIEW"))
+                mockMvc.perform(get("/api/admin/users/${user.id}/retained-history"))
+                    .andExpect(status().isUnauthorized)
                 mockMvc.perform(get("/api/admin/users/9223372036854775807/retained-history")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken"))
                     .andExpect(status().isNotFound)

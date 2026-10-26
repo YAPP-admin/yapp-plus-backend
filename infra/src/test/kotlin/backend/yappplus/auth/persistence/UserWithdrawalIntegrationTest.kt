@@ -4,6 +4,8 @@ import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionInvalidException
+import backend.yappplus.auth.application.RegistrationTokenInvalidException
+import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.attendance.application.TeamPhotoInspect
 import backend.yappplus.attendance.application.TeamPhotoNotEligibleException
@@ -39,6 +41,7 @@ import java.util.concurrent.TimeUnit
 internal class UserWithdrawalIntegrationTest @Autowired constructor(
     private val users: UserPort,
     private val sessions: SessionPort,
+    private val registrations: RegistrationTokenPort,
     private val authentication: AccessTokenAuthenticationPort,
     private val withdrawal: UserWithdrawalPort,
     private val retainedHistory: RetainedHistoryPort,
@@ -159,6 +162,11 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
         )
         val first = sessions.issue(user.id, now)
         val second = sessions.issue(user.id, now)
+        val staleRegistration = registrations.issue(identity, now.plusSeconds(3600))
+        jdbc.update(
+            "INSERT INTO oidc_mobile_handoffs (code_hash, oidc_provider, oidc_subject, oidc_email, expires_at) VALUES (?, 'KAKAO', ?, ?, ?)",
+            "withdrawal-handoff-${user.id}", identity.subject, identity.email, java.sql.Timestamp.from(now.plusSeconds(3600)),
+        )
 
         `when`("계정을 탈퇴하면") {
             withdrawal.withdraw(UserId(user.id), now.plusSeconds(1))
@@ -167,6 +175,8 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
                 authentication.authenticate(first.accessToken, now.plusSeconds(2)) shouldBe null
                 authentication.authenticate(second.accessToken, now.plusSeconds(2)) shouldBe null
                 users.find(identity.provider, identity.subject) shouldBe null
+                shouldThrow<RegistrationTokenInvalidException> { registrations.consume(staleRegistration.token, now.plusSeconds(2)) }
+                jdbc.queryForObject("SELECT COUNT(*) FROM oidc_mobile_handoffs WHERE oidc_subject = ?", Long::class.java, identity.subject) shouldBe 0L
                 jdbc.queryForObject("SELECT deleted_at IS NOT NULL AND name IS NULL AND phone_number IS NULL AND oidc_subject IS NULL AND oidc_email IS NULL FROM users WHERE id = ?", Boolean::class.java, user.id) shouldBe true
                 retainedHistory.find(UserId(user.id), 0, 20).map { it.reason }.toSet() shouldBe setOf("보존할 심사 사유", "보존할 사진 판단 사유")
                 jdbc.queryForObject("SELECT status FROM memberships WHERE user_id = ?", String::class.java, user.id) shouldBe "WITHDRAWN"

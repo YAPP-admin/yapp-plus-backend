@@ -2,8 +2,10 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
+import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalType
+import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.MembershipEntryRole
@@ -147,6 +149,35 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
                         now = approvedAt,
                     )
                 }
+            }
+        }
+    }
+
+    given("계정이 삭제된 심사 대기 Member") {
+        val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "withdrawn-reviewer")
+        val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000078", "withdrawn-applicant")
+        val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+        jdbcTemplate.update(
+            "UPDATE users SET name = NULL, phone_number = NULL, oidc_subject = NULL, deleted_at = ? WHERE id = ?",
+            java.sql.Timestamp.from(approvedAt), applicantUserId,
+        )
+
+        then("대기 목록에서 제외하되 비식별화된 심사 상세는 남긴다") {
+            memberApprovalPort.findPending(100, null).items.none { it.memberId == memberId } shouldBe true
+            val detail = memberApprovalPort.findDetail(MemberId(memberId))!!
+            detail.accountDeleted shouldBe true
+            detail.name shouldBe null
+            detail.phoneNumber shouldBe null
+        }
+        then("수동 승인과 거절은 모두 거부한다") {
+            shouldThrow<MemberConflictException> {
+                memberApprovalPort.approve(
+                    ApproveMemberCommand(MemberId(memberId), MemberApprovalType.MANUAL, MemberRole.OB, null, null, null, null),
+                    reviewerStaffId, approvedAt,
+                )
+            }
+            shouldThrow<MemberConflictException> {
+                memberApprovalPort.reject(RejectMemberCommand(MemberId(memberId), "탈퇴 뒤 거절"), reviewerStaffId, approvedAt)
             }
         }
     }
