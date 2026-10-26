@@ -60,7 +60,7 @@ internal class JdbcUserWithdrawalAdapter(
                 )
                 memberships.filter { it.second != "WITHDRAWN" }.forEach { (membershipId, previousStatus) ->
                     jdbc.update(
-                        "UPDATE memberships SET status = 'WITHDRAWN', status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",
+                        "UPDATE memberships SET status = 'WITHDRAWN', team_id = NULL, status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",
                         Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), membershipId,
                     )
                     jdbc.update(
