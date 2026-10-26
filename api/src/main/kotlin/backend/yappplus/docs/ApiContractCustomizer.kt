@@ -26,7 +26,8 @@ class ApiContractCustomizer {
                 val kotlinName = parameter.name ?: return@forEach
                 val fieldName = model?.declaredFields?.firstOrNull { it.name == kotlinName }
                     ?.getAnnotation(SchemaAnnotation::class.java)?.name?.takeIf(String::isNotBlank) ?: kotlinName
-                if (fieldName in schema.properties.orEmpty() && (!isRequest || !parameter.isOptional)) {
+                if (fieldName in schema.properties.orEmpty() && (!isRequest || !parameter.isOptional) &&
+                    !(name == "ErrorResponse" && fieldName == "fieldErrors")) {
                     schema.addRequiredItem(fieldName)
                 }
             }

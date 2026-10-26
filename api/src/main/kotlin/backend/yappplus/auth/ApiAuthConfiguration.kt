@@ -4,6 +4,7 @@ import backend.yappplus.auth.application.AuthService
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RegistrationTokenPort
+import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.member.application.MemberApprovalPort
@@ -62,12 +63,14 @@ class AuthConfiguration {
         oidcPort: OidcPort,
         userPort: UserPort,
         registrationTokenPort: RegistrationTokenPort,
+        registrationCompletionPort: RegistrationCompletionPort,
         sessionPort: SessionPort,
         properties: ApiAuthProperties,
     ): AuthService = AuthService(
         oidcPort = oidcPort,
         userPort = userPort,
         registrationTokenPort = registrationTokenPort,
+        registrationCompletionPort = registrationCompletionPort,
         sessionPort = sessionPort,
         clock = Clock.systemUTC(),
         registrationTokenTtlSeconds = properties.token.registrationTtlSeconds,

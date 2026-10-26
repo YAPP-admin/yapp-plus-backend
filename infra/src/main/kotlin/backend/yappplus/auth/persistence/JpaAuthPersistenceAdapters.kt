@@ -6,10 +6,13 @@ import backend.yappplus.auth.application.RandomTokenGenerator
 import backend.yappplus.auth.application.RegistrationGrant
 import backend.yappplus.auth.application.RegistrationTokenInvalidException
 import backend.yappplus.auth.application.RegistrationTokenPort
+import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.SessionInvalidException
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
-import backend.yappplus.auth.application.UserAlreadyExistsException
+import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
+import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
+import backend.yappplus.auth.application.UserRegistrationPersistenceException
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
 import backend.yappplus.auth.config.AuthTokenProperties
@@ -19,6 +22,8 @@ import backend.yappplus.user.persistence.UserJpaEntity
 import backend.yappplus.user.persistence.MemberJpaEntity
 import backend.yappplus.user.persistence.MemberReviewHistoryJpaEntity
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.dao.DataAccessException
+import org.hibernate.exception.ConstraintViolationException
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -73,7 +78,27 @@ internal class JpaUserPort(
             )
         }.toRecord()
     } catch (exception: DataIntegrityViolationException) {
-        throw UserAlreadyExistsException()
+        when (exception.constraintName()) {
+            "uk_users_phone_number" -> throw PhoneNumberAlreadyExistsException()
+            "uk_users_oidc_provider_subject" -> throw OidcIdentityAlreadyExistsException()
+            else -> throw UserRegistrationPersistenceException()
+        }
+    } catch (_: DataAccessException) {
+        throw UserRegistrationPersistenceException()
+    }
+}
+
+@Repository
+internal class JpaRegistrationCompletionPort(
+    private val registrationTokenPort: RegistrationTokenPort,
+    private val userPort: UserPort,
+) : RegistrationCompletionPort {
+    @Transactional
+    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord = try {
+        val identity = registrationTokenPort.consume(token, now)
+        userPort.create(name, phoneNumber, identity)
+    } catch (_: DataAccessException) {
+        throw UserRegistrationPersistenceException()
     }
 }
 
@@ -175,3 +200,9 @@ internal fun sha256(value: String): String =
     MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(StandardCharsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+private fun DataIntegrityViolationException.constraintName(): String? =
+    generateSequence<Throwable>(this) { it.cause }
+        .filterIsInstance<ConstraintViolationException>()
+        .firstOrNull()
+        ?.constraintName

@@ -15,7 +15,13 @@ import backend.yappplus.auth.application.RenewSessionCommand
 import backend.yappplus.auth.application.RevokeSessionCommand
 import backend.yappplus.auth.application.SessionInvalidException
 import backend.yappplus.auth.application.UserAlreadyExistsException
+import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
+import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
+import backend.yappplus.auth.application.UserRegistrationPersistenceException
+import backend.yappplus.auth.application.InvalidRegistrationFieldException
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.PhoneNumber
+import backend.yappplus.user.UserName
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -43,6 +49,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.time.Duration
+import tools.jackson.databind.JsonNode
 
 data class KakaoNativeAuthenticationRequest(
     @field:Schema(description = "Kakao OIDC ID Token", example = "<kakao-id-token>")
@@ -483,7 +490,7 @@ class AuthController(
 
     @Operation(
         summary = "User 가입 완료",
-        description = "OIDC 인증 후 발급된 일회용 가입 토큰을 소비해 User를 생성하고 세션을 발급한다.",
+        description = "이름·전화번호가 유효하고 User 저장에 성공하면 일회용 가입 토큰을 소비해 세션을 발급한다. 입력 오류나 저장 충돌 후에는 만료 전 토큰으로 재시도할 수 있다.",
     )
     @ApiResponses(
         value = [
@@ -495,17 +502,22 @@ class AuthController(
             ),
             ApiResponse(
                 responseCode = "400",
-                description = "이름, 전화번호 또는 요청 형식이 올바르지 않음",
+                description = "INVALID_REQUEST. 이름·전화번호 오류는 fieldErrors(name/phoneNumber, REQUIRED/INVALID_FORMAT/TOO_LONG)에 포함",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "가입 토큰이 없거나 만료·사용됨",
+                description = "AUTHENTICATION_FAILED(토큰 없음) 또는 AUTHENTICATION_STATE_INVALID(만료·재사용)",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "동일 OIDC identity 또는 전화번호의 User가 이미 존재함",
+                description = "USER_ALREADY_EXISTS. 전화번호 중복은 phoneNumber/ALREADY_EXISTS fieldErrors 포함, OIDC identity 중복은 필드 오류 없음",
+                content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "500",
+                description = "USER_REGISTRATION_FAILED. 분류할 수 없는 가입 영속성 오류",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
         ],
@@ -517,7 +529,7 @@ class AuthController(
             required = true,
             content = [Content(schema = Schema(implementation = RegisterUserRequest::class))],
         )
-        @RequestBody request: RegisterUserRequest,
+        @RequestBody request: JsonNode,
         @Parameter(
             name = "yapp_registration_token",
             description = "Web 가입 흐름의 HttpOnly registration cookie. 실제 이름은 환경 설정으로 변경될 수 있다.",
@@ -527,9 +539,17 @@ class AuthController(
         @CookieValue(name = "\${yappplus.auth.cookie.registration-name}", required = false) registrationCookie: String?,
         response: HttpServletResponse,
     ): AuthenticationResponse {
-        val token = request.registrationToken ?: registrationCookie
+        if (!request.isObject) throw InvalidRegistrationRequestException(emptyList())
+        val bodyTokenNode = request.path("registrationToken")
+        val bodyToken = when {
+            bodyTokenNode.isMissingNode || bodyTokenNode.isNull -> null
+            bodyTokenNode.isString -> bodyTokenNode.stringValue()
+            else -> throw InvalidRegistrationRequestException(emptyList())
+        }
+        val token = bodyToken ?: registrationCookie
             ?: throw OidcAuthenticationException("Registration token is required.")
-        val result = authService.register(RegisterUserCommand(token, request.name, request.phoneNumber))
+        val fields = request.registrationFields()
+        val result = authService.register(RegisterUserCommand(token, fields.name, fields.phoneNumber))
         if (registrationCookie != null) {
             response.addHeader(
                 HttpHeaders.SET_COOKIE,
@@ -649,6 +669,38 @@ class AuthController(
     fun conflict(exception: UserAlreadyExistsException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("USER_ALREADY_EXISTS", exception.message))
 
+    @ExceptionHandler(OidcIdentityAlreadyExistsException::class)
+    fun identityConflict(exception: OidcIdentityAlreadyExistsException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("USER_ALREADY_EXISTS", exception.message))
+
+    @ExceptionHandler(PhoneNumberAlreadyExistsException::class)
+    fun phoneNumberConflict(exception: PhoneNumberAlreadyExistsException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(
+            ErrorResponse(
+                "USER_ALREADY_EXISTS",
+                exception.message,
+                listOf(RegistrationFieldError("phoneNumber", RegistrationFieldErrorCode.ALREADY_EXISTS, "이미 사용 중인 전화번호입니다.")),
+            ),
+        )
+
+    @ExceptionHandler(InvalidRegistrationRequestException::class)
+    fun invalidRegistration(exception: InvalidRegistrationRequestException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_REQUEST", "회원가입 요청이 올바르지 않습니다.", exception.fieldErrors))
+
+    @ExceptionHandler(InvalidRegistrationFieldException::class)
+    fun invalidRegistrationField(exception: InvalidRegistrationFieldException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(
+            ErrorResponse(
+                "INVALID_REQUEST",
+                exception.message,
+                listOf(RegistrationFieldError(exception.field, RegistrationFieldErrorCode.valueOf(exception.reason), exception.message.orEmpty())),
+            ),
+        )
+
+    @ExceptionHandler(UserRegistrationPersistenceException::class)
+    fun registrationFailure(exception: UserRegistrationPersistenceException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse("USER_REGISTRATION_FAILED", exception.message))
+
     @ExceptionHandler(Exception::class)
     fun invalidRequest(exception: Exception): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse("INVALID_REQUEST", exception.message))
@@ -700,6 +752,49 @@ class AuthController(
         .build()
 
     private fun redirect(uri: URI): ResponseEntity<Void> = ResponseEntity.status(HttpStatus.FOUND).location(uri).build()
+}
+
+class InvalidRegistrationRequestException(val fieldErrors: List<RegistrationFieldError>) : RuntimeException()
+
+private data class RegistrationFields(val name: String, val phoneNumber: String)
+
+private fun JsonNode.registrationFields(): RegistrationFields {
+    val errors = mutableListOf<RegistrationFieldError>()
+    val nameNode = path("name")
+    val name = when {
+        nameNode.isMissingNode || nameNode.isNull -> {
+            errors += RegistrationFieldError("name", RegistrationFieldErrorCode.REQUIRED, "이름을 입력해 주세요.")
+            null
+        }
+        !nameNode.isString -> {
+            errors += RegistrationFieldError("name", RegistrationFieldErrorCode.INVALID_FORMAT, "이름은 문자열이어야 합니다.")
+            null
+        }
+        else -> nameNode.stringValue().also { value ->
+            when {
+                value.isBlank() -> errors += RegistrationFieldError("name", RegistrationFieldErrorCode.REQUIRED, "이름을 입력해 주세요.")
+                value.length > UserName.MAX_LENGTH -> errors += RegistrationFieldError("name", RegistrationFieldErrorCode.TOO_LONG, "이름은 100자 이하로 입력해 주세요.")
+            }
+        }
+    }
+    val phoneNode = path("phoneNumber")
+    val phoneNumber = when {
+        phoneNode.isMissingNode || phoneNode.isNull -> {
+            errors += RegistrationFieldError("phoneNumber", RegistrationFieldErrorCode.REQUIRED, "전화번호를 입력해 주세요.")
+            null
+        }
+        !phoneNode.isString -> {
+            errors += RegistrationFieldError("phoneNumber", RegistrationFieldErrorCode.INVALID_FORMAT, "전화번호는 문자열이어야 합니다.")
+            null
+        }
+        else -> phoneNode.stringValue().also { value ->
+            if (runCatching { PhoneNumber(value) }.isFailure) {
+                errors += RegistrationFieldError("phoneNumber", RegistrationFieldErrorCode.INVALID_FORMAT, "전화번호는 E.164 형식이어야 합니다.")
+            }
+        }
+    }
+    if (errors.isNotEmpty()) throw InvalidRegistrationRequestException(errors)
+    return RegistrationFields(requireNotNull(name), requireNotNull(phoneNumber))
 }
 
 private fun AuthenticationResult.toResponse(exposeRefreshToken: Boolean = true): AuthenticationResponse = when (this) {

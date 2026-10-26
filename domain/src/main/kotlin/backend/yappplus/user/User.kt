@@ -16,12 +16,19 @@ data class User(
     val oidcEmail: OidcEmail?,
 ) {
     init {
-        require(name.isNotBlank()) { "User name must not be blank." }
-        require(name.length <= MAX_NAME_LENGTH) { "User name must be $MAX_NAME_LENGTH characters or fewer." }
+        UserName(name)
+    }
+}
+
+@JvmInline
+value class UserName(val value: String) {
+    init {
+        require(value.isNotBlank()) { "User name must not be blank." }
+        require(value.length <= MAX_LENGTH) { "User name must be $MAX_LENGTH characters or fewer." }
     }
 
-    private companion object {
-        const val MAX_NAME_LENGTH = 100
+    companion object {
+        const val MAX_LENGTH = 100
     }
 }
 

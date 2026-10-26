@@ -169,6 +169,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         SecureRandomTokenGenerator::class,
         JpaUserPort::class,
         JpaRegistrationTokenPort::class,
+        JpaRegistrationCompletionPort::class,
         JpaSessionPort::class,
         JpaAccessTokenAuthenticationAdapter::class,
         JpaOidcStateStore::class,

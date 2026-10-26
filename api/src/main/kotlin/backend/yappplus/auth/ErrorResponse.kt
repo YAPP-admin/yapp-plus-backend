@@ -1,5 +1,6 @@
 package backend.yappplus.auth
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 
 /** Public error codes returned by API exception handlers and authentication filters. */
@@ -46,11 +47,31 @@ enum class ApiErrorCode {
     TEAM_NOT_FOUND,
     TEAM_VERSION_CONFLICT,
     USER_ALREADY_EXISTS,
+    USER_REGISTRATION_FAILED,
 }
+
+enum class RegistrationFieldErrorCode {
+    REQUIRED,
+    INVALID_FORMAT,
+    TOO_LONG,
+    ALREADY_EXISTS,
+}
+
+data class RegistrationFieldError(
+    @field:Schema(description = "가입 요청 필드", allowableValues = ["name", "phoneNumber"])
+    val field: String,
+    @field:Schema(description = "필드별 기계 판독 오류 코드")
+    val code: RegistrationFieldErrorCode,
+    @field:Schema(description = "사용자에게 표시할 수 있는 오류 설명")
+    val message: String,
+)
 
 data class ErrorResponse(
     @field:Schema(description = "기계 판독용 오류 코드", example = "AUTHENTICATION_FAILED")
     val code: String,
     @field:Schema(description = "오류 설명. 클라이언트 분기는 code를 사용한다.", nullable = true)
     val message: String?,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @field:Schema(description = "회원가입 요청의 필드별 오류. 값이 없으면 응답 JSON에서 생략된다.", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    val fieldErrors: List<RegistrationFieldError> = emptyList(),
 )

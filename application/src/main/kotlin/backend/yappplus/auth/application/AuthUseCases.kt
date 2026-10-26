@@ -2,6 +2,7 @@ package backend.yappplus.auth.application
 
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.PhoneNumber
+import backend.yappplus.user.UserName
 import java.net.URI
 import java.time.Clock
 
@@ -25,6 +26,7 @@ class AuthService(
     private val oidcPort: OidcPort,
     private val userPort: UserPort,
     private val registrationTokenPort: RegistrationTokenPort,
+    private val registrationCompletionPort: RegistrationCompletionPort,
     private val sessionPort: SessionPort,
     private val clock: Clock,
     private val registrationTokenTtlSeconds: Long = 600,
@@ -55,9 +57,17 @@ class AuthService(
 
     fun register(command: RegisterUserCommand): AuthenticationResult.SignedIn {
         val now = clock.instant()
-        val identity = registrationTokenPort.consume(command.registrationToken, now)
-        val phoneNumber = PhoneNumber(command.phoneNumber)
-        val user = userPort.create(command.name, phoneNumber.value, identity)
+        val name = try {
+            UserName(command.name)
+        } catch (_: IllegalArgumentException) {
+            throw InvalidRegistrationFieldException("name", if (command.name.isBlank()) "REQUIRED" else "TOO_LONG")
+        }
+        val phoneNumber = try {
+            PhoneNumber(command.phoneNumber)
+        } catch (_: IllegalArgumentException) {
+            throw InvalidRegistrationFieldException("phoneNumber", "INVALID_FORMAT")
+        }
+        val user = registrationCompletionPort.complete(command.registrationToken, name.value, phoneNumber.value, now)
         return AuthenticationResult.SignedIn(user, sessionPort.issue(user.id, now))
     }
 

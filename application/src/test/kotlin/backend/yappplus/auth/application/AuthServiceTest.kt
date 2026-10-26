@@ -68,10 +68,23 @@ class AuthServiceTest : FunSpec({
         val users = FakeUsers(null)
         val service = service(users = users)
 
-        shouldThrow<IllegalArgumentException> {
+        shouldThrow<InvalidRegistrationFieldException> {
             service.register(RegisterUserCommand("registration", "홍길동", "010-1234-5678"))
         }
         users.createdName shouldBe null
+    }
+
+    test("잘못된 이름은 가입 토큰을 소비하지 않는다") {
+        val registrations = FakeRegistrations()
+        val service = service(registrations = registrations)
+
+        val error = shouldThrow<InvalidRegistrationFieldException> {
+            service.register(RegisterUserCommand("registration", " ", "+821012345678"))
+        }
+
+        error.field shouldBe "name"
+        error.reason shouldBe "REQUIRED"
+        registrations.consumedCount shouldBe 0
     }
 }) {
     companion object {
@@ -80,7 +93,16 @@ class AuthServiceTest : FunSpec({
             users: FakeUsers = FakeUsers(null),
             registrations: FakeRegistrations = FakeRegistrations(),
             sessions: FakeSessions = FakeSessions(),
-        ) = AuthService(oidc, users, registrations, sessions, Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC))
+        ) = AuthService(
+            oidc,
+            users,
+            registrations,
+            RegistrationCompletionPort { token, name, phoneNumber, now ->
+                users.create(name, phoneNumber, registrations.consume(token, now))
+            },
+            sessions,
+            Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
+        )
     }
 }
 
@@ -105,12 +127,15 @@ private class FakeUsers(private val found: UserRecord?) : UserPort {
 
 private class FakeRegistrations(private val grant: RegistrationGrant? = null) : RegistrationTokenPort {
     var issuedIdentity: OidcIdentity? = null
+    var consumedCount: Int = 0
     override fun issue(identity: OidcIdentity, expiresAt: Instant): RegistrationGrant {
         issuedIdentity = identity
         return grant ?: RegistrationGrant("registration", identity, expiresAt)
     }
-    override fun consume(token: String, now: Instant): OidcIdentity = grant?.identity
-        ?: OidcIdentity(OidcProvider.KAKAO, "subject", null)
+    override fun consume(token: String, now: Instant): OidcIdentity {
+        consumedCount++
+        return grant?.identity ?: OidcIdentity(OidcProvider.KAKAO, "subject", null)
+    }
 }
 
 private class FakeSessions(

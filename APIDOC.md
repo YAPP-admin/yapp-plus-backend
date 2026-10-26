@@ -82,6 +82,7 @@
 
 클라이언트는 `message` 문자열이 아니라 `code`로 분기한다.
 4xx/5xx 응답 본문은 별도 표기가 없으면 이 `ErrorResponse` 형식이다. OpenAPI의 `code` enum에는 실제 HTTP 경계에서 반환하는 세션·출석·팀·공지·회원 승인·인증 오류 코드가 포함된다. 각 operation의 오류 상태와 가능한 코드는 OpenAPI 응답 설명에서 확인한다.
+`POST /api/users`는 필요한 경우에만 선택적 `fieldErrors` 배열을 추가한다. 다른 endpoint의 오류 응답에는 이 필드가 없다. 배열 항목은 `field`(`name` 또는 `phoneNumber`), 기계 판독용 `code`와 표시용 `message`로 구성된다.
 
 | HTTP status | code | 의미 |
 | --- | --- | --- |
@@ -90,6 +91,7 @@
 | `401 Unauthorized` | `AUTHENTICATION_STATE_INVALID` | state, handoff, registration token 또는 refresh token이 만료·폐기·소비됨 |
 | `401 Unauthorized` | `STAFF_AUTHENTICATION_FAILED` | Staff 로그인 정보 또는 Staff access token 검증 실패 |
 | `409 Conflict` | `USER_ALREADY_EXISTS` | 동일 OIDC identity 또는 전화번호를 가진 User가 이미 존재함 |
+| `500 Internal Server Error` | `USER_REGISTRATION_FAILED` | 가입 저장 중 분류할 수 없는 영속성 오류 |
 
 ## 인증 경계
 
@@ -870,10 +872,24 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 - `200 OK`: `SIGNED_IN` `AuthenticationResponse`
   - Native: refresh token을 body에 포함
   - Web: registration cookie 만료 + refresh cookie 발급, body의 refresh token은 `null`
-- `400 INVALID_REQUEST`: 전화번호 형식 또는 JSON 오류
+- `400 INVALID_REQUEST`: 이름·전화번호 값 또는 JSON 오류. 필드를 특정할 수 있으면 아래 `fieldErrors`를 포함
 - `401 AUTHENTICATION_FAILED`: registration token이 body/cookie 모두 없음
 - `401 AUTHENTICATION_STATE_INVALID`: registration token 만료 또는 재사용
-- `409 USER_ALREADY_EXISTS`: 동일 OIDC identity 또는 전화번호의 User 존재
+- `409 USER_ALREADY_EXISTS`: 전화번호 중복이면 `phoneNumber / ALREADY_EXISTS` field error 포함. OIDC identity 중복이면 `fieldErrors` 없음
+- `500 USER_REGISTRATION_FAILED`: 분류할 수 없는 가입 영속성 오류
+
+`fieldErrors`의 `field`는 `name` 또는 `phoneNumber`다. `code`는 `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG`, `ALREADY_EXISTS` 중 하나다. 클라이언트는 `field`와 `code`로 입력 화면과 메시지를 결정하고 응답의 `message` 문자열을 파싱하지 않는다.
+
+| 입력 | field | code |
+| --- | --- | --- |
+| 이름 누락·`null`·공백만 입력 | `name` | `REQUIRED` |
+| 이름이 문자열이 아님 | `name` | `INVALID_FORMAT` |
+| 이름 100자 초과 | `name` | `TOO_LONG` |
+| 전화번호 누락·`null` | `phoneNumber` | `REQUIRED` |
+| 전화번호가 문자열이 아니거나 E.164 위반 | `phoneNumber` | `INVALID_FORMAT` |
+| 전화번호 중복 | `phoneNumber` | `ALREADY_EXISTS` |
+
+이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 이름·전화번호 오류 또는 DB 중복으로 가입이 실패하면 만료 전 동일 token으로 수정 후 재시도할 수 있다. 성공한 token은 다시 사용할 수 없다. Web 가입 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다.
 
 ## 9. 세션 갱신
 

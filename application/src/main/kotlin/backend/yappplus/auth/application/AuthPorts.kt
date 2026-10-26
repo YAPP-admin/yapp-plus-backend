@@ -73,6 +73,11 @@ interface RegistrationTokenPort {
     fun consume(token: String, now: Instant): OidcIdentity
 }
 
+/** Consumes the registration token and creates the user in one persistence transaction. */
+fun interface RegistrationCompletionPort {
+    fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord
+}
+
 data class SessionTokens(
     val accessToken: String,
     val refreshToken: String,
@@ -97,5 +102,9 @@ interface RandomTokenGenerator {
 class OidcAuthenticationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 class RegistrationTokenInvalidException : RuntimeException("Registration token is invalid or expired.")
 class UserAlreadyExistsException : RuntimeException("A user with the same identity or phone number already exists.")
+class PhoneNumberAlreadyExistsException : RuntimeException("A user with the same phone number already exists.")
+class OidcIdentityAlreadyExistsException : RuntimeException("A user with the same OIDC identity already exists.")
+class UserRegistrationPersistenceException : RuntimeException("User registration could not be completed.")
+class InvalidRegistrationFieldException(val field: String, val reason: String) : RuntimeException("Invalid registration field: $field ($reason).")
 class SessionInvalidException : RuntimeException("Session is invalid or expired.")
 class OidcAuthorizationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)

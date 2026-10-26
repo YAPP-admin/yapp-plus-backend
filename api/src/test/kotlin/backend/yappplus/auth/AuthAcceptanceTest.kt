@@ -9,6 +9,10 @@ import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RandomTokenGenerator
 import backend.yappplus.auth.application.RegistrationGrant
+import backend.yappplus.auth.application.RegistrationCompletionPort
+import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
+import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
+import backend.yappplus.auth.application.UserRegistrationPersistenceException
 import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.SessionTokens
@@ -20,9 +24,11 @@ import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.OidcProvider
+import jakarta.servlet.http.Cookie
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -58,7 +64,18 @@ internal class AuthAcceptanceTest @Autowired constructor(
     private val objectMapper: ObjectMapper,
     private val oidcStub: StubOidcPort,
     private val userStub: StubUserPort,
+    private val registrationCompletionStub: StubRegistrationCompletionPort,
 ) : FunSpec({
+    fun issueRegistrationToken(subject: String): String {
+        oidcStub.identity = OidcIdentity(OidcProvider.KAKAO, subject, null)
+        val response = mockMvc.perform(
+            post("/api/auth/oidc/kakao/native-authentications")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"provider-id-token","nonce":"raw-nonce"}"""),
+        ).andExpect(status().isOk).andReturn()
+        return objectMapper.readTree(response.response.contentAsString).path("registrationToken").stringValue("")
+    }
+
     test("네이티브 OIDC 로그인은 기존 사용자에게 세션을 반환한다") {
         val identity = OidcIdentity(OidcProvider.KAKAO, "existing-subject", "existing@example.com")
         userStub.seed(identity)
@@ -177,6 +194,122 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTHENTICATION_STATE_INVALID"))
     }
+
+    test("이름과 전화번호의 여러 입력 오류를 필드별로 반환하고 토큰 재시도를 허용한다") {
+        val token = issueRegistrationToken("invalid-registration-fields")
+        val invalid = """{"registrationToken":"$token","name":" ","phoneNumber":"010-1234-5678"}"""
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(invalid))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.fieldErrors[0].field").value("name"))
+            .andExpect(jsonPath("$.fieldErrors[0].code").value("REQUIRED"))
+            .andExpect(jsonPath("$.fieldErrors[1].field").value("phoneNumber"))
+            .andExpect(jsonPath("$.fieldErrors[1].code").value("INVALID_FORMAT"))
+
+        mockMvc.perform(
+            post("/api/users").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"registrationToken":"$token","name":"수정 사용자","phoneNumber":"+821011112222"}"""),
+        ).andExpect(status().isOk)
+    }
+
+    test("누락과 null 및 타입 오류를 각 요청 필드의 코드로 반환한다") {
+        val token = issueRegistrationToken("missing-registration-fields")
+        val cases = listOf(
+            """{"registrationToken":"$token"}""" to listOf("name" to "REQUIRED", "phoneNumber" to "REQUIRED"),
+            """{"registrationToken":"$token","name":null,"phoneNumber":null}""" to listOf("name" to "REQUIRED", "phoneNumber" to "REQUIRED"),
+            """{"registrationToken":"$token","name":123,"phoneNumber":[]}""" to listOf("name" to "INVALID_FORMAT", "phoneNumber" to "INVALID_FORMAT"),
+        )
+        cases.forEach { (body, expected) ->
+            val response = mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest).andReturn()
+            val errors = objectMapper.readTree(response.response.contentAsString).path("fieldErrors")
+            expected.forEachIndexed { index, (field, code) ->
+                errors[index].path("field").stringValue() shouldBe field
+                errors[index].path("code").stringValue() shouldBe code
+            }
+        }
+    }
+
+    test("이름 길이 초과는 name TOO_LONG으로 반환한다") {
+        val token = issueRegistrationToken("long-registration-name")
+        val name = "가".repeat(101)
+        mockMvc.perform(
+            post("/api/users").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"registrationToken":"$token","name":"$name","phoneNumber":"+821011113333"}"""),
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.fieldErrors[0].field").value("name"))
+            .andExpect(jsonPath("$.fieldErrors[0].code").value("TOO_LONG"))
+    }
+
+    test("전화번호 중복은 phoneNumber ALREADY_EXISTS이고 OIDC 충돌은 필드 오류가 없다") {
+        val token = issueRegistrationToken("registration-conflicts")
+        val body = """{"registrationToken":"$token","name":"충돌 사용자","phoneNumber":"+821011114444"}"""
+        registrationCompletionStub.nextFailure = PhoneNumberAlreadyExistsException()
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("USER_ALREADY_EXISTS"))
+            .andExpect(jsonPath("$.fieldErrors[0].field").value("phoneNumber"))
+            .andExpect(jsonPath("$.fieldErrors[0].code").value("ALREADY_EXISTS"))
+
+        registrationCompletionStub.nextFailure = OidcIdentityAlreadyExistsException()
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("USER_ALREADY_EXISTS"))
+            .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk)
+    }
+
+    test("분류할 수 없는 가입 저장 오류는 catch-all 400이 아닌 500으로 반환한다") {
+        val token = issueRegistrationToken("registration-persistence-error")
+        registrationCompletionStub.nextFailure = UserRegistrationPersistenceException()
+        mockMvc.perform(
+            post("/api/users").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"registrationToken":"$token","name":"저장 오류","phoneNumber":"+821011115555"}"""),
+        ).andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("USER_REGISTRATION_FAILED"))
+    }
+
+    test("웹 가입은 쿠키 토큰을 사용하고 성공 시 가입 쿠키를 만료하고 갱신 쿠키를 발급한다") {
+        val token = issueRegistrationToken("web-registration-cookie")
+        mockMvc.perform(
+            post("/api/users").contentType(MediaType.APPLICATION_JSON)
+                .cookie(Cookie("yapp_registration_token", token))
+                .content("""{"name":"웹 사용자","phoneNumber":"+821011116666"}"""),
+        ).andExpect(status().isOk)
+            .andExpect(cookie().exists("yapp_registration_token"))
+            .andExpect(cookie().maxAge("yapp_registration_token", 0))
+            .andExpect(cookie().exists("yapp_refresh_token"))
+            .andExpect(jsonPath("$.session.refreshToken").value(null))
+    }
+
+    test("body 가입 토큰은 웹 쿠키보다 우선하며 토큰 부재와 재사용은 기존 401로 반환한다") {
+        val token = issueRegistrationToken("body-token-priority")
+        val body = """{"registrationToken":"$token","name":"우선 토큰","phoneNumber":"+821011117777"}"""
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"토큰 없음","phoneNumber":"+821011118888"}"""))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON)
+            .cookie(Cookie("yapp_registration_token", "invalid-cookie"))
+            .content(body))
+            .andExpect(status().isOk)
+
+        mockMvc.perform(post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_STATE_INVALID"))
+    }
+
+    test("다른 인증 요청의 오류 JSON에는 fieldErrors가 추가되지 않는다") {
+        mockMvc.perform(post("/api/auth/oidc/kakao/native-authentications")
+            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+    }
 })
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -192,6 +325,13 @@ internal class StubAuthTestConfiguration {
     @Bean
     @Primary
     fun registrationTokenStub(): RegistrationTokenPort = StubRegistrationTokenPort()
+
+    @Bean
+    @Primary
+    fun registrationCompletionStub(
+        registrationTokenPort: RegistrationTokenPort,
+        userPort: UserPort,
+    ): StubRegistrationCompletionPort = StubRegistrationCompletionPort(registrationTokenPort, userPort)
 
     @Bean
     @Primary
@@ -266,6 +406,21 @@ internal class StubRegistrationTokenPort : RegistrationTokenPort {
 
     override fun consume(token: String, now: Instant): OidcIdentity =
         grants.remove(token) ?: throw backend.yappplus.auth.application.RegistrationTokenInvalidException()
+}
+
+internal class StubRegistrationCompletionPort(
+    private val registrations: RegistrationTokenPort,
+    private val users: UserPort,
+) : RegistrationCompletionPort {
+    var nextFailure: RuntimeException? = null
+
+    override fun complete(token: String, name: String, phoneNumber: String, now: Instant): UserRecord {
+        nextFailure?.let { failure ->
+            nextFailure = null
+            throw failure
+        }
+        return users.create(name, phoneNumber, registrations.consume(token, now))
+    }
 }
 
 internal class StubSessionPort : SessionPort {
