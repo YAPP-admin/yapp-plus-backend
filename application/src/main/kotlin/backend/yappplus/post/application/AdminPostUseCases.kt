@@ -179,7 +179,7 @@ class AdminPostService(
     private val storage: PostImageStoragePort,
     private val imageKeyGenerator: PostImageKeyGenerator,
     private val clock: Clock,
-    private val uploadTtl: Duration = Duration.ofMinutes(15),
+    private val uploadTtl: Duration = Duration.ofMinutes(5),
     private val downloadTtl: Duration = Duration.ofMinutes(5),
     private val cleanupDelay: Duration = Duration.ofDays(7),
 ) {

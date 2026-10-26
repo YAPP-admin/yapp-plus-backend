@@ -57,7 +57,8 @@ internal class JpaUserPort(
 ) : UserPort {
     @Transactional(readOnly = true)
     override fun find(provider: OidcProvider, subject: String): UserRecord? =
-        repository.findByOidcProviderAndOidcSubject(provider, subject)?.toRecord()
+        repository.findByOidcProviderAndOidcSubject(provider, subject)
+            ?.takeIf { it.deletedAt == null }?.toRecord()
 
     @Transactional
     override fun create(name: String, phoneNumber: String, identity: OidcIdentity): UserRecord = try {
@@ -83,8 +84,8 @@ internal class JpaUserPort(
         }.toRecord()
     } catch (exception: DataIntegrityViolationException) {
         when (exception.constraintName()) {
-            "uk_users_phone_number" -> throw PhoneNumberAlreadyExistsException()
-            "uk_users_oidc_provider_subject" -> throw OidcIdentityAlreadyExistsException()
+            "uk_users_phone_number", "uk_users_active_phone_number" -> throw PhoneNumberAlreadyExistsException()
+            "uk_users_oidc_provider_subject", "uk_users_active_oidc_provider_subject" -> throw OidcIdentityAlreadyExistsException()
             else -> throw UserRegistrationPersistenceException()
         }
     } catch (_: DataAccessException) {
@@ -97,6 +98,8 @@ internal class JpaRegistrationCompletionPort(
     private val registrationTokenPort: RegistrationTokenPort,
     private val userPort: UserPort,
     private val sessionPort: SessionPort,
+    private val tokenRepository: RegistrationTokenJpaRepository,
+    private val identityLock: OidcIdentityLock,
     transactionManager: PlatformTransactionManager,
 ) : RegistrationCompletionPort {
     private val transactionTemplate = TransactionTemplate(transactionManager)
@@ -106,6 +109,9 @@ internal class JpaRegistrationCompletionPort(
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw UserRegistrationPersistenceException()
         return try {
             requireNotNull(transactionTemplate.execute {
+                val candidate = tokenRepository.findIdentity(sha256(token))
+                    ?: throw RegistrationTokenInvalidException()
+                identityLock.acquire(candidate.provider, candidate.subject)
                 val identity = registrationTokenPort.consume(token, now)
                 val user = userPort.create(name, phoneNumber, identity)
                 RegistrationCompletion(user, sessionPort.issue(user.id, now))
@@ -129,9 +135,11 @@ internal class JpaRegistrationCompletionPort(
 internal class JpaRegistrationTokenPort(
     private val repository: RegistrationTokenJpaRepository,
     private val tokenGenerator: RandomTokenGenerator,
+    private val identityLock: OidcIdentityLock,
 ) : RegistrationTokenPort {
     @Transactional
     override fun issue(identity: OidcIdentity, expiresAt: Instant): RegistrationGrant {
+        identityLock.acquire(identity.provider, identity.subject)
         val token = tokenGenerator.generate()
         repository.save(
             RegistrationTokenJpaEntity(
@@ -147,6 +155,8 @@ internal class JpaRegistrationTokenPort(
 
     @Transactional
     override fun consume(token: String, now: Instant): OidcIdentity {
+        val candidate = repository.findIdentity(sha256(token)) ?: throw RegistrationTokenInvalidException()
+        identityLock.acquire(candidate.provider, candidate.subject)
         val entity = repository.findForUpdate(sha256(token)) ?: throw RegistrationTokenInvalidException()
         if (entity.consumedAt != null || !entity.expiresAt.isAfter(now)) throw RegistrationTokenInvalidException()
         entity.consumedAt = now
@@ -157,14 +167,20 @@ internal class JpaRegistrationTokenPort(
 @Repository
 internal class JpaSessionPort(
     private val repository: AuthSessionJpaRepository,
+    private val users: AuthUserJpaRepository,
     private val tokenGenerator: RandomTokenGenerator,
     private val tokenProperties: AuthTokenProperties,
 ) : SessionPort {
     @Transactional
-    override fun issue(userId: Long, now: Instant): SessionTokens = issueNew(userId, now)
+    override fun issue(userId: Long, now: Instant): SessionTokens {
+        requireActiveUser(userId)
+        return issueNew(userId, now)
+    }
 
     @Transactional
     override fun renew(refreshToken: String, now: Instant): SessionTokens {
+        val userId = repository.findUserIdByRefreshTokenHash(sha256(refreshToken)) ?: throw SessionInvalidException()
+        requireActiveUser(userId)
         val entity = repository.findByRefreshTokenHashForUpdate(sha256(refreshToken)) ?: throw SessionInvalidException()
         if (entity.revokedAt != null || !entity.refreshExpiresAt.isAfter(now)) throw SessionInvalidException()
         entity.revokedAt = now
@@ -173,9 +189,15 @@ internal class JpaSessionPort(
 
     @Transactional
     override fun revoke(refreshToken: String, now: Instant) {
+        val userId = repository.findUserIdByRefreshTokenHash(sha256(refreshToken)) ?: return
+        users.findForUpdate(userId) ?: return
         repository.findByRefreshTokenHashForUpdate(sha256(refreshToken))
             ?.takeIf { it.revokedAt == null }
             ?.let { it.revokedAt = now }
+    }
+
+    private fun requireActiveUser(userId: Long) {
+        users.findForUpdate(userId)?.takeIf { it.deletedAt == null } ?: throw SessionInvalidException()
     }
 
     private fun issueNew(userId: Long, now: Instant): SessionTokens {
@@ -202,20 +224,22 @@ internal class JpaSessionPort(
 @Repository
 internal class JpaAccessTokenAuthenticationAdapter(
     private val repository: AuthSessionJpaRepository,
+    private val users: AuthUserJpaRepository,
 ) : AccessTokenAuthenticationPort {
     @Transactional(readOnly = true)
     override fun authenticate(accessToken: String, now: Instant): UserId? =
         repository.findByAccessTokenHash(sha256(accessToken))
             ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
+            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null } == true }
             ?.let { UserId(it.userId) }
 }
 
-private fun UserJpaEntity.toRecord(): UserRecord = UserRecord(
+internal fun UserJpaEntity.toRecord(): UserRecord = UserRecord(
     id = requireNotNull(id),
-    name = name,
-    phoneNumber = phoneNumber,
+    name = requireNotNull(name),
+    phoneNumber = requireNotNull(phoneNumber),
     provider = oidcProvider,
-    subject = oidcSubject,
+    subject = requireNotNull(oidcSubject),
     email = oidcEmail,
 )
 

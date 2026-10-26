@@ -25,8 +25,9 @@ data class PendingMemberPage(
 data class MemberDetailView(
     val memberId: Long,
     val userId: Long,
-    val name: String,
-    val phoneNumber: String,
+    val name: String?,
+    val phoneNumber: String?,
+    val accountDeleted: Boolean = false,
     val signedUpAt: Instant,
     val reviewStatus: MemberReviewStatus,
     val role: MemberRole?,
@@ -92,7 +93,7 @@ class MemberApprovalService(
 
     fun findRosterCandidates(memberId: Long, generationId: Long): List<RosterCandidateView> {
         require(generationId > 0) { "generationId must be positive." }
-        findDetail(memberId)
+        if (findDetail(memberId).accountDeleted) throw MemberNotFoundException(memberId)
         return port.findRosterCandidates(MemberId(memberId), generationId)
     }
 

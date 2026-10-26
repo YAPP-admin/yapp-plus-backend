@@ -7,6 +7,7 @@ import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.auth.application.AuthenticationDecisionPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.staff.StaffAuthenticationFilter
@@ -32,6 +33,10 @@ import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.post.application.UserPostAcknowledgementPort
 import backend.yappplus.post.application.UserPostAcknowledgementService
 import backend.yappplus.post.application.UserPostService
+import backend.yappplus.user.application.UserWithdrawalPort
+import backend.yappplus.user.application.UserWithdrawalService
+import backend.yappplus.user.application.RetainedHistoryPort
+import backend.yappplus.user.application.RetainedHistoryService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -63,12 +68,22 @@ class ApiClientProperties {
 @EnableConfigurationProperties(ApiAuthProperties::class, ApiClientProperties::class)
 class AuthConfiguration {
     @Bean
+    @ConditionalOnBean(RetainedHistoryPort::class)
+    fun retainedHistoryService(port: RetainedHistoryPort): RetainedHistoryService = RetainedHistoryService(port)
+
+    @Bean
+    @ConditionalOnBean(UserWithdrawalPort::class)
+    fun userWithdrawalService(port: UserWithdrawalPort): UserWithdrawalService =
+        UserWithdrawalService(port, Clock.systemUTC())
+
+    @Bean
     fun authService(
         oidcPort: OidcPort,
         userPort: UserPort,
         registrationTokenPort: RegistrationTokenPort,
         registrationCompletionPort: RegistrationCompletionPort,
         sessionPort: SessionPort,
+        authenticationDecisionPort: AuthenticationDecisionPort,
         properties: ApiAuthProperties,
     ): AuthService = AuthService(
         oidcPort = oidcPort,
@@ -78,6 +93,7 @@ class AuthConfiguration {
         sessionPort = sessionPort,
         clock = Clock.systemUTC(),
         registrationTokenTtlSeconds = properties.token.registrationTtlSeconds,
+        authenticationDecisionPort = authenticationDecisionPort,
     )
 
     @Bean

@@ -1,6 +1,8 @@
 package backend.yappplus.auth
 
 import backend.yappplus.auth.application.BrowserAuthentication
+import backend.yappplus.auth.application.AuthenticationDecisionPort
+import backend.yappplus.auth.application.AuthenticationResult
 import backend.yappplus.auth.application.BrowserAuthorization
 import backend.yappplus.auth.application.BrowserCallback
 import backend.yappplus.auth.application.ClientType
@@ -385,6 +387,20 @@ internal class AuthAcceptanceTest @Autowired constructor(
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class StubAuthTestConfiguration {
+    @Bean
+    fun authenticationDecisionStub(
+        userPort: UserPort,
+        registrationTokenPort: RegistrationTokenPort,
+        sessionPort: SessionPort,
+    ): AuthenticationDecisionPort = object : AuthenticationDecisionPort {
+        override fun authenticate(identity: OidcIdentity, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult {
+            val existing = userPort.find(identity.provider, identity.subject)
+            return if (existing == null) AuthenticationResult.SignupRequired(
+                registrationTokenPort.issue(identity, now.plusSeconds(registrationTokenTtlSeconds)),
+            ) else AuthenticationResult.SignedIn(existing, sessionPort.issue(existing.id, now))
+        }
+    }
+
     @Bean
     @Primary
     fun oidcStub(): StubOidcPort = StubOidcPort()

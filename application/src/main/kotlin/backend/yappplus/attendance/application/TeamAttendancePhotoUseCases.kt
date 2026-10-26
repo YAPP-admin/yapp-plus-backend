@@ -22,10 +22,10 @@ data class TeamPhotoSubmitted(val photoId: Long, val submittedAt: Instant, val s
 data class TeamPhotoDecisionCommand(val generationId: GenerationId, val sessionId: Long, val photoId: Long, val decision: TeamPhotoDecision, val reason: String?, val actor: StaffId)
 enum class TeamPhotoDecision { APPROVED, REJECTED }
 data class TeamPhotoDecided(val photoId: Long, val status: String, val decidedAt: Instant)
-data class TeamPhotoMemberView(val membershipId: Long, val userName: String, val selected: Boolean, val provisionalStatus: String, val priorReports: List<TeamPhotoReportView>)
+data class TeamPhotoMemberView(val membershipId: Long, val userName: String?, val selected: Boolean, val provisionalStatus: String, val priorReports: List<TeamPhotoReportView>)
 data class TeamPhotoReportView(val type: String, val reported: Boolean, val reason: String?)
-data class TeamPhotoView(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String, val submittedAt: Instant, val uploadedAt: Instant, val imageKey: String, val objectVersionId: String, val status: String, val members: List<TeamPhotoMemberView>)
-data class TeamPhotoWithUrl(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String, val submittedAt: Instant, val status: String, val readUrl: String?, val members: List<TeamPhotoMemberView>)
+data class TeamPhotoView(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val uploadedAt: Instant, val imageKey: String, val objectVersionId: String, val status: String, val members: List<TeamPhotoMemberView>)
+data class TeamPhotoWithUrl(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val status: String, val readUrl: String?, val members: List<TeamPhotoMemberView>)
 data class TeamPhotoInspect(val contentType: String, val sizeBytes: Long, val checksumSha256: String, val objectVersionId: String, val uploadedAt: Instant)
 data class TeamPhotoUploadReservation(val sessionId: Long, val userId: UserId, val imageKey: String, val contentType: String, val sizeBytes: Long, val checksumSha256: String)
 data class TeamPhotoCleanupCandidate(val imageKey: String, val uploadedAt: Instant?)
@@ -58,9 +58,11 @@ class TeamAttendancePhotoService(
     fun presign(command: TeamPhotoPresignCommand): TeamPhotoUploadUrl {
         validateMetadata(command)
         val imageKey = "attendance/team/${UUID.randomUUID()}"
-        val expiresAt = clock.instant().plus(Duration.ofMinutes(15))
-        transactionRunner.required { port.reserve(command, imageKey, expiresAt) }
-        return storage.presignPut(imageKey, command.contentType, command.checksumSha256, Duration.ofMinutes(15))
+        val expiresAt = clock.instant().plus(Duration.ofMinutes(5))
+        return transactionRunner.required {
+            port.reserve(command, imageKey, expiresAt)
+            storage.presignPut(imageKey, command.contentType, command.checksumSha256, Duration.ofMinutes(5))
+        }
     }
 
     fun submit(command: TeamPhotoSubmitCommand): TeamPhotoSubmitted {

@@ -10,13 +10,29 @@ import backend.yappplus.post.application.UserPostListItem
 import backend.yappplus.post.application.UserPostPage
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.LocalDate
 import java.util.LinkedHashMap
 import java.util.LinkedHashSet
 
 @Repository
-internal class UserPostPersistenceAdapter(private val jdbc: JdbcTemplate) : UserPostAccessPort {
+internal class UserPostPersistenceAdapter(
+    private val jdbc: JdbcTemplate,
+    transactionManager: PlatformTransactionManager,
+) : UserPostAccessPort {
+    private val transactions = TransactionTemplate(transactionManager)
+
+    override fun <T : Any> withActiveUser(userId: Long, block: () -> T): T = requireNotNull(transactions.execute {
+        val active = jdbc.query(
+            "SELECT deleted_at FROM users WHERE id = ? FOR UPDATE",
+            { rs, _ -> rs.getTimestamp(1) == null }, userId,
+        ).singleOrNull() == true
+        if (!active) throw backend.yappplus.post.application.UserPostNotFoundException()
+        block()
+    })
+
     override fun findVisibleDetail(userId: Long, postId: Long): UserPostDetailRecord? {
         val sql = """WITH viewer AS (SELECT ?::bigint AS user_id),
             authorized_post AS MATERIALIZED (
@@ -68,13 +84,13 @@ internal class UserPostPersistenceAdapter(private val jdbc: JdbcTemplate) : User
 
     override fun canRead(userId: Long, postId: Long): Boolean = jdbc.queryForObject(
         "SELECT EXISTS (SELECT 1 FROM posts p WHERE p.id = ? AND ${PostAccessSql.visible("p", "?")})",
-        Boolean::class.java, postId, userId, userId, userId, userId,
+        Boolean::class.java, postId, userId, userId, userId, userId, userId,
     ) ?: false
 
     override fun findVisiblePage(userId: Long, type: PostCategoryCode?, cursor: UserPostCursor?, size: Int): UserPostPage {
         val filter = if (type == null) "" else "AND p.category_code = ?"
         val cursorFilter = if (cursor == null) "" else "AND (p.published_at, p.id) < (?, ?)"
-        val args = mutableListOf<Any>(userId, userId, userId, userId)
+        val args = mutableListOf<Any>(userId, userId, userId, userId, userId)
         type?.let { args += it.value }
         cursor?.let { args += Timestamp.from(it.publishedAt); args += it.postId }
         args += size

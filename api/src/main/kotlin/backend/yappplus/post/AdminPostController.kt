@@ -156,7 +156,7 @@ data class AdminPostRecipientListResponse(
 @SecurityRequirement(name = "staffBearerAuth")
 internal class AdminPostController(private val service: AdminPostService) {
     @PostMapping("/post-images/presign")
-    @Operation(summary = "공지 이미지 업로드 URL 발급", description = "15분 동안 유효한 AWS S3 presigned PUT URL을 발급한다.")
+    @Operation(summary = "공지 이미지 업로드 URL 발급", description = "5분 동안 유효한 AWS S3 presigned PUT URL을 발급한다.")
     @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "503"))
     fun presign(
         @PathVariable generationId: Long,

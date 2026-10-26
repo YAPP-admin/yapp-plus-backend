@@ -49,12 +49,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/auth/oidc/apple/callback",
             "/api/auth/oidc/mobile-handoffs",
             "/api/users",
+            "/api/users/me",
             "/api/auth/session-renewals",
             "/api/auth/sessions/current",
             "/api/admin/auth/sessions",
             "/api/admin/auth/sessions/current",
             "/api/admin/membership-approvals",
             "/api/admin/membership-approvals/{memberId}",
+            "/api/admin/users/{userId}/retained-history",
             "/api/admin/membership-approvals/{memberId}/roster-candidates",
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
@@ -112,6 +114,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
     }
 
+    test("통합 탈퇴와 보존 사유 조회는 각각 사용자·운영진 인증을 요구한다") {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/users/me"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(get("/api/admin/users/1/retained-history"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+    }
+
     test("OpenAPI 문서는 정상 응답과 예외 응답 상태를 제공한다") {
         val result = mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk)
@@ -125,6 +136,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/auth/oidc/google/authorization-requests'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/google/callback'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
+            .andExpect(jsonPath("$.paths['/api/users/me'].delete.responses['204']").exists())
+            .andExpect(jsonPath("$.paths['/api/users/me'].delete.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/users/{userId}/retained-history'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/users/{userId}/retained-history'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/users/{userId}/retained-history'].get.responses['404']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/approve'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/membership-approvals/{memberId}/reject'].post.responses['200']").exists())

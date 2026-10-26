@@ -43,6 +43,8 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
     private val registrations: RegistrationTokenPort,
     private val users: UserPort,
     private val sessions: SessionPort,
+    private val tokenRepository: RegistrationTokenJpaRepository,
+    private val identityLock: OidcIdentityLock,
     private val transactionManager: PlatformTransactionManager,
     private val entityManager: EntityManager,
     private val jdbc: JdbcTemplate,
@@ -160,7 +162,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                 error("세션 저장 직후 실패")
             }
         }
-        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, failingSessions, transactionManager)
+        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, failingSessions, tokenRepository, identityLock, transactionManager)
 
         then("가입 관련 행과 세션을 모두 롤백하고 같은 토큰으로 재시도한다") {
             shouldThrow<UserRegistrationPersistenceException> {
@@ -200,7 +202,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                 throw TransactionSystemException("커밋 단계 실패 주입")
             }
         }
-        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, sessions, failingCommitManager)
+        val failingCompletion = JpaRegistrationCompletionPort(registrations, users, sessions, tokenRepository, identityLock, failingCommitManager)
 
         then("커밋 단계 예외를 가입 실패로 변환하고 토큰과 저장 행을 롤백한다") {
             shouldThrow<UserRegistrationPersistenceException> {
@@ -230,7 +232,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                     issued
                 })
         }
-        val rollbackCompletion = JpaRegistrationCompletionPort(registrations, users, rollbackSessions, transactionManager)
+        val rollbackCompletion = JpaRegistrationCompletionPort(registrations, users, rollbackSessions, tokenRepository, identityLock, transactionManager)
 
         then("성공을 반환하지 않고 가입 실패로 변환해 모든 변경을 롤백한다") {
             shouldThrow<UserRegistrationPersistenceException> {

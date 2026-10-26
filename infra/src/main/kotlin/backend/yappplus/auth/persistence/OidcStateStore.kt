@@ -43,6 +43,7 @@ internal class JpaOidcStateStore(
     private val authorizationAttemptRepository: OidcAuthorizationAttemptJpaRepository,
     private val mobileHandoffRepository: OidcMobileHandoffJpaRepository,
     private val credentialConsumptionRepository: OidcCredentialConsumptionJpaRepository,
+    private val identityLock: OidcIdentityLock,
 ) : OidcStateStore {
     @Transactional
     override fun createAuthorizationAttempt(
@@ -88,6 +89,7 @@ internal class JpaOidcStateStore(
 
     @Transactional
     override fun createMobileHandoff(codeHash: String, identity: OidcIdentity, expiresAt: Instant) {
+        identityLock.acquire(identity.provider, identity.subject)
         mobileHandoffRepository.save(
             OidcMobileHandoffJpaEntity(
                 codeHash = codeHash,
@@ -101,6 +103,9 @@ internal class JpaOidcStateStore(
 
     @Transactional
     override fun consumeMobileHandoff(codeHash: String, now: Instant): OidcIdentity {
+        val candidate = mobileHandoffRepository.findIdentity(codeHash)
+            ?: throw OidcAuthorizationException("Unknown mobile handoff.")
+        identityLock.acquire(candidate.provider, candidate.subject)
         val entity = mobileHandoffRepository.findForUpdate(codeHash)
             ?: throw OidcAuthorizationException("Unknown mobile handoff.")
         if (entity.consumedAt != null || !entity.expiresAt.isAfter(now)) {

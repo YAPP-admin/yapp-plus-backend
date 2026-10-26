@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param
 import jakarta.persistence.LockModeType
 
 internal interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
+    @Query("select member.user.id from MemberJpaEntity member where member.id = :id")
+    fun findUserId(@Param("id") id: Long): Long?
     fun findByUser_Id(userId: Long): MemberJpaEntity?
 
     fun findByReviewStatusOrderByCreatedAtAscIdAsc(
@@ -19,7 +21,8 @@ internal interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 
     @Query(
         "select member from MemberJpaEntity member " +
-            "where member.reviewStatus = :status and (:cursor is null or member.id > :cursor) " +
+            "where member.reviewStatus = :status and member.user.deletedAt is null " +
+            "and (:cursor is null or member.id > :cursor) " +
             "order by member.createdAt asc, member.id asc",
     )
     fun findPending(

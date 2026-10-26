@@ -139,7 +139,7 @@ internal class TeamPersistenceAdapter(
                 val team = membership.team?.takeIf { it.deletedAt == null }
                 TeamMemberCandidateView(
                     membershipId = requireNotNull(membership.id),
-                    name = membership.user.name,
+                    name = membership.user.name ?: "탈퇴 사용자",
                     position = membership.position,
                     assigned = team != null,
                     currentTeam = team?.let { CurrentTeamView(requireNotNull(it.id), it.name) },
@@ -217,6 +217,6 @@ private fun TeamJpaEntity.toView(memberships: List<MembershipJpaEntity>): TeamVi
     totalMemberCount = memberships.size,
     version = version,
     members = memberships.sortedBy { it.id }.map {
-        TeamMemberView(requireNotNull(it.id), it.user.name, it.position)
+        TeamMemberView(requireNotNull(it.id), it.user.name ?: "탈퇴 사용자", it.position)
     },
 )
