@@ -70,6 +70,20 @@ class AdminPostServiceTest : BehaviorSpec({
             }
         }
     }
+
+    given("새 공지 이미지 업로드 요청") {
+        val service = service(FakeAdminPostPort(), now)
+
+        `when`("PUT URL을 발급하면") {
+            then("서명 유효 시간을 5분으로 제한한다") {
+                val signed = service.presignImage(PresignPostImageCommand(
+                    29, 1, "image.png", "image/png", 100,
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                ))
+                Duration.between(Instant.EPOCH, signed.expiresAt) shouldBe Duration.ofMinutes(5)
+            }
+        }
+    }
 })
 
 private fun service(port: FakeAdminPostPort, now: Instant) = AdminPostService(

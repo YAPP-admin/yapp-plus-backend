@@ -40,6 +40,17 @@ internal class TeamAttendancePhotoServiceTest : FunSpec({
             .exceptionOrNull() is TeamPhotoNotEligibleException) shouldBe true
         storage.putCalled shouldBe false
     }
+
+    test("새 업로드·열람 URL은 최대 5분 동안만 유효하다") {
+        val storage = RecordingStorage()
+        val port = StubPhotoPort(photo(now))
+        val service = TeamAttendancePhotoService(port, storage, transaction, clock)
+        service.presign(TeamPhotoPresignCommand(2, UserId(3), "team.png", "image/png", 100, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
+        port.reservedExpiresAt shouldBe now.plus(Duration.ofMinutes(5))
+        storage.lastPutTtl shouldBe Duration.ofMinutes(5)
+        service.list(GenerationId(1), 2).single().readUrl shouldBe "private-url"
+        storage.lastGetTtl shouldBe Duration.ofMinutes(5)
+    }
 })
 
 private fun photo(uploadedAt: Instant) = TeamPhotoView(1, 1, "팀", 3, "제출자", uploadedAt, uploadedAt,
@@ -47,8 +58,10 @@ private fun photo(uploadedAt: Instant) = TeamPhotoView(1, 1, "팀", 3, "제출�
 
 private class StubPhotoPort(private val view: TeamPhotoView) : TeamPhotoPort {
     var reserveFailure = false
+    var reservedExpiresAt: Instant? = null
     override fun reserve(command: TeamPhotoPresignCommand, imageKey: String, expiresAt: Instant) {
         if (reserveFailure) throw TeamPhotoNotEligibleException()
+        reservedExpiresAt = expiresAt
     }
     override fun uploadFor(command: TeamPhotoSubmitCommand): TeamPhotoUploadReservation = error("unused")
     override fun submit(command: TeamPhotoSubmitCommand, inspected: TeamPhotoInspect): TeamPhotoSubmitted = error("unused")
@@ -61,10 +74,12 @@ private class StubPhotoPort(private val view: TeamPhotoView) : TeamPhotoPort {
 
 private class RecordingStorage : TeamPhotoStoragePort {
     var putCalled = false
+    var lastPutTtl: Duration? = null
     var lastGetVersion: String? = null
     var lastGetTtl: Duration? = null
     override fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration): TeamPhotoUploadUrl {
         putCalled = true
+        lastPutTtl = ttl
         return TeamPhotoUploadUrl(imageKey, "put-url", emptyMap(), Instant.now().plus(ttl))
     }
     override fun inspect(imageKey: String): TeamPhotoInspect = error("unused")

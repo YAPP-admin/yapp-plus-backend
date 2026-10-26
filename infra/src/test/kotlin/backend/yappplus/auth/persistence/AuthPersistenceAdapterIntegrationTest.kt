@@ -175,6 +175,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         OidcIdentityLock::class,
         backend.yappplus.user.persistence.JdbcUserWithdrawalAdapter::class,
         backend.yappplus.user.persistence.JdbcRetainedHistoryAdapter::class,
+        backend.yappplus.attendance.persistence.PostgresTeamAttendancePhotoAdapter::class,
         JpaOidcStateStore::class,
         UserJpaEntity::class,
         RegistrationTokenJpaEntity::class,
