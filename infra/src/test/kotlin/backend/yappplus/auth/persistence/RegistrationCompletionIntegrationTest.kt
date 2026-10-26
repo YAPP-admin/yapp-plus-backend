@@ -2,10 +2,21 @@ package backend.yappplus.auth.persistence
 
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
+import backend.yappplus.auth.application.AuthService
+import backend.yappplus.auth.application.BrowserAuthentication
+import backend.yappplus.auth.application.BrowserAuthorization
+import backend.yappplus.auth.application.BrowserCallback
+import backend.yappplus.auth.application.ClientType
+import backend.yappplus.auth.application.NativeOidcCredential
+import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.PhoneNumberAlreadyExistsException
+import backend.yappplus.auth.application.RegisterUserCommand
 import backend.yappplus.auth.application.RegistrationCompletionPort
 import backend.yappplus.auth.application.RegistrationTokenInvalidException
 import backend.yappplus.auth.application.RegistrationTokenPort
+import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.auth.application.SessionTokens
+import backend.yappplus.auth.application.UserPort
 import backend.yappplus.user.OidcProvider
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
@@ -15,7 +26,9 @@ import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -32,6 +45,7 @@ import java.util.concurrent.TimeUnit
 internal class RegistrationCompletionIntegrationTest @Autowired constructor(
     private val completion: RegistrationCompletionPort,
     private val registrations: RegistrationTokenPort,
+    private val users: UserPort,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-14T00:00:00Z")
@@ -121,6 +135,44 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
             } finally {
                 executor.shutdownNow()
             }
+        }
+    }
+
+    given("User 저장이 끝난 후 세션 발급이 실패하는 가입 요청") {
+        val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-session-failure", null)
+        val token = registrations.issue(identity, now.plusSeconds(600)).token
+        val service = AuthService(
+            oidcPort = object : OidcPort {
+                override fun verifyNative(credential: NativeOidcCredential): OidcIdentity = error("사용하지 않는 경로")
+                override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization = error("사용하지 않는 경로")
+                override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication = error("사용하지 않는 경로")
+                override fun consumeMobileHandoff(code: String): OidcIdentity = error("사용하지 않는 경로")
+            },
+            userPort = users,
+            registrationTokenPort = registrations,
+            registrationCompletionPort = completion,
+            sessionPort = object : SessionPort {
+                override fun issue(userId: Long, now: Instant): SessionTokens = error("세션 발급 실패")
+                override fun renew(refreshToken: String, now: Instant): SessionTokens = error("사용하지 않는 경로")
+                override fun revoke(refreshToken: String, now: Instant) = error("사용하지 않는 경로")
+            },
+            clock = Clock.fixed(now, ZoneOffset.UTC),
+        )
+
+        then("User와 소비된 토큰이 커밋된 상태로 남는다") {
+            shouldThrow<IllegalStateException> {
+                service.register(RegisterUserCommand(token, "세션 실패 사용자", "+821011110008"))
+            }
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
+                Int::class.java,
+                identity.subject,
+            ) shouldBe 1
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM registration_tokens WHERE token_hash = ? AND consumed_at IS NOT NULL",
+                Int::class.java,
+                sha256(token),
+            ) shouldBe 1
         }
     }
 })
