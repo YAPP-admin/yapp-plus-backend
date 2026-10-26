@@ -7,6 +7,7 @@ import backend.yappplus.post.PostCategoryCode
 import backend.yappplus.post.application.AdminPostPort
 import backend.yappplus.post.application.PersistAdminPostCommand
 import backend.yappplus.post.application.PostIdempotencyConflictException
+import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.user.GenerationId
 import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
@@ -34,6 +35,7 @@ import java.time.LocalDate
 @ApplyExtension(SpringExtension::class)
 internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor(
     private val port: AdminPostPort,
+    private val userPostPort: UserPostAccessPort,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     given("승인된 PLAYER가 있는 기수") {
@@ -58,9 +60,9 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             publishedAt = now,
         )
 
-        then("ALL_USERS는 Membership이 있는 일반 User만 포함하고 Staff와 Membership 없는 승인 Member를 제외한다") {
+        then("ALL_USERS는 Membership이 없는 승인 Member도 포함하고 Staff는 제외한다") {
             port.findEligibleRecipients(generationId, GroupAudience(AudienceGroup.ALL_USERS)).map { it.userId } shouldBe
-                listOf(playerId)
+                listOf(playerId, approvedWithoutMembershipId)
         }
 
         `when`("동일한 멱등 키와 payload로 두 번 생성하면") {
@@ -80,12 +82,105 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 }
             }
         }
+
+        `when`("ALL_USERS 공지를 게시한 뒤 신규 회원이 승인되고 기존 수신자가 전역 탈퇴하면") {
+            val dynamic = post.copy(audience = GroupAudience(AudienceGroup.ALL_USERS))
+            val postId = port.create(PersistAdminPostCommand(dynamic, "idem-dynamic", "c".repeat(64),
+                port.findEligibleRecipients(generationId, dynamic.audience)))
+            val laterId = insertPostUser(jdbc, "+821040100004", "later-approved")
+            jdbc.update("INSERT INTO members (user_id, review_status) VALUES (?, 'PENDING')", laterId)
+            userPostPort.canRead(laterId, postId) shouldBe false
+            jdbc.update("UPDATE members SET review_status = 'APPROVED', role = 'PLAYER', reviewed_by_staff_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE user_id = ?", actorId, laterId)
+            jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", postId, laterId, java.sql.Timestamp.from(now))
+            jdbc.update("UPDATE users SET name = '현재 이름' WHERE id = ?", approvedWithoutMembershipId)
+            insertPlayerMembership(jdbc, approvedWithoutMembershipId, generationId)
+            jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
+
+            then("신규 승인자의 과거 공지 열람·읽음과 현재 수신자 집계가 일치한다") {
+                userPostPort.canRead(laterId, postId) shouldBe true
+                userPostPort.canRead(playerId, postId) shouldBe false
+                val page = userPostPort.findVisiblePage(laterId, null, null, 21)
+                page.items.map { it.postId } shouldBe listOf(postId)
+                page.totalPostCount shouldBe 1
+                val recipients = port.findRecipientPage(generationId, postId, null, now.plusSeconds(1), 21)
+                recipients.recipientCount shouldBe 2
+                recipients.readCount shouldBe 1
+                recipients.items.map { it.userId } shouldBe listOf(laterId, approvedWithoutMembershipId)
+                recipients.items.first().generationNumber shouldBe null
+                recipients.items.last().name shouldBe "현재 이름"
+                recipients.items.last().generationNumber shouldBe 401
+                recipients.items.last().position shouldBe backend.yappplus.user.Position.PM
+                port.findPostDetail(generationId, postId)?.readCount shouldBe 1
+                port.findPostList(generationId, null, null, 20).first { it.postId == postId }.recipientCount shouldBe 2
+                port.findPostList(generationId, null, null, 20).first { it.postId == postId }.readCount shouldBe 1
+            }
+
+            then("빈 수신자 페이지에서도 같은 요청의 전체 수와 읽음 수를 유지한다") {
+                val emptyPage = port.findRecipientPage(
+                    generationId, postId,
+                    backend.yappplus.post.application.RecipientCursor(generationId, postId, now.plusSeconds(1), null, Long.MAX_VALUE),
+                    now.plusSeconds(1), 21,
+                )
+                emptyPage.items shouldBe emptyList()
+                emptyPage.recipientCount shouldBe 2
+                emptyPage.readCount shouldBe 1
+            }
+        }
+
+        `when`("발행 당시 PLAYER 수신자가 모든 기수에서 탈퇴하면") {
+            val postId = port.create(PersistAdminPostCommand(post, "idem-static", "d".repeat(64), recipients))
+            jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)",
+                postId, playerId, java.sql.Timestamp.from(now))
+            jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
+            then("수신자 snapshot을 보존하면서 목록과 공통 열람에서 제외한다") {
+                userPostPort.canRead(playerId, postId) shouldBe false
+                userPostPort.findVisiblePage(playerId, null, null, 21).totalPostCount shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_recipients WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+                port.findPostDetail(generationId, postId)?.recipientCount shouldBe 0
+                port.findPostDetail(generationId, postId)?.readCount shouldBe 0
+                port.findRecipients(generationId, postId, null, now.plusSeconds(1), 20) shouldBe emptyList()
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+            }
+        }
+
+        `when`("게시 시각이 같은 공지 21건을 여러 기수에 게시하면") {
+            val otherGenerationId = jdbc.queryForObject(
+                "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (402, '402기', ?, ?) RETURNING id",
+                Long::class.java, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 6, 30),
+            )!!
+            val otherAudience = GroupAudience(AudienceGroup.ALL_USERS)
+            val ids = (1..21).map { number ->
+                val targetGeneration = if (number % 2 == 0) otherGenerationId else generationId
+                val nextPost = post.copy(generationId = GenerationId(targetGeneration), audience = otherAudience,
+                    categoryCode = PostCategoryCode.OPERATION, title = "공지 $number")
+                port.create(PersistAdminPostCommand(nextPost, "page-$number", number.toString().padStart(64, 'a'),
+                    port.findEligibleRecipients(targetGeneration, otherAudience)))
+            }
+            then("ID 역순으로 누락 없이 두 페이지를 반환하고 전체 건수를 유지한다") {
+                val first = userPostPort.findVisiblePage(approvedWithoutMembershipId, PostCategoryCode.OPERATION, null, 20)
+                val second = userPostPort.findVisiblePage(approvedWithoutMembershipId, PostCategoryCode.OPERATION,
+                    backend.yappplus.post.application.UserPostCursor(approvedWithoutMembershipId, "OPERATION", now, first.items.last().postId), 20)
+                first.items.map { it.postId } shouldBe ids.sortedDescending().take(20)
+                second.items.map { it.postId } shouldBe ids.sortedDescending().drop(20)
+                first.totalPostCount shouldBe 21
+                second.totalPostCount shouldBe 21
+            }
+        }
+
+        then("읽음 수신자 FK만 제거하고 공지와 사용자 FK는 유지한다") {
+            val constraints = jdbc.queryForList(
+                "SELECT conname FROM pg_constraint WHERE conrelid = 'post_acknowledgements'::regclass", String::class.java,
+            )
+            ("fk_post_acknowledgements_recipient" in constraints) shouldBe false
+            ("fk_post_acknowledgements_post" in constraints) shouldBe true
+            ("fk_post_acknowledgements_user" in constraints) shouldBe true
+        }
     }
 })
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(AdminPostPersistenceAdapter::class)
+@Import(AdminPostPersistenceAdapter::class, UserPostPersistenceAdapter::class)
 internal class AdminPostPersistenceTestApplication {
     @org.springframework.context.annotation.Bean
     @ServiceConnection

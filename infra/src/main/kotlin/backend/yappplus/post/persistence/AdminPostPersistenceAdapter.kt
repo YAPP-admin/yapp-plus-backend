@@ -14,6 +14,7 @@ import backend.yappplus.post.application.AdminPostListItem
 import backend.yappplus.post.application.AdminPostNotFoundException
 import backend.yappplus.post.application.AdminPostPort
 import backend.yappplus.post.application.AdminPostRecipient
+import backend.yappplus.post.application.AdminPostRecipientPage
 import backend.yappplus.post.application.CleanupPostImage
 import backend.yappplus.post.application.EligiblePostRecipient
 import backend.yappplus.post.application.PersistAdminPostCommand
@@ -100,7 +101,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 AudienceGroup.ALL_USERS -> """SELECT DISTINCT member.user_id
                     FROM members member
                     WHERE member.review_status = 'APPROVED'
-                      AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = member.user_id)""".trimIndent() to emptyList()
+                      AND ${PostAccessSql.notWithdrawn("member.user_id")}""".trimIndent() to emptyList()
             }
         }
         val (candidateSql, arguments) = candidate
@@ -128,6 +129,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 ORDER BY g.number DESC, m.id DESC
                 LIMIT 1
             ) latest ON TRUE
+            WHERE ${PostAccessSql.notWithdrawn("u.id")}
             ORDER BY u.id""".trimIndent()
         return jdbc.query(sql, recipientSnapshotMapper, *(arguments + snapshotArguments).toTypedArray())
     }
@@ -207,8 +209,15 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         args += size
         val sql = """SELECT p.id, p.title, p.category_code, p.created_at, p.audience_kind, p.audience_group,
                 a.deadline_date,
-                (SELECT COUNT(*) FROM post_recipients r WHERE r.post_id = p.id) recipient_count,
-                (SELECT COUNT(*) FROM post_acknowledgements ack WHERE ack.post_id = p.id) read_count
+                CASE WHEN p.audience_kind = 'GROUP' AND p.audience_group = 'ALL_USERS'
+                    THEN (SELECT COUNT(*) FROM users u WHERE ${PostAccessSql.allUsersRecipient("u.id")})
+                    ELSE (SELECT COUNT(*) FROM post_recipients r WHERE r.post_id = p.id AND ${PostAccessSql.notWithdrawn("r.user_id")}) END recipient_count,
+                CASE WHEN p.audience_kind = 'GROUP' AND p.audience_group = 'ALL_USERS'
+                    THEN (SELECT COUNT(*) FROM post_acknowledgements ack JOIN users u ON u.id = ack.user_id
+                          WHERE ack.post_id = p.id AND ${PostAccessSql.allUsersRecipient("u.id")})
+                    ELSE (SELECT COUNT(*) FROM post_acknowledgements ack JOIN post_recipients r
+                          ON r.post_id = ack.post_id AND r.user_id = ack.user_id
+                          WHERE ack.post_id = p.id AND ${PostAccessSql.notWithdrawn("r.user_id")}) END read_count
             FROM posts p LEFT JOIN assignment_post_details a ON a.post_id = p.id
             WHERE ${conditions.joinToString(" AND ")}
             ORDER BY p.published_at DESC, p.id DESC LIMIT ?""".trimIndent()
@@ -231,9 +240,17 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
     override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? {
         val post = loadPost(generationId, postId) ?: return null
         val counts = jdbc.queryForObject(
-            """SELECT (SELECT COUNT(*) FROM post_recipients WHERE post_id = ?) recipients,
-                      (SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?) reads""".trimIndent(),
-            { rs, _ -> rs.getLong("recipients") to rs.getLong("reads") }, postId, postId,
+            """SELECT CASE WHEN p.audience_kind = 'GROUP' AND p.audience_group = 'ALL_USERS'
+                    THEN (SELECT COUNT(*) FROM users u WHERE ${PostAccessSql.allUsersRecipient("u.id")})
+                    ELSE (SELECT COUNT(*) FROM post_recipients r WHERE r.post_id = p.id AND ${PostAccessSql.notWithdrawn("r.user_id")}) END recipients,
+                   CASE WHEN p.audience_kind = 'GROUP' AND p.audience_group = 'ALL_USERS'
+                    THEN (SELECT COUNT(*) FROM post_acknowledgements ack JOIN users u ON u.id = ack.user_id
+                          WHERE ack.post_id = p.id AND ${PostAccessSql.allUsersRecipient("u.id")})
+                    ELSE (SELECT COUNT(*) FROM post_acknowledgements ack JOIN post_recipients r
+                          ON r.post_id = ack.post_id AND r.user_id = ack.user_id
+                          WHERE ack.post_id = p.id AND ${PostAccessSql.notWithdrawn("r.user_id")}) END reads
+               FROM posts p WHERE p.id = ?""".trimIndent(),
+            { rs, _ -> rs.getLong("recipients") to rs.getLong("reads") }, postId,
         )
         return AdminPostDetail(post, counts.first, counts.second, emptyMap())
     }
@@ -242,6 +259,10 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         if (jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE id = ? AND generation_id = ?", Long::class.java, postId, generationId) == 0L) {
             throw AdminPostNotFoundException(postId)
         }
+        val allUsers = jdbc.queryForObject(
+            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ?", Boolean::class.java, postId,
+        ) ?: false
+        if (allUsers) return findRecipientPage(generationId, postId, cursor, asOf, size).items
         val asOfTimestamp = Timestamp.from(asOf)
         val conditions = mutableListOf<String>()
         val args = mutableListOf<Any>(asOfTimestamp)
@@ -261,6 +282,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             FROM post_recipients r
             LEFT JOIN post_acknowledgements ack ON ack.post_id = r.post_id AND ack.user_id = r.user_id
             ${if (conditions.isEmpty()) "" else "WHERE ${conditions.joinToString(" AND ")} AND"} ${if (conditions.isEmpty()) "WHERE" else ""} r.post_id = ?
+              AND ${PostAccessSql.notWithdrawn("r.user_id")}
             ORDER BY CASE WHEN ack.acknowledged_at IS NOT NULL AND ack.acknowledged_at <= ? THEN 0 ELSE 1 END,
                      CASE WHEN ack.acknowledged_at <= ? THEN ack.acknowledged_at END ASC NULLS LAST, r.user_id ASC
             LIMIT ?""".trimIndent()
@@ -276,16 +298,79 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         }, *args.toTypedArray())
     }
 
-    override fun countRecipients(generationId: Long, postId: Long, asOf: Instant): Pair<Long, Long> = jdbc.queryForObject(
+    override fun countRecipients(generationId: Long, postId: Long, asOf: Instant): Pair<Long, Long> {
+        val allUsers = jdbc.queryForObject(
+            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ? AND generation_id = ?",
+            Boolean::class.java, postId, generationId,
+        ) ?: false
+        if (allUsers) return jdbc.queryForObject(
+            """SELECT COUNT(*) recipient_count, COUNT(*) FILTER (WHERE ack.acknowledged_at <= ?) read_count
+               FROM users u LEFT JOIN post_acknowledgements ack ON ack.user_id = u.id AND ack.post_id = ?
+               WHERE ${PostAccessSql.allUsersRecipient("u.id")}""".trimIndent(),
+            { rs, _ -> rs.getLong("recipient_count") to rs.getLong("read_count") }, Timestamp.from(asOf), postId,
+        )
+        return jdbc.queryForObject(
         """SELECT COUNT(*) recipient_count,
                   COUNT(*) FILTER (WHERE ack.acknowledged_at <= ?) read_count
            FROM post_recipients r
            JOIN posts p ON p.id = r.post_id
            LEFT JOIN post_acknowledgements ack ON ack.post_id = r.post_id AND ack.user_id = r.user_id
-           WHERE p.generation_id = ? AND r.post_id = ?""".trimIndent(),
+           WHERE p.generation_id = ? AND r.post_id = ? AND ${PostAccessSql.notWithdrawn("r.user_id")}""".trimIndent(),
         { rs, _ -> rs.getLong("recipient_count") to rs.getLong("read_count") },
         Timestamp.from(asOf), generationId, postId,
     )
+    }
+
+    override fun findRecipientPage(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): AdminPostRecipientPage {
+        val audience = jdbc.query(
+            "SELECT audience_group FROM posts WHERE id = ? AND generation_id = ?", { rs, _ -> rs.getString(1) ?: "" }, postId, generationId,
+        ).firstOrNull() ?: throw AdminPostNotFoundException(postId)
+        if (audience != "ALL_USERS") return super<AdminPostPort>.findRecipientPage(generationId, postId, cursor, asOf, size)
+
+        val cursorSql = when {
+            cursor == null -> ""
+            cursor.readAt != null -> "WHERE (e.read_at > ? OR (e.read_at = ? AND e.user_id > ?) OR e.read_at IS NULL)"
+            else -> "WHERE e.read_at IS NULL AND e.user_id > ?"
+        }
+        val args = mutableListOf<Any>(Timestamp.from(asOf), postId)
+        cursor?.let {
+            if (it.readAt != null) {
+                args += Timestamp.from(it.readAt); args += Timestamp.from(it.readAt); args += it.userId
+            } else args += it.userId
+        }
+        args += size
+        val sql = """WITH eligible AS MATERIALIZED (
+                SELECT u.id AS user_id, u.name, latest.number AS generation_number, latest.position,
+                       CASE WHEN ack.acknowledged_at <= ? THEN ack.acknowledged_at END AS read_at
+                FROM users u
+                LEFT JOIN LATERAL (
+                    SELECT g.number, m.position FROM memberships m JOIN generations g ON g.id = m.generation_id
+                    WHERE m.user_id = u.id ORDER BY g.number DESC, m.id DESC LIMIT 1
+                ) latest ON TRUE
+                LEFT JOIN post_acknowledgements ack ON ack.user_id = u.id AND ack.post_id = ?
+                WHERE ${PostAccessSql.allUsersRecipient("u.id")}
+            ), totals AS (
+                SELECT COUNT(*) AS recipient_count, COUNT(read_at) AS read_count FROM eligible
+            ), page AS (
+                SELECT * FROM eligible e $cursorSql
+                ORDER BY e.read_at ASC NULLS LAST, e.user_id ASC LIMIT ?
+            )
+            SELECT totals.recipient_count, totals.read_count, page.* FROM totals LEFT JOIN page ON TRUE
+            ORDER BY page.read_at ASC NULLS LAST, page.user_id ASC NULLS LAST""".trimIndent()
+        var recipientCount = 0L
+        var readCount = 0L
+        val items = jdbc.query(sql, { rs, _ ->
+            recipientCount = rs.getLong("recipient_count")
+            readCount = rs.getLong("read_count")
+            val userId = rs.getObject("user_id") ?: return@query null
+            val readAt = rs.getTimestamp("read_at")?.toInstant()
+            AdminPostRecipient(
+                (userId as Number).toLong(), rs.getString("name"), (rs.getObject("generation_number") as? Number)?.toInt(),
+                rs.getString("position")?.let(Position::valueOf), readAt != null, readAt,
+            )
+        }, *args.toTypedArray()).filterNotNull()
+        return AdminPostRecipientPage(items, recipientCount, readCount)
+    }
 
     @Transactional
     override fun claimImagesForCleanup(now: Instant, limit: Int): List<CleanupPostImage> = jdbc.query(

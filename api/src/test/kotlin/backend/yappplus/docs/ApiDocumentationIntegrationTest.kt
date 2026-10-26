@@ -67,6 +67,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts",
             "/api/admin/generations/{generationId}/posts/{postId}",
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
+            "/api/posts",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
@@ -118,6 +119,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions/current'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts'].get.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts'].get.security[0].userBearerAuth").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['404']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['409']").exists())

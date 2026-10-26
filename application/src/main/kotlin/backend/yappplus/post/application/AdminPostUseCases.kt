@@ -145,6 +145,8 @@ data class AdminPostRecipientSlice(
     val nextCursor: String?,
 )
 
+data class AdminPostRecipientPage(val items: List<AdminPostRecipient>, val recipientCount: Long, val readCount: Long)
+
 data class PostListCursor(val generationId: Long, val publishedAt: Instant, val postId: Long)
 data class RecipientCursor(val generationId: Long, val postId: Long, val asOf: Instant, val readAt: Instant?, val userId: Long)
 
@@ -162,6 +164,11 @@ interface AdminPostPort {
     fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail?
     fun findRecipients(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): List<AdminPostRecipient>
     fun countRecipients(generationId: Long, postId: Long, asOf: Instant): Pair<Long, Long>
+    fun findRecipientPage(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): AdminPostRecipientPage {
+        val rows = findRecipients(generationId, postId, cursor, asOf, size)
+        val counts = countRecipients(generationId, postId, asOf)
+        return AdminPostRecipientPage(rows, counts.first, counts.second)
+    }
     fun claimImagesForCleanup(now: Instant, limit: Int): List<CleanupPostImage>
     fun markImageDeleted(imageKey: String, deletedAt: Instant)
     fun releaseImageCleanupClaim(imageKey: String)
@@ -269,14 +276,14 @@ class AdminPostService(
         val decoded = cursor?.let(::decodeRecipientCursor)
         if (decoded != null && (decoded.generationId != generationId || decoded.postId != postId)) throw InvalidCursorException()
         val asOf = decoded?.asOf ?: clock.instant()
-        val rows = port.findRecipients(generationId, postId, decoded, asOf, size + 1)
-        val counts = port.countRecipients(generationId, postId, asOf)
+        val result = port.findRecipientPage(generationId, postId, decoded, asOf, size + 1)
+        val rows = result.items
         val page = rows.take(size)
         val next = if (rows.size > size && page.isNotEmpty()) {
             val last = page.last()
             encodeRecipientCursor(RecipientCursor(generationId, postId, asOf, last.readAt, last.userId))
         } else null
-        return AdminPostRecipientSlice(page, asOf, counts.first, counts.second, next)
+        return AdminPostRecipientSlice(page, asOf, result.recipientCount, result.readCount, next)
     }
 
     fun dDay(deadlineDate: LocalDate): Long = ChronoUnit.DAYS.between(LocalDate.now(clock.withZone(SEOUL)), deadlineDate)

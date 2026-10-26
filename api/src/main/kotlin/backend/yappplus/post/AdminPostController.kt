@@ -167,7 +167,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     ).let { PresignPostImageResponse(it.imageKey, it.uploadUrl, it.requiredHeaders, it.expiresAt) }
 
     @PostMapping("/posts")
-    @Operation(summary = "공지 작성", description = "Idempotency-Key를 사용해 즉시 게시한다.")
+    @Operation(summary = "공지 작성", description = "Idempotency-Key를 사용해 즉시 게시한다. ALL_USERS는 현재 승인·비탈퇴 회원을 대상으로 하고 발행 수신자 snapshot을 보존한다.")
     @ApiResponses(ApiResponse(responseCode = "201"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun create(
         @PathVariable generationId: Long,
@@ -185,7 +185,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @GetMapping("/posts")
-    @Operation(summary = "공지 목록 조회", description = "20개 고정 크기로 최신 공지를 cursor 조회한다.")
+    @Operation(summary = "공지 목록 조회", description = "20개 고정 크기로 최신 공지를 cursor 조회한다. 수신자·읽음 수는 현재 열람 가능한 회원 기준이다.")
     fun list(
         @PathVariable generationId: Long,
         @RequestParam(defaultValue = "ALL") type: String,
@@ -202,12 +202,12 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @GetMapping("/posts/{postId}")
-    @Operation(summary = "공지 일반 상세 조회")
+    @Operation(summary = "공지 일반 상세 조회", description = "수신자·읽음 수는 현재 열람 가능한 회원 기준이다.")
     fun detail(@PathVariable generationId: Long, @PathVariable postId: Long): AdminPostDetailResponse =
         service.findDetail(generationId, postId).toResponse(service)
 
     @GetMapping("/posts/{postId}/recipients")
-    @Operation(summary = "공지 수신자·읽음 현황 조회", description = "첫 페이지의 asOf를 cursor에 고정하고 읽은 시각 오름차순, userId 오름차순으로 조회한다.")
+    @Operation(summary = "공지 수신자·읽음 현황 조회", description = "첫 페이지의 asOf는 읽음 시각만 고정한다. 현재 열람 가능한 회원을 읽은 시각 오름차순, userId 오름차순으로 조회한다. 자격이 변하면 첫 페이지부터 다시 조회한다. ALL_USERS의 이름·최신 기수·직군은 현재 값이며 무 Membership이면 기수·직군이 null이다.")
     fun recipients(
         @PathVariable generationId: Long,
         @PathVariable postId: Long,

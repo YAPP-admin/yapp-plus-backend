@@ -1,0 +1,77 @@
+package backend.yappplus.post
+
+import backend.yappplus.auth.UserAuthenticationFilter
+import backend.yappplus.auth.application.AccessTokenAuthenticationPort
+import backend.yappplus.post.application.UserPostAccessPort
+import backend.yappplus.post.application.UserPostCursor
+import backend.yappplus.post.application.UserPostPage
+import backend.yappplus.post.application.UserPostService
+import backend.yappplus.user.UserId
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+@WebMvcTest(controllers = [UserPostController::class])
+@Import(UserPostControllerTestConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class UserPostControllerTest @Autowired constructor(private val mockMvc: MockMvc) : FunSpec({
+    test("유효한 사용자 토큰으로 빈 공지 목록과 건수를 조회한다") {
+        mockMvc.perform(get("/api/posts").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalPostCount").value(0))
+            .andExpect(jsonPath("$.items.length()").value(0))
+            .andExpect(jsonPath("$.nextCursor").value(null as String?))
+    }
+
+    test("토큰이 없거나 무효하면 사용자 공지 목록을 차단한다") {
+        mockMvc.perform(get("/api/posts"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(get("/api/posts").header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
+            .andExpect(status().isUnauthorized)
+    }
+
+    test("잘못된 유형과 cursor는 각각 구분되는 400 오류를 반환한다") {
+        mockMvc.perform(get("/api/posts?type=OTHER").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
+        mockMvc.perform(get("/api/posts?cursor=broken").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_POST_CURSOR"))
+    }
+})
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class UserPostControllerTestConfiguration {
+    @Bean
+    fun clock(): Clock = Clock.fixed(Instant.parse("2026-10-26T00:00:00Z"), ZoneOffset.UTC)
+
+    @Bean
+    fun accessTokenAuthenticationPort(): AccessTokenAuthenticationPort = AccessTokenAuthenticationPort { token, _ ->
+        UserId(7).takeIf { token == "valid-token" }
+    }
+
+    @Bean
+    fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock): UserAuthenticationFilter =
+        UserAuthenticationFilter(port, clock)
+
+    @Bean
+    fun userPostService(clock: Clock): UserPostService = UserPostService(object : UserPostAccessPort {
+        override fun canRead(userId: Long, postId: Long) = false
+        override fun findVisiblePage(userId: Long, type: PostCategoryCode?, cursor: UserPostCursor?, size: Int) =
+            UserPostPage(emptyList(), 0)
+    }, clock)
+}

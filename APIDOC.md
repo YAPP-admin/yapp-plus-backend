@@ -166,6 +166,7 @@
 | `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 PLAYER 팀원 후보 조회 |
 | `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
 | `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
+| `GET` | `/api/posts` | 사용자 열람 가능 공지 목록 조회 |
 | `POST` | `/api/admin/generations/{generationId}/posts` | 공지 즉시 게시 |
 | `GET` | `/api/admin/generations/{generationId}/posts` | 공지 최신순 cursor 목록 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
@@ -283,6 +284,16 @@
 
 응답은 `imageKey`, 15분 동안 유효한 `uploadUrl`, `expiresAt`, 그리고 PUT에 그대로 포함할 `signedHeaders`를 반환한다. JPEG/PNG만 허용하고 파일당 최대 크기는 10 MiB다. `Content-Length`는 서명하지 않으며 공지 귀속 시 S3의 실제 크기·MIME·SHA-256·magic bytes를 검증한다. 같은 key의 두 번째 업로드는 `If-None-Match: *`로 차단한다.
 
+### 사용자 공지 목록
+
+`GET /api/posts?type=ALL|SESSION|ASSIGNMENT|OPERATION&cursor={cursor}`
+
+`Authorization: Bearer {accessToken}`이 필수다. `type`은 선택 사항이며 기본값은 `ALL`이다. `cursor`도 선택 사항이다. body, cookie, 추가 header는 없다. 응답은 `200 OK`이며 `Content-Type: application/json` 이외의 전용 응답 header나 cookie는 없다. 전체 기수에서 현재 열람 가능한 공지를 `publishedAt DESC, postId DESC`로 최대 20개 반환한다. `totalPostCount`는 cursor 이전까지 포함한 현재 필터의 열람 가능 전체 건수다. `items` 각 항목은 `postId`, `type`, `title`, 한국 날짜의 `createdDate`, nullable `daysUntilDeadline`을 포함한다. 과제는 마감일 0, 지난 경우 음수이며 다른 유형은 `null`이다. `nextCursor`가 `null`이면 다음 페이지가 없다. 빈 페이지도 `items: []`와 전체 건수를 반환한다.
+
+`ALL_USERS`는 조회 당시 `APPROVED` Member에게 허용하되 모든 Membership이 `WITHDRAWN`이면 차단한다. Membership이 0건인 승인 Member는 허용한다. 다른 그룹·과제는 발행 당시 수신자 snapshot에 포함된 회원에게 허용하되 전역 탈퇴자는 차단한다. 같은 권한을 상세·읽음 처리에도 적용한다. 권한 변화 시 다음 요청부터 다시 평가되며 기존 cursor는 권한 집합 snapshot을 보장하지 않는다. 사용자 또는 필터를 바꾸면 첫 페이지부터 다시 조회한다.
+
+오류: `400 INVALID_POST_REQUEST`(잘못된 type), `400 INVALID_POST_CURSOR`(cursor 형식·사용자·필터 불일치), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효). 오류 응답은 공통 `ErrorResponse` JSON이다.
+
 ### 공지 작성
 
 `POST /api/admin/generations/{generationId}/posts`
@@ -301,23 +312,25 @@
 
 과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문의 이미지는 `post-image://{imageKey}`로 참조하며 서로 다른 key는 최대 20개다. 같은 key의 본문 반복 참조는 허용한다. 성공 응답은 `201 Created`와 `postId`다.
 
-`ALL_USERS`는 승인 Member 중 Membership이 하나 이상 있는 일반 사용자만 포함한다. 독립 Staff 계정은 모든 공지 수신 대상에서 제외한다. Membership이 없는 승인 Member도 제외하며 userId로 중복 제거한다. 수신자와 표시용 기수·Position은 발행 시점 snapshot으로 저장된다.
+`ALL_USERS`는 현재 승인(`APPROVED`) Member 중 모든 Membership이 `WITHDRAWN`인 경우를 제외한 일반 사용자를 포함한다. Membership이 없는 승인 Member도 대상이다. 독립 Staff 계정은 제외한다. 발행 시 수신자와 표시용 기수·Position snapshot을 감사 자료로 저장한다. 게시 후 승인된 회원은 과거 `ALL_USERS` 공지도 읽을 수 있다.
 
 ### 공지 목록·상세
 
 `GET /api/admin/generations/{generationId}/posts?type=ALL|SESSION|ASSIGNMENT|OPERATION&cursor={cursor}`
 
-목록 크기는 20으로 고정되고 `publishedAt DESC, postId DESC` 순서다. 응답은 현재 filter의 `totalPostCount`, `items`, `nextCursor`를 포함한다. 각 항목은 audience, 수신자/읽음 수, 과제인 경우 `deadlineDate`와 서울 날짜 기준 `daysUntilDeadline`을 포함한다.
+목록 크기는 20으로 고정되고 `publishedAt DESC, postId DESC` 순서다. 응답은 현재 filter의 `totalPostCount`, `items`, `nextCursor`를 포함한다. 각 항목은 audience, 현재 열람 가능한 수신자/읽음 수, 과제인 경우 `deadlineDate`와 서울 날짜 기준 `daysUntilDeadline`을 포함한다.
 
 `GET /api/admin/generations/{generationId}/posts/{postId}`
 
-일반 상세는 제목·Markdown·유형·audience·시각·수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
+일반 상세는 제목·Markdown·유형·audience·시각·현재 열람 가능한 수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
 
 ### 수신자·읽음 현황
 
 `GET /api/admin/generations/{generationId}/posts/{postId}/recipients?cursor={cursor}`
 
-목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable Position·읽음 여부/시각, `nextCursor`를 포함한다.
+목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 수신 자격은 요청할 때마다 다시 평가하므로 승인·탈퇴가 발생하면 첫 페이지부터 재조회해야 하며 이전 cursor의 연속성은 보장하지 않는다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable Position·읽음 여부/시각, `nextCursor`를 포함한다.
+
+`ALL_USERS`의 수신자 이름은 현재 `users.name`, 기수와 Position은 현재 가장 높은 기수 번호와 Membership ID 순으로 선택한 최신 Membership의 값이다. Membership이 없으면 기수와 Position은 `null`이다. 다른 그룹·과제는 발행 당시 snapshot 값을 사용하되 전역 탈퇴자는 현재 수신자 목록과 집계에서 제외한다. 과거 snapshot과 읽음 행은 감사 기록으로 보존한다.
 
 각 수신자 항목의 `read`는 생략되지 않는 Boolean 필드다. 읽지 않았으면 `false`이며, 읽은 시각 `readAt`은 `null`일 수 있다.
 

@@ -21,7 +21,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
         postgres.stop()
     }
 
-    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V26까지 적용하고 Google provider 제약을 검증한다") {
+    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V27까지 적용하고 Google provider 제약을 검증한다") {
         Flyway.configure()
             .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
             .locations("classpath:db/migration")
@@ -36,7 +36,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
         executeFlywayOperation(flyway, FlywayOperation.MIGRATE)
 
-        flyway.info().current()?.version?.version shouldBe "26"
+        flyway.info().current()?.version?.version shouldBe "27"
         flyway.info().pending().size shouldBe 0
         val jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         listOf(
@@ -95,7 +95,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
             upgrade.migrate()
 
-            upgrade.info().current()?.version?.version shouldBe "26"
+            upgrade.info().current()?.version?.version shouldBe "27"
             jdbcTemplate.queryForObject(
                 "SELECT reviewed_by_staff_id FROM members WHERE user_id = ?",
                 Long::class.java,

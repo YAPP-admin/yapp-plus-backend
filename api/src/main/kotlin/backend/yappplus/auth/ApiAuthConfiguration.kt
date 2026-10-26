@@ -28,6 +28,8 @@ import backend.yappplus.post.application.AdminPostPort
 import backend.yappplus.post.application.AdminPostService
 import backend.yappplus.post.application.PostImageKeyGenerator
 import backend.yappplus.post.application.PostImageStoragePort
+import backend.yappplus.post.application.UserPostAccessPort
+import backend.yappplus.post.application.UserPostService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -92,6 +94,10 @@ class AuthConfiguration {
         storage: PostImageStoragePort,
         imageKeyGenerator: PostImageKeyGenerator,
     ): AdminPostService = AdminPostService(port, storage, imageKeyGenerator, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(UserPostAccessPort::class)
+    fun userPostService(port: UserPostAccessPort): UserPostService = UserPostService(port, Clock.systemUTC())
 
     @Bean
     @ConditionalOnBean(StaffLoginPort::class, StaffSessionPort::class)
