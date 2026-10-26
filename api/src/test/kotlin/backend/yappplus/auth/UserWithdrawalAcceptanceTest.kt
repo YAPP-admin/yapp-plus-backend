@@ -4,6 +4,7 @@ import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.auth.application.RegistrationTokenPort
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.attendance.application.TeamPhotoInspect
@@ -63,6 +64,7 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val users: UserPort,
     private val sessions: SessionPort,
+    private val registrations: RegistrationTokenPort,
     private val authentication: AccessTokenAuthenticationPort,
     private val withdrawal: UserWithdrawalPort,
     private val approval: MemberApprovalPort,
@@ -89,6 +91,7 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
         }
         sessionIds.forEach { jdbc.update("DELETE FROM sessions WHERE id = ?", it) }
         teamIds.forEach { jdbc.update("DELETE FROM teams WHERE id = ?", it) }
+        generationIds.forEach { jdbc.update("DELETE FROM generation_roster_entries WHERE generation_id = ?", it) }
         generationIds.forEach { jdbc.update("DELETE FROM generations WHERE id = ?", it) }
         staffIds.forEach { id ->
             jdbc.update("DELETE FROM staff_sessions WHERE staff_id = ?", id)
@@ -212,6 +215,39 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
                 mockMvc.perform(get(staffPhotoPath)).andExpect(status().isUnauthorized)
                 mockMvc.perform(get(staffPhotoPath).header(HttpHeaders.AUTHORIZATION, "Bearer ${second.accessToken}"))
                     .andExpect(status().isUnauthorized)
+                val rejoinToken = registrations.issue(OidcIdentity(OidcProvider.KAKAO, "withdrawal-http-subject", null), Instant.now().plusSeconds(600)).token
+                mockMvc.perform(post("/api/users")
+                    .contentType("application/json")
+                    .content("""{"registrationToken":"$rejoinToken","name":"재가입 수동 승인","phoneNumber":"+821099990079"}"""))
+                    .andExpect(status().isOk)
+                val rejoinedId = jdbc.queryForObject("SELECT id FROM users WHERE oidc_provider = 'KAKAO' AND oidc_subject = 'withdrawal-http-subject' AND deleted_at IS NULL", Long::class.java)!!
+                ids += rejoinedId
+                val manualMemberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, rejoinedId)!!
+                jdbc.queryForObject("SELECT COUNT(*) FROM memberships WHERE user_id = ?", Long::class.java, rejoinedId) shouldBe 0L
+                mockMvc.perform(post("/api/admin/membership-approvals/$manualMemberId/approve")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken")
+                    .contentType("application/json")
+                    .content("""{"approvalType":"MANUAL","role":"PLAYER","generationId":$generationId}"""))
+                    .andExpect(status().isOk)
+                jdbc.queryForObject("SELECT status FROM memberships WHERE user_id = ? AND generation_id = ?", String::class.java, rejoinedId, generationId) shouldBe "PLAYER"
+
+                val rosterUser = users.create("재가입 명단 승인", "+821099991179", OidcIdentity(OidcProvider.APPLE, "withdrawal-roster-rejoin", null))
+                ids += rosterUser.id
+                val rosterMemberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, rosterUser.id)!!
+                val rosterId = jdbc.queryForObject(
+                    "INSERT INTO generation_roster_entries (generation_id, name, phone_number, registered_by_staff_id) VALUES (?, '재가입 명단 승인', '+821099991179', ?) RETURNING id",
+                    Long::class.java, generationId, staffId,
+                )!!
+                mockMvc.perform(get("/api/admin/membership-approvals/$rosterMemberId/roster-candidates?generationId=$generationId")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$[0].rosterEntryId").value(rosterId))
+                mockMvc.perform(post("/api/admin/membership-approvals/$rosterMemberId/approve")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken")
+                    .contentType("application/json")
+                    .content("""{"approvalType":"ROSTER","role":"PLAYER","rosterEntryId":$rosterId}"""))
+                    .andExpect(status().isOk)
+                jdbc.queryForObject("SELECT status FROM memberships WHERE user_id = ? AND generation_id = ?", String::class.java, rosterUser.id, generationId) shouldBe "PLAYER"
                 mockMvc.perform(get("/api/admin/users/9223372036854775807/retained-history")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken"))
                     .andExpect(status().isNotFound)

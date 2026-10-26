@@ -54,21 +54,24 @@ internal class JdbcUserWithdrawalAdapter(
                 )
 
                 val memberships = jdbc.query(
-                    "SELECT id, status FROM memberships WHERE user_id = ? ORDER BY id FOR UPDATE",
-                    { rs, _ -> rs.getLong(1) to rs.getString(2) },
+                    "SELECT id, status, joined_at FROM memberships WHERE user_id = ? ORDER BY id FOR UPDATE",
+                    { rs, _ -> Triple(rs.getLong(1), rs.getString(2), rs.getTimestamp(3).toInstant()) },
                     userId.value,
                 )
-                memberships.filter { it.second != "WITHDRAWN" }.forEach { (membershipId, previousStatus) ->
+                val completedAt = maxOf(now, requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant(),
+                    memberships.maxOfOrNull { it.third } ?: now)
+                val completedTimestamp = Timestamp.from(completedAt)
+                memberships.filter { it.second != "WITHDRAWN" }.forEach { (membershipId, previousStatus, _) ->
                     jdbc.update(
                         "UPDATE memberships SET status = 'WITHDRAWN', team_id = NULL, status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",
-                        Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), membershipId,
+                        completedTimestamp, completedTimestamp, completedTimestamp, membershipId,
                     )
                     jdbc.update(
                         "INSERT INTO membership_status_histories(membership_id, previous_status, changed_status, changed_at) VALUES (?, ?, 'WITHDRAWN', ?)",
-                        membershipId, previousStatus, Timestamp.from(now),
+                        membershipId, previousStatus, completedTimestamp,
                     )
                 }
-                jdbc.update("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", Timestamp.from(now), userId.value)
+                jdbc.update("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", completedTimestamp, userId.value)
 
                 jdbc.update("UPDATE membership_applications SET applied_name = NULL, applied_phone_number = NULL WHERE user_id = ?", userId.value)
                 jdbc.update(
@@ -91,7 +94,7 @@ internal class JdbcUserWithdrawalAdapter(
                 jdbc.update(
                     """UPDATE users SET name = NULL, phone_number = NULL, oidc_subject = NULL,
                        oidc_email = NULL, deleted_at = ?, updated_at = ? WHERE id = ?""".trimIndent(),
-                    Timestamp.from(now), Timestamp.from(now), userId.value,
+                    completedTimestamp, completedTimestamp, userId.value,
                 )
                 true
             })

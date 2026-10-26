@@ -347,4 +347,58 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
             }
         }
     }
+
+    given("거절된 Member만 있고 Membership이 없는 계정") {
+        val rejectedUser = users.create("거절 후 탈퇴", "+821099990978", OidcIdentity(OidcProvider.KAKAO, "withdrawal-rejected-zero", null))
+        createdIds += rejectedUser.id
+        val reviewerId = jdbc.queryForObject(
+            "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            Long::class.java, "withdrawal-rejected-reviewer-${rejectedUser.id}",
+        )!!
+        staffIds += reviewerId
+        jdbc.update("UPDATE members SET review_status = 'REJECTED', reviewed_by_staff_id = ?, reviewed_at = ?, rejection_reason = '보존할 거절 사유' WHERE user_id = ?",
+            reviewerId, java.sql.Timestamp.from(now), rejectedUser.id)
+
+        `when`("계정을 탈퇴하면") {
+            withdrawal.withdraw(UserId(rejectedUser.id), now.plusSeconds(4))
+            then("Membership이 없어도 삭제되고 거절 심사 상태와 사유는 보존된다") {
+                jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM users WHERE id = ?", Boolean::class.java, rejectedUser.id) shouldBe true
+                jdbc.queryForObject("SELECT COUNT(*) FROM memberships WHERE user_id = ?", Long::class.java, rejectedUser.id) shouldBe 0L
+                jdbc.queryForObject("SELECT review_status = 'REJECTED' AND rejection_reason = '보존할 거절 사유' FROM members WHERE user_id = ?", Boolean::class.java, rejectedUser.id) shouldBe true
+            }
+        }
+    }
+
+    given("이미 탈퇴한 기수와 활동 중인 기수가 함께 있는 계정") {
+        val multiUser = users.create("여러 기수 탈퇴", "+821099991078", OidcIdentity(OidcProvider.KAKAO, "withdrawal-multiple-generations", null))
+        createdIds += multiUser.id
+        val oldGeneration = jdbc.queryForObject(
+            "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (?, '과거 탈퇴 기수', '2028-01-01', '2028-12-31') RETURNING id",
+            Long::class.java, multiUser.id + 400000,
+        )!!
+        val activeGeneration = jdbc.queryForObject(
+            "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (?, '현재 활동 기수', '2029-01-01', '2029-12-31') RETURNING id",
+            Long::class.java, multiUser.id + 500000,
+        )!!
+        generationIds += listOf(oldGeneration, activeGeneration)
+        val oldMembership = jdbc.queryForObject(
+            "INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at, withdrawn_at) VALUES (?, ?, 'PLAYER', 'WITHDRAWN', ?, ?, ?) RETURNING id",
+            Long::class.java, multiUser.id, oldGeneration, java.sql.Timestamp.from(now.minusSeconds(200)),
+            java.sql.Timestamp.from(now.minusSeconds(100)), java.sql.Timestamp.from(now.minusSeconds(100)),
+        )!!
+        val activeMembership = jdbc.queryForObject(
+            "INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'OB', 'OB', ?, ?) RETURNING id",
+            Long::class.java, multiUser.id, activeGeneration, java.sql.Timestamp.from(now.minusSeconds(200)), java.sql.Timestamp.from(now.minusSeconds(200)),
+        )!!
+
+        `when`("계정을 탈퇴하면") {
+            withdrawal.withdraw(UserId(multiUser.id), now.plusSeconds(5))
+            then("이미 탈퇴한 이력은 중복하지 않고 활동 중인 기수만 새로 전이한다") {
+                jdbc.queryForObject("SELECT status FROM memberships WHERE id = ?", String::class.java, oldMembership) shouldBe "WITHDRAWN"
+                jdbc.queryForObject("SELECT status FROM memberships WHERE id = ?", String::class.java, activeMembership) shouldBe "WITHDRAWN"
+                jdbc.queryForObject("SELECT COUNT(*) FROM membership_status_histories WHERE membership_id = ?", Long::class.java, oldMembership) shouldBe 0L
+                jdbc.queryForObject("SELECT COUNT(*) FROM membership_status_histories WHERE membership_id = ? AND changed_status = 'WITHDRAWN'", Long::class.java, activeMembership) shouldBe 1L
+            }
+        }
+    }
 })
