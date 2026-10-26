@@ -70,12 +70,12 @@ internal class AttendanceHistoryQueryAdapterIntegrationTest @Autowired construct
 
         `when`("본인 이력을 조회하면") {
             val result = service.find(UserId(user), null)
-            then("시작한 세션만 최신순으로 보여 주고 수동 PRESENT의 남은 지각과 조퇴 시각을 표시한다") {
+            then("시작한 세션만 최신순으로 보여 주고 수동 PRESENT를 출석으로 표시한다") {
                 result.summary.totalSessionCount shouldBe 3
                 result.summary.startedSessionCount shouldBe 2
                 result.items.map { it.sessionId } shouldBe listOf(team, regular)
                 result.items.first().staffDecisionStatus shouldBe TeamAttendanceDecisionStatus.NOT_SUBMITTED
-                result.items.last().attendanceStatus shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+                result.items.last().attendanceStatus shouldBe AttendanceDisplayStatus.PRESENT
                 result.nextCursor shouldBe null
 
                 val teamId = jdbc.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '이력 팀') RETURNING id", Long::class.java, generation)!!

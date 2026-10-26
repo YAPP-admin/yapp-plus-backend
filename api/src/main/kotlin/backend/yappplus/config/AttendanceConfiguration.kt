@@ -11,6 +11,8 @@ import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.TeamAttendancePhotoService
 import backend.yappplus.attendance.application.TeamPhotoPort
 import backend.yappplus.attendance.application.TeamPhotoStoragePort
+import backend.yappplus.attendance.application.AttendanceScoreQueryPort
+import backend.yappplus.attendance.application.AttendanceScoreQueryService
 import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
 import backend.yappplus.attendance.application.AttendanceHistoryService
 import org.springframework.context.annotation.Bean
@@ -43,6 +45,10 @@ class AttendanceConfiguration {
     @Bean
     fun teamAttendancePhotoService(port: TeamPhotoPort, storage: TeamPhotoStoragePort, transactionRunner: TransactionRunner): TeamAttendancePhotoService =
         TeamAttendancePhotoService(port, storage, transactionRunner, Clock.systemUTC())
+
+    @Bean
+    fun attendanceScoreQueryService(port: AttendanceScoreQueryPort): AttendanceScoreQueryService =
+        AttendanceScoreQueryService(port, Clock.systemUTC())
 
     @Bean
     fun attendanceHistoryService(port: AttendanceHistoryQueryPort): AttendanceHistoryService =

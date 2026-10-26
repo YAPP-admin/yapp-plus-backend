@@ -26,8 +26,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         val rows = jdbc.query(
             """
             SELECT ar.membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
-                   ar.presence_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at,
-                   ar.staff_override_status
+                   ar.presence_status, ar.staff_override_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
             FROM memberships m
             JOIN users u ON u.id = m.user_id
             LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
@@ -44,7 +43,7 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
                 val memberId = rs.getLong("membership_id")
                 val checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant()
                 val status = AttendancePresenceStatus.valueOf(rs.getString("presence_status") ?: "UNDECIDED")
-                val storedScore = rs.getObject("score_delta") as? Int
+                val storedScore = rs.getInt("score_delta").takeUnless { rs.wasNull() }
                 val earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant()
                 val override = rs.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf)
                 val score = if (session.closedAt != null && storedScore != null) storedScore else score(session, memberId, status, checkedInAt, earlyLeaveAt, false, override)

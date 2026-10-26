@@ -70,8 +70,8 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe 0
             }
             attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.LATE_THREE_HOUR, "지각 정정", null, null, staff)
-            then("3시간 초과 실제 도착에도 수동 지각의 3시간 감점만 저장한다") {
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -14
+            then("3시간 초과 실제 도착과 보존된 한 시간 조퇴를 모두 감점한다") {
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -24
             }
         }
     }

@@ -80,6 +80,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-verifications",
+            "/api/attendance-scores/me",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",
             "/api/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance",
@@ -173,6 +174,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/generations/current/sessions'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/generations/current/sessions'].get.responses['404']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['403']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['404']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['500']").exists())
+            .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.security[0].userBearerAuth").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentGenerationSessionItemResponse.properties.location").exists())
             .andExpect(jsonPath("$.components.securitySchemes.userBearerAuth").exists())
