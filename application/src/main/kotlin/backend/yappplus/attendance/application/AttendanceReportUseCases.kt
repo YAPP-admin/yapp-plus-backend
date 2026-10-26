@@ -25,8 +25,5 @@ interface AttendanceReportCommandPort {
         userId: UserId,
         type: AttendanceReportType,
         reason: String?,
-        weekStartDate: java.time.LocalDate,
-        submittedAt: Instant,
-        sessionEndExclusive: Instant,
     ): AttendanceReportSubmitted
 }

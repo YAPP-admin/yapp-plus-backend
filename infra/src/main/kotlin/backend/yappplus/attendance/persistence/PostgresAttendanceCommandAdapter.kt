@@ -25,6 +25,9 @@ import java.time.Instant
 internal class PostgresAttendanceCommandAdapter(
     private val jdbcTemplate: JdbcTemplate,
 ) : AttendanceCommandPort {
+    override fun currentInstant(): Instant =
+        requireNotNull(jdbcTemplate.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
+
     override fun findSessionForUpdate(sessionId: SessionId): GenerationSession? =
         findSessionWithLock(sessionId, "FOR UPDATE")
 

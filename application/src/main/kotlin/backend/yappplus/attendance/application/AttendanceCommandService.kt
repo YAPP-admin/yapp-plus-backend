@@ -5,6 +5,7 @@ import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.TransactionRunner
+import backend.yappplus.session.SessionType
 import java.time.Clock
 
 class AttendanceCommandService(
@@ -17,6 +18,7 @@ class AttendanceCommandService(
         val session = attendanceCommandPort.findSessionForUpdate(command.sessionId)
             ?: throw AttendanceSessionNotFoundException(command.sessionId)
         requireGeneration(session, command.generationId)
+        if (session.type == SessionType.TEAM) throw AttendanceCodeNotSupportedException()
         if (attendanceCommandPort.findCodeStateForUpdate(command.sessionId) != null) {
             throw AttendanceAlreadyStartedException()
         }
@@ -45,6 +47,7 @@ class AttendanceCommandService(
         val session = attendanceCommandPort.findSessionForUpdate(command.sessionId)
             ?: throw AttendanceSessionNotFoundException(command.sessionId)
         requireGeneration(session, command.generationId)
+        if (session.type == SessionType.TEAM) throw AttendanceCodeNotSupportedException()
         if (session.attendanceClosedAt != null || !clock.instant().isBefore(session.endsAt)) {
             throw AttendanceCodeReissueUnavailableException()
         }
@@ -75,9 +78,10 @@ class AttendanceCommandService(
 
     override fun verifyAttendanceCode(command: VerifyAttendanceCodeCommand): AttendanceVerified =
         transactionRunner.required {
-            val session = attendanceCommandPort.findSessionForShare(command.sessionId)
+            val session = attendanceCommandPort.findSessionForUpdate(command.sessionId)
                 ?: throw AttendanceSessionNotFoundException(command.sessionId)
-            val checkedInAt = clock.instant()
+            if (session.type == SessionType.TEAM) throw AttendanceUnavailableException()
+            val checkedInAt = attendanceCommandPort.currentInstant()
             if (command.userId != null &&
                 (checkedInAt < session.startsAt.minusSeconds(20 * 60) || !checkedInAt.isBefore(session.endsAt))
             ) {
@@ -94,9 +98,9 @@ class AttendanceCommandService(
                     ?: throw AttendanceUnavailableException()
             } ?: command.membershipId
             val status = when {
-                checkedInAt < session.startsAt.plusSeconds(10 * 60) -> AttendancePresenceStatus.PRESENT
-                checkedInAt < session.startsAt.plusSeconds(60 * 60) -> AttendancePresenceStatus.LATE_ONE_HOUR
-                checkedInAt < session.startsAt.plusSeconds(3 * 60 * 60) -> AttendancePresenceStatus.LATE_THREE_HOUR
+                checkedInAt < session.startsAt.plusSeconds(60) -> AttendancePresenceStatus.PRESENT
+                checkedInAt <= session.startsAt.plusSeconds(60 * 60) -> AttendancePresenceStatus.LATE_ONE_HOUR
+                checkedInAt <= session.startsAt.plusSeconds(3 * 60 * 60) -> AttendancePresenceStatus.LATE_THREE_HOUR
                 else -> AttendancePresenceStatus.ABSENT
             }
             if (

@@ -18,6 +18,10 @@ Gateway, S3, IAM, or log resources manually in the console.
 - The matching Lambda receives `POST_IMAGE_BUCKET` and `POST_IMAGE_REGION` and
   has object-level `GetObject`, `PutObject`, and `DeleteObject` access only to
   that environment's image bucket.
+- TEAM 출석 사진은 같은 비공개 버전 관리 버킷의 `attendance/team/` 키에 저장한다.
+  운영진 열람 URL은 기록된 S3 버전에 고정하고 업로드 후 6개월 만료 시각을 넘지 않는다.
+  별도 cleanup Lambda를 EventBridge Scheduler가 매시간 호출해 만료된 키의 모든
+  버전과 삭제 표시를 삭제한다. 24시간 넘게 남은 객체는 CloudWatch 경보 대상이다.
 - A ZIP is built once per workflow run. Its SHA-256 is part of its artifact key,
   and deployment uses an exact S3 `VersionId` plus Lambda `CodeSha256`.
 - Lambda startup never applies database migrations.
@@ -73,13 +77,16 @@ this baseline cutover only while its database is confirmed empty.
 2. Review and apply a bootstrap change set. Supply the existing
    `GitHubOidcSubjectPrefix` parameter without exposing immutable account or
    repository identifiers.
+   TEAM 사진 정리 기능은 새 IAM 권한 경계와 CloudFormation 실행 권한이 필요하므로
+   환경 스택보다 bootstrap 변경을 먼저 적용해야 한다.
 3. Copy bootstrap outputs to the repository/environment secrets described below.
 4. Restrict the `dev` GitHub environment to the `dev` branch and `prod` to the
    `main` branch. Configure a required reviewer for `prod` when available.
 5. Push to `dev`. The workflow publishes the immutable artifact, runs the dev
    Flyway job, and deploys only after migration verification succeeds.
 6. Verify the dev API and perform a STAFF-authenticated image presign/upload/
-   inspect/download/cleanup smoke test.
+   inspect/download/cleanup smoke test. TEAM 사진의 제출·승인·마감, 운영진 전용
+   버전 고정 URL과 별도 cleanup schedule/overdue alarm도 확인한다.
 7. Merge the approved revision to `main`. The same workflow runs the isolated
    production Flyway job before the production application deployment.
 8. Verify the production API and repeat the authorized image smoke test.

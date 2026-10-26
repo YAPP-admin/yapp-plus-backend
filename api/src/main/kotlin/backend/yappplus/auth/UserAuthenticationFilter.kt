@@ -16,7 +16,9 @@ class UserAuthenticationFilter(
     private val clock: Clock,
 ) : OncePerRequestFilter() {
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        (request.requestPath() !in USER_SESSION_PATHS && !request.requestPath().startsWith("/api/posts/")) ||
+        (request.requestPath() !in USER_SESSION_PATHS &&
+            !request.requestPath().startsWith("/api/posts/") &&
+            !TEAM_PHOTO_PATH.matches(request.requestPath())) ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in authenticatedMethods(request.requestPath())
 
@@ -53,9 +55,10 @@ class UserAuthenticationFilter(
             "/api/posts",
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
+        val TEAM_PHOTO_PATH = Regex("^/api/sessions/[0-9]+/team-attendance-photos(?:/presign)?$")
 
         fun authenticatedMethods(path: String): Set<String> =
-            if (path == "/api/attendance-reports" || path == "/api/attendance-verifications") READ_METHODS + setOf(HttpMethod.POST.name()) else READ_METHODS
+            if (path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path)) READ_METHODS + setOf(HttpMethod.POST.name()) else READ_METHODS
     }
 }
 

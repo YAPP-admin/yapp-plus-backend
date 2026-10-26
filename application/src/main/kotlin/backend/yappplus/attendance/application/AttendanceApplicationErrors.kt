@@ -39,6 +39,9 @@ class AttendanceCodeStateUpdateFailedException : AttendanceApplicationException(
 class AttendanceCodeReissueUnavailableException : AttendanceApplicationException(
     "Attendance code cannot be reissued after the session has ended or been closed.",
 )
+class AttendanceCodeNotSupportedException : AttendanceApplicationException(
+    "TEAM attendance does not use an attendance code.",
+)
 
 class AttendancePersistenceException(cause: Throwable) : AttendanceApplicationException(
     "Attendance persistence operation failed.",
@@ -46,6 +49,7 @@ class AttendancePersistenceException(cause: Throwable) : AttendanceApplicationEx
 )
 
 class AttendanceReportSessionNotFoundException : AttendanceApplicationException("There is no active session for this week.")
+class AttendanceReportSessionConflictException : AttendanceApplicationException("More than one eligible Saturday session exists.")
 class AttendanceReportNotEligibleException : AttendanceApplicationException("Only PLAYER memberships can submit attendance reports.")
 class AttendanceReportBlockedByCodeAuthenticationException : AttendanceApplicationException("A successful attendance code authentication already exists.")
 class AttendanceReportWindowClosedException : AttendanceApplicationException("Attendance reports are outside the allowed time window.")

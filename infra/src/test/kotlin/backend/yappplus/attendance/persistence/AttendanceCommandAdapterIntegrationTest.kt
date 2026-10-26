@@ -127,6 +127,10 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 
     given("출석 대상 플레이어와 발급된 코드") {
         val fixture = createFixture(jdbcTemplate, generationNumber = 103, subjectPrefix = "verify")
+        jdbcTemplate.update(
+            "UPDATE sessions SET starts_at = clock_timestamp() - INTERVAL '30 seconds', ends_at = clock_timestamp() + INTERVAL '4 hours' WHERE id = ?",
+            fixture.sessionId,
+        )
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "verify-player", "PLAYER")
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(3_456), clock)
         service.startAttendance(

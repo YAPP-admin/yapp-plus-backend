@@ -128,6 +128,12 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
+  TeamPhotoCleanupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-team-photo-cleanup"
+      RetentionInDays: !If [IsProd, 30, 7]
+
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -171,6 +177,14 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub "${ImageBucket.Arn}/*"
+        - PolicyName: read-team-photo-version
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
       Tags:
         - Key: Project
           Value: yappplus
@@ -230,6 +244,123 @@ Resources:
       FunctionName: !Ref ApplicationFunction
       FunctionVersion: !GetAtt ApplicationVersion.Version
       Name: live
+
+  TeamPhotoCleanupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-team-photo-cleanup-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-cleanup-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${TeamPhotoCleanupLogGroup.Arn}:*"
+        - PolicyName: delete-team-photo-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "attendance/team/*"
+              - Effect: Allow
+                Action: ["s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
+
+  TeamPhotoCleanupFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [TeamPhotoCleanupLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-team-photo-cleanup"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.TeamPhotoCleanupLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt TeamPhotoCleanupRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+
+  TeamPhotoCleanupScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-team-photo-cleanup-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-team-photo-cleanup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt TeamPhotoCleanupFunction.Arn
+
+  TeamPhotoCleanupSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "yappplus-${Environment}-team-photo-cleanup"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 hour)"
+      Target:
+        Arn: !GetAtt TeamPhotoCleanupFunction.Arn
+        RoleArn: !GetAtt TeamPhotoCleanupScheduleRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 3
+
+  TeamPhotoCleanupOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-team-photo-cleanup-overdue"
+      Namespace: Yappplus/Attendance
+      MetricName: TeamPhotoCleanupOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api

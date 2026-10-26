@@ -106,11 +106,12 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 VerifyAttendanceCodeCommand(SESSION_ID, PLAYER_MEMBERSHIP_ID, AttendanceCode(1_234)),
             )
 
-            then("세션과 출석 코드 상태를 공유 잠금한 뒤 출석 처리한다") {
+            then("세션을 배타 잠금하고 서버 시각으로 출석 처리한다") {
                 result.checkedInAt shouldBe now
                 port.checkedInAt shouldBe now
                 port.calls.shouldContainExactly(
-                    "session:share",
+                    "session:update",
+                    "clock:now",
                     "code:share",
                     "attendance:check-in",
                 )
@@ -153,6 +154,19 @@ class AttendanceCommandServiceTest : BehaviorSpec({
             }
         }
     }
+
+    given("TEAM 세션은 사진으로 출석할 때") {
+        val port = FakeAttendanceCommandPort(sessionType = SessionType.TEAM)
+        val service = AttendanceCommandService(port, RecordingTransactionRunner(),
+            RecordingCodeGenerator(AttendanceCode(5_678)), fixedClock)
+        then("출석 코드 발급을 거절하고 코드 상태를 만들지 않는다") {
+            shouldThrow<AttendanceCodeNotSupportedException> {
+                service.startAttendance(StartAttendanceCommand(SESSION_ID, STAFF_ID))
+            }
+            port.codeState shouldBe null
+            port.snapshotCallCount shouldBe 0
+        }
+    }
 })
 
 private val SESSION_ID = SessionId(10)
@@ -184,7 +198,12 @@ private class RecordingCodeGenerator(
 private class FakeAttendanceCommandPort(
     var codeState: SessionAttendanceCodeState? = null,
     private val checkInSucceeds: Boolean = true,
+    private val sessionType: SessionType = SessionType.REGULAR,
 ) : AttendanceCommandPort {
+    override fun currentInstant(): Instant {
+        calls += "clock:now"
+        return Instant.parse("2026-10-17T04:00:00Z")
+    }
     val calls = mutableListOf<String>()
     var snapshotCallCount: Int = 0
     var updatedExpectedRevision: Long? = null
@@ -192,12 +211,12 @@ private class FakeAttendanceCommandPort(
 
     override fun findSessionForUpdate(sessionId: SessionId): GenerationSession? {
         calls += "session:update"
-        return session()
+        return session(sessionType)
     }
 
     override fun findSessionForShare(sessionId: SessionId): GenerationSession? {
         calls += "session:share"
-        return session()
+        return session(sessionType)
     }
 
     override fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState? {
@@ -241,14 +260,14 @@ private class FakeAttendanceCommandPort(
     }
 }
 
-private fun session(): GenerationSession = GenerationSession(
+private fun session(type: SessionType = SessionType.REGULAR): GenerationSession = GenerationSession(
     id = SESSION_ID,
     generationId = GENERATION_ID,
     name = "정규 세션",
-    type = SessionType.REGULAR,
+    type = type,
     startsAt = Instant.parse("2026-10-17T05:00:00Z"),
     endsAt = Instant.parse("2026-10-17T08:00:00Z"),
-    location = SessionLocation("세션 장소", "https://example.com/location"),
+    location = if (type == SessionType.REGULAR) SessionLocation("세션 장소", "https://example.com/location") else null,
 )
 
 private fun issuedState(): SessionAttendanceCodeState = SessionAttendanceCodeState(

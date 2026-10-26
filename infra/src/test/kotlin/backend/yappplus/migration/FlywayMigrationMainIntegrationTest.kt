@@ -36,7 +36,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
         executeFlywayOperation(flyway, FlywayOperation.MIGRATE)
 
-        flyway.info().current()?.version?.version shouldBe "27"
+        flyway.info().current()?.version?.version shouldBe "29"
         flyway.info().pending().size shouldBe 0
         val jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         listOf(
@@ -95,7 +95,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
             upgrade.migrate()
 
-            upgrade.info().current()?.version?.version shouldBe "27"
+            upgrade.info().current()?.version?.version shouldBe "29"
             jdbcTemplate.queryForObject(
                 "SELECT reviewed_by_staff_id FROM members WHERE user_id = ?",
                 Long::class.java,

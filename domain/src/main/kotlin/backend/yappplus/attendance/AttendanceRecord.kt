@@ -26,6 +26,7 @@ enum class AttendancePresenceStatus {
 enum class AttendanceVerificationMethod {
     CODE,
     STAFF,
+    TEAM,
 }
 
 enum class AttendanceIncidentType {

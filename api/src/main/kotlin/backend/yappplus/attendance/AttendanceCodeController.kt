@@ -2,6 +2,7 @@ package backend.yappplus.attendance
 
 import backend.yappplus.attendance.application.AttendanceAlreadyStartedException
 import backend.yappplus.attendance.application.AttendanceCodeReissueUnavailableException
+import backend.yappplus.attendance.application.AttendanceCodeNotSupportedException
 import backend.yappplus.attendance.application.AttendanceCodeStateUpdateFailedException
 import backend.yappplus.attendance.application.AttendanceCodeStatus
 import backend.yappplus.attendance.application.AttendanceCodeView
@@ -82,7 +83,7 @@ internal class AttendanceCodeController(
     fun notFound(exception: RuntimeException): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.NOT_FOUND)
         .body(ErrorResponse("ATTENDANCE_SESSION_NOT_FOUND", exception.message))
 
-    @ExceptionHandler(AttendanceAlreadyStartedException::class, AttendanceCodeReissueUnavailableException::class)
+    @ExceptionHandler(AttendanceAlreadyStartedException::class, AttendanceCodeReissueUnavailableException::class, AttendanceCodeNotSupportedException::class)
     fun conflict(exception: RuntimeException): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.CONFLICT)
         .body(ErrorResponse("ATTENDANCE_CODE_CONFLICT", exception.message))
 

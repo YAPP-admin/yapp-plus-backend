@@ -1,9 +1,11 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceReportType
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
+import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.AttendanceReportSubmitted
@@ -13,59 +15,85 @@ import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.sql.Timestamp
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 @Repository
 internal class PostgresAttendanceReportCommandAdapter(
-    private val jdbcTemplate: JdbcTemplate,
+    private val jdbc: JdbcTemplate,
 ) : AttendanceReportCommandPort {
-    override fun submit(
-        userId: UserId,
-        type: AttendanceReportType,
-        reason: String?,
-        weekStartDate: LocalDate,
-        submittedAt: Instant,
-        sessionEndExclusive: Instant,
-    ): AttendanceReportSubmitted = translate {
-        val target = jdbcTemplate.query(
-            """
-            SELECT s.id, s.ends_at, m.id AS membership_id, ar.checked_in_at
-            FROM generations g
-            JOIN sessions s ON s.generation_id = g.id
-              AND s.deleted_at IS NULL
-              AND s.starts_at >= (?::date + INTERVAL '6 days')
-              AND s.starts_at < (?::date + INTERVAL '7 days')
-            JOIN memberships m ON m.generation_id = g.id AND m.user_id = ? AND m.status = 'PLAYER'
-            LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = m.id
-            WHERE g.activity_started_at <= ?::date
-              AND g.activity_ended_at >= ?::date
-            ORDER BY s.id
-            LIMIT 1
-            FOR UPDATE OF s, m
-            """.trimIndent(),
-            { rs, _ -> Target(rs.getLong("id"), rs.getTimestamp("ends_at").toInstant(), rs.getObject("membership_id", Long::class.java), rs.getTimestamp("checked_in_at")?.toInstant()) },
-            weekStartDate, weekStartDate, userId.value, weekStartDate, weekStartDate,
-        ).singleOrNull() ?: throw AttendanceReportSessionNotFoundException()
-        if (target.membershipId == null) throw AttendanceReportNotEligibleException()
-        if (!submittedAt.isBefore(target.endsAt) || submittedAt.isBefore(weekStartDate.atStartOfDay(java.time.ZoneId.of("Asia/Seoul")).toInstant())) {
+    override fun submit(userId: UserId, type: AttendanceReportType, reason: String?): AttendanceReportSubmitted = translate {
+        val initialNow = databaseNow()
+        val today = initialNow.atZone(SEOUL).toLocalDate()
+        val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+        if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = ? AND status = 'PLAYER')", Boolean::class.java, userId.value) != true) throw AttendanceReportNotEligibleException()
+        val first = candidates(saturday, userId)
+        val targetDate = if (today.dayOfWeek == DayOfWeek.SATURDAY &&
+            (first.isEmpty() || initialNow.isAfter(first.singleOrConflict().endsAt))
+        ) saturday.plusWeeks(1) else saturday
+        var target = if (targetDate == saturday) first.singleOrConflict() else candidates(targetDate, userId).singleOrConflict()
+        lockSession(target.sessionId)
+        var submittedAt = databaseNow()
+        if (today.dayOfWeek == DayOfWeek.SATURDAY && targetDate == saturday && submittedAt.isAfter(target.endsAt)) {
+            target = candidates(saturday.plusWeeks(1), userId).singleOrConflict()
+            lockSession(target.sessionId)
+            submittedAt = databaseNow()
+        }
+        if (targetDate != saturday && submittedAt.isAfter(target.endsAt)) throw AttendanceReportWindowClosedException()
+        val membershipId = jdbc.query(
+            "SELECT id FROM memberships WHERE generation_id = ? AND user_id = ? AND status = 'PLAYER' FOR SHARE",
+            { rs, _ -> rs.getLong(1) }, target.generationId, userId.value,
+        ).singleOrNull() ?: throw AttendanceReportNotEligibleException()
+        val actual = jdbc.query(
+            "SELECT checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE",
+            { rs, _ -> Actual(rs.getTimestamp(1)?.toInstant(), rs.getTimestamp(2)?.toInstant()) },
+            target.sessionId, membershipId,
+        ).singleOrNull()
+        if ((type == AttendanceReportType.LATE || type == AttendanceReportType.ABSENT) && actual?.checkedInAt != null) {
+            throw AttendanceReportBlockedByCodeAuthenticationException()
+        }
+        if (type == AttendanceReportType.EARLY_LEAVE && actual?.earlyLeaveAt != null) {
             throw AttendanceReportWindowClosedException()
         }
-        if (target.checkedInAt != null) throw AttendanceReportBlockedByCodeAuthenticationException()
-        jdbcTemplate.update(
-            """
-            INSERT INTO attendance_report_submissions(generation_id, session_id, membership_id, report_type, reason, submitted_at)
-            SELECT s.generation_id, ?, ?, ?, ?, ?
-            FROM sessions s WHERE s.id = ?
-            """.trimIndent(),
-            target.sessionId, target.membershipId, type.name, reason, Timestamp.from(submittedAt), target.sessionId,
+        jdbc.update(
+            """INSERT INTO attendance_report_submissions(generation_id, session_id, membership_id, report_type, reason, submitted_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            target.generationId, target.sessionId, membershipId, type.name, reason, Timestamp.from(submittedAt),
         )
         AttendanceReportSubmitted(SessionId(target.sessionId), submittedAt)
     }
 
-    private data class Target(val sessionId: Long, val endsAt: Instant, val membershipId: Long?, val checkedInAt: Instant?)
+    private fun databaseNow(): Instant = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
+
+    private fun candidates(date: LocalDate, userId: UserId): List<Target> = jdbc.query(
+        """SELECT s.id, s.generation_id, s.ends_at
+           FROM sessions s JOIN generations g ON g.id = s.generation_id
+           JOIN memberships m ON m.generation_id = g.id AND m.user_id = ? AND m.status = 'PLAYER'
+           WHERE s.deleted_at IS NULL
+             AND (s.starts_at AT TIME ZONE 'Asia/Seoul')::date = ?
+             AND g.activity_started_at <= ? AND g.activity_ended_at >= ?
+           ORDER BY s.id""",
+        { rs, _ -> Target(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant()) }, userId.value, date, date, date,
+    )
+
+    private fun lockSession(sessionId: Long) {
+        jdbc.queryForObject("SELECT id FROM sessions WHERE id = ? FOR UPDATE", Long::class.java, sessionId)
+    }
+
+    private fun List<Target>.singleOrConflict(): Target = when (size) {
+        0 -> throw AttendanceReportSessionNotFoundException()
+        1 -> single()
+        else -> throw AttendanceReportSessionConflictException()
+    }
+
+    private data class Target(val sessionId: Long, val generationId: Long, val endsAt: Instant)
+    private data class Actual(val checkedInAt: Instant?, val earlyLeaveAt: Instant?)
+    private companion object { val SEOUL: ZoneId = ZoneId.of("Asia/Seoul") }
 }
 
 private inline fun <T> translate(block: () -> T): T = try { block() } catch (e: DataAccessException) {
-    throw backend.yappplus.attendance.application.AttendancePersistenceException(e)
+    throw AttendancePersistenceException(e)
 }

@@ -8,6 +8,9 @@ import backend.yappplus.attendance.application.AttendanceReportCommandService
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceService
+import backend.yappplus.attendance.application.TeamAttendancePhotoService
+import backend.yappplus.attendance.application.TeamPhotoPort
+import backend.yappplus.attendance.application.TeamPhotoStoragePort
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
@@ -30,8 +33,12 @@ class AttendanceConfiguration {
     fun attendanceReportCommandService(
         port: AttendanceReportCommandPort,
         transactionRunner: TransactionRunner,
-    ): AttendanceReportCommandService = AttendanceReportCommandService(port, transactionRunner, Clock.systemUTC())
+    ): AttendanceReportCommandService = AttendanceReportCommandService(port, transactionRunner)
 
     @Bean
     fun adminAttendanceService(port: AdminAttendancePort): AdminAttendanceService = AdminAttendanceService(port)
+
+    @Bean
+    fun teamAttendancePhotoService(port: TeamPhotoPort, storage: TeamPhotoStoragePort, transactionRunner: TransactionRunner): TeamAttendancePhotoService =
+        TeamAttendancePhotoService(port, storage, transactionRunner, Clock.systemUTC())
 }

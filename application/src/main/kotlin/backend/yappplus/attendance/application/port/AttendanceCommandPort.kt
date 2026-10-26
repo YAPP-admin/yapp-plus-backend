@@ -9,6 +9,8 @@ import backend.yappplus.user.UserId
 import java.time.Instant
 
 interface AttendanceCommandPort {
+    fun currentInstant(): Instant
+
     fun findSessionForUpdate(sessionId: SessionId): GenerationSession?
 
     fun findSessionForShare(sessionId: SessionId): GenerationSession?

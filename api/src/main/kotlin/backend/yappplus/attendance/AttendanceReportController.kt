@@ -3,6 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
+import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
 import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
@@ -20,8 +21,10 @@ import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.http.converter.HttpMessageNotReadableException
 
-data class SubmitAttendanceReportRequest(val type: AttendanceReportType, val reason: String? = null)
+enum class AttendanceReportRequestType { LATE, EARLY_LEAVE, ABSENT }
+data class SubmitAttendanceReportRequest(val type: AttendanceReportRequestType, val reason: String? = null)
 data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant)
 
 @RestController
@@ -37,7 +40,7 @@ internal class AttendanceReportController(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody request: SubmitAttendanceReportRequest,
     ): AttendanceReportResponse = submit.submitAttendanceReport(
-        SubmitAttendanceReportCommand(UserId(userId), request.type, request.reason),
+        SubmitAttendanceReportCommand(UserId(userId), AttendanceReportType.valueOf(request.type.name), request.reason),
     ).let { AttendanceReportResponse(it.sessionId.value, it.submittedAt) }
 
     @ExceptionHandler(AttendanceReportSessionNotFoundException::class)
@@ -51,4 +54,12 @@ internal class AttendanceReportController(
     @ExceptionHandler(AttendanceReportBlockedByCodeAuthenticationException::class, AttendanceReportWindowClosedException::class)
     fun conflict(exception: RuntimeException) = ResponseEntity.status(HttpStatus.CONFLICT)
         .body(ErrorResponse("ATTENDANCE_REPORT_UNAVAILABLE", exception.message))
+
+    @ExceptionHandler(AttendanceReportSessionConflictException::class)
+    fun sessionConflict(exception: AttendanceReportSessionConflictException) = ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(ErrorResponse("ATTENDANCE_REPORT_SESSION_CONFLICT", exception.message))
+
+    @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
+    fun invalidRequest(exception: Exception) = ResponseEntity.badRequest()
+        .body(ErrorResponse("INVALID_ATTENDANCE_REPORT", exception.message))
 }

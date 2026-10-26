@@ -125,15 +125,19 @@ class ApiContractCustomizer {
             "GET /api/posts/{postId}" to mapOf("400" to "INVALID_POST_REQUEST", "404" to "POST_NOT_FOUND", "503" to "POST_IMAGE_STORAGE_FAILED"),
             "PATCH /api/admin/generations/{generationId}/posts/{postId}" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_IMAGE", "404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND", "409" to "POST_IMAGE_CONFLICT", "503" to "POST_IMAGE_STORAGE_FAILED"),
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
-            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "TEAM_ATTENDANCE_PENDING"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
-            "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
+            "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to mapOf("400" to "INVALID_ATTENDANCE_REQUEST", "404" to "ATTENDANCE_SESSION_NOT_FOUND"),
             "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND|ATTENDANCE_CODE_NOT_ISSUED"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_CODE_CONFLICT|ATTENDANCE_CODE_UPDATE_FAILED"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_CODE_CONFLICT|ATTENDANCE_CODE_UPDATE_FAILED"),
-            "POST /api/attendance-reports" to mapOf("403" to "ATTENDANCE_REPORT_NOT_ELIGIBLE", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_REPORT_UNAVAILABLE"),
+            "POST /api/attendance-reports" to mapOf("400" to "INVALID_ATTENDANCE_REPORT", "403" to "ATTENDANCE_REPORT_NOT_ELIGIBLE", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_REPORT_UNAVAILABLE|ATTENDANCE_REPORT_SESSION_CONFLICT"),
             "POST /api/attendance-verifications" to mapOf("400" to "INVALID_ATTENDANCE_CODE", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_UNAVAILABLE"),
+            "POST /api/sessions/{sessionId}/team-attendance-photos/presign" to mapOf("400" to "TEAM_PHOTO_INVALID", "403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
+            "POST /api/sessions/{sessionId}/team-attendance-photos" to mapOf("400" to "TEAM_PHOTO_INVALID", "403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
+            "GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos" to mapOf("404" to "TEAM_PHOTO_NOT_FOUND", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision" to mapOf("400" to "TEAM_PHOTO_INVALID", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE"),
         )
     }
 }

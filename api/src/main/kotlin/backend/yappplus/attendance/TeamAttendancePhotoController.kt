@@ -1,0 +1,82 @@
+package backend.yappplus.attendance
+
+import backend.yappplus.attendance.application.*
+import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
+import backend.yappplus.staff.StaffId
+import backend.yappplus.user.GenerationId
+import backend.yappplus.user.UserId
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.annotation.*
+
+internal data class PresignTeamPhotoRequest(val filename: String, val contentType: String, val sizeBytes: Long, val checksumSha256: String)
+internal data class SubmitTeamPhotoRequest(val imageKey: String, val selectedMembershipIds: Set<Long>)
+internal data class DecideTeamPhotoRequest(val decision: TeamPhotoDecision, val reason: String? = null)
+internal data class TeamPhotoListResponse(val items: List<TeamPhotoWithUrl>)
+
+@RestController
+@RequestMapping("/api/sessions/{sessionId}/team-attendance-photos")
+@Tag(name = "Team Attendance Photos", description = "TEAM 세션 출석 사진 제출")
+@SecurityRequirement(name = "userBearerAuth")
+internal class TeamAttendancePhotoController(private val service: TeamAttendancePhotoService) {
+    @PostMapping("/presign")
+    @Operation(summary = "팀 출석 사진 업로드 URL 발급")
+    fun presign(@PathVariable sessionId: Long, @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+                @RequestBody request: PresignTeamPhotoRequest): TeamPhotoUploadUrl = service.presign(
+        TeamPhotoPresignCommand(sessionId, UserId(userId), request.filename, request.contentType, request.sizeBytes, request.checksumSha256))
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "팀 출석 사진 최종 제출")
+    fun submit(@PathVariable sessionId: Long, @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+               @RequestBody request: SubmitTeamPhotoRequest): TeamPhotoSubmitted = service.submit(
+        TeamPhotoSubmitCommand(sessionId, UserId(userId), request.imageKey, request.selectedMembershipIds))
+
+    @ExceptionHandler(TeamPhotoInvalidException::class)
+    fun invalid(e: TeamPhotoInvalidException) = ResponseEntity.badRequest().body(ErrorResponse("TEAM_PHOTO_INVALID", e.message))
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun invalidBody(e: HttpMessageNotReadableException) = ResponseEntity.badRequest().body(ErrorResponse("TEAM_PHOTO_INVALID", "Invalid team photo request."))
+    @ExceptionHandler(TeamPhotoUnavailableException::class)
+    fun unavailable(e: TeamPhotoUnavailableException) = ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("TEAM_PHOTO_UNAVAILABLE", e.message))
+    @ExceptionHandler(TeamPhotoNotEligibleException::class)
+    fun forbidden(e: TeamPhotoNotEligibleException) = ResponseEntity.status(HttpStatus.FORBIDDEN).body(ErrorResponse("TEAM_PHOTO_NOT_ELIGIBLE", e.message))
+    @ExceptionHandler(TeamPhotoNotFoundException::class)
+    fun missing(e: TeamPhotoNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("TEAM_PHOTO_NOT_FOUND", e.message))
+    @ExceptionHandler(TeamPhotoStorageException::class)
+    fun storage(e: TeamPhotoStorageException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("TEAM_PHOTO_STORAGE_FAILED", e.message))
+}
+
+@RestController
+@RequestMapping("/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos")
+@Tag(name = "Admin Team Attendance Photos", description = "운영진 팀 출석 사진 판단")
+@SecurityRequirement(name = "staffBearerAuth")
+internal class AdminTeamAttendancePhotoController(private val service: TeamAttendancePhotoService) {
+    @GetMapping
+    @Operation(summary = "팀 출석 사진 및 전체 팀원 보고 조회")
+    fun list(@PathVariable generationId: Long, @PathVariable sessionId: Long): TeamPhotoListResponse =
+        TeamPhotoListResponse(service.list(GenerationId(generationId), sessionId))
+
+    @PostMapping("/{photoId}/decision")
+    @Operation(summary = "팀 출석 사진 승인 또는 거절")
+    fun decide(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable photoId: Long,
+               @RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long, @RequestBody request: DecideTeamPhotoRequest): TeamPhotoDecided =
+        service.decide(TeamPhotoDecisionCommand(GenerationId(generationId), sessionId, photoId, request.decision, request.reason, StaffId(staffId)))
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun invalidBody(e: HttpMessageNotReadableException) = ResponseEntity.badRequest().body(ErrorResponse("TEAM_PHOTO_INVALID", "Invalid team photo decision."))
+    @ExceptionHandler(TeamPhotoInvalidException::class)
+    fun invalid(e: TeamPhotoInvalidException) = ResponseEntity.badRequest().body(ErrorResponse("TEAM_PHOTO_INVALID", e.message))
+
+    @ExceptionHandler(TeamPhotoUnavailableException::class)
+    fun unavailable(e: TeamPhotoUnavailableException) = ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("TEAM_PHOTO_UNAVAILABLE", e.message))
+    @ExceptionHandler(TeamPhotoNotFoundException::class)
+    fun missing(e: TeamPhotoNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("TEAM_PHOTO_NOT_FOUND", e.message))
+    @ExceptionHandler(TeamPhotoStorageException::class)
+    fun storage(e: TeamPhotoStorageException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("TEAM_PHOTO_STORAGE_FAILED", e.message))
+}

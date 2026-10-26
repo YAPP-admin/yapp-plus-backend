@@ -1,10 +1,14 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceReportTimes
+import backend.yappplus.attendance.AttendanceScore
+import backend.yappplus.attendance.AttendanceScoreInput
 import backend.yappplus.attendance.application.AdminAttendanceList
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
+import backend.yappplus.attendance.application.TeamPhotoPendingException
 import backend.yappplus.session.SessionId
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
@@ -18,58 +22,96 @@ import java.time.Instant
 @Repository
 internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : AdminAttendancePort {
     override fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList {
-        requireSession(generationId, sessionId)
+        val session = requireSession(generationId, sessionId)
         val rows = jdbc.query(
             """
             SELECT ar.membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
-                   ar.presence_status, ar.score_delta, ar.badge_verified_at
-            FROM attendance_records ar
-            JOIN memberships m ON m.id = ar.membership_id AND m.generation_id = ? AND m.status = 'PLAYER'
+                   ar.presence_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
+            FROM memberships m
             JOIN users u ON u.id = m.user_id
+            LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
             LEFT JOIN LATERAL (
                 SELECT report_type, reason FROM attendance_report_submissions x
-                WHERE x.session_id = ar.session_id AND x.membership_id = ar.membership_id
+                WHERE x.session_id = ? AND x.membership_id = m.id
                 ORDER BY x.submitted_at DESC, x.id DESC LIMIT 1
             ) r ON TRUE
-            WHERE ar.session_id = ? AND (?::bigint IS NULL OR ar.membership_id > ?)
-            ORDER BY ar.membership_id
+            WHERE m.generation_id = ? AND m.status = 'PLAYER' AND (?::bigint IS NULL OR m.id > ?)
+            ORDER BY m.id
             LIMIT ?
             """.trimIndent(),
-            { rs, _ -> AdminAttendanceRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6)?.toInstant(), AttendancePresenceStatus.valueOf(rs.getString(7)), rs.getObject(8, Int::class.java), rs.getTimestamp(9)?.toInstant() != null, rs.getTimestamp(9)?.toInstant()) },
-            generationId.value, sessionId, cursor, cursor, size + 1,
+            { rs, _ ->
+                val memberId = rs.getLong("membership_id")
+                val checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant()
+                val status = AttendancePresenceStatus.valueOf(rs.getString("presence_status") ?: "UNDECIDED")
+                val storedScore = rs.getObject("score_delta", Int::class.java)
+                val earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant()
+                val score = if (session.closedAt != null && storedScore != null) storedScore else score(session, memberId, status, checkedInAt, earlyLeaveAt, false)
+                val reportType = rs.getString("report_type")?.let { if (it == "ONE_HOUR_LATE" || it == "THREE_HOUR_LATE") "LATE" else it }
+                AdminAttendanceRow(memberId, rs.getString("name"), rs.getString("position"), reportType, rs.getString("reason"), checkedInAt, earlyLeaveAt, status, score, rs.getTimestamp("badge_verified_at") != null, rs.getTimestamp("badge_verified_at")?.toInstant())
+            },
+            sessionId, sessionId, generationId.value, cursor, cursor, size + 1,
         )
         return AdminAttendanceList(rows.take(size), rows.drop(size).firstOrNull()?.membershipId)
     }
 
-    override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, earlyLeaveAt: Instant?, actor: StaffId) {
-        requireSession(generationId, sessionId)
-        jdbc.update("""
-            UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?, staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP, early_leave_at = ? WHERE session_id = ? AND membership_id = ?
-        """.trimIndent(), status.name, status.name, reason, actor.value, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
+    @Transactional
+    override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) {
+        val session = requireSession(generationId, sessionId, forUpdate = true)
+        ensureRecords(session)
+        val previous = jdbc.query(
+            "SELECT checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE",
+            { rs, _ -> rs.getTimestamp(1)?.toInstant() to rs.getTimestamp(2)?.toInstant() }, sessionId, membershipId.value,
+        ).singleOrNull() ?: throw IllegalArgumentException("Membership is not in this attendance roster.")
+        val presence = status in setOf(AttendancePresenceStatus.PRESENT, AttendancePresenceStatus.LATE_ONE_HOUR,
+            AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE)
+        require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
+        require(status != AttendancePresenceStatus.EXCUSED_ABSENCE || !reason.isNullOrBlank()) { "Excused absence reason is required." }
+        require(session.closedAt == null || status != AttendancePresenceStatus.UNDECIDED) { "Closed attendance cannot be undecided." }
+        require(!presence || checkedInAt != null || previous.first != null) { "Actual check-in time is required." }
+        require(status != AttendancePresenceStatus.EARLY_LEAVE || earlyLeaveAt != null || previous.second != null) {
+            "Actual departure time is required."
+        }
+        require(checkedInAt == null || checkedInAt.isBefore(session.endsAt)) { "Actual check-in must be before session end." }
+        require(earlyLeaveAt == null || (earlyLeaveAt.isAfter(session.startsAt) && earlyLeaveAt.isBefore(session.endsAt))) { "Actual departure must be within the session." }
+        require(!presence || (earlyLeaveAt ?: previous.second)?.isAfter((checkedInAt ?: previous.first)!!) != false) {
+            "Departure must follow check-in."
+        }
+        jdbc.update("""INSERT INTO attendance_record_histories(
+                attendance_record_id, generation_id, presence_status, checked_in_at, verification_method,
+                early_leave_at, score_delta, change_reason, changed_by_staff_id, changed_at)
+            SELECT id, generation_id, presence_status, checked_in_at, verification_method,
+                early_leave_at, score_delta, ?, ?, clock_timestamp()
+            FROM attendance_records WHERE session_id = ? AND membership_id = ?""",
+            reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, sessionId, membershipId.value)
+        val updated = jdbc.update("""
+            UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
+                staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP,
+                checked_in_at = CASE WHEN ? THEN COALESCE(?::timestamptz, checked_in_at) ELSE NULL END,
+                verification_method = CASE WHEN ? THEN 'STAFF' ELSE NULL END,
+                early_leave_at = CASE WHEN ? THEN COALESCE(?::timestamptz, early_leave_at) ELSE NULL END
+            WHERE session_id = ? AND membership_id = ?
+        """.trimIndent(), status.name, status.name, reason, actor.value, presence, checkedInAt?.let(Timestamp::from), presence,
+            presence, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
+        if (updated != 1) throw IllegalArgumentException("Membership is not in this attendance roster.")
+        if (session.closedAt != null) recalculateOne(session, membershipId.value)
     }
 
     override fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
         requireSession(generationId, sessionId)
-        jdbc.update("""
-            UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?
-        """.trimIndent(), if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
+        jdbc.update("UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?", if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
     }
 
     @Transactional
     override fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) {
-        requireSession(generationId, sessionId)
+        val session = requireSession(generationId, sessionId, forUpdate = true)
+        if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM team_attendance_photos WHERE session_id = ? AND status = 'PENDING')", Boolean::class.java, sessionId) == true) {
+            throw TeamPhotoPendingException()
+        }
+        ensureRecords(session)
         jdbc.update("UPDATE sessions SET attendance_closed_at = CURRENT_TIMESTAMP WHERE id = ? AND attendance_closed_at IS NULL", sessionId)
         jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND presence_status = 'UNDECIDED'", sessionId)
-        jdbc.update("""
-            UPDATE attendance_records ar SET score_delta = CASE
-                WHEN ar.presence_status = 'PRESENT' THEN 0
-                WHEN ar.presence_status = 'LATE_ONE_HOUR' THEN CASE WHEN EXISTS (SELECT 1 FROM attendance_report_submissions r WHERE r.session_id = ar.session_id AND r.membership_id = ar.membership_id AND r.report_type = 'ONE_HOUR_LATE') THEN -4 ELSE -10 END
-                WHEN ar.presence_status = 'LATE_THREE_HOUR' THEN CASE WHEN EXISTS (SELECT 1 FROM attendance_report_submissions r WHERE r.session_id = ar.session_id AND r.membership_id = ar.membership_id AND r.report_type = 'THREE_HOUR_LATE') THEN -8 ELSE -14 END
-                WHEN ar.presence_status = 'EARLY_LEAVE' THEN CASE WHEN EXISTS (SELECT 1 FROM attendance_report_submissions r WHERE r.session_id = ar.session_id AND r.membership_id = ar.membership_id AND r.report_type = 'EARLY_LEAVE') THEN 0 ELSE -20 END
-                WHEN ar.presence_status = 'EXCUSED_ABSENCE' THEN 0
-                ELSE CASE WHEN EXISTS (SELECT 1 FROM attendance_report_submissions r WHERE r.session_id = ar.session_id AND r.membership_id = ar.membership_id AND r.report_type = 'ABSENT') THEN -12 ELSE -20 END
-            END, score_calculated_at = CURRENT_TIMESTAMP WHERE ar.session_id = ?
-        """.trimIndent(), sessionId)
+        val membershipIds = jdbc.query("SELECT membership_id FROM attendance_records WHERE session_id = ? ORDER BY membership_id FOR UPDATE", { rs, _ -> rs.getLong(1) }, sessionId)
+        membershipIds.forEach { recalculateOne(session, it) }
     }
 
     @Transactional
@@ -81,13 +123,47 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         }
     }
 
-    private fun requireSession(generationId: GenerationId, sessionId: Long) {
-        val exists = jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND generation_id = ? AND deleted_at IS NULL)",
-            Boolean::class.java,
-            sessionId,
-            generationId.value,
-        ) ?: false
-        if (!exists) throw AttendanceSessionNotFoundException(SessionId(sessionId))
+    private fun recalculateOne(session: SessionRow, membershipId: Long) {
+        val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ -> Triple(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant()) }, session.id, membershipId).singleOrNull() ?: return
+        val delta = score(session, membershipId, record.first, record.second, record.third, true)
+        check(delta != null) { "Actual attendance time is required to calculate the final score." }
+        jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND membership_id = ?", delta, session.id, membershipId)
     }
+
+    private fun ensureRecords(session: SessionRow) {
+        jdbc.update("""INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status)
+            SELECT ?, ?, m.id, 'UNDECIDED' FROM memberships m
+            WHERE m.generation_id = ? AND m.status = 'PLAYER'
+            ON CONFLICT (session_id, membership_id) DO NOTHING""",
+            session.generationId, session.id, session.generationId)
+    }
+
+    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean): Int? {
+        val reports = jdbc.query(
+            """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
+                      report_type, submitted_at FROM attendance_report_submissions
+               WHERE session_id = ? AND membership_id = ?
+               ORDER BY CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END,
+                        submitted_at DESC, id DESC""",
+            { rs, _ -> rs.getString(1) to rs.getTimestamp(2).toInstant() }, session.id, membershipId,
+        ).associate { (type, time) -> (if (type.endsWith("LATE")) "LATE" else type) to time }
+        return AttendanceScore.delta(AttendanceScoreInput(
+            startsAt = session.startsAt,
+            endsAt = session.endsAt,
+            status = status,
+            checkedInAt = checkedInAt,
+            earlyLeaveAt = earlyLeaveAt,
+            reports = AttendanceReportTimes(reports["LATE"], reports["EARLY_LEAVE"], reports["ABSENT"]),
+            closed = closed,
+        ))
+    }
+
+    private fun requireSession(generationId: GenerationId, sessionId: Long, forUpdate: Boolean = false): SessionRow =
+        jdbc.query(
+            "SELECT id, generation_id, starts_at, ends_at, attendance_closed_at FROM sessions WHERE id = ? AND generation_id = ? AND deleted_at IS NULL ${if (forUpdate) "FOR UPDATE" else ""}",
+            { rs, _ -> SessionRow(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant(), rs.getTimestamp(5)?.toInstant()) },
+            sessionId, generationId.value,
+        ).singleOrNull() ?: throw AttendanceSessionNotFoundException(SessionId(sessionId))
+
+    private data class SessionRow(val id: Long, val generationId: Long, val startsAt: Instant, val endsAt: Instant, val closedAt: Instant?)
 }

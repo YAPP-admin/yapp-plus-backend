@@ -3,6 +3,7 @@ package backend.yappplus.attendance
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
+import backend.yappplus.attendance.application.TeamPhotoPendingException
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.staff.StaffId
@@ -27,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 
 data class AdminAttendanceListResponse(val items: List<AdminAttendanceRow>, val nextCursor: Long?)
-data class OverrideAttendanceRequest(val status: AttendancePresenceStatus, val reason: String? = null, val earlyLeaveAt: Instant? = null)
+data class OverrideAttendanceRequest(val status: AttendancePresenceStatus, val reason: String? = null, val checkedInAt: Instant? = null, val earlyLeaveAt: Instant? = null)
 data class BadgeRequest(val enabled: Boolean)
 
 @RestController
@@ -42,7 +43,7 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
 
     @PatchMapping("/{membershipId}")
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) =
-        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), request.status, request.reason, request.earlyLeaveAt, StaffId(actor))
+        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), request.status, request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))
 
     @PatchMapping("/{membershipId}/badge")
     fun badge(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: BadgeRequest) =
@@ -57,4 +58,12 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     @ExceptionHandler(AttendanceSessionNotFoundException::class)
     fun sessionNotFound(exception: AttendanceSessionNotFoundException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("ATTENDANCE_SESSION_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(TeamPhotoPendingException::class)
+    fun teamPhotoPending(exception: TeamPhotoPendingException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("TEAM_ATTENDANCE_PENDING", exception.message))
+
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun invalid(exception: IllegalArgumentException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_ATTENDANCE_REQUEST", exception.message))
 }

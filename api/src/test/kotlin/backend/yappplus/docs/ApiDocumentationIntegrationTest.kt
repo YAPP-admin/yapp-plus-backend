@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -75,11 +76,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/generations/current/sessions",
             "/api/attendance-reports",
             "/api/attendance-verifications",
+            "/api/sessions/{sessionId}/team-attendance-photos/presign",
+            "/api/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -92,6 +97,18 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         paths.forEach { path ->
             check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
         }
+    }
+
+    test("팀 사진 사용자·운영진 경계는 각각 인증을 요구한다") {
+        mockMvc.perform(post("/api/sessions/1/team-attendance-photos/presign"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(post("/api/sessions/1/team-attendance-photos"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(get("/api/admin/generations/1/sessions/1/team-attendance-photos"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
     }
 
     test("OpenAPI 문서는 정상 응답과 예외 응답 상태를 제공한다") {
