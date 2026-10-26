@@ -68,6 +68,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/posts/{postId}",
             "/api/admin/generations/{generationId}/posts/{postId}/recipients",
             "/api/posts",
+            "/api/posts/{postId}",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
@@ -123,6 +124,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/posts'].get.responses['400']").exists())
             .andExpect(jsonPath("$.paths['/api/posts'].get.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/posts'].get.security[0].userBearerAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.responses['404']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.responses['503']").exists())
+            .andExpect(jsonPath("$.paths['/api/posts/{postId}'].get.security[0].userBearerAuth").exists())
+            .andExpect(jsonPath("$.components.schemas.UserPostDetailResponse.properties.assignment").exists())
+            .andExpect(jsonPath("$.components.schemas.UserPostAssignmentResponse.required").isArray)
+            .andExpect(jsonPath("$.components.schemas.UserPostImageResponse.properties.readUrlExpiresAt").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['404']").exists())
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['409']").exists())

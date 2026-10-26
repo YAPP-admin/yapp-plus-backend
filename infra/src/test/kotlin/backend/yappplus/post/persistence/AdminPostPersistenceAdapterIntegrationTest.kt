@@ -60,6 +60,33 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             publishedAt = now,
         )
 
+        `when`("과제 공지에 여러 Position과 이미지가 있고 읽음 처리자가 탈퇴하면") {
+            val assignmentId = jdbc.queryForObject(
+                """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind, title,
+                    content_markdown, published_at, created_at, updated_at)
+                    VALUES (?, ?, 'ASSIGNMENT', 'POSITIONS', '과제', '과제 본문', ?, ?, ?) RETURNING id""".trimIndent(),
+                Long::class.java, generationId, actorId, java.sql.Timestamp.from(now), java.sql.Timestamp.from(now), java.sql.Timestamp.from(now),
+            )!!
+            jdbc.update("INSERT INTO assignment_post_details (post_id, generation_id, deadline_date, submission_url, submission_link_text) VALUES (?, ?, ?, 'https://submit.example.test', '제출하기')",
+                assignmentId, generationId, LocalDate.of(2026, 10, 30))
+            jdbc.update("INSERT INTO post_audience_positions (post_id, position) VALUES (?, 'PM'), (?, 'DESIGN')", assignmentId, assignmentId)
+            jdbc.update("INSERT INTO post_recipients (post_id, user_id, name_at_publish) VALUES (?, ?, '독자')", assignmentId, playerId)
+            jdbc.update("INSERT INTO post_images (post_id, storage_key, original_filename, content_type, size_bytes, display_order) VALUES (?, 'test-detail-image-2', 'b.png', 'image/png', 20, 2), (?, 'test-detail-image-1', 'a.png', 'image/png', 10, 1)", assignmentId, assignmentId)
+            jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", assignmentId, playerId, java.sql.Timestamp.from(now))
+            val detail = userPostPort.findVisibleDetail(playerId, assignmentId)!!
+
+            then("이미지와 Position 중복 없이 현재 독자의 읽음 수를 반환한다") {
+                detail.assignment!!.positions shouldBe listOf("DESIGN", "PM")
+                detail.assignment!!.submissionUrl shouldBe "https://submit.example.test"
+                detail.images.map { it.displayOrder } shouldBe listOf(1, 2)
+                detail.readCount shouldBe 1
+                detail.read shouldBe true
+            }
+            then("상세 GET은 읽음 기록을 변경하지 않는다") {
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, assignmentId) shouldBe 1
+            }
+        }
+
         then("ALL_USERS는 Membership이 없는 승인 Member도 포함하고 Staff는 제외한다") {
             port.findEligibleRecipients(generationId, GroupAudience(AudienceGroup.ALL_USERS)).map { it.userId } shouldBe
                 listOf(playerId, approvedWithoutMembershipId)
@@ -72,7 +99,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
 
             then("같은 공지를 반환하고 수신자를 한 번만 snapshot한다") {
                 first shouldBe second
-                port.findPostList(generationId, null, null, 20).single().recipientCount shouldBe 1
+                port.findPostList(generationId, null, null, 20).first { it.postId == first }.recipientCount shouldBe 1
                 port.findRecipients(generationId, first, null, now.plusSeconds(1), 20).single().userId shouldBe playerId
             }
 
@@ -92,6 +119,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             userPostPort.canRead(laterId, postId) shouldBe false
             jdbc.update("UPDATE members SET review_status = 'APPROVED', role = 'PLAYER', reviewed_by_staff_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE user_id = ?", actorId, laterId)
             jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", postId, laterId, java.sql.Timestamp.from(now))
+            jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", postId, playerId, java.sql.Timestamp.from(now))
             jdbc.update("UPDATE users SET name = '현재 이름' WHERE id = ?", approvedWithoutMembershipId)
             insertPlayerMembership(jdbc, approvedWithoutMembershipId, generationId)
             jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
@@ -99,6 +127,12 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             then("신규 승인자의 과거 공지 열람·읽음과 현재 수신자 집계가 일치한다") {
                 userPostPort.canRead(laterId, postId) shouldBe true
                 userPostPort.canRead(playerId, postId) shouldBe false
+                val detail = userPostPort.findVisibleDetail(laterId, postId) ?: error("승인된 사용자의 상세가 누락됨")
+                detail.readCount shouldBe 1
+                detail.read shouldBe true
+                detail.assignment shouldBe null
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, postId) shouldBe 2
+                userPostPort.findVisibleDetail(playerId, postId) shouldBe null
                 val page = userPostPort.findVisiblePage(laterId, null, null, 21)
                 page.items.map { it.postId } shouldBe listOf(postId)
                 page.totalPostCount shouldBe 1
@@ -134,6 +168,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
             then("수신자 snapshot을 보존하면서 목록과 공통 열람에서 제외한다") {
                 userPostPort.canRead(playerId, postId) shouldBe false
+                userPostPort.findVisibleDetail(playerId, postId) shouldBe null
                 userPostPort.findVisiblePage(playerId, null, null, 21).totalPostCount shouldBe 0
                 jdbc.queryForObject("SELECT COUNT(*) FROM post_recipients WHERE post_id = ?", Long::class.java, postId) shouldBe 1
                 port.findPostDetail(generationId, postId)?.recipientCount shouldBe 0

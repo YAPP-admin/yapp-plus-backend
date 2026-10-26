@@ -96,8 +96,9 @@ class AuthConfiguration {
     ): AdminPostService = AdminPostService(port, storage, imageKeyGenerator, Clock.systemUTC())
 
     @Bean
-    @ConditionalOnBean(UserPostAccessPort::class)
-    fun userPostService(port: UserPostAccessPort): UserPostService = UserPostService(port, Clock.systemUTC())
+    @ConditionalOnBean(UserPostAccessPort::class, PostImageStoragePort::class)
+    fun userPostService(port: UserPostAccessPort, storage: PostImageStoragePort): UserPostService =
+        UserPostService(port, storage, Clock.systemUTC())
 
     @Bean
     @ConditionalOnBean(StaffLoginPort::class, StaffSessionPort::class)

@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -81,6 +82,18 @@ internal class UserPostAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.items[0].type").value("SESSION"))
         }
 
+        then("상세 조회는 본문과 읽음 여부를 반환하고 ack를 생성하지 않는다") {
+            mockMvc.perform(get("/api/posts/$allUsersPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.postId").value(allUsersPostId))
+                .andExpect(jsonPath("$.contentMarkdown").value("본문"))
+                .andExpect(jsonPath("$.assignment").value(null as String?))
+                .andExpect(jsonPath("$.images.length()").value(0))
+                .andExpect(jsonPath("$.readCount").value(0))
+                .andExpect(jsonPath("$.read").value(false))
+            jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, allUsersPostId) shouldBe 0
+        }
+
         `when`("기존 정적 수신 공지가 있고 모든 Membership이 탈퇴 상태가 되면") {
             val staticPostId = jdbc.queryForObject(
                 """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind, audience_group,
@@ -102,6 +115,11 @@ internal class UserPostAcceptanceTest @Autowired constructor(
                 mockMvc.perform(get("/api/posts?type=OPERATION").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isOk)
                     .andExpect(jsonPath("$.totalPostCount").value(0))
+                mockMvc.perform(get("/api/posts/$allUsersPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isNotFound)
+                    .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+                mockMvc.perform(get("/api/posts/$staticPostId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isNotFound)
             }
         }
     }

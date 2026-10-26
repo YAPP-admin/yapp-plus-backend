@@ -91,13 +91,14 @@ internal class S3PostImageStorageAdapter(
 
     override fun presignGet(imageKey: String, ttl: Duration): PresignedPostImageDownload = storageCall {
         requireBucket()
+        val issuedAt = Instant.now()
         val presigned = presigner.presignGetObject(
             GetObjectPresignRequest.builder()
                 .signatureDuration(ttl)
                 .getObjectRequest(GetObjectRequest.builder().bucket(bucket).key(imageKey).build())
                 .build(),
         )
-        PresignedPostImageDownload(presigned.url().toExternalForm(), Instant.now().plus(ttl))
+        PresignedPostImageDownload(presigned.url().toExternalForm(), issuedAt.plus(ttl))
     }
 
     override fun delete(imageKey: String) {

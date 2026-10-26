@@ -6,6 +6,12 @@ import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.post.application.UserPostCursor
 import backend.yappplus.post.application.UserPostPage
 import backend.yappplus.post.application.UserPostService
+import backend.yappplus.post.application.PostImageStoragePort
+import backend.yappplus.post.application.PresignedPostImageDownload
+import backend.yappplus.post.application.PresignedPostImageUpload
+import backend.yappplus.post.application.InspectedPostImage
+import backend.yappplus.post.application.UserPostDetailRecord
+import java.time.Duration
 import backend.yappplus.user.UserId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
@@ -44,6 +50,22 @@ internal class UserPostControllerTest @Autowired constructor(private val mockMvc
             .andExpect(status().isUnauthorized)
     }
 
+    test("상세 하위 경로는 인증을 요구하고 존재하지 않는 글은 404를 반환한다") {
+        mockMvc.perform(get("/api/posts/42"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        mockMvc.perform(get("/api/posts/not-a-number"))
+            .andExpect(status().isUnauthorized)
+        mockMvc.perform(get("/api/posts/42").header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
+            .andExpect(status().isUnauthorized)
+        mockMvc.perform(get("/api/posts/42").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+        mockMvc.perform(get("/api/posts/not-a-number").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
+    }
+
     test("잘못된 유형과 cursor는 각각 구분되는 400 오류를 반환한다") {
         mockMvc.perform(get("/api/posts?type=OTHER").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
             .andExpect(status().isBadRequest)
@@ -73,5 +95,12 @@ internal class UserPostControllerTestConfiguration {
         override fun canRead(userId: Long, postId: Long) = false
         override fun findVisiblePage(userId: Long, type: PostCategoryCode?, cursor: UserPostCursor?, size: Int) =
             UserPostPage(emptyList(), 0)
+        override fun findVisibleDetail(userId: Long, postId: Long): UserPostDetailRecord? = null
+    }, object : PostImageStoragePort {
+        override fun presignGet(imageKey: String, ttl: Duration) = PresignedPostImageDownload("", Instant.EPOCH)
+        override fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration): PresignedPostImageUpload = error("unused")
+        override fun inspect(imageKey: String): InspectedPostImage = error("unused")
+        override fun readPrefix(imageKey: String, maximumBytes: Int): ByteArray = error("unused")
+        override fun delete(imageKey: String) = Unit
     }, clock)
 }

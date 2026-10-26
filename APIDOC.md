@@ -167,6 +167,7 @@
 | `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
 | `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
 | `GET` | `/api/posts` | 사용자 열람 가능 공지 목록 조회 |
+| `GET` | `/api/posts/{postId}` | 사용자 공지 상세 조회 |
 | `POST` | `/api/admin/generations/{generationId}/posts` | 공지 즉시 게시 |
 | `GET` | `/api/admin/generations/{generationId}/posts` | 공지 최신순 cursor 목록 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
@@ -293,6 +294,18 @@
 `ALL_USERS`는 조회 당시 `APPROVED` Member에게 허용하되 모든 Membership이 `WITHDRAWN`이면 차단한다. Membership이 0건인 승인 Member는 허용한다. 다른 그룹·과제는 발행 당시 수신자 snapshot에 포함된 회원에게 허용하되 전역 탈퇴자는 차단한다. 같은 권한을 상세·읽음 처리에도 적용한다. 권한 변화 시 다음 요청부터 다시 평가되며 기존 cursor는 권한 집합 snapshot을 보장하지 않는다. 사용자 또는 필터를 바꾸면 첫 페이지부터 다시 조회한다.
 
 오류: `400 INVALID_POST_REQUEST`(잘못된 type), `400 INVALID_POST_CURSOR`(cursor 형식·사용자·필터 불일치), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효). 오류 응답은 공통 `ErrorResponse` JSON이다.
+
+### 사용자 공지 상세
+
+`GET /api/posts/{postId}`
+
+`postId`는 필수 정수 path parameter다. `Authorization: Bearer {accessToken}`이 필수이며 query parameter, body, cookie, 추가 요청 header는 없다. 성공 시 `200 OK`, `Content-Type: application/json`을 반환하며 전용 응답 header와 cookie는 없다.
+
+응답에는 `postId`, `type`(`SESSION`/`ASSIGNMENT`/`OPERATION`), `title`, Markdown 원문 `contentMarkdown`, 서울 날짜의 `createdDate`, `readCount`, 본인 읽음 여부 `read`, `assignment`, `images`를 포함한다. `ASSIGNMENT`의 `assignment`는 `deadlineDate`, 제출 대상 `positions`, 실제 `submissionUrl`, `submissionLinkText`를 모두 포함한다. 다른 유형은 `assignment: null`이다. `images`는 첨부가 없으면 빈 배열이며 각 항목의 `imageKey`, `filename`, `contentType`, `sizeBytes`, `displayOrder`, `readUrl`, `readUrlExpiresAt`을 `displayOrder` 오름차순으로 반환한다. `readCount`는 현재 이 글을 열람할 수 있는 읽음 처리자만 센다. GET은 읽음 기록을 생성하거나 변경하지 않는다.
+
+권한 판정은 목록과 같다. 공지 내용·제출 링크·이미지 URL은 권한 확인 뒤에만 반환한다. DB 단일 조회 시작 시점의 권한과 읽음 상태를 사용한다. 모든 Membership의 탈퇴가 커밋된 뒤 시작한 새 조회는 차단되어 새 이미지 URL을 발급하지 않는다. 이미 발급된 presigned 이미지 URL은 탈퇴 직후에도 남은 만료 시간(발급 시점부터 최대 5분) 동안 사용될 수 있다. `readUrlExpiresAt`은 그 만료 시각이다.
+
+오류: `400 INVALID_POST_REQUEST`(정수가 아닌 postId), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효), `404 POST_NOT_FOUND`(글이 없거나 현재 열람 권한 없음), `503 POST_IMAGE_STORAGE_FAILED`(이미지 URL 발급 실패). 오류 응답은 공통 `ErrorResponse` JSON이며 404에는 글 존재 여부를 노출하지 않는다.
 
 ### 공지 작성
 

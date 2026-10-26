@@ -3,6 +3,7 @@ package backend.yappplus.post.application
 import backend.yappplus.post.PostCategoryCode
 import java.nio.charset.StandardCharsets
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -22,15 +23,48 @@ data class UserPostCursor(val userId: Long, val type: String, val publishedAt: I
 data class UserPostPage(val items: List<UserPostListItem>, val totalPostCount: Long)
 data class UserPostListItemView(val postId: Long, val type: String, val title: String, val createdDate: LocalDate, val daysUntilDeadline: Long?)
 data class UserPostListView(val totalPostCount: Long, val items: List<UserPostListItemView>, val nextCursor: String?)
+data class UserPostImageRecord(val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long, val displayOrder: Int)
+data class UserPostAssignmentRecord(val deadlineDate: LocalDate, val positions: List<String>, val submissionUrl: String, val submissionLinkText: String)
+data class UserPostDetailRecord(
+    val postId: Long, val type: PostCategoryCode, val title: String, val contentMarkdown: String,
+    val createdAt: Instant, val assignment: UserPostAssignmentRecord?, val images: List<UserPostImageRecord>,
+    val readCount: Long, val read: Boolean,
+)
+data class UserPostImageView(
+    val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long,
+    val displayOrder: Int, val readUrl: String, val readUrlExpiresAt: Instant,
+)
+data class UserPostDetailView(
+    val postId: Long, val type: String, val title: String, val contentMarkdown: String,
+    val createdDate: LocalDate, val assignment: UserPostAssignmentRecord?, val images: List<UserPostImageView>,
+    val readCount: Long, val read: Boolean,
+)
+class UserPostNotFoundException : RuntimeException("공지 글을 찾을 수 없습니다.")
 
 /** The same access decision is used by list, detail, and acknowledgement use cases. */
 interface UserPostAccessPort {
     fun canRead(userId: Long, postId: Long): Boolean
     fun findVisiblePage(userId: Long, type: PostCategoryCode?, cursor: UserPostCursor?, size: Int): UserPostPage
+    fun findVisibleDetail(userId: Long, postId: Long): UserPostDetailRecord?
 }
 
-class UserPostService(private val port: UserPostAccessPort, private val clock: Clock) {
+class UserPostService(private val port: UserPostAccessPort, private val storage: PostImageStoragePort, private val clock: Clock) {
     fun canRead(userId: Long, postId: Long): Boolean = port.canRead(userId, postId)
+
+    fun findDetail(userId: Long, postId: Long): UserPostDetailView {
+        require(userId > 0) { "userId must be positive." }
+        val detail = port.findVisibleDetail(userId, postId) ?: throw UserPostNotFoundException()
+        return UserPostDetailView(
+            detail.postId, detail.type.value, detail.title, detail.contentMarkdown,
+            detail.createdAt.atZone(SEOUL).toLocalDate(), detail.assignment,
+            detail.images.map { image ->
+                val download = storage.presignGet(image.imageKey, Duration.ofMinutes(5))
+                UserPostImageView(image.imageKey, image.filename, image.contentType, image.sizeBytes,
+                    image.displayOrder, download.url, download.expiresAt)
+            },
+            detail.readCount, detail.read,
+        )
+    }
 
     fun findList(userId: Long, type: String, cursor: String?): UserPostListView {
         require(userId > 0) { "userId must be positive." }

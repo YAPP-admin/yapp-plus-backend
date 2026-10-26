@@ -16,7 +16,7 @@ class UserAuthenticationFilter(
     private val clock: Clock,
 ) : OncePerRequestFilter() {
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestPath() !in USER_SESSION_PATHS ||
+        (request.requestPath() !in USER_SESSION_PATHS && !request.requestPath().startsWith("/api/posts/")) ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in authenticatedMethods(request.requestPath())
 

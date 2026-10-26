@@ -122,6 +122,7 @@ class ApiContractCustomizer {
             "GET /api/admin/generations/{generationId}/posts/{postId}" to mapOf("404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND"),
             "GET /api/admin/generations/{generationId}/posts/{postId}/recipients" to mapOf("400" to "INVALID_POST_CURSOR", "404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND"),
             "GET /api/posts" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_CURSOR"),
+            "GET /api/posts/{postId}" to mapOf("400" to "INVALID_POST_REQUEST", "404" to "POST_NOT_FOUND", "503" to "POST_IMAGE_STORAGE_FAILED"),
             "PATCH /api/admin/generations/{generationId}/posts/{postId}" to mapOf("400" to "INVALID_POST_REQUEST|INVALID_POST_IMAGE", "404" to "GENERATION_NOT_FOUND|POST_NOT_FOUND", "409" to "POST_IMAGE_CONFLICT", "503" to "POST_IMAGE_STORAGE_FAILED"),
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
