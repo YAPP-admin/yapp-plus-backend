@@ -82,8 +82,13 @@ this baseline cutover only while its database is confirmed empty.
 3. Copy bootstrap outputs to the repository/environment secrets described below.
 4. Restrict the `dev` GitHub environment to the `dev` branch and `prod` to the
    `main` branch. Configure a required reviewer for `prod` when available.
-5. Push to `dev`. The workflow publishes the immutable artifact, runs the dev
-   Flyway job, and deploys only after migration verification succeeds.
+5. Push to `dev` without deploying. When a dev deployment is explicitly
+   requested, open GitHub Actions > Deploy > Run workflow, select the `dev`
+   branch under "Use workflow from", verify the intended branch and commit,
+   then run it. The workflow publishes the immutable artifact, runs the dev
+   Flyway job, and deploys only after migration verification succeeds. The
+   `main` branch has a different manual-run input form; do not select it for
+   this dev deployment procedure.
 6. Verify the dev API and perform a STAFF-authenticated image presign/upload/
    inspect/download/cleanup smoke test. TEAM 사진의 제출·승인·마감, 운영진 전용
    버전 고정 URL과 별도 cleanup schedule/overdue alarm도 확인한다.
