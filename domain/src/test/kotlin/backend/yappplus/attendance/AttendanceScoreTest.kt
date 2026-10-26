@@ -56,4 +56,59 @@ class AttendanceScoreTest : FunSpec({
     test("공결은 감점하지 않는다") {
         AttendanceScore.delta(input(arrivedAt = null, status = AttendancePresenceStatus.EXCUSED_ABSENCE)) shouldBe 0
     }
+
+    test("운영진 출석 정정은 보존된 사건 시각을 감점과 횟수에서 제외한다") {
+        AttendanceScore.result(input(arrivedAt = start.plusSeconds(3600), leftAt = end.minusSeconds(3600))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.PRESENT)) shouldBe AttendanceScoreResult(0, 1, 0, 0, 0)
+    }
+
+    test("운영진 지각 정정은 세 시간 초과 도착을 지각으로 유지하고 마지막 감점 구간을 쓴다") {
+        val arrived = start.plusSeconds(10801)
+        val original = input(arrivedAt = arrived, status = AttendancePresenceStatus.LATE_ONE_HOUR)
+        AttendanceScore.result(original.copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)) shouldBe
+            AttendanceScoreResult(-14, 1, 1, 0, 0)
+        AttendanceScore.result(original.copy(reports = AttendanceReportTimes(late = start), staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)) shouldBe
+            AttendanceScoreResult(-8, 1, 1, 0, 0)
+    }
+
+    test("운영진 조퇴 정정은 세 시간 초과 퇴장을 조퇴로 유지한다") {
+        AttendanceScore.result(input(leftAt = end.minusSeconds(10801), status = AttendancePresenceStatus.EARLY_LEAVE)
+            .copy(staffOverrideStatus = AttendancePresenceStatus.EARLY_LEAVE)) shouldBe AttendanceScoreResult(-14, 1, 0, 0, 1)
+    }
+
+    test("운영진 지각과 보존된 세 시간 초과 조퇴를 함께 감점하고 센다") {
+        AttendanceScore.result(input(arrivedAt = start.plusSeconds(60), leftAt = end.minusSeconds(10801), status = AttendancePresenceStatus.LATE_ONE_HOUR)
+            .copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)) shouldBe AttendanceScoreResult(-24, 1, 1, 0, 1)
+    }
+
+    test("자동 결석 승격은 지각과 조퇴를 별도 횟수로 세지 않는다") {
+        AttendanceScore.result(input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))) shouldBe
+            AttendanceScoreResult(-20, 0, 0, 1, 0)
+    }
+
+    test("운영진 출석 정정의 이력 표시도 보존된 사건 시각과 무관하게 출석이다") {
+        AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(3600), leftAt = end.minusSeconds(3600))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.PRESENT)) shouldBe AttendanceDisplayStatus.PRESENT
+    }
+
+    test("운영진 지각과 조퇴 정정은 1분 미만 사건에 첫 감점 구간을 적용한다") {
+        AttendanceScore.delta(input(arrivedAt = start.plusSeconds(59))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)) shouldBe -10
+        AttendanceScore.delta(input(leftAt = end.minusSeconds(59))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.EARLY_LEAVE)) shouldBe -10
+    }
+
+    test("운영진 지각의 이력 표시는 남은 조퇴 시각과 무관하게 지각이다") {
+        val value = input(arrivedAt = start.plusSeconds(60), leftAt = end.minusSeconds(10801))
+            .copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)
+        AttendanceScore.displayStatus(value) shouldBe AttendanceDisplayStatus.LATE
+        AttendanceScore.result(value) shouldBe AttendanceScoreResult(-24, 1, 1, 0, 1)
+    }
+
+    test("수동 정정이 없으면 동시 지각과 조퇴 및 최종 결석을 실제 시각으로 표시한다") {
+        AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(60), leftAt = end.minusSeconds(60))) shouldBe
+            AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+        AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))) shouldBe
+            AttendanceDisplayStatus.ABSENT
+    }
 })

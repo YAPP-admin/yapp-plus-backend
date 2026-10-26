@@ -18,30 +18,94 @@ data class AttendanceScoreInput(
     val earlyLeaveAt: Instant?,
     val reports: AttendanceReportTimes = AttendanceReportTimes(),
     val closed: Boolean = false,
+    val staffOverrideStatus: AttendancePresenceStatus? = null,
 ) {
     init {
         require(endsAt.isAfter(startsAt)) { "Session end must be after start." }
     }
 }
 
+data class AttendanceScoreResult(
+    val delta: Int?,
+    val attendanceCount: Int,
+    val lateCount: Int,
+    val absentCount: Int,
+    val earlyLeaveCount: Int,
+)
+
+enum class AttendanceDisplayStatus {
+    UNDECIDED, PRESENT, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT, EXCUSED_ABSENCE,
+}
+
 /** The same policy is used for the live estimate and the persisted closing score. */
 object AttendanceScore {
-    fun delta(input: AttendanceScoreInput): Int? {
-        if (input.status == AttendancePresenceStatus.EXCUSED_ABSENCE) return 0
-        if (input.status == AttendancePresenceStatus.ABSENT || (input.closed && input.status == AttendancePresenceStatus.UNDECIDED)) {
-            return absence(input)
-        }
-        if (input.status == AttendancePresenceStatus.UNDECIDED) return null
-        if (input.status == AttendancePresenceStatus.EARLY_LEAVE && input.earlyLeaveAt == null) return null
+    fun delta(input: AttendanceScoreInput): Int? = result(input).delta
 
-        val checkedInAt = input.checkedInAt ?: return null
+    fun result(input: AttendanceScoreInput): AttendanceScoreResult {
+        val status = input.staffOverrideStatus ?: input.status
+        if (status == AttendancePresenceStatus.EXCUSED_ABSENCE) return AttendanceScoreResult(0, 1, 0, 0, 0)
+        if (status == AttendancePresenceStatus.ABSENT || (input.closed && status == AttendancePresenceStatus.UNDECIDED)) {
+            return AttendanceScoreResult(absence(input), 0, 0, 1, 0)
+        }
+        if (status == AttendancePresenceStatus.UNDECIDED) return AttendanceScoreResult(null, 0, 0, 0, 0)
+        if (input.staffOverrideStatus == AttendancePresenceStatus.PRESENT) return AttendanceScoreResult(0, 1, 0, 0, 0)
+        if (status == AttendancePresenceStatus.EARLY_LEAVE && input.earlyLeaveAt == null) return AttendanceScoreResult(null, 0, 0, 0, 0)
+
+        val checkedInAt = input.checkedInAt ?: return AttendanceScoreResult(null, 0, 0, 0, 0)
         val late = Duration.between(input.startsAt, checkedInAt)
         val earlyLeave = input.earlyLeaveAt?.let { Duration.between(it, input.endsAt) }
-        if (late > THREE_HOURS || (earlyLeave != null && earlyLeave > THREE_HOURS)) return absence(input)
+        if (input.staffOverrideStatus == null && (late > THREE_HOURS || (earlyLeave != null && earlyLeave > THREE_HOURS))) {
+            return AttendanceScoreResult(absence(input), 0, 0, 1, 0)
+        }
 
         val lateReported = input.reports.late?.isBefore(checkedInAt) == true
         val earlyReported = input.earlyLeaveAt?.let { leftAt -> input.reports.earlyLeave?.isBefore(leftAt) == true } ?: false
-        return incident(late, lateReported) + (earlyLeave?.let { incident(it, earlyReported) } ?: 0)
+        val lateIncident = late >= ONE_MINUTE ||
+            (input.staffOverrideStatus != null && status in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR))
+        val earlyIncident = (earlyLeave != null && earlyLeave >= ONE_MINUTE) ||
+            input.staffOverrideStatus == AttendancePresenceStatus.EARLY_LEAVE
+        val lateForScore = if (input.staffOverrideStatus in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR)) {
+            late.coerceIn(ONE_MINUTE, THREE_HOURS)
+        } else late.coerceAtMost(THREE_HOURS)
+        val earlyForScore = earlyLeave?.let {
+            if (input.staffOverrideStatus == AttendancePresenceStatus.EARLY_LEAVE) it.coerceIn(ONE_MINUTE, THREE_HOURS)
+            else it.coerceAtMost(THREE_HOURS)
+        }
+        return AttendanceScoreResult(
+            incident(lateForScore, lateReported) +
+                (earlyForScore?.let { incident(it, earlyReported) } ?: 0),
+            1,
+            if (lateIncident) 1 else 0,
+            0,
+            if (earlyIncident) 1 else 0,
+        )
+    }
+
+    fun displayStatus(input: AttendanceScoreInput): AttendanceDisplayStatus {
+        input.staffOverrideStatus?.let { override ->
+            return when (override) {
+                AttendancePresenceStatus.UNDECIDED -> AttendanceDisplayStatus.UNDECIDED
+                AttendancePresenceStatus.PRESENT -> AttendanceDisplayStatus.PRESENT
+                AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR -> AttendanceDisplayStatus.LATE
+                AttendancePresenceStatus.EARLY_LEAVE -> AttendanceDisplayStatus.EARLY_LEAVE
+                AttendancePresenceStatus.ABSENT -> AttendanceDisplayStatus.ABSENT
+                AttendancePresenceStatus.EXCUSED_ABSENCE -> AttendanceDisplayStatus.EXCUSED_ABSENCE
+            }
+        }
+        if (input.status == AttendancePresenceStatus.EXCUSED_ABSENCE) return AttendanceDisplayStatus.EXCUSED_ABSENCE
+        if (input.status == AttendancePresenceStatus.ABSENT || (input.closed && input.status == AttendancePresenceStatus.UNDECIDED)) return AttendanceDisplayStatus.ABSENT
+        if (input.status == AttendancePresenceStatus.UNDECIDED) return AttendanceDisplayStatus.UNDECIDED
+        val late = input.checkedInAt?.let { Duration.between(input.startsAt, it) }
+        val early = input.earlyLeaveAt?.let { Duration.between(it, input.endsAt) }
+        if (late != null && late > THREE_HOURS || early != null && early > THREE_HOURS) return AttendanceDisplayStatus.ABSENT
+        val isLate = if (late == null) input.status in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR) else late >= ONE_MINUTE
+        val isEarly = if (early == null) input.status == AttendancePresenceStatus.EARLY_LEAVE else early >= ONE_MINUTE
+        return when {
+            isLate && isEarly -> AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+            isLate -> AttendanceDisplayStatus.LATE
+            isEarly -> AttendanceDisplayStatus.EARLY_LEAVE
+            else -> AttendanceDisplayStatus.PRESENT
+        }
     }
 
     private fun absence(input: AttendanceScoreInput): Int =
