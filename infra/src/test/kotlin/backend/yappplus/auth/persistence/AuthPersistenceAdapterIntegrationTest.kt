@@ -30,6 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -51,6 +52,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
     private val sessionPort: SessionPort,
     private val accessTokenAuthenticationPort: AccessTokenAuthenticationPort,
     private val oidcStateStore: OidcStateStore,
+    private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
     val now = Instant.parse("2026-10-14T00:00:00Z")
 
@@ -82,15 +84,23 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         val identity = OidcIdentity(OidcProvider.KAKAO, "session-subject", null)
         val user = userPort.create("세션 사용자", "+821087654321", identity)
         val issued = sessionPort.issue(user.id, now)
+        val oldSessionId = accessTokenAuthenticationPort.authenticateSession(issued.accessToken, now)!!.sessionId
+        jdbc.update("""INSERT INTO notification_device_registrations
+            (user_id,session_id,installation_digest,token_digest,installation_ciphertext,token_ciphertext,platform,updated_at)
+            VALUES (?,?,?,?,?,?,?,?)""".trimIndent(), user.id, oldSessionId, "a".repeat(64), "b".repeat(64),
+            "fid".toByteArray(), "token".toByteArray(), "ANDROID", java.sql.Timestamp.from(now))
 
         `when`("세션을 갱신하면") {
             val renewed = sessionPort.renew(issued.refreshToken, now.plusSeconds(1))
+            val newSessionId = accessTokenAuthenticationPort.authenticateSession(renewed.accessToken, now.plusSeconds(1))!!.sessionId
 
             then("기존 갱신 토큰은 폐기되고 새 토큰도 폐기할 수 있다") {
+                jdbc.queryForObject("SELECT session_id FROM notification_device_registrations WHERE user_id=?", java.util.UUID::class.java, user.id) shouldBe newSessionId
                 shouldThrow<SessionInvalidException> {
                     sessionPort.renew(issued.refreshToken, now.plusSeconds(2))
                 }
                 sessionPort.revoke(renewed.refreshToken, now.plusSeconds(3))
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_device_registrations WHERE user_id=?", Int::class.java, user.id) shouldBe 0
                 shouldThrow<SessionInvalidException> {
                     sessionPort.renew(renewed.refreshToken, now.plusSeconds(4))
                 }

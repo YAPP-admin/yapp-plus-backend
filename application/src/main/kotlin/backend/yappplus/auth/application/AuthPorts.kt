@@ -103,7 +103,11 @@ interface SessionPort {
 
 fun interface AccessTokenAuthenticationPort {
     fun authenticate(accessToken: String, now: Instant): UserId?
+
+    fun authenticateSession(accessToken: String, now: Instant): AuthenticatedUserSession? = null
 }
+
+data class AuthenticatedUserSession(val userId: UserId, val sessionId: java.util.UUID)
 
 interface RandomTokenGenerator {
     fun generate(): String

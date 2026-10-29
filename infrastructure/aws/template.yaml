@@ -57,6 +57,22 @@ Parameters:
     AllowedValues:
       - "true"
       - "false"
+  EnableNotificationSend:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  NotificationKmsKeyArn:
+    Type: String
+    Default: ""
+  NotificationHmacSecretArn:
+    Type: String
+    Default: ""
+  NotificationPreviousHmacSecretArn:
+    Type: String
+    Default: ""
+  NotificationFirebaseSecretArn:
+    Type: String
+    Default: ""
   CorsAllowedOrigins:
     Type: String
     AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004|https://yapp-plus-web[.]vercel[.]app)$'
@@ -65,6 +81,8 @@ Parameters:
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
+  NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
+  HasPreviousNotificationHmacSecret: !Not [!Equals [!Ref NotificationPreviousHmacSecretArn, ""]]
 
 Resources:
   ImageBucket:
@@ -140,6 +158,21 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-post-image-deletion"
       RetentionInDays: !If [IsProd, 30, 7]
 
+  NotificationDispatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: NotificationSendEnabled
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-notification-dispatch"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  NotificationDispatchDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Condition: NotificationSendEnabled
+    Properties:
+      QueueName: !Sub "yappplus-${Environment}-notification-dispatch-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -204,6 +237,22 @@ Resources:
               - Effect: Allow
                 Action: ["s3:DeleteObjectVersion"]
                 Resource: !Sub "${ImageBucket.Arn}/posts/*"
+        - !If
+          - NotificationSendEnabled
+          - PolicyName: notification-crypto-and-fcm
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref NotificationKmsKeyArn
+                - Effect: Allow
+                  Action: "secretsmanager:GetSecretValue"
+                  Resource:
+                    - !Ref NotificationHmacSecretArn
+                    - !Ref NotificationFirebaseSecretArn
+                    - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
+          - !Ref "AWS::NoValue"
       Tags:
         - Key: Project
           Value: yappplus
@@ -245,6 +294,11 @@ Resources:
           GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
           GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
           GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+          NOTIFICATION_SEND_ENABLED: !Ref EnableNotificationSend
+          NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
+          NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
+          NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
+          NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
       Tags:
         Project: yappplus
         Environment: !Ref Environment
@@ -481,6 +535,168 @@ Resources:
         RetryPolicy:
           MaximumEventAgeInSeconds: 86400
           MaximumRetryAttempts: 3
+
+  NotificationDispatchRole:
+    Type: AWS::IAM::Role
+    Condition: NotificationSendEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-notification-dispatch-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: notification-dispatch-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${NotificationDispatchLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                Resource: !Ref NotificationKmsKeyArn
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource:
+                  - !Ref NotificationHmacSecretArn
+                  - !Ref NotificationFirebaseSecretArn
+                  - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
+
+  NotificationDispatchFunction:
+    Type: AWS::Serverless::Function
+    Condition: NotificationSendEnabled
+    DependsOn: [NotificationDispatchLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-notification-dispatch"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.notification.NotificationDispatchLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 240
+      Role: !GetAtt NotificationDispatchRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+          NOTIFICATION_SEND_ENABLED: "true"
+          NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
+          NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
+          NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
+          NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
+
+  NotificationDispatchScheduleRole:
+    Type: AWS::IAM::Role
+    Condition: NotificationSendEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-notification-dispatch-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-notification-dispatch
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt NotificationDispatchFunction.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt NotificationDispatchDeadLetterQueue.Arn
+
+  NotificationDispatchSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: NotificationSendEnabled
+    Properties:
+      Name: !Sub "yappplus-${Environment}-notification-dispatch"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 minute)"
+      Target:
+        Arn: !GetAtt NotificationDispatchFunction.Arn
+        RoleArn: !GetAtt NotificationDispatchScheduleRole.Arn
+        DeadLetterConfig:
+          Arn: !GetAtt NotificationDispatchDeadLetterQueue.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 3600
+          MaximumRetryAttempts: 2
+
+  NotificationDispatchOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-overdue"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  NotificationDispatchDeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-dlq"
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt NotificationDispatchDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  NotificationDispatchFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-failed"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationFinalFailures
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
 
   PostImageDeletionOverdueAlarm:
     Type: AWS::CloudWatch::Alarm

@@ -1,0 +1,130 @@
+package backend.yappplus.notification.persistence
+
+import backend.yappplus.notification.*
+import backend.yappplus.notification.application.*
+import backend.yappplus.notification.crypto.DigestPair
+import backend.yappplus.notification.crypto.NotificationTokenProtector
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.shouldBe
+import org.flywaydb.core.Flyway
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.testcontainers.postgresql.PostgreSQLContainer
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.UUID
+import java.sql.Timestamp
+
+internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
+    val postgres = PostgreSQLContainer("postgres:17-alpine")
+    lateinit var jdbc: JdbcTemplate
+    lateinit var adapter: NotificationPersistenceAdapter
+    val now = Instant.parse("2026-10-30T00:00:00Z")
+    val protector = object : NotificationTokenProtector {
+        override fun encrypt(value: String) = value.toByteArray()
+        override fun decrypt(value: ByteArray) = String(value)
+        override fun digest(value: String) = DigestPair(MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }, null)
+    }
+    beforeSpec {
+        postgres.start()
+        Flyway.configure().dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+            .locations("classpath:db/migration").load().migrate()
+        val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+        jdbc = JdbcTemplate(source)
+        adapter = NotificationPersistenceAdapter(jdbc, protector, DataSourceTransactionManager(source))
+    }
+    afterSpec { postgres.stop() }
+
+    given("승인된 회원과 예약된 알림") {
+        then("취소한 알림은 수신자를 만들지 않고 같은 키의 다른 요청은 거부한다") {
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-1',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val draft = NotificationDraft(NotificationContent("공지"), NotificationAudience(NotificationTargetRole.ALL_USERS), now.plusSeconds(60), now)
+            try {
+                val created = adapter.create(staff, "same-key", draft)
+                adapter.create(staff, "same-key", draft).id shouldBe created.id
+                shouldThrow<NotificationIdempotencyConflictException> {
+                    adapter.create(staff, "same-key", draft.copy(content = NotificationContent("다른 공지")))
+                }
+                adapter.cancel(created.id, now) shouldBe CancelResult.CANCELED
+                adapter.cancel(created.id, now) shouldBe CancelResult.ALREADY_CANCELED
+                adapter.dispatchDue(now.plusSeconds(120), 100, PushSenderPort { PushResult.ACCEPTED })
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE job_id=?", Int::class.java, created.id) shouldBe 0
+            } finally {
+                jdbc.update("DELETE FROM notification_status_history WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
+                jdbc.update("DELETE FROM notification_jobs WHERE staff_id=?", staff)
+                jdbc.update("DELETE FROM staff WHERE id=?", staff)
+            }
+        }
+    }
+
+    given("수신자가 없는 즉시 알림") {
+        then("대상자 없음 상태와 상태 이력을 남긴다") {
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-2',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            try {
+                val job = adapter.create(staff, "empty-key", NotificationDraft(NotificationContent("공지"), NotificationAudience(NotificationTargetRole.PLAYER), null, now))
+                adapter.dispatchDue(now.plusSeconds(1), 100, PushSenderPort { PushResult.ACCEPTED })
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, job.id) shouldBe "NO_RECIPIENTS"
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_status_history WHERE job_id=?", Int::class.java, job.id) shouldBe 3
+            } finally {
+                jdbc.update("DELETE FROM notification_status_history WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
+                jdbc.update("DELETE FROM notification_jobs WHERE staff_id=?", staff)
+                jdbc.update("DELETE FROM staff WHERE id=?", staff)
+            }
+        }
+    }
+
+    given("현재 기수에 승인된 PLAYER 회원이 있지만 등록 기기가 없으면") {
+        then("사용자 수신 기록을 남기고 기기 없음으로 확정한다") {
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-3',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
+                VALUES (86001,'알림 기수',DATE '2026-01-01',DATE '2026-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
+            val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
+                VALUES ('알림회원','+821099998601','APPLE','notify-user') RETURNING id""".trimIndent(), Long::class.java)!!
+            val member = jdbc.queryForObject("""INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at)
+                VALUES (?,'APPROVED','PLAYER',?,CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, user, staff)!!
+            val membership = jdbc.queryForObject("""INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at)
+                VALUES (?,?,?,'PLAYER','PLAYER','PM',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
+                user, member, generation)!!
+            try {
+                val job = adapter.create(staff, "player-no-device", NotificationDraft(NotificationContent("공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                adapter.dispatchDue(now.plusSeconds(1), 100, PushSenderPort { PushResult.ACCEPTED })
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, job.id) shouldBe "NO_DEVICES"
+                jdbc.queryForObject("SELECT recipient_count FROM notification_jobs WHERE id=?", Int::class.java, job.id) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE job_id=? AND user_id=?", Int::class.java, job.id, user) shouldBe 1
+
+                val sessionId = UUID.randomUUID()
+                jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
+                    VALUES (?,?,?,?,?,?)""".trimIndent(), sessionId, user, "c".repeat(64), "d".repeat(64),
+                    Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(86400)))
+                adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.ANDROID, "fcm-token-8601"), now)
+                val second = adapter.create(staff, "player-device", NotificationDraft(NotificationContent("두 번째 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                var deliveredToken: String? = null
+                adapter.dispatchDue(now.plusSeconds(2), 100, PushSenderPort { message ->
+                    deliveredToken = message.registrationToken
+                    PushResult.ACCEPTED
+                })
+                deliveredToken shouldBe "fcm-token-8601"
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, second.id) shouldBe "COMPLETED"
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_delivery_attempts a JOIN notification_deliveries d ON d.id=a.delivery_id WHERE d.job_id=?", Int::class.java, second.id) shouldBe 1
+            } finally {
+                jdbc.update("DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT id FROM notification_deliveries WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?))", staff)
+                jdbc.update("DELETE FROM notification_deliveries WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
+                jdbc.update("DELETE FROM notification_recipients WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
+                jdbc.update("DELETE FROM notification_status_history WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
+                jdbc.update("DELETE FROM notification_jobs WHERE staff_id=?", staff)
+                jdbc.update("DELETE FROM notification_device_registrations WHERE user_id=?", user)
+                jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", user)
+                jdbc.update("DELETE FROM memberships WHERE id=?", membership)
+                jdbc.update("DELETE FROM members WHERE id=?", member)
+                jdbc.update("DELETE FROM users WHERE id=?", user)
+                jdbc.update("DELETE FROM generations WHERE id=?", generation)
+                jdbc.update("DELETE FROM staff WHERE id=?", staff)
+            }
+        }
+    }
+})

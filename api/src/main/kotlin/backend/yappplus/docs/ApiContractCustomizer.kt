@@ -98,6 +98,7 @@ class ApiContractCustomizer {
             "backend.yappplus.member",
             "backend.yappplus.user",
             "backend.yappplus.post",
+            "backend.yappplus.notification",
             "backend.yappplus.attendance",
             "backend.yappplus.member.application",
             "backend.yappplus.attendance.application",
@@ -105,6 +106,10 @@ class ApiContractCustomizer {
         )
 
         val operationErrors = mapOf(
+            "POST /api/admin/notifications" to mapOf("400" to "INVALID_NOTIFICATION_REQUEST", "409" to "NOTIFICATION_CONFLICT", "503" to "NOTIFICATION_UNAVAILABLE"),
+            "POST /api/admin/notifications/{notificationId}/cancel" to mapOf("404" to "NOTIFICATION_NOT_FOUND", "409" to "NOTIFICATION_CONFLICT"),
+            "PUT /api/users/me/notification-devices/{installationId}" to mapOf("400" to "INVALID_NOTIFICATION_REQUEST", "409" to "NOTIFICATION_CONFLICT"),
+            "DELETE /api/users/me/notification-devices/{installationId}" to mapOf("400" to "INVALID_NOTIFICATION_REQUEST"),
             "POST /api/admin/generations/{generationId}/roster-registrations" to mapOf(
                 "400" to "INVALID_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "ROSTER_CONFLICT",
                 "500" to "ROSTER_PERSISTENCE_FAILED",

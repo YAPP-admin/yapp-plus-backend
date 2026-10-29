@@ -72,6 +72,7 @@ internal class JdbcUserWithdrawalAdapter(
                     )
                 }
                 jdbc.update("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", completedTimestamp, userId.value)
+                jdbc.update("DELETE FROM notification_device_registrations WHERE user_id = ?", userId.value)
 
                 jdbc.update("UPDATE membership_applications SET applied_name = NULL, applied_phone_number = NULL WHERE user_id = ?", userId.value)
                 jdbc.update(

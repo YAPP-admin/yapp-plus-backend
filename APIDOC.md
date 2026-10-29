@@ -1,5 +1,22 @@
 # YAPP Plus API 문서
 
+## 운영진 알림과 기기 등록
+
+| Method | Path | 인증 | 정상 응답 |
+| --- | --- | --- | --- |
+| `POST` | `/api/admin/notifications` | Staff Bearer | `202` `{ "id": 1, "status": "QUEUED|SCHEDULED", "scheduledAt": null }` |
+| `POST` | `/api/admin/notifications/{notificationId}/cancel` | Staff Bearer | `204` 본문 없음 |
+| `PUT` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
+| `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
+
+알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 Staff와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 User, 직군 지정 시 유효한 과거·현재 Membership 중 하나라도 일치하는 User다. 다른 역할과 직군의 조합은 동일 Membership에서 일치해야 한다. User당 알림 수신 기록은 한 건이다.
+
+취소의 `notificationId`는 양의 정수이며 `SCHEDULED` 상태만 취소할 수 있다. 이미 취소된 예약에 같은 요청을 다시 보내면 `204`다. 그 외 상태는 `409 NOTIFICATION_CONFLICT`, 없는 ID는 `404 NOTIFICATION_NOT_FOUND`다. 알림 기능이 비활성화된 환경에서 생성은 `503 NOTIFICATION_UNAVAILABLE`이다. 생성 요청 형식 오류는 `400 INVALID_NOTIFICATION_REQUEST`이며 Staff 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다. 정상 응답에 추가 header/cookie는 없다.
+
+기기 등록의 `installationId`는 FID 형식의 영숫자·`_`·`-` 1–128자다. 등록 본문은 `{ "platform": "ANDROID|IOS", "registrationToken": "<fcm-registration-token>" }`이며 registration token은 공백 없는 UTF-8 4096바이트 이하 문자열이다. FID는 설치 식별 키이고 실제 FCM 전송 주소는 registration token이다. 기기 등록은 현재 User access token의 세션에 연결된다. 삭제는 현재 세션의 해당 FID만 제거하며, 없는 FID에도 `204`를 반환한다. 두 API에 별도 query/header/cookie 또는 응답 body/header는 없다. 형식 오류는 `400 INVALID_NOTIFICATION_REQUEST`, 만료·무효 세션은 `401 AUTHENTICATION_FAILED`, 등록 충돌은 `409 NOTIFICATION_CONFLICT`, 암호화 설정 부재 등은 `503 NOTIFICATION_UNAVAILABLE`이다.
+
+유효한 refresh token으로 로그아웃하면 해당 세션 기기 등록을 삭제하고, 토큰 없는 로그아웃은 기존 `204` 무동작 계약에 따라 기기를 해제하지 않는다. refresh 시 세션 연결을 새 세션으로 옮기고, 탈퇴 시 모든 기기 등록을 제거한다. 발송 결과는 수신자 없음, 기기 없음, 일부 실패를 별도 상태로 저장한다. FCM payload의 `notificationId`를 클라이언트 중복 표시 억제 키로 사용한다. FCM 수락은 단말 표시 확인을 뜻하지 않으며 응답 유실 뒤 재시도 시 같은 알림이 다시 도착할 수 있다. 발송 이력 조회 API는 이 기능 범위에 포함되지 않는다. FCM과 비밀 키가 준비되지 않은 환경은 기본적으로 발송을 비활성화한다.
+
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
 
 ## 문서 접근 경로

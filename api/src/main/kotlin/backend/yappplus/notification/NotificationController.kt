@@ -1,0 +1,112 @@
+package backend.yappplus.notification
+
+import backend.yappplus.auth.AUTHENTICATED_SESSION_ID_ATTRIBUTE
+import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.notification.application.*
+import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
+import backend.yappplus.user.Position
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.UUID
+
+data class CreateNotificationRequest(val content: String, val targetRole: NotificationTargetRole,
+                                     val position: String, val scheduledAt: OffsetDateTime? = null)
+data class CreatedNotificationResponse(val id: Long, val status: NotificationStatus, val scheduledAt: Instant?)
+data class RegisterNotificationDeviceRequest(val platform: DevicePlatform, val registrationToken: String)
+
+@RestController
+@RequestMapping("/api/admin/notifications")
+@Tag(name = "Admin Notifications", description = "Staff 알림 발송·예약·취소")
+@SecurityRequirement(name = "staffBearerAuth")
+class AdminNotificationController(
+    private val service: NotificationService,
+    @Value("\${yappplus.notification.send-enabled:false}") private val sendEnabled: Boolean,
+) {
+    @PostMapping
+    @Operation(summary = "알림 즉시·예약 발송 접수", description = "Idempotency-Key가 필수다. 발송 기능이 비활성화된 환경에서는 503을 반환한다.")
+    @ApiResponses(ApiResponse(responseCode = "202"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
+    fun create(@RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long,
+               @Parameter(required = true) @RequestHeader("Idempotency-Key") idempotencyKey: String,
+               @RequestBody request: CreateNotificationRequest): ResponseEntity<CreatedNotificationResponse> {
+        if (!sendEnabled) throw NotificationUnavailableException()
+        val position = request.position.takeUnless { it == "ALL" }?.let(Position::valueOf)
+        val created = service.create(CreateNotificationCommand(staffId, idempotencyKey, request.content,
+            NotificationAudience(request.targetRole, position), request.scheduledAt?.toInstant()))
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CreatedNotificationResponse(created.id, created.status, created.scheduledAt))
+    }
+
+    @PostMapping("/{notificationId}/cancel")
+    @Operation(summary = "대기 예약 취소")
+    @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "404"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
+    fun cancel(@PathVariable notificationId: Long): ResponseEntity<Void> = when (service.cancel(notificationId)) {
+        CancelResult.CANCELED, CancelResult.ALREADY_CANCELED -> ResponseEntity.noContent().build()
+        CancelResult.NOT_FOUND -> throw NotificationNotFoundException()
+        CancelResult.CONFLICT -> throw NotificationStateConflictException()
+    }
+}
+
+@RestController
+@RequestMapping("/api/users/me/notification-devices")
+@Tag(name = "Notification Devices", description = "현재 로그인 세션의 Native FCM 기기 등록")
+@SecurityRequirement(name = "userBearerAuth")
+class NotificationDeviceController(private val service: NotificationService) {
+    @PutMapping("/{installationId}")
+    @Operation(summary = "현재 세션 기기 등록·갱신", description = "installationId는 FID이며 전송 대상은 registrationToken이다. 토큰 원문은 응답하지 않는다.")
+    @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
+    fun register(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+                 @RequestAttribute(AUTHENTICATED_SESSION_ID_ATTRIBUTE) sessionId: UUID,
+                 @PathVariable installationId: String,
+                 @RequestBody request: RegisterNotificationDeviceRequest): ResponseEntity<Void> {
+        service.register(DeviceRegistrationCommand(userId, sessionId, installationId, request.platform, request.registrationToken))
+        return ResponseEntity.noContent().build()
+    }
+
+    @DeleteMapping("/{installationId}")
+    @Operation(summary = "현재 세션 기기 등록 해제", description = "없는 기기 또는 타인 소유 FID도 204로 응답한다.")
+    @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "503"))
+    fun remove(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+               @RequestAttribute(AUTHENTICATED_SESSION_ID_ATTRIBUTE) sessionId: UUID,
+               @PathVariable installationId: String): ResponseEntity<Void> {
+        service.removeDevice(userId, sessionId, installationId)
+        return ResponseEntity.noContent().build()
+    }
+}
+
+class NotificationUnavailableException : RuntimeException("Notification sending is not enabled.")
+class NotificationNotFoundException : RuntimeException("Notification was not found.")
+class NotificationStateConflictException : RuntimeException("Notification cannot be canceled.")
+
+@RestControllerAdvice(assignableTypes = [AdminNotificationController::class, NotificationDeviceController::class])
+class NotificationExceptionHandler {
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun badRequest(error: IllegalArgumentException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_NOTIFICATION_REQUEST", error.message))
+
+    @ExceptionHandler(NotificationIdempotencyConflictException::class, NotificationDeviceConflictException::class,
+        NotificationStateConflictException::class)
+    fun conflict(error: RuntimeException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("NOTIFICATION_CONFLICT", error.message))
+
+    @ExceptionHandler(NotificationNotFoundException::class)
+    fun notFound(error: NotificationNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("NOTIFICATION_NOT_FOUND", error.message))
+
+    @ExceptionHandler(NotificationSessionInvalidException::class)
+    fun unauthorized(error: NotificationSessionInvalidException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse("AUTHENTICATION_FAILED", error.message))
+
+    @ExceptionHandler(NotificationUnavailableException::class, NotificationStorageException::class, IllegalStateException::class)
+    fun unavailable(error: RuntimeException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("NOTIFICATION_UNAVAILABLE", error.message))
+}

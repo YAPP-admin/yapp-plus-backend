@@ -8,6 +8,7 @@ spring:
       - classpath:application-auth.yml
       - classpath:application-client.yml
       - classpath:application-post.yml
+      - classpath:application-notification.yml
 
 springdoc:
   api-docs:

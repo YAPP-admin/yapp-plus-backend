@@ -1,0 +1,7 @@
+yappplus:
+  notification:
+    send-enabled: ${NOTIFICATION_SEND_ENABLED:false}
+    kms-key-arn: ${NOTIFICATION_KMS_KEY_ARN:}
+    hmac-secret-arn: ${NOTIFICATION_HMAC_SECRET_ARN:}
+    previous-hmac-secret-arn: ${NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN:}
+    firebase-secret-arn: ${NOTIFICATION_FIREBASE_SECRET_ARN:}

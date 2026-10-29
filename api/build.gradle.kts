@@ -59,6 +59,9 @@ tasks.register("verifyLambdaZip") {
 			check("backend/yappplus/lambda/TeamPhotoCleanupLambdaHandler.class" in entries) {
 				"Team photo cleanup handler is missing from the ZIP root."
 			}
+			check("backend/yappplus/notification/NotificationDispatchLambdaHandler.class" in entries) {
+				"Notification dispatch handler is missing from the ZIP root."
+			}
 			check(entries.any { it.startsWith("lib/aws-serverless-java-container-springboot4-3.0.2") }) {
 				"Spring Boot 4 Lambda adapter is missing from lib/."
 			}

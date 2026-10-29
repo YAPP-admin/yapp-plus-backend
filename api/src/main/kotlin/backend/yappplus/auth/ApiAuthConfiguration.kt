@@ -41,6 +41,9 @@ import backend.yappplus.user.application.UserWithdrawalPort
 import backend.yappplus.user.application.UserWithdrawalService
 import backend.yappplus.user.application.RetainedHistoryPort
 import backend.yappplus.user.application.RetainedHistoryService
+import backend.yappplus.notification.application.NotificationPort
+import backend.yappplus.notification.application.NotificationService
+import backend.yappplus.notification.application.PushSenderPort
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -140,6 +143,11 @@ class AuthConfiguration {
         loginPort: StaffLoginPort,
         sessionPort: StaffSessionPort,
     ): StaffAuthenticationService = StaffAuthenticationService(loginPort, sessionPort, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(NotificationPort::class, PushSenderPort::class)
+    fun notificationService(port: NotificationPort, sender: PushSenderPort): NotificationService =
+        NotificationService(port, sender, Clock.systemUTC())
 
     @Bean
     @ConditionalOnBean(StaffAccessTokenAuthenticationPort::class)

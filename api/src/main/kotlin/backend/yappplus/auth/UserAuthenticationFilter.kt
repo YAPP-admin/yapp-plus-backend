@@ -10,6 +10,7 @@ import org.springframework.web.filter.OncePerRequestFilter
 import java.time.Clock
 
 internal const val AUTHENTICATED_USER_ID_ATTRIBUTE = "yappplus.user.id"
+internal const val AUTHENTICATED_SESSION_ID_ATTRIBUTE = "yappplus.user.session.id"
 
 class UserAuthenticationFilter(
     private val authenticationPort: AccessTokenAuthenticationPort,
@@ -19,6 +20,7 @@ class UserAuthenticationFilter(
         (request.requestPath() !in USER_SESSION_PATHS &&
             !request.requestPath().startsWith("/api/posts/") &&
             request.requestPath() != "/api/users/me" &&
+            !NOTIFICATION_DEVICE_PATH.matches(request.requestPath()) &&
             !TEAM_PHOTO_PATH.matches(request.requestPath())) ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in authenticatedMethods(request.requestPath())
@@ -33,7 +35,11 @@ class UserAuthenticationFilter(
             ?.removePrefix("Bearer ")
             ?.trim()
             ?.takeIf(String::isNotBlank)
-        val userId = token?.let { authenticationPort.authenticate(it, clock.instant()) }
+        val identity = if (NOTIFICATION_DEVICE_PATH.matches(request.requestPath())) {
+            token?.let { authenticationPort.authenticateSession(it, clock.instant()) }
+        } else null
+        val userId = identity?.userId ?: token?.takeUnless { NOTIFICATION_DEVICE_PATH.matches(request.requestPath()) }
+            ?.let { authenticationPort.authenticate(it, clock.instant()) }
         if (userId == null) {
             response.status = HttpServletResponse.SC_UNAUTHORIZED
             response.contentType = "application/json"
@@ -44,6 +50,7 @@ class UserAuthenticationFilter(
             return
         }
         request.setAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE, userId.value)
+        identity?.let { request.setAttribute(AUTHENTICATED_SESSION_ID_ATTRIBUTE, it.sessionId) }
         filterChain.doFilter(request, response)
     }
 
@@ -59,12 +66,14 @@ class UserAuthenticationFilter(
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
         val TEAM_PHOTO_PATH = Regex("^/api/sessions/[0-9]+/team-attendance-photos(?:/presign)?$")
+        val NOTIFICATION_DEVICE_PATH = Regex("^/api/users/me/notification-devices/[^/]+$")
         val POST_READ_PATH = Regex("^/api/posts/[^/]+/read$")
 
         fun authenticatedMethods(path: String): Set<String> =
             when {
                 path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path) -> READ_METHODS + HttpMethod.POST.name()
                 path == "/api/users/me" -> setOf(HttpMethod.DELETE.name())
+                NOTIFICATION_DEVICE_PATH.matches(path) -> setOf(HttpMethod.PUT.name(), HttpMethod.DELETE.name())
                 POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
                 else -> READ_METHODS
             }

@@ -27,6 +27,7 @@ import org.springframework.dao.DataAccessException
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -170,11 +171,12 @@ internal class JpaSessionPort(
     private val users: AuthUserJpaRepository,
     private val tokenGenerator: RandomTokenGenerator,
     private val tokenProperties: AuthTokenProperties,
+    private val jdbc: JdbcTemplate,
 ) : SessionPort {
     @Transactional
     override fun issue(userId: Long, now: Instant): SessionTokens {
         requireActiveUser(userId)
-        return issueNew(userId, now)
+        return issueNew(userId, now).first
     }
 
     @Transactional
@@ -184,7 +186,9 @@ internal class JpaSessionPort(
         val entity = repository.findByRefreshTokenHashForUpdate(sha256(refreshToken)) ?: throw SessionInvalidException()
         if (entity.revokedAt != null || !entity.refreshExpiresAt.isAfter(now)) throw SessionInvalidException()
         entity.revokedAt = now
-        return issueNew(entity.userId, now)
+        val (tokens, newSessionId) = issueNew(entity.userId, now)
+        jdbc.update("UPDATE notification_device_registrations SET session_id = ? WHERE session_id = ?", newSessionId, entity.sessionId)
+        return tokens
     }
 
     @Transactional
@@ -193,23 +197,27 @@ internal class JpaSessionPort(
         users.findForUpdate(userId) ?: return
         repository.findByRefreshTokenHashForUpdate(sha256(refreshToken))
             ?.takeIf { it.revokedAt == null }
-            ?.let { it.revokedAt = now }
+            ?.let {
+                it.revokedAt = now
+                jdbc.update("DELETE FROM notification_device_registrations WHERE session_id = ?", it.sessionId)
+            }
     }
 
     private fun requireActiveUser(userId: Long) {
         users.findForUpdate(userId)?.takeIf { it.deletedAt == null } ?: throw SessionInvalidException()
     }
 
-    private fun issueNew(userId: Long, now: Instant): SessionTokens {
+    private fun issueNew(userId: Long, now: Instant): Pair<SessionTokens, UUID> {
         val tokens = SessionTokens(
             accessToken = tokenGenerator.generate(),
             refreshToken = tokenGenerator.generate(),
             accessExpiresAt = now.plusSeconds(tokenProperties.accessTtlSeconds),
             refreshExpiresAt = now.plusSeconds(tokenProperties.refreshTtlSeconds),
         )
-        repository.save(
+        val sessionId = UUID.randomUUID()
+        repository.saveAndFlush(
             AuthSessionJpaEntity(
-                sessionId = UUID.randomUUID(),
+                sessionId = sessionId,
                 userId = userId,
                 accessTokenHash = sha256(tokens.accessToken),
                 refreshTokenHash = sha256(tokens.refreshToken),
@@ -217,7 +225,7 @@ internal class JpaSessionPort(
                 refreshExpiresAt = tokens.refreshExpiresAt,
             ),
         )
-        return tokens
+        return tokens to sessionId
     }
 }
 
@@ -232,6 +240,13 @@ internal class JpaAccessTokenAuthenticationAdapter(
             ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
             ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null } == true }
             ?.let { UserId(it.userId) }
+
+    @Transactional(readOnly = true)
+    override fun authenticateSession(accessToken: String, now: Instant): backend.yappplus.auth.application.AuthenticatedUserSession? =
+        repository.findByAccessTokenHash(sha256(accessToken))
+            ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
+            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null } == true }
+            ?.let { backend.yappplus.auth.application.AuthenticatedUserSession(UserId(it.userId), it.sessionId) }
 }
 
 internal fun UserJpaEntity.toRecord(): UserRecord = UserRecord(

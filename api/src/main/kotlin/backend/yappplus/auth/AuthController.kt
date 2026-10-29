@@ -616,7 +616,7 @@ class AuthController(
 
     @Operation(
         summary = "현재 세션 로그아웃",
-        description = "전달된 refresh token을 폐기하고 Web refresh cookie가 있으면 만료시킨다. 토큰 없이 호출해도 204를 반환한다.",
+        description = "전달된 refresh token의 세션을 폐기하고 해당 세션의 FCM 기기 등록을 해제한다. Web refresh cookie가 있으면 만료시킨다. 토큰 없이 호출해도 204를 반환하지만 기기 등록은 해제되지 않는다. Native는 refresh token을 전달해야 한다.",
     )
     @ApiResponses(
         value = [
@@ -631,7 +631,7 @@ class AuthController(
     @DeleteMapping("/auth/sessions/current")
     fun revoke(
         @OpenApiRequestBody(
-            description = "Native refresh token. Web cookie 흐름에서는 body를 생략할 수 있다.",
+            description = "Native refresh token. 해당 세션의 기기 등록을 해제하려면 전달해야 한다. Web cookie 흐름에서는 body를 생략할 수 있다.",
             required = false,
             content = [Content(schema = Schema(implementation = RenewSessionRequest::class))],
         )
