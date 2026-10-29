@@ -16,6 +16,9 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 enum class PostImageUploadStatus { PENDING, UPLOADED_VERIFIED, ATTACHED, REJECTED, EXPIRED, DETACHED, DELETED }
 
@@ -166,6 +169,7 @@ interface AdminPostPort {
     fun markPostImageDeletionChecked(imageKey: String, checkedAt: Instant, nextCheckAt: Instant)
     fun markPostImageDeletionFailed(imageKey: String, failedAt: Instant)
     fun countOverduePostImageDeletionJobs(now: Instant): Long
+    fun countFailedPostImageDeletionJobs(): Long
     fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem>
     fun countPosts(generationId: Long, categoryCode: PostCategoryCode?): Long
     fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail?
@@ -189,7 +193,9 @@ class AdminPostService(
     private val uploadTtl: Duration = Duration.ofMinutes(5),
     private val downloadTtl: Duration = Duration.ofMinutes(5),
     private val cleanupDelay: Duration = Duration.ofDays(7),
+    private val immediatePurgeBudget: Duration = Duration.ofSeconds(2),
 ) {
+    private val immediatePurgeExecutor = Executors.newVirtualThreadPerTaskExecutor()
     fun presignImage(command: PresignPostImageCommand): PresignedPostImageUpload {
         require(command.generationId > 0 && command.actorStaffId > 0) { "Invalid generation or actor." }
         requireGeneration(command.generationId)
@@ -258,10 +264,20 @@ class AdminPostService(
         requireGeneration(generationId)
         require(postId > 0 && actorStaffId > 0) { "Invalid post or actor." }
         val now = clock.instant()
-        port.deletePost(generationId, postId, actorStaffId, now).forEach { job ->
-            runCatching { storage.purgeVersions(job.imageKey, now >= job.uploadExpiresAt) }
-                .onSuccess { port.markPostImageDeletionChecked(job.imageKey, now, nextImageCheck(now, job.uploadExpiresAt)) }
-                .onFailure { port.markPostImageDeletionFailed(job.imageKey, now) }
+        val jobs = port.deletePost(generationId, postId, actorStaffId, now)
+        val deadline = System.nanoTime() + immediatePurgeBudget.toNanos()
+        val attempts = jobs.map { job ->
+            job to immediatePurgeExecutor.submit(Callable { storage.purgeVersions(job.imageKey, now >= job.uploadExpiresAt) })
+        }
+        attempts.forEach { (job, attempt) ->
+            val remaining = deadline - System.nanoTime()
+            val succeeded = remaining > 0 && runCatching { attempt.get(remaining, TimeUnit.NANOSECONDS) }.isSuccess
+            if (succeeded) {
+                port.markPostImageDeletionChecked(job.imageKey, now, nextImageCheck(now, job.uploadExpiresAt))
+            } else {
+                attempt.cancel(true)
+                port.markPostImageDeletionFailed(job.imageKey, now)
+            }
         }
     }
 
@@ -277,6 +293,7 @@ class AdminPostService(
     }
 
     fun overdueDeletedPostImageCount(): Long = port.countOverduePostImageDeletionJobs(clock.instant())
+    fun failedDeletedPostImageCount(): Long = port.countFailedPostImageDeletionJobs()
 
     private fun nextImageCheck(now: Instant, uploadExpiresAt: Instant): Instant =
         if (now < uploadExpiresAt) uploadExpiresAt.plusSeconds(1) else now.plus(Duration.ofDays(1))

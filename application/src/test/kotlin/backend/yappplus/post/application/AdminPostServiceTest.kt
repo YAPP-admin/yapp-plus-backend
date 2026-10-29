@@ -14,6 +14,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AdminPostServiceTest : BehaviorSpec({
     val now = Instant.parse("2026-10-18T03:00:00Z")
@@ -101,13 +103,39 @@ class AdminPostServiceTest : BehaviorSpec({
             }
         }
     }
+
+    given("S3가 응답하지 않는 삭제 대상 공지") {
+        val port = FakeAdminPostPort().apply {
+            deletionJobs = listOf(PostImageDeletionJob("posts/29/key.png", now.plusSeconds(300)))
+        }
+        val storage = FakeStorage().apply { blockPurge = true }
+        val service = service(port, now, storage, Duration.ofMillis(200))
+
+        `when`("관리자가 공지를 삭제하면") {
+            val startedAt = System.nanoTime()
+            service.delete(29, 100, 1)
+            val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
+
+            then("S3 정리를 시도하되 시간 예산 안에 응답하고 영속 재시도를 남긴다") {
+                storage.purgeStarted.await(1, TimeUnit.SECONDS) shouldBe true
+                (elapsed < Duration.ofSeconds(1)) shouldBe true
+                port.failedKeys shouldBe listOf("posts/29/key.png")
+            }
+        }
+    }
 })
 
-private fun service(port: FakeAdminPostPort, now: Instant, storage: FakeStorage = FakeStorage()) = AdminPostService(
+private fun service(
+    port: FakeAdminPostPort,
+    now: Instant,
+    storage: FakeStorage = FakeStorage(),
+    immediatePurgeBudget: Duration = Duration.ofSeconds(2),
+) = AdminPostService(
     port,
     storage,
     PostImageKeyGenerator { _, _ -> "posts/29/key.png" },
     Clock.fixed(now, ZoneOffset.UTC),
+    immediatePurgeBudget = immediatePurgeBudget,
 )
 
 private fun createCommand() = CreateAdminPostCommand(
@@ -124,6 +152,8 @@ private fun createCommand() = CreateAdminPostCommand(
 
 private class FakeStorage : PostImageStoragePort {
     var failPurge = false
+    var blockPurge = false
+    val purgeStarted = CountDownLatch(1)
     val purged = mutableListOf<Pair<String, Boolean>>()
     override fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration) =
         PresignedPostImageUpload(imageKey, "https://upload.example", Instant.EPOCH.plus(ttl), emptyMap())
@@ -132,7 +162,9 @@ private class FakeStorage : PostImageStoragePort {
     override fun presignGet(imageKey: String, ttl: Duration) = PresignedPostImageDownload("https://read.example", Instant.EPOCH.plus(ttl))
     override fun delete(imageKey: String) = Unit
     override fun purgeVersions(imageKey: String, removeMarkers: Boolean) {
+        purgeStarted.countDown()
         purged += imageKey to removeMarkers
+        if (blockPurge) Thread.sleep(5_000)
         if (failPurge) throw PostImageStorageException("S3 error")
     }
 }
@@ -157,6 +189,7 @@ private class FakeAdminPostPort(
     override fun markPostImageDeletionChecked(imageKey: String, checkedAt: Instant, nextCheckAt: Instant) = Unit
     override fun markPostImageDeletionFailed(imageKey: String, failedAt: Instant) { failedKeys += imageKey }
     override fun countOverduePostImageDeletionJobs(now: Instant) = 0L
+    override fun countFailedPostImageDeletionJobs() = failedKeys.size.toLong()
     override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int) = listRows
     override fun countPosts(generationId: Long, categoryCode: PostCategoryCode?) = listRows.size.toLong()
     override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? = null

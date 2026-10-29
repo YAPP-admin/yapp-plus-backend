@@ -194,8 +194,11 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 first.map { it.imageKey } shouldBe listOf(imageKey)
                 port.claimPostImageDeletionJobs(now, 10) shouldBe emptyList()
                 port.markPostImageDeletionFailed(imageKey, now)
+                port.countFailedPostImageDeletionJobs() shouldBe 1
                 port.claimPostImageDeletionJobs(now.plusSeconds(299), 10) shouldBe emptyList()
                 port.claimPostImageDeletionJobs(now.plusSeconds(300), 10).map { it.imageKey } shouldBe listOf(imageKey)
+                port.markPostImageDeletionChecked(imageKey, now.plusSeconds(300), now.plusSeconds(86_400))
+                port.countFailedPostImageDeletionJobs() shouldBe 0
                 port.findPost(generationId, postId) shouldBe null
                 port.findPostDetail(generationId, postId) shouldBe null
                 port.findPostList(generationId, null, null, 20).any { it.postId == postId } shouldBe false

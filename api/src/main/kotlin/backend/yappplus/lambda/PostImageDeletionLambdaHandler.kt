@@ -16,8 +16,9 @@ class PostImageDeletionLambdaHandler internal constructor(private val service: A
     override fun handleRequest(input: InputStream, output: OutputStream, context: Context) {
         val checked = service.cleanupDeletedPostImages(100)
         val overdue = service.overdueDeletedPostImageCount()
-        println("""{"_aws":{"Timestamp":${System.currentTimeMillis()},"CloudWatchMetrics":[{"Namespace":"Yappplus/Post","Dimensions":[["Environment"]],"Metrics":[{"Name":"PostImageDeletionOverdue","Unit":"Count"}]}]},"Environment":"${System.getenv("ENVIRONMENT") ?: "unknown"}","PostImageDeletionOverdue":$overdue,"CheckedCount":$checked}""")
-        output.write("""{"checkedCount":$checked,"overdueCount":$overdue}""".toByteArray())
+        val failed = service.failedDeletedPostImageCount()
+        println("""{"_aws":{"Timestamp":${System.currentTimeMillis()},"CloudWatchMetrics":[{"Namespace":"Yappplus/Post","Dimensions":[["Environment"]],"Metrics":[{"Name":"PostImageDeletionOverdue","Unit":"Count"},{"Name":"PostImageDeletionFailed","Unit":"Count"}]}]},"Environment":"${System.getenv("ENVIRONMENT") ?: "unknown"}","PostImageDeletionOverdue":$overdue,"PostImageDeletionFailed":$failed,"CheckedCount":$checked}""")
+        output.write("""{"checkedCount":$checked,"overdueCount":$overdue,"failedCount":$failed}""".toByteArray())
     }
 
     private companion object {

@@ -261,6 +261,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         Long::class.java, Timestamp.from(now.minusSeconds(3600)),
     ) ?: 0L
 
+    override fun countFailedPostImageDeletionJobs(): Long = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM post_image_deletion_jobs WHERE last_error_at IS NOT NULL",
+        Long::class.java,
+    ) ?: 0L
+
     override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem> {
         val conditions = mutableListOf("p.generation_id = ?", "p.deleted_at IS NULL")
         val args = mutableListOf<Any>(generationId)

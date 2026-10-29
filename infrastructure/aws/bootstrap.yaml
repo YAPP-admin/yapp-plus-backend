@@ -321,7 +321,9 @@ Resources:
                   - cloudwatch:DescribeAlarms
                   - cloudwatch:TagResource
                   - cloudwatch:UntagResource
-                Resource: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-dev-post-image-deletion-overdue"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-dev-post-image-deletion-overdue"
+                  - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-dev-post-image-deletion-failed"
       Tags:
         - Key: Project
           Value: yappplus

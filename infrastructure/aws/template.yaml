@@ -498,6 +498,22 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: breaching
 
+  PostImageDeletionFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-image-deletion-failed"
+      Namespace: Yappplus/Post
+      MetricName: PostImageDeletionFailed
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
