@@ -15,6 +15,8 @@ import backend.yappplus.attendance.application.AttendanceScoreQueryPort
 import backend.yappplus.attendance.application.AttendanceScoreQueryService
 import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
 import backend.yappplus.attendance.application.AttendanceHistoryService
+import backend.yappplus.attendance.application.AdminAttendanceStatisticsQueryPort
+import backend.yappplus.attendance.application.AdminAttendanceStatisticsService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
@@ -53,4 +55,8 @@ class AttendanceConfiguration {
     @Bean
     fun attendanceHistoryService(port: AttendanceHistoryQueryPort): AttendanceHistoryService =
         AttendanceHistoryService(port, Clock.systemUTC())
+
+    @Bean
+    fun adminAttendanceStatisticsService(port: AdminAttendanceStatisticsQueryPort): AdminAttendanceStatisticsService =
+        AdminAttendanceStatisticsService(port)
 }

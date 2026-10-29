@@ -148,6 +148,8 @@
 | `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
 | `POST` | `/api/attendance-verifications` | 사용자 앱 4자리 출석 코드 인증 |
 | `GET` | `/api/attendance-scores/me` | 현재 기수 본인의 마감 출결 점수와 횟수 조회 |
+| `GET` | `/api/admin/generations/{generationId}/attendance-statistics` | 기수별 승인 회원의 확정 출석 통계 조회 |
+| `GET` | `/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics` | 회원별 마감 감점 사건 조회 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos/presign` | TEAM 출석 사진 업로드 URL 발급 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos` | TEAM 출석 사진 최종 제출 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance` | 어드민 세션 출석 현황 조회 |
@@ -195,6 +197,12 @@
 어드민 출석 조회와 네 변경 API의 `generationId`와 `sessionId`는 모두 필수 path parameter다. 세션이 해당 기수에 속하지 않거나 삭제됐다면 `404 ATTENDANCE_SESSION_NOT_FOUND`를 반환하며, 다른 기수의 출석 데이터는 조회·변경하지 않는다. 이 API는 `staffBearerAuth`가 필요하고 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
 
 ### 출결 보고·점수·TEAM 사진 계약
+
+어드민 확정 출석 통계는 두 `GET` 모두 `staffBearerAuth`와 필수 path `generationId`를 사용하며 요청 body·cookie는 없다. `GET /api/admin/generations/{generationId}/attendance-statistics`는 선택 query `position`에 `PM|DESIGN|WEB|MOBILE|ANDROID|IOS|SERVER|AI_NATIVE` 중 하나를 받는다. 생략하면 승인된 비탈퇴 PLAYER·OB·COMPLETED_MEMBER·DEFERRED 소속 전체를 이름·`membershipId` 오름차순으로 페이지 없이 반환한다. `200 application/json` 예시는 `{ "items": [{ "membershipId": 7, "name": "회원", "generationNumber": 29, "position": "PM", "totalScore": 80, "attendanceCount": 0, "lateCount": 0, "absentCount": 1, "earlyLeaveCount": 0 }] }`이다. 승인 회원이 없는 유효 기수는 `{ "items": [] }`이며 한번도 PLAYER였던 적 없는 회원은 `totalScore: null`, 횟수 0이다. 현재 OB·수료·유예여도 과거 PLAYER 시기의 확정 점수는 유지한다.
+
+`GET /api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics`는 해당 기수 소속의 이름·기수 번호·직군·총점과 마감 세션의 감점 사건만 반환한다. 예시는 `{ "membershipId": 7, "name": "회원", "generationNumber": 29, "position": "PM", "totalScore": 80, "deductions": [{ "sessionId": 3, "sessionName": "정기 세션", "status": "ABSENT", "delta": -20, "checkedInAt": null, "earlyLeaveAt": null }] }`이다. 사건 상태는 `LATE|EARLY_LEAVE|ABSENT`이며 같은 세션의 지각·조퇴는 별도 행으로 표시한다. 각 행의 실제 체크인·퇴장 시각은 ISO-8601 UTC 시각 또는 `null`이다. 결석 행의 체크인 시각은 `null`로 표시한다. 감점값은 총점 0점 하한으로 잘라내지 않은 원 점수다. 세션 시작 시각·ID·사건 순서로 정렬한다. 삭제·미마감 세션, 진행 중 예상값, 이사회 승인 가점·감점 면제는 이번 응답에서 제외한다.
+
+두 어드민 통계 조회는 인증 실패 `401 STAFF_AUTHENTICATION_FAILED`, 기수 없음 `404 GENERATION_NOT_FOUND`, 확정 기록·점수 불일치 `500 ATTENDANCE_SCORE_INCONSISTENT`, 저장소 오류 `503 ATTENDANCE_UNAVAILABLE`을 반환한다. 목록의 잘못된 `position`은 `400 INVALID_REQUEST`, 상세의 대상 소속 없음·기수 불일치는 `404 MEMBERSHIP_NOT_FOUND`다. 오류 JSON 형식은 공통 `ErrorResponse`다.
 
 `POST /api/attendance-reports`는 사용자 `Authorization: Bearer <access-token>`과 JSON `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": "선택, 최대 30자" }`를 받는다. 성공하면 `200`과 `{ "sessionId": 42, "submittedAt": "2026-10-24T05:00:00Z" }`를 반환한다. 보고 시각은 서버 DB 시각이다. 토요일 당일 세션 종료 시각까지는 그 세션, 이후에는 다음 토요일 세션을 대상으로 한다. 후보가 여러 개면 `409 ATTENDANCE_REPORT_SESSION_CONFLICT`, 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`다. 보고 대상을 고른 뒤 세션이 수정되어 대상·시간이 달라졌으면 저장하지 않고 `409 ATTENDANCE_REPORT_SESSION_CHANGED`를 반환하므로 새 세션 정보를 조회한 뒤 재시도한다. 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_REPORT_NOT_ELIGIBLE`, 이미 실제 도착·퇴장했거나 마감된 보고는 `409 ATTENDANCE_REPORT_UNAVAILABLE`, 잘못된 종류·사유는 `400 INVALID_ATTENDANCE_REPORT`다. 같은 종류의 최신 보고가 감점 판정에 적용되며 이전 제출 이력은 보존된다. 사용자는 보고를 취소할 수 없다.
 

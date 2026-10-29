@@ -33,6 +33,19 @@ data class AttendanceScoreResult(
     val earlyLeaveCount: Int,
 )
 
+enum class AttendanceScoreIncidentType { LATE, EARLY_LEAVE, ABSENT }
+
+data class AttendanceScoreIncident(val type: AttendanceScoreIncidentType, val delta: Int) {
+    init { require(delta < 0) { "A score incident must deduct points." } }
+}
+
+data class AttendanceScoreEvaluation(
+    val result: AttendanceScoreResult,
+    val incidents: List<AttendanceScoreIncident>,
+) {
+    init { require(result.delta == null && incidents.isEmpty() || result.delta == incidents.sumOf { it.delta }) }
+}
+
 enum class AttendanceDisplayStatus {
     UNDECIDED, PRESENT, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE, ABSENT, EXCUSED_ABSENCE,
 }
@@ -41,21 +54,25 @@ enum class AttendanceDisplayStatus {
 object AttendanceScore {
     fun delta(input: AttendanceScoreInput): Int? = result(input).delta
 
-    fun result(input: AttendanceScoreInput): AttendanceScoreResult {
-        val status = input.staffOverrideStatus ?: input.status
-        if (status == AttendancePresenceStatus.EXCUSED_ABSENCE) return AttendanceScoreResult(0, 1, 0, 0, 0)
-        if (status == AttendancePresenceStatus.ABSENT || (input.closed && status == AttendancePresenceStatus.UNDECIDED)) {
-            return AttendanceScoreResult(absence(input), 0, 0, 1, 0)
-        }
-        if (status == AttendancePresenceStatus.UNDECIDED) return AttendanceScoreResult(null, 0, 0, 0, 0)
-        if (input.staffOverrideStatus == AttendancePresenceStatus.PRESENT) return AttendanceScoreResult(0, 1, 0, 0, 0)
-        if (status == AttendancePresenceStatus.EARLY_LEAVE && input.earlyLeaveAt == null) return AttendanceScoreResult(null, 0, 0, 0, 0)
+    fun result(input: AttendanceScoreInput): AttendanceScoreResult = evaluate(input).result
 
-        val checkedInAt = input.checkedInAt ?: return AttendanceScoreResult(null, 0, 0, 0, 0)
+    fun evaluate(input: AttendanceScoreInput): AttendanceScoreEvaluation {
+        val status = input.staffOverrideStatus ?: input.status
+        if (status == AttendancePresenceStatus.EXCUSED_ABSENCE) return evaluated(0, 1, 0, 0, 0)
+        if (status == AttendancePresenceStatus.ABSENT || (input.closed && status == AttendancePresenceStatus.UNDECIDED)) {
+            val delta = absence(input)
+            return evaluated(delta, 0, 0, 1, 0, listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.ABSENT, delta)))
+        }
+        if (status == AttendancePresenceStatus.UNDECIDED) return evaluated(null, 0, 0, 0, 0)
+        if (input.staffOverrideStatus == AttendancePresenceStatus.PRESENT) return evaluated(0, 1, 0, 0, 0)
+        if (status == AttendancePresenceStatus.EARLY_LEAVE && input.earlyLeaveAt == null) return evaluated(null, 0, 0, 0, 0)
+
+        val checkedInAt = input.checkedInAt ?: return evaluated(null, 0, 0, 0, 0)
         val late = Duration.between(input.startsAt, checkedInAt)
         val earlyLeave = input.earlyLeaveAt?.let { Duration.between(it, input.endsAt) }
         if (input.staffOverrideStatus == null && (late > THREE_HOURS || (earlyLeave != null && earlyLeave > THREE_HOURS))) {
-            return AttendanceScoreResult(absence(input), 0, 0, 1, 0)
+            val delta = absence(input)
+            return evaluated(delta, 0, 0, 1, 0, listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.ABSENT, delta)))
         }
 
         val lateReported = input.reports.late?.isBefore(checkedInAt) == true
@@ -71,15 +88,25 @@ object AttendanceScore {
             if (input.staffOverrideStatus == AttendancePresenceStatus.EARLY_LEAVE) it.coerceIn(ONE_MINUTE, THREE_HOURS)
             else it.coerceAtMost(THREE_HOURS)
         }
-        return AttendanceScoreResult(
-            incident(lateForScore, lateReported) +
-                (earlyForScore?.let { incident(it, earlyReported) } ?: 0),
+        val lateDelta = incident(lateForScore, lateReported)
+        val earlyDelta = earlyForScore?.let { incident(it, earlyReported) } ?: 0
+        val incidents = buildList {
+            if (lateDelta < 0) add(AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, lateDelta))
+            if (earlyDelta < 0) add(AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, earlyDelta))
+        }
+        return evaluated(
+            lateDelta + earlyDelta,
             1,
             if (lateIncident) 1 else 0,
             0,
             if (earlyIncident) 1 else 0,
+            incidents,
         )
     }
+
+    private fun evaluated(delta: Int?, attendance: Int, late: Int, absent: Int, earlyLeave: Int,
+                          incidents: List<AttendanceScoreIncident> = emptyList()): AttendanceScoreEvaluation =
+        AttendanceScoreEvaluation(AttendanceScoreResult(delta, attendance, late, absent, earlyLeave), incidents)
 
     fun displayStatus(input: AttendanceScoreInput): AttendanceDisplayStatus {
         input.staffOverrideStatus?.let { override ->

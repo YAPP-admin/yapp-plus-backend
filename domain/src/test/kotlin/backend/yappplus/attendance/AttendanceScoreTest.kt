@@ -111,4 +111,25 @@ class AttendanceScoreTest : FunSpec({
         AttendanceScore.displayStatus(input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))) shouldBe
             AttendanceDisplayStatus.ABSENT
     }
+
+    test("지각과 조퇴 사건을 분리하고 합계가 확정 감점과 일치한다") {
+        val evaluation = AttendanceScore.evaluate(input(
+            arrivedAt = start.plusSeconds(3601), leftAt = end.minusSeconds(60),
+            reports = AttendanceReportTimes(late = start, earlyLeave = end.minusSeconds(120)),
+        ))
+        evaluation.incidents shouldBe listOf(
+            AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, -8),
+            AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, -4),
+        )
+        evaluation.result shouldBe AttendanceScoreResult(-12, 1, 1, 0, 1)
+    }
+
+    test("운영진 정정은 사건 목록에도 우선하며 자동 결석 승격은 결석 사건 한 건이다") {
+        val base = input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60))
+        AttendanceScore.evaluate(base).incidents shouldBe listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.ABSENT, -20))
+        AttendanceScore.evaluate(base.copy(staffOverrideStatus = AttendancePresenceStatus.PRESENT)).incidents shouldBe emptyList()
+        AttendanceScore.evaluate(base.copy(staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)).incidents shouldBe
+            listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, -14),
+                AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, -10))
+    }
 })

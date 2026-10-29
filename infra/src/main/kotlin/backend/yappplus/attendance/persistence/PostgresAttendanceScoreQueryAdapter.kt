@@ -3,12 +3,14 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.AttendanceReportTimes
 import backend.yappplus.attendance.AttendanceScoreInput
-import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
 import backend.yappplus.attendance.application.AttendanceScoreQueryPort
 import backend.yappplus.attendance.application.AttendanceScoreSession
 import backend.yappplus.attendance.application.AttendanceScoreSnapshot
 import backend.yappplus.attendance.application.AttendancePersistenceException
+import backend.yappplus.attendance.application.AdminConfirmedAttendanceCalculator
+import backend.yappplus.attendance.application.AdminConfirmedAttendanceSession
+import backend.yappplus.attendance.application.AdminConfirmedAttendanceSnapshot
 import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
@@ -26,14 +28,21 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
 
     /** A page requires three reads regardless of the number of members: memberships, histories, closed sessions. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun adminScores(membershipIds: List<Long>, generationId: Long): Map<Long, Int?> = try {
+    fun adminScores(membershipIds: List<Long>, generationId: Long): Map<Long, Int?> =
+        adminConfirmedSnapshots(membershipIds, generationId).mapValues { (_, snapshot) ->
+            AdminConfirmedAttendanceCalculator.calculate(snapshot).totalScore
+        }
+
+    /** Joins the caller's read transaction so Staff member and score projections share one DB snapshot. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun adminConfirmedSnapshots(membershipIds: List<Long>, generationId: Long): Map<Long, AdminConfirmedAttendanceSnapshot> = try {
         val ids = membershipIds.distinct()
-        if (ids.isEmpty()) emptyMap() else loadAdminScores(ids, generationId)
+        if (ids.isEmpty()) emptyMap() else loadAdminConfirmedSnapshots(ids, generationId)
     } catch (exception: DataAccessException) {
         throw AttendancePersistenceException(exception)
     }
 
-    private fun loadAdminScores(ids: List<Long>, generationId: Long): Map<Long, Int?> {
+    private fun loadAdminConfirmedSnapshots(ids: List<Long>, generationId: Long): Map<Long, AdminConfirmedAttendanceSnapshot> {
         val placeholders = ids.joinToString(",") { "?" }
         val memberships = jdbc.query(
             "SELECT id, joined_as, status, joined_at, status_changed_at FROM memberships WHERE generation_id = ? AND id IN ($placeholders)",
@@ -46,10 +55,10 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             { rs, _ -> rs.getLong(1) to StatusChange(rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()) },
             *ids.toTypedArray(),
         ).groupBy({ it.first }, { it.second })
-        val sessions = ids.associateWith { mutableListOf<AttendanceScoreSession>() }
+        val sessions = ids.associateWith { mutableListOf<AdminConfirmedAttendanceSession>() }
         jdbc.query(
             """
-            SELECT m.id membership_id, s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
+            SELECT m.id membership_id, s.id session_id, s.name session_name, s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
                    ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.score_delta,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
@@ -70,7 +79,8 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
                         throw AttendanceScoreInconsistentException()
                     }
                 } else {
-                    sessions.getValue(id).add(AttendanceScoreSession(
+                    sessions.getValue(id).add(AdminConfirmedAttendanceSession(
+                        rs.getLong("session_id"), rs.getString("session_name"), rs.getTimestamp("starts_at").toInstant(),
                         AttendanceScoreInput(
                             startsAt = rs.getTimestamp("starts_at").toInstant(),
                             endsAt = rs.getTimestamp("ends_at").toInstant(),
@@ -95,18 +105,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             statusAt(membership, history, Instant.MAX)
             val rows = sessions.getValue(id)
             val everPlayer = membership.joinedAs == "PLAYER" || history.any { it.changed == "PLAYER" }
-            if (!everPlayer) {
-                if (rows.isNotEmpty()) throw AttendanceScoreInconsistentException()
-                null
-            } else {
-                val total = rows.fold(100L) { sum, session ->
-                    val verified = AttendanceScore.result(session.input).delta
-                    if (verified == null || verified != session.storedDelta) throw AttendanceScoreInconsistentException()
-                    sum + verified
-                }.coerceAtLeast(0)
-                if (total > Int.MAX_VALUE) throw AttendanceScoreInconsistentException()
-                total.toInt()
-            }
+            AdminConfirmedAttendanceSnapshot(everPlayer, rows)
         }
     }
 

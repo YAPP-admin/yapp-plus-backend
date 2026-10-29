@@ -64,6 +64,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/members",
             "/api/admin/generations/{generationId}/members/{memberId}",
             "/api/admin/generations/{generationId}/member-team-options",
+            "/api/admin/generations/{generationId}/attendance-statistics",
+            "/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics",
             "/api/admin/generations/{generationId}/sessions",
             "/api/admin/generations/{generationId}/sessions/{sessionId}",
             "/api/admin/generations/{generationId}/teams",
@@ -394,5 +396,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("read" in schema.path("required").map { it.asText() }) {
             "AdminPostRecipientResponse.read가 필수 응답 필드로 선언되지 않았습니다."
         }
+    }
+
+    test("어드민 출석 통계 OpenAPI는 두 조회와 사건별 감점 계약을 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val list = document.path("paths").path("/api/admin/generations/{generationId}/attendance-statistics").path("get")
+        val detail = document.path("paths").path("/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics").path("get")
+        check(list.path("responses").has("200") && detail.path("responses").has("200"))
+        check(list.at("/responses/400/description").asText() == "INVALID_REQUEST")
+        check(list.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND")
+        check(detail.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND|MEMBERSHIP_NOT_FOUND")
+        listOf(list, detail).forEach { operation ->
+            check(operation.at("/responses/401/description").asText() == "STAFF_AUTHENTICATION_FAILED")
+            check(operation.at("/responses/500/description").asText() == "ATTENDANCE_SCORE_INCONSISTENT")
+            check(operation.at("/responses/503/description").asText() == "ATTENDANCE_UNAVAILABLE")
+        }
+        val schemas = document.path("components").path("schemas")
+        check(schemas.path("AdminAttendanceStatisticsItemResponse").path("required").map { it.asText() }
+            .containsAll(listOf("membershipId", "name", "generationNumber", "totalScore", "attendanceCount", "lateCount", "absentCount", "earlyLeaveCount")))
+        check(schemas.path("AdminAttendanceDeductionResponse").path("required").map { it.asText() }
+            .containsAll(listOf("sessionId", "sessionName", "status", "delta", "checkedInAt", "earlyLeaveAt")))
     }
 })
