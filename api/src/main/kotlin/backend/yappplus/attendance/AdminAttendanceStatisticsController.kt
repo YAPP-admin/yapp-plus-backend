@@ -74,7 +74,10 @@ internal class AdminAttendanceStatisticsController(private val service: AdminAtt
         ApiResponse(responseCode = "503", description = "ATTENDANCE_UNAVAILABLE"),
     ])
     fun list(@PathVariable generationId: Long,
-             @Parameter(description = "전체 조회 시 생략. PM, DESIGN, WEB, MOBILE, ANDROID, IOS, SERVER, AI_NATIVE 중 한 값")
+             @Parameter(
+                 description = "전체 조회 시 생략. PM, DESIGN, WEB, MOBILE, ANDROID, IOS, SERVER, AI_NATIVE 중 한 값",
+                 schema = Schema(type = "string", allowableValues = ["PM", "DESIGN", "WEB", "MOBILE", "ANDROID", "IOS", "SERVER", "AI_NATIVE"]),
+             )
              @RequestParam(required = false) position: String?): AdminAttendanceStatisticsListResponse {
         val parsedPosition = position?.let { Position.valueOf(it) }
         return AdminAttendanceStatisticsListResponse(service.list(generationId, parsedPosition).map(AdminAttendanceStatisticsRow::toResponse))

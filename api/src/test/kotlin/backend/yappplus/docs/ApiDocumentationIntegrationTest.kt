@@ -404,6 +404,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val detail = document.path("paths").path("/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics").path("get")
         check(list.path("responses").has("200") && detail.path("responses").has("200"))
         check(list.at("/responses/400/description").asText() == "INVALID_REQUEST")
+        val positionParameter = list.path("parameters").firstOrNull { it.path("name").asText() == "position" }
+            ?: error("출석 통계 직군 필터의 OpenAPI parameter가 누락되었습니다.")
+        check(!positionParameter.path("required").asBoolean())
+        check(positionParameter.at("/schema/enum").map { it.asText() }.toSet() ==
+            setOf("PM", "DESIGN", "WEB", "MOBILE", "ANDROID", "IOS", "SERVER", "AI_NATIVE")) {
+            "출석 통계 직군 필터의 OpenAPI enum이 실제 허용 값과 다릅니다: $positionParameter"
+        }
         check(list.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND")
         check(detail.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND|MEMBERSHIP_NOT_FOUND")
         listOf(list, detail).forEach { operation ->
