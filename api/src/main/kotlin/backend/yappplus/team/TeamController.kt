@@ -97,7 +97,7 @@ data class CurrentTeamResponse(val teamId: Long, val name: String)
 @SecurityRequirement(name = "staffBearerAuth")
 internal class TeamController(private val service: TeamManagementService) {
     @PostMapping("/teams")
-    @Operation(summary = "Team 생성", description = "같은 기수의 PLAYER Membership 하나 이상으로 Team을 생성한다.")
+    @Operation(summary = "Team 생성", description = "같은 기수의 탈퇴하지 않은 Membership 하나 이상으로 Team을 생성한다.")
     @ApiResponses(value = [ApiResponse(responseCode = "201", description = "생성 성공"), ApiResponse(responseCode = "400", description = "요청 오류"), ApiResponse(responseCode = "409", description = "팀명 또는 팀원 상태 충돌")])
     fun create(
         @PathVariable generationId: Long,
@@ -125,7 +125,7 @@ internal class TeamController(private val service: TeamManagementService) {
     ): TeamResponse = service.update(UpdateTeamCommand(generationId, teamId, request.expectedVersion, request.name, request.serviceName, actorStaffId)).toResponse()
 
     @DeleteMapping("/teams/{teamId}")
-    @Operation(summary = "Team 삭제", description = "version 없이 Team을 soft delete하고 팀원을 미배정으로 만든다.")
+    @Operation(summary = "Team 삭제", description = "version 없이 Team을 soft delete한다. 탈퇴하지 않은 팀원은 미배정으로 만들고 탈퇴 회원의 연결 이력은 보존한다.")
     @ApiResponse(responseCode = "204", description = "삭제 성공")
     fun delete(
         @PathVariable generationId: Long,
@@ -137,7 +137,7 @@ internal class TeamController(private val service: TeamManagementService) {
     }
 
     @GetMapping("/team-member-candidates")
-    @Operation(summary = "Team member 후보 조회", description = "해당 기수의 PLAYER Membership을 현재 소속 여부로 필터링한다.")
+    @Operation(summary = "Team member 후보 조회", description = "해당 기수의 탈퇴하지 않은 Membership을 현재 소속 여부로 필터링한다.")
     fun candidates(
         @PathVariable generationId: Long,
         @Parameter(description = "생략하면 전체, true면 소속, false면 미배정", `in` = ParameterIn.QUERY)
@@ -145,7 +145,7 @@ internal class TeamController(private val service: TeamManagementService) {
     ): List<TeamMemberCandidateResponse> = service.findCandidates(generationId, assigned).map(TeamMemberCandidateView::toResponse)
 
     @PutMapping("/teams/{teamId}/members")
-    @Operation(summary = "Team 팀원 전체 교체", description = "선택한 팀원으로 전체 교체하며 다른 Team 소속자는 원자적으로 이동한다.")
+    @Operation(summary = "Team 팀원 전체 교체", description = "선택한 팀원으로 전체 교체하며 다른 Team 소속자는 원자적으로 이동한다. 탈퇴 회원의 기존 연결은 보존하며 새 배정은 거부한다.")
     fun replaceMembers(
         @PathVariable generationId: Long,
         @PathVariable teamId: Long,

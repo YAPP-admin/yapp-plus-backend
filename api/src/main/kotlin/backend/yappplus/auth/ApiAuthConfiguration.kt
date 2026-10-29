@@ -11,6 +11,8 @@ import backend.yappplus.auth.application.AuthenticationDecisionPort
 import backend.yappplus.auth.application.HandoffAuthenticationPort
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalService
+import backend.yappplus.member.application.AdminMemberManagementPort
+import backend.yappplus.member.application.AdminMemberManagementService
 import backend.yappplus.staff.StaffAuthenticationFilter
 import backend.yappplus.staff.application.StaffAccessTokenAuthenticationPort
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -69,6 +71,11 @@ class ApiClientProperties {
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(ApiAuthProperties::class, ApiClientProperties::class)
 class AuthConfiguration {
+    @Bean
+    @ConditionalOnBean(AdminMemberManagementPort::class)
+    fun adminMemberManagementService(port: AdminMemberManagementPort): AdminMemberManagementService =
+        AdminMemberManagementService(port)
+
     @Bean
     @ConditionalOnBean(RetainedHistoryPort::class)
     fun retainedHistoryService(port: RetainedHistoryPort): RetainedHistoryService = RetainedHistoryService(port)

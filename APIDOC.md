@@ -164,6 +164,10 @@
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
+| `GET` | `/api/admin/generations/{generationId}/members` | 승인 회원 목록·필터·커서 조회 |
+| `GET` | `/api/admin/generations/{generationId}/members/{memberId}` | 승인 회원 상세·정정 이력 |
+| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상태·Position 정정 |
+| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 필터용 활성 Team·PLAYER 수 |
 | `POST` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
 | `GET` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
 | `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
@@ -171,8 +175,8 @@
 | `GET` | `/api/admin/generations/{generationId}/teams` | 활성 Team 목록과 팀원 조회 |
 | `GET` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 상세 조회 |
 | `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 이름·서비스명 수정 |
-| `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team soft delete 및 팀원 미배정(version 없음) |
-| `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 PLAYER 팀원 후보 조회 |
+| `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team soft delete 및 탈퇴자 외 팀원 미배정(version 없음) |
+| `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 탈퇴하지 않은 팀원 후보 조회 |
 | `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
 | `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
 | `GET` | `/api/posts` | 사용자 열람 가능 공지 목록 조회 |
@@ -420,7 +424,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 
 ## 백오피스 Team 관리
 
-Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 `PLAYER` Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 모든 Team 관리 API는 인증된 Staff가 호출할 수 있다.
+Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 탈퇴하지 않은 Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 모든 Team 관리 API는 인증된 Staff가 호출할 수 있다. Team 조회는 탈퇴자의 이름을 `탈퇴 사용자`로 익명화한다.
 
 Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로 반환한다. 후보 조회의 `assigned`는 생략 시 전체, `true` 시 현재 활성 Team 소속, `false` 시 미배정 Membership을 의미한다. 다른 Team 소속 Membership을 생성 또는 교체 요청에 포함하면 해당 Team에서 새 Team으로 원자적으로 이동한다.
 
@@ -439,7 +443,7 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 }
 ```
 
-생성 시 팀원은 최소 한 명이어야 하며, 같은 Generation의 PLAYER Membership만 허용한다. 팀명은 활성 Team 기준 Generation 안에서 중복될 수 없다.
+생성 시 팀원은 최소 한 명이어야 하며, 같은 Generation의 탈퇴하지 않은 Membership만 허용한다. 팀명은 활성 Team 기준 Generation 안에서 중복될 수 없다.
 
 ### Team 목록·상세
 
@@ -471,13 +475,13 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 }
 ```
 
-`members`는 빈 배열을 허용한다. 요청에서 빠진 기존 팀원은 미배정 상태가 되며 Team 자체는 빈 상태로 유지된다. `expectedVersion` 또는 선택 Membership의 `expectedCurrentTeamId`가 현재 상태와 다르면 `409`로 전체 요청을 롤백한다.
+`members`는 빈 배열을 허용한다. 요청에서 빠진 기존의 탈퇴하지 않은 팀원은 미배정 상태가 되며 Team 자체는 빈 상태로 유지된다. 탈퇴자의 기존 Team 연결은 이력으로 남고, 탈퇴자를 새 배정 목록에 포함하면 `409 TEAM_MEMBER_INELIGIBLE`이다. `expectedVersion` 또는 선택 Membership의 `expectedCurrentTeamId`가 현재 상태와 다르면 `409`로 전체 요청을 롤백한다.
 
 ### Team 삭제
 
 `DELETE /api/admin/generations/{generationId}/teams/{teamId}`
 
-version을 요구하지 않는다. Team은 soft delete되고 모든 팀원은 미배정된다. 삭제된 Team의 이름은 같은 Generation에서 재사용할 수 있다.
+version을 요구하지 않는다. Team은 soft delete되고 탈퇴하지 않은 팀원은 미배정된다. 탈퇴자의 Team 연결은 이력으로 남는다. 삭제된 Team의 이름은 같은 Generation에서 재사용할 수 있다.
 
 ### Team member 후보
 
@@ -492,7 +496,7 @@ version을 요구하지 않는다. Team은 soft delete되고 모든 팀원은 �
 | `400` | `INVALID_TEAM_REQUEST` | 빈 팀명, 생성 시 빈 팀원, 중복 ID 등 요청 오류 |
 | `404` | `TEAM_NOT_FOUND` | Generation, Team 또는 Membership 없음 |
 | `409` | `TEAM_NAME_CONFLICT` | 활성 Team 이름 중복 |
-| `409` | `TEAM_MEMBER_INELIGIBLE` | 다른 Generation 또는 PLAYER가 아닌 Membership |
+| `409` | `TEAM_MEMBER_INELIGIBLE` | 다른 Generation, 탈퇴한 Membership 또는 삭제된 계정 |
 | `409` | `TEAM_VERSION_CONFLICT` | Team version stale |
 | `409` | `TEAM_ASSIGNMENT_STALE` | 후보 조회 후 Membership 소속 변경 |
 
@@ -521,6 +525,59 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 동일 기수·전화번호의 `AVAILABLE` 명단은 정정하거나 동일하면 `UNCHANGED`로 기록한다. `MATCHED` 또는 `CANCELLED`이면 전체 요청이 `409`로 실패한다. 성공 시 `201` 응답은 `registrationId`, `generationId`, `rows` 배열, `createdCount`, `updatedCount`, `unchangedCount`를 반환한다. 각 행에는 `clientRowId`, `rosterEntryId`, `action`(`CREATED`/`UPDATED`/`UNCHANGED`)이 있다. 배치와 모든 행의 before/after·처리자·시각이 이력에 남는다. 이력 조회·복구 API는 제공하지 않는다. 계정 탈퇴로 연결 명단이 비식별화되면 행 이력의 이름·전화번호도 같은 트랜잭션에서 비식별화된다.
 
 오류: 잘못된 JSON 구조·path는 `400 INVALID_REQUEST`, 행별 필수값·형식·enum·중복·기수 불일치는 `422 ROSTER_VALIDATION_FAILED`다. 422 본문에는 `fieldErrors[]`의 `rowIndex`, `clientRowId`, `field`, `errorCode`가 포함된다. 없는 기수는 `404 GENERATION_NOT_FOUND`, 사용 불가 명단 또는 동시 삽입 충돌은 `409 ROSTER_CONFLICT`, 분류할 수 없는 저장 실패는 `500 ROSTER_PERSISTENCE_FAILED`다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 백오피스 회원 정보 조회·정정
+
+모든 엔드포인트는 `Authorization: Bearer <staff-access-token>`을 요구한다. 토큰 누락·만료는 `401 STAFF_AUTHENTICATION_FAILED`이다. `generationId`는 필수 경로 범위이며 수정할 수 없다. 승인된 Member 중 해당 기수 Membership이 있고 계정과 Membership이 탈퇴하지 않은 회원만 조회한다.
+
+| Method | Path | 기능 |
+| --- | --- | --- |
+| `GET` | `/api/admin/generations/{generationId}/members` | 회원 목록 및 필터 |
+| `GET` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상세 및 정정 이력 |
+| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 활성 Team 선택지 |
+| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 현재 Position·상태 전체 대체 |
+
+### 목록
+
+`GET /api/admin/generations/{generationId}/members?name=홍길동&position=SERVER&teamId=3&cursor=...`
+
+`name`은 완전 일치하며 `position`, `teamId`와 AND로 결합한다. Position과 Team 필터는 선택 기수의 현재 `PLAYER`만 반환한다. 세 필터와 `cursor`는 생략할 수 있다. 가입 시각 내림차순, 같은 시각이면 Member ID 내림차순으로 고정 20개를 반환하며 응답의 nullable `nextCursor`를 다음 요청에 사용한다. 필터나 기수가 바뀌면 기존 커서는 사용할 수 없다. 페이지 사이에 회원 상태나 Team이 변경되면 첫 페이지부터 새로 조회한다.
+
+응답은 `{ "items": [ ... ], "nextCursor": null }`이다. 항목에는 `memberId`, `membershipId`, `name`, nullable `position`, `status`, `previousActivities` (`generationNumber`, `status`, nullable `position`), nullable `attendanceScore`, `signedUpDate` (`YYYY.MM.DD`), nullable `teamName`을 포함한다. `signedUpDate`는 계정 생성 시각을 서울 날짜로 변환한 값이다. 해당 기수에 PLAYER 이력이 있으면 확정된 출석 행의 점수를 기존 점수 정책으로 검증·합산하며, 이후 OB·수료·유예가 되어도 누적 점수를 유지한다. 행이 누락된 마감 회차는 상태 이력으로 당시 PLAYER 여부를 검증한다. 해당 기수에서 PLAYER였던 적이 없으면 `null`, PLAYER 이력은 있지만 확정 감점이 없으면 기본 100점이다. 취소된 회차는 합산하지 않는다.
+
+### 상세
+
+`GET /api/admin/generations/{generationId}/members/{memberId}`
+
+목록 항목의 모든 필드에 `phoneNumber`, `revision`, `changes`를 더한다. `changes`는 `changedAt`·ID 내림차순이며 각 항목은 `field` (`POSITION` 또는 `STATUS`), nullable `before`, nullable `after`, `changedByStaffId`, `changedAt`을 포함한다. 전화번호와 이름은 탈퇴자에게 제공하지 않는다.
+
+### Team 선택지
+
+`GET /api/admin/generations/{generationId}/member-team-options`
+
+활성 Team을 ID 오름차순으로 반환한다. 각 항목은 `teamId`, `name`, `playerMemberCount`를 포함한다. `playerMemberCount`는 현재 PLAYER 수이며 0명 Team도 포함한다. Team 상세의 `totalMemberCount`는 탈퇴자의 보존된 연결을 포함할 수 있어 이 수와 다를 수 있다.
+
+### 현재 정보 정정
+
+`PUT /api/admin/generations/{generationId}/members/{memberId}`
+
+```json
+{ "position": null, "status": "OB", "expectedRevision": 0 }
+```
+
+세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나다. `WITHDRAWN` 정정·복원, 이름·기수 변경은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다.
+
+| HTTP status | code | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_MEMBER_REQUEST` | 잘못된 ID·필터·필수 수정 필드·값 |
+| `400` | `INVALID_MEMBER_CURSOR` | 형식이 틀리거나 다른 기수·필터의 커서 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | Staff 토큰 누락·무효 |
+| `404` | `GENERATION_NOT_FOUND` | 기수 없음 |
+| `404` | `MEMBER_NOT_FOUND` | 선택 기수에 조회 가능한 회원 없음 |
+| `409` | `MEMBER_UPDATE_CONFLICT` | 오래된 revision |
+| `409` | `MEMBER_UPDATE_INELIGIBLE` | 탈퇴한 계정·Membership |
+| `500` | `ATTENDANCE_SCORE_INCONSISTENT` | 확정 출석 기록과 점수 불일치 |
+| `503` | `MEMBER_DATA_UNAVAILABLE` | 회원 또는 출석 저장소 일시 오류 |
 
 ## 백오피스 멤버십 승인
 

@@ -61,6 +61,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
             "/api/admin/generations/{generationId}/roster-registrations",
+            "/api/admin/generations/{generationId}/members",
+            "/api/admin/generations/{generationId}/members/{memberId}",
+            "/api/admin/generations/{generationId}/member-team-options",
             "/api/admin/generations/{generationId}/sessions",
             "/api/admin/generations/{generationId}/sessions/{sessionId}",
             "/api/admin/generations/{generationId}/teams",
@@ -156,6 +159,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions'].post.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions/current'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members'].get.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members/{memberId}'].put.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/member-team-options'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members'].get.security[0].staffBearerAuth").exists())
+            .andExpect(jsonPath("$.components.schemas.AdminMemberUpdateRequest.required").isArray)
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/posts'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/posts'].get.responses['400']").exists())

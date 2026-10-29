@@ -28,6 +28,7 @@ import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import jakarta.persistence.LockModeType
+import jakarta.persistence.EntityManager
 import java.time.Instant
 
 internal interface TeamJpaRepository : JpaRepository<TeamJpaEntity, Long> {
@@ -41,11 +42,20 @@ internal interface TeamJpaRepository : JpaRepository<TeamJpaEntity, Long> {
 }
 
 internal interface TeamMembershipJpaRepository : JpaRepository<MembershipJpaEntity, Long> {
-    @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.status = :status order by membership.id asc")
+    @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.status <> :status and membership.user.deletedAt is null order by membership.id asc")
     fun findCandidates(@Param("generationId") generationId: Long, @Param("status") status: MembershipStatus): List<MembershipJpaEntity>
 
     @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.team.id = :teamId order by membership.id asc")
     fun findByTeam(@Param("generationId") generationId: Long, @Param("teamId") teamId: Long): List<MembershipJpaEntity>
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.team.id = :teamId order by membership.id asc")
+    fun findByTeamForUpdate(@Param("generationId") generationId: Long, @Param("teamId") teamId: Long): List<MembershipJpaEntity>
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and (membership.team.id = :teamId or membership.id in :requestedIds) order by membership.id asc")
+    fun findCurrentAndRequestedForUpdate(@Param("generationId") generationId: Long, @Param("teamId") teamId: Long,
+        @Param("requestedIds") requestedIds: Collection<Long>): List<MembershipJpaEntity>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.id in :ids order by membership.id asc")
@@ -57,6 +67,7 @@ internal class TeamPersistenceAdapter(
     private val teamRepository: TeamJpaRepository,
     private val membershipRepository: TeamMembershipJpaRepository,
     private val generationRepository: GenerationJpaRepository,
+    private val entityManager: EntityManager,
 ) : TeamManagementPort {
     @Transactional
     override fun create(command: CreateTeamCommand): TeamView {
@@ -124,8 +135,9 @@ internal class TeamPersistenceAdapter(
         val team = teamRepository.findForUpdate(teamId, generationId)
             ?.takeIf { it.deletedAt == null }
             ?: throw TeamNotFoundException("Team was not found: $teamId")
-        val members = membershipRepository.findByTeam(generationId, teamId)
-        members.forEach { it.team = null }
+        val members = membershipRepository.findByTeamForUpdate(generationId, teamId)
+        members.forEach(entityManager::refresh)
+        members.filter { it.status != MembershipStatus.WITHDRAWN }.forEach { it.team = null }
         team.deletedAt = Instant.now()
         team.updatedAt = Instant.now()
         writeLog("team.deleted", actorStaffId, generationId, teamId, members.map { requireNotNull(it.id) })
@@ -134,12 +146,12 @@ internal class TeamPersistenceAdapter(
     @Transactional(readOnly = true)
     override fun findCandidates(generationId: Long, assigned: Boolean?): List<TeamMemberCandidateView> {
         requireGeneration(generationId)
-        return membershipRepository.findCandidates(generationId, MembershipStatus.PLAYER)
+        return membershipRepository.findCandidates(generationId, MembershipStatus.WITHDRAWN)
             .map { membership ->
                 val team = membership.team?.takeIf { it.deletedAt == null }
                 TeamMemberCandidateView(
                     membershipId = requireNotNull(membership.id),
-                    name = membership.user.name ?: "탈퇴 사용자",
+                    name = if (membership.user.deletedAt != null) "탈퇴 사용자" else membership.user.name ?: "탈퇴 사용자",
                     position = membership.position,
                     assigned = team != null,
                     currentTeam = team?.let { CurrentTeamView(requireNotNull(it.id), it.name) },
@@ -155,13 +167,16 @@ internal class TeamPersistenceAdapter(
             ?.takeIf { it.deletedAt == null }
             ?: throw TeamNotFoundException("Team was not found: ${command.teamId}")
         if (team.version != command.expectedVersion) throw TeamVersionConflictException("Team version is stale.")
-        val current = membershipRepository.findByTeam(command.generationId, command.teamId)
-        val ids = (current.mapNotNull { it.id } + command.members.map { it.membershipId }).distinct().sorted()
-        val locked = if (ids.isEmpty()) emptyList() else membershipRepository.findForUpdate(command.generationId, ids)
-        if (locked.size != ids.size) throw TeamMemberNotFoundException(ids.first { id -> locked.none { it.id == id } })
-        validateMemberships(command.generationId, locked)
+        val requestedIds = command.members.map { it.membershipId }
+        val locked = membershipRepository.findCurrentAndRequestedForUpdate(command.generationId, command.teamId,
+            requestedIds.ifEmpty { listOf(-1L) })
+        locked.forEach(entityManager::refresh)
+        if (requestedIds.any { id -> locked.none { it.id == id } }) {
+            throw TeamMemberNotFoundException(requestedIds.first { id -> locked.none { it.id == id } })
+        }
+        validateMemberships(command.generationId, locked.filter { membership -> command.members.any { it.membershipId == membership.id } })
         ensureExpectedAssignments(locked, command.members)
-        locked.filter { it.team?.id == team.id }.forEach { it.team = null }
+        locked.filter { it.team?.id == team.id && it.status != MembershipStatus.WITHDRAWN }.forEach { it.team = null }
         val byId = locked.associateBy { requireNotNull(it.id) }
         command.members.forEach { byId.getValue(it.membershipId).team = team }
         team.updatedAt = Instant.now()
@@ -177,6 +192,7 @@ internal class TeamPersistenceAdapter(
     private fun lockAndValidateMembers(generationId: Long, commands: List<TeamMemberCommand>): List<MembershipJpaEntity> {
         val ids = commands.map { it.membershipId }.sorted()
         val memberships = membershipRepository.findForUpdate(generationId, ids)
+        memberships.forEach(entityManager::refresh)
         if (memberships.size != ids.size) throw TeamMemberNotFoundException(ids.first { id -> memberships.none { it.id == id } })
         validateMemberships(generationId, memberships)
         return memberships
@@ -184,8 +200,8 @@ internal class TeamPersistenceAdapter(
 
     private fun validateMemberships(generationId: Long, memberships: List<MembershipJpaEntity>) {
         memberships.forEach {
-            if (it.generation.id != generationId || it.status != MembershipStatus.PLAYER) {
-                throw TeamMemberIneligibleException("Only PLAYER Memberships in the target generation can belong to a team.")
+            if (it.generation.id != generationId || it.status == MembershipStatus.WITHDRAWN || it.user.deletedAt != null) {
+                throw TeamMemberIneligibleException("Only active Memberships in the target generation can receive a team assignment.")
             }
         }
     }
@@ -217,6 +233,6 @@ private fun TeamJpaEntity.toView(memberships: List<MembershipJpaEntity>): TeamVi
     totalMemberCount = memberships.size,
     version = version,
     members = memberships.sortedBy { it.id }.map {
-        TeamMemberView(requireNotNull(it.id), it.user.name ?: "탈퇴 사용자", it.position)
+        TeamMemberView(requireNotNull(it.id), if (it.status == MembershipStatus.WITHDRAWN || it.user.deletedAt != null) "탈퇴 사용자" else it.user.name ?: "탈퇴 사용자", it.position)
     },
 )

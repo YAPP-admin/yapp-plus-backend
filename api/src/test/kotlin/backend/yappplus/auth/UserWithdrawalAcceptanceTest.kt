@@ -198,7 +198,7 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
                         .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
                 }
                 jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM users WHERE id = ?", Boolean::class.java, user.id) shouldBe true
-                jdbc.queryForObject("SELECT status = 'WITHDRAWN' AND team_id IS NULL FROM memberships WHERE id = ?", Boolean::class.java, membershipId) shouldBe true
+                jdbc.queryForObject("SELECT status = 'WITHDRAWN' AND team_id = ? FROM memberships WHERE id = ?", Boolean::class.java, teamId, membershipId) shouldBe true
                 mockMvc.perform(get("/api/admin/users/${user.id}/retained-history")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $staffToken"))
                     .andExpect(status().isOk)

@@ -3,6 +3,7 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.AttendanceReportTimes
 import backend.yappplus.attendance.AttendanceScoreInput
+import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
 import backend.yappplus.attendance.application.AttendanceScoreQueryPort
 import backend.yappplus.attendance.application.AttendanceScoreSession
@@ -19,6 +20,96 @@ import java.time.LocalDate
 
 @Repository
 internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplate) : AttendanceScoreQueryPort {
+    /** Selected-generation Staff view retains confirmed scores after a PLAYER changes status. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun adminScore(membershipId: Long, generationId: Long): Int? = adminScores(listOf(membershipId), generationId).getValue(membershipId)
+
+    /** A page requires three reads regardless of the number of members: memberships, histories, closed sessions. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun adminScores(membershipIds: List<Long>, generationId: Long): Map<Long, Int?> = try {
+        val ids = membershipIds.distinct()
+        if (ids.isEmpty()) emptyMap() else loadAdminScores(ids, generationId)
+    } catch (exception: DataAccessException) {
+        throw AttendancePersistenceException(exception)
+    }
+
+    private fun loadAdminScores(ids: List<Long>, generationId: Long): Map<Long, Int?> {
+        val placeholders = ids.joinToString(",") { "?" }
+        val memberships = jdbc.query(
+            "SELECT id, joined_as, status, joined_at, status_changed_at FROM memberships WHERE generation_id = ? AND id IN ($placeholders)",
+            { rs, _ -> MembershipRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant(), rs.getTimestamp(5).toInstant()) },
+            generationId, *ids.toTypedArray(),
+        ).associateBy { it.id }
+        if (memberships.size != ids.size) throw AttendanceScoreInconsistentException()
+        val histories = jdbc.query(
+            "SELECT membership_id, previous_status, changed_status, changed_at FROM membership_status_histories WHERE membership_id IN ($placeholders) ORDER BY membership_id, changed_at, id",
+            { rs, _ -> rs.getLong(1) to StatusChange(rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()) },
+            *ids.toTypedArray(),
+        ).groupBy({ it.first }, { it.second })
+        val sessions = ids.associateWith { mutableListOf<AttendanceScoreSession>() }
+        jdbc.query(
+            """
+            SELECT m.id membership_id, s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
+                   ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.score_delta,
+                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
+                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
+                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'ABSENT') AS absent_report_at
+            FROM memberships m JOIN sessions s ON s.generation_id = m.generation_id
+            LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = m.id
+            WHERE m.id IN ($placeholders) AND s.generation_id = ? AND s.deleted_at IS NULL AND s.attendance_closed_at IS NOT NULL
+            ORDER BY m.id, s.id
+            """.trimIndent(),
+            { rs, _ ->
+                val id = rs.getLong("membership_id")
+                val membership = memberships.getValue(id)
+                val history = histories[id].orEmpty()
+                val closedAt = rs.getTimestamp("attendance_closed_at").toInstant()
+                val status = rs.getString("presence_status")
+                if (status == null) {
+                    if (!membership.joinedAt.isAfter(closedAt) && statusAt(membership, history, closedAt) == "PLAYER") {
+                        throw AttendanceScoreInconsistentException()
+                    }
+                } else {
+                    sessions.getValue(id).add(AttendanceScoreSession(
+                        AttendanceScoreInput(
+                            startsAt = rs.getTimestamp("starts_at").toInstant(),
+                            endsAt = rs.getTimestamp("ends_at").toInstant(),
+                            status = status.toPresence(),
+                            checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant(),
+                            earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant(),
+                            reports = AttendanceReportTimes(
+                                rs.getTimestamp("late_report_at")?.toInstant(),
+                                rs.getTimestamp("early_report_at")?.toInstant(),
+                                rs.getTimestamp("absent_report_at")?.toInstant(),
+                            ),
+                            closed = true,
+                            staffOverrideStatus = rs.getString("staff_override_status")?.toPresence(),
+                        ),
+                        rs.getInt("score_delta").takeUnless { rs.wasNull() },
+                    ))
+                }
+            }, *ids.toTypedArray(), generationId,
+        )
+        return memberships.mapValues { (id, membership) ->
+            val history = histories[id].orEmpty()
+            statusAt(membership, history, Instant.MAX)
+            val rows = sessions.getValue(id)
+            val everPlayer = membership.joinedAs == "PLAYER" || history.any { it.changed == "PLAYER" }
+            if (!everPlayer) {
+                if (rows.isNotEmpty()) throw AttendanceScoreInconsistentException()
+                null
+            } else {
+                val total = rows.fold(100L) { sum, session ->
+                    val verified = AttendanceScore.result(session.input).delta
+                    if (verified == null || verified != session.storedDelta) throw AttendanceScoreInconsistentException()
+                    sum + verified
+                }.coerceAtLeast(0)
+                if (total > Int.MAX_VALUE) throw AttendanceScoreInconsistentException()
+                total.toInt()
+            }
+        }
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun load(userId: UserId, date: LocalDate): AttendanceScoreSnapshot = try {
         loadInSnapshot(userId, date)
@@ -40,11 +131,17 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
         ).singleOrNull()
         if (membership?.status != "PLAYER") return AttendanceScoreSnapshot(generations, false, emptyList())
 
-        val history = jdbc.query(
+        val history = loadHistory(membership.id)
+        return AttendanceScoreSnapshot(generations, true, loadSessions(membership, generationId, history))
+    }
+
+    private fun loadHistory(membershipId: Long): List<StatusChange> = jdbc.query(
             "SELECT previous_status, changed_status, changed_at FROM membership_status_histories WHERE membership_id = ? ORDER BY changed_at, id",
-            { rs, _ -> StatusChange(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()) }, membership.id,
+            { rs, _ -> StatusChange(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()) }, membershipId,
         )
-        val sessions = jdbc.query(
+
+    private fun loadSessions(membership: MembershipRow, generationId: Long, history: List<StatusChange>): List<AttendanceScoreSession> =
+        jdbc.query(
             """
             SELECT s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
                    ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.score_delta,
@@ -84,9 +181,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
                     )
                 }
             }, membership.id, membership.id, membership.id, membership.id, generationId,
-        ).filterNotNull()
-        return AttendanceScoreSnapshot(generations, true, sessions)
-    }
+        ).filterNotNull().also { statusAt(membership, history, Instant.MAX) }
 
     private fun statusAt(membership: MembershipRow, history: List<StatusChange>, at: Instant): String {
         var status = membership.joinedAs

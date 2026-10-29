@@ -3,6 +3,7 @@ package backend.yappplus.team.persistence
 import backend.yappplus.team.application.CreateTeamCommand
 import backend.yappplus.team.application.ReplaceTeamMembersCommand
 import backend.yappplus.team.application.TeamAssignmentStaleException
+import backend.yappplus.team.application.TeamMemberIneligibleException
 import backend.yappplus.team.application.TeamManagementPort
 import backend.yappplus.team.application.TeamMemberCommand
 import backend.yappplus.user.persistence.GenerationJpaEntity
@@ -36,6 +37,7 @@ import java.time.LocalDate
 internal class TeamPersistenceAdapterIntegrationTest @Autowired constructor(
     private val teamPort: TeamManagementPort,
     private val jdbcTemplate: JdbcTemplate,
+    private val entityManager: jakarta.persistence.EntityManager,
 ) : BehaviorSpec({
     given("같은 Generation의 PLAYER Membership 두 명") {
         val generationId = insertGeneration(jdbcTemplate, 201)
@@ -95,6 +97,36 @@ internal class TeamPersistenceAdapterIntegrationTest @Autowired constructor(
                     )
                 }
             }
+        }
+    }
+
+    given("Team 소속 회원이 탈퇴한 경우") {
+        then("전체 교체와 Team 삭제 후에도 기존 연결을 보존하고 이름을 익명화한다") {
+            val generationId = jdbcTemplate.queryForObject(
+                "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (202, '202기', DATE '2027-01-01', DATE '2027-06-30') RETURNING id",
+                Long::class.java,
+            )!!
+            val userId = insertUser(jdbcTemplate, "+821020000003", "team-withdrawn")
+            val membershipId = insertMembership(jdbcTemplate, userId, generationId)
+            val team = teamPort.create(CreateTeamCommand(generationId, "보존 팀", null,
+                listOf(TeamMemberCommand(membershipId, null)), 9001))
+            entityManager.flush()
+            jdbcTemplate.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = now(), status_changed_at = now() WHERE id = ?", membershipId)
+            entityManager.clear()
+            teamPort.find(generationId, team.teamId).members.single().name shouldBe "탈퇴 사용자"
+            teamPort.findCandidates(generationId, null).none { it.membershipId == membershipId } shouldBe true
+            io.kotest.assertions.throwables.shouldThrow<TeamMemberIneligibleException> {
+                teamPort.replaceMembers(ReplaceTeamMembersCommand(generationId, team.teamId, team.version,
+                    listOf(TeamMemberCommand(membershipId, team.teamId)), 9001))
+            }
+            val replaced = teamPort.replaceMembers(ReplaceTeamMembersCommand(generationId, team.teamId,
+                team.version, emptyList(), 9001))
+            replaced.totalMemberCount shouldBe 1
+            jdbcTemplate.queryForObject("SELECT team_id FROM memberships WHERE id = ?", Long::class.java,
+                membershipId) shouldBe team.teamId
+            teamPort.delete(generationId, team.teamId, 9001)
+            jdbcTemplate.queryForObject("SELECT team_id FROM memberships WHERE id = ?", Long::class.java,
+                membershipId) shouldBe team.teamId
         }
     }
 

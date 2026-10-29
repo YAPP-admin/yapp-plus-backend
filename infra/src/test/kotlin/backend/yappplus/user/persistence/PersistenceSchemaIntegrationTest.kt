@@ -71,6 +71,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'generations',
                           'memberships',
                           'membership_status_histories',
+                          'membership_admin_changes',
                           'sessions',
                           'attendance_records',
                           'attendance_incidents',
@@ -103,7 +104,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     Int::class.java,
                 )
 
-                tableCount shouldBe 31
+                tableCount shouldBe 32
             }
         }
 
@@ -248,7 +249,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 staffActorColumnCount shouldBe 17
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 20
+                staffForeignKeyCount shouldBe 21
             }
         }
 

@@ -54,16 +54,16 @@ internal class JdbcUserWithdrawalAdapter(
                 )
 
                 val memberships = jdbc.query(
-                    "SELECT id, status, joined_at FROM memberships WHERE user_id = ? ORDER BY id FOR UPDATE",
+                    "SELECT id, status, status_changed_at FROM memberships WHERE user_id = ? ORDER BY id FOR UPDATE",
                     { rs, _ -> Triple(rs.getLong(1), rs.getString(2), rs.getTimestamp(3).toInstant()) },
                     userId.value,
                 )
                 val completedAt = maxOf(now, requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant(),
-                    memberships.maxOfOrNull { it.third } ?: now)
+                    memberships.maxOfOrNull { it.third.plusMillis(1) } ?: now)
                 val completedTimestamp = Timestamp.from(completedAt)
                 memberships.filter { it.second != "WITHDRAWN" }.forEach { (membershipId, previousStatus, _) ->
                     jdbc.update(
-                        "UPDATE memberships SET status = 'WITHDRAWN', team_id = NULL, status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",
+                        "UPDATE memberships SET status = 'WITHDRAWN', status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",
                         completedTimestamp, completedTimestamp, completedTimestamp, membershipId,
                     )
                     jdbc.update(

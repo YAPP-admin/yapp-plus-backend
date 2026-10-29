@@ -73,16 +73,27 @@ class MembershipTest : BehaviorSpec({
     }
 
     given("OB 자격으로 참여하는 멤버십") {
-        `when`("PLAYER 상태로 생성하면") {
-            then("참여 자격과 상태가 일치하지 않아 실패한다") {
+        `when`("Staff가 현재 상태와 Position을 정정하면") {
+            then("최초 참여 자격은 OB로 보존하고 수정된 필드를 반환한다") {
+                val membership = Membership(userId = UserId(1), generationId = GenerationId(28),
+                    joinedAs = MembershipEntryRole.OB, status = MembershipStatus.OB, joinedAt = joinedAt)
+                val correction = membership.correct(Position.SERVER, MembershipStatus.PLAYER, joinedAt.plusSeconds(60))
+                correction.previousStatus shouldBe MembershipStatus.OB
+                correction.previousPosition shouldBe null
+                membership.joinedAs shouldBe MembershipEntryRole.OB
+                membership.status shouldBe MembershipStatus.PLAYER
+                membership.position shouldBe Position.SERVER
+            }
+        }
+    }
+
+    given("탈퇴한 멤버십") {
+        `when`("Staff가 현재 상태를 정정하면") {
+            then("탈퇴 상태는 복원되지 않는다") {
+                val membership = aMembership(joinedAt = joinedAt)
+                membership.withdraw(joinedAt.plusSeconds(60))
                 shouldThrow<IllegalArgumentException> {
-                    Membership(
-                        userId = UserId(1),
-                        generationId = GenerationId(28),
-                        joinedAs = MembershipEntryRole.OB,
-                        status = MembershipStatus.PLAYER,
-                        joinedAt = joinedAt,
-                    )
+                    membership.correct(null, MembershipStatus.PLAYER, joinedAt.plusSeconds(120))
                 }
             }
         }
