@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import software.amazon.awssdk.core.exception.SdkClientException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
@@ -23,10 +24,14 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
     lateinit var adapter: NotificationPersistenceAdapter
     val now = Instant.parse("2026-10-30T00:00:00Z")
     val protector = object : NotificationTokenProtector {
+        var activeKey = "key-1"
+        var previousKey: String? = null
         override fun encrypt(value: String) = value.toByteArray()
         override fun decrypt(value: ByteArray) = String(value)
         override fun digest(value: String) = DigestPair(MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }, null)
+            .digest("$activeKey:$value".toByteArray()).joinToString("") { "%02x".format(it) }, previousKey?.let { key ->
+            MessageDigest.getInstance("SHA-256").digest("$key:$value".toByteArray()).joinToString("") { "%02x".format(it) }
+        })
     }
     beforeSpec {
         postgres.start()
@@ -34,7 +39,8 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
             .locations("classpath:db/migration").load().migrate()
         val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(source)
-        adapter = NotificationPersistenceAdapter(jdbc, protector, DataSourceTransactionManager(source))
+        adapter = NotificationPersistenceAdapter(jdbc, protector,
+            NotificationSendSafetyPort { NotificationSafetyDecision.ALLOWED }, DataSourceTransactionManager(source))
     }
     afterSpec { postgres.stop() }
 
@@ -101,9 +107,13 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                     VALUES (?,?,?,?,?,?)""".trimIndent(), sessionId, user, "c".repeat(64), "d".repeat(64),
                     Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(86400)))
                 adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.ANDROID, "fcm-token-8601"), now)
+                shouldThrow<NotificationDeviceConflictException> {
+                    adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.IOS, "different-token"), now)
+                }
                 val second = adapter.create(staff, "player-device", NotificationDraft(NotificationContent("두 번째 공지"),
                     NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
                 var deliveredToken: String? = null
+                val beforeSend = Instant.now()
                 adapter.dispatchDue(now.plusSeconds(2), 100, PushSenderPort { message ->
                     deliveredToken = message.registrationToken
                     PushResult.ACCEPTED
@@ -111,7 +121,56 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                 deliveredToken shouldBe "fcm-token-8601"
                 jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, second.id) shouldBe "COMPLETED"
                 jdbc.queryForObject("SELECT COUNT(*) FROM notification_delivery_attempts a JOIN notification_deliveries d ON d.id=a.delivery_id WHERE d.job_id=?", Int::class.java, second.id) shouldBe 1
+
+                val resultAt = jdbc.queryForObject("""SELECT a.result_at FROM notification_delivery_attempts a
+                    JOIN notification_deliveries d ON d.id=a.delivery_id WHERE d.job_id=?""".trimIndent(), Timestamp::class.java, second.id)!!.toInstant()
+                (resultAt >= beforeSend) shouldBe true
+                val finalizedAt = jdbc.queryForObject("SELECT finalized_at FROM notification_jobs WHERE id=?", Timestamp::class.java, second.id)!!.toInstant()
+                (finalizedAt >= resultAt) shouldBe true
+
+                protector.previousKey = protector.activeKey
+                protector.activeKey = "key-2"
+                val rotated = adapter.create(staff, "player-rotated-token", NotificationDraft(NotificationContent("세 번째 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                adapter.dispatchDue(now.plusSeconds(3), 100, PushSenderPort { message ->
+                    message.registrationToken shouldBe "fcm-token-8601"
+                    adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.ANDROID, "fcm-token-8602"), now.plusSeconds(3))
+                    PushResult.INVALID_REGISTRATION
+                })
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, rotated.id) shouldBe "FAILED"
+                jdbc.queryForObject("SELECT registration_version FROM notification_device_registrations WHERE user_id=?", Long::class.java, user) shouldBe 2L
+                val latest = jdbc.queryForObject("SELECT token_ciphertext FROM notification_device_registrations WHERE user_id=?", ByteArray::class.java, user)!!
+                String(latest) shouldBe "fcm-token-8602"
+
+                val staleLease = adapter.create(staff, "player-stale-lease", NotificationDraft(NotificationContent("네 번째 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                adapter.dispatchDue(now.plusSeconds(4), 100, PushSenderPort { message ->
+                    message.registrationToken shouldBe "fcm-token-8602"
+                    jdbc.update("UPDATE notification_deliveries SET lease_owner=? WHERE job_id=?", UUID.randomUUID(), staleLease.id)
+                    PushResult.INVALID_REGISTRATION
+                })
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_device_registrations WHERE user_id=?", Int::class.java, user) shouldBe 1
+
+                val blockedAdapter = NotificationPersistenceAdapter(jdbc, protector,
+                    NotificationSendSafetyPort { NotificationSafetyDecision.BLOCKED }, DataSourceTransactionManager(jdbc.dataSource!!))
+                val blocked = blockedAdapter.create(staff, "player-blocked", NotificationDraft(NotificationContent("다섯 번째 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                blockedAdapter.dispatchDue(now.plusSeconds(5), 100, PushSenderPort { error("안전 차단 후 전송하면 안 된다") }).safetyBlocked shouldBe 1
+                jdbc.queryForObject("SELECT failure_reason FROM notification_jobs WHERE id=?", String::class.java, blocked.id) shouldBe "DEV_SEND_SAFETY_BLOCKED"
+
+                val unavailableProtector = object : NotificationTokenProtector {
+                    override fun encrypt(value: String): ByteArray = error("unused")
+                    override fun decrypt(value: ByteArray): String = error("unused")
+                    override fun digest(value: String): DigestPair = throw SdkClientException.builder().message("fake KMS failure").build()
+                }
+                val unavailableAdapter = NotificationPersistenceAdapter(jdbc, unavailableProtector,
+                    NotificationSendSafetyPort { NotificationSafetyDecision.ALLOWED }, DataSourceTransactionManager(jdbc.dataSource!!))
+                shouldThrow<NotificationInfrastructureException> {
+                    unavailableAdapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_failure", DevicePlatform.ANDROID, "token-failure"), now.plusSeconds(6))
+                }
             } finally {
+                protector.activeKey = "key-1"
+                protector.previousKey = null
                 jdbc.update("DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT id FROM notification_deliveries WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?))", staff)
                 jdbc.update("DELETE FROM notification_deliveries WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
                 jdbc.update("DELETE FROM notification_recipients WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)

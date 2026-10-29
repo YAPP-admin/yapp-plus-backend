@@ -5,3 +5,6 @@ yappplus:
     hmac-secret-arn: ${NOTIFICATION_HMAC_SECRET_ARN:}
     previous-hmac-secret-arn: ${NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN:}
     firebase-secret-arn: ${NOTIFICATION_FIREBASE_SECRET_ARN:}
+    environment: ${ENVIRONMENT:local}
+    dev-allowlist-secret-arn: ${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN:}
+    expected-firebase-project-id: ${NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID:}

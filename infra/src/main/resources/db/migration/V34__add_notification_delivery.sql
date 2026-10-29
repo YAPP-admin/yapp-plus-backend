@@ -16,6 +16,7 @@ CREATE TABLE notification_jobs (
     device_count INTEGER NOT NULL DEFAULT 0,
     accepted_count INTEGER NOT NULL DEFAULT 0,
     failed_count INTEGER NOT NULL DEFAULT 0,
+    failure_reason VARCHAR(80),
     CONSTRAINT uk_notification_jobs_idempotency UNIQUE (staff_id, idempotency_key),
     CONSTRAINT ck_notification_jobs_role CHECK (target_role IN ('ALL_USERS','PLAYER','OB_AND_PLAYER','COMPLETED_MEMBER')),
     CONSTRAINT ck_notification_jobs_status CHECK (status IN ('SCHEDULED','QUEUED','SENDING','RETRY_PENDING','COMPLETED','PARTIALLY_FAILED','FAILED','NO_RECIPIENTS','NO_DEVICES','CANCELED'))
@@ -41,6 +42,7 @@ CREATE TABLE notification_device_registrations (
     previous_token_digest CHAR(64) UNIQUE,
     installation_ciphertext BYTEA NOT NULL,
     token_ciphertext BYTEA NOT NULL,
+    registration_version BIGINT NOT NULL DEFAULT 1,
     platform VARCHAR(10) NOT NULL CHECK (platform IN ('ANDROID','IOS')),
     updated_at TIMESTAMPTZ NOT NULL
 );

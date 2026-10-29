@@ -4,7 +4,7 @@ import backend.yappplus.notification.application.PushMessage
 import backend.yappplus.notification.application.PushResult
 import backend.yappplus.notification.application.PushSendOutcome
 import backend.yappplus.notification.application.PushSenderPort
-import com.google.auth.oauth2.GoogleCredentials
+import com.google.auth.oauth2.ServiceAccountCredentials
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -26,14 +26,19 @@ import java.time.Instant
 class FcmSenderAdapter(
     @Value("\${yappplus.notification.send-enabled:false}") private val sendEnabled: Boolean,
     @Value("\${yappplus.notification.firebase-secret-arn:}") private val firebaseSecretArn: String,
+    @Value("\${yappplus.notification.environment:local}") private val environment: String,
+    @Value("\${yappplus.notification.expected-firebase-project-id:}") private val expectedProjectId: String,
 ) : PushSenderPort {
     private val messaging: FirebaseMessaging by lazy {
         check(firebaseSecretArn.isNotBlank()) { "FCM credentials are not configured." }
         val secrets = SecretsManagerClient.builder().region(Region.AP_NORTHEAST_2).build()
         val json = secrets.getSecretValue(GetSecretValueRequest.builder().secretId(firebaseSecretArn).build())
             .secretString().toByteArray(Charsets.UTF_8)
-        val credentials = ByteArrayInputStream(json).use(GoogleCredentials::fromStream)
+        val credentials = ByteArrayInputStream(json).use(ServiceAccountCredentials::fromStream)
         json.fill(0)
+        check(environment == "prod" || (expectedProjectId.isNotBlank() && credentials.projectId == expectedProjectId)) {
+            "Firebase project does not match the approved environment."
+        }
         val app = FirebaseApp.initializeApp(FirebaseOptions.builder().setCredentials(credentials).build(), "yappplus-notification")
         FirebaseMessaging.getInstance(app)
     }
@@ -51,12 +56,8 @@ class FcmSenderAdapter(
             messaging.send(payload)
             PushSendOutcome(PushResult.ACCEPTED)
         } catch (exception: FirebaseMessagingException) {
-            val result = when (exception.messagingErrorCode) {
-                MessagingErrorCode.UNREGISTERED -> PushResult.INVALID_REGISTRATION
-                MessagingErrorCode.QUOTA_EXCEEDED, MessagingErrorCode.UNAVAILABLE, MessagingErrorCode.INTERNAL -> PushResult.RETRYABLE_FAILURE
-                else -> PushResult.PERMANENT_FAILURE
-            }
-            val retryAfter = if (result == PushResult.RETRYABLE_FAILURE) {
+            val retryAfter = if (exception.messagingErrorCode in setOf(MessagingErrorCode.QUOTA_EXCEEDED,
+                    MessagingErrorCode.UNAVAILABLE, MessagingErrorCode.INTERNAL)) {
                 exception.httpResponse?.headers?.entries?.firstOrNull { it.key.equals("Retry-After", true) }
                     ?.value?.toString()?.trim('[', ']')?.let { value ->
                         value.toLongOrNull() ?: runCatching {
@@ -65,7 +66,14 @@ class FcmSenderAdapter(
                         }.getOrNull()
                     }
             } else null
-            PushSendOutcome(result, retryAfter)
+            classifyFcmFailure(exception.messagingErrorCode, retryAfter)
         }
     }
+}
+
+internal fun classifyFcmFailure(code: MessagingErrorCode?, retryAfterSeconds: Long?): PushSendOutcome = when (code) {
+    MessagingErrorCode.UNREGISTERED -> PushSendOutcome(PushResult.INVALID_REGISTRATION)
+    MessagingErrorCode.QUOTA_EXCEEDED -> PushSendOutcome(PushResult.RETRYABLE_FAILURE, maxOf(60, retryAfterSeconds ?: 0))
+    MessagingErrorCode.UNAVAILABLE, MessagingErrorCode.INTERNAL -> PushSendOutcome(PushResult.RETRYABLE_FAILURE, retryAfterSeconds)
+    else -> PushSendOutcome(PushResult.PERMANENT_FAILURE)
 }

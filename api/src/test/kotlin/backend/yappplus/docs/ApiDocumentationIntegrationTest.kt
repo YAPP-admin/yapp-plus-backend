@@ -294,6 +294,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.at("/responses/404/description").asText() == "POST_NOT_FOUND")
     }
 
+    test("알림 기기 OpenAPI는 기기 전용 검증·충돌 오류 코드를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val path = document.path("paths").path("/api/users/me/notification-devices/{installationId}")
+        check(path.path("put").at("/responses/400/description").asText() == "INVALID_NOTIFICATION_DEVICE_REQUEST")
+        check(path.path("put").at("/responses/409/description").asText() == "NOTIFICATION_DEVICE_CONFLICT")
+        check(path.path("delete").at("/responses/400/description").asText() == "INVALID_NOTIFICATION_DEVICE_REQUEST")
+    }
+
     test("관리자 공지 삭제 OpenAPI는 204 무본문과 인증·조회 오류를 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val operation = document.path("paths").path("/api/admin/generations/{generationId}/posts/{postId}").path("delete")

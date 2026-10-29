@@ -43,6 +43,7 @@ data class DispatchSummary(
     val pending: Long = 0,
     val oldestDelaySeconds: Long = 0,
     val recoveredLeases: Int = 0,
+    val safetyBlocked: Int = 0,
 )
 
 data class PushMessage(val notificationId: Long, val content: String, val registrationToken: String)
@@ -52,6 +53,9 @@ fun interface PushSenderPort {
     fun send(message: PushMessage): PushResult
     fun sendWithRetryAfter(message: PushMessage): PushSendOutcome = PushSendOutcome(send(message))
 }
+
+enum class NotificationSafetyDecision { ALLOWED, BLOCKED }
+fun interface NotificationSendSafetyPort { fun inspectRecipients(userIds: Set<Long>): NotificationSafetyDecision }
 
 class NotificationService(
     private val port: NotificationPort,
@@ -74,7 +78,7 @@ class NotificationService(
         require(command.userId > 0)
         require(command.installationId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
         require(command.registrationToken.isNotBlank() && command.registrationToken.toByteArray(Charsets.UTF_8).size <= 4096)
-        require(command.registrationToken.none(Char::isWhitespace))
+        require(command.registrationToken.none { it.isWhitespace() || Character.isISOControl(it) })
         port.registerDevice(command, clock.instant())
     }
 
@@ -90,3 +94,4 @@ class NotificationIdempotencyConflictException : RuntimeException("Idempotency k
 class NotificationDeviceConflictException : RuntimeException("Device registration conflicts with another installation.")
 class NotificationSessionInvalidException : RuntimeException("Session is invalid or expired.")
 class NotificationStorageException(cause: Throwable) : RuntimeException("Notification storage is unavailable.", cause)
+class NotificationInfrastructureException(cause: Throwable) : RuntimeException("Notification infrastructure is unavailable.", cause)

@@ -8,12 +8,16 @@ import backend.yappplus.notification.application.*
 import backend.yappplus.notification.crypto.NotificationTokenProtector
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.dao.DataAccessException
+import software.amazon.awssdk.core.exception.SdkException
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
+import java.security.GeneralSecurityException
+import java.io.IOException
 import java.sql.Timestamp
 import java.time.Instant
+import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -23,7 +27,9 @@ import java.util.concurrent.ThreadLocalRandom
 class NotificationPersistenceAdapter(
     private val jdbc: JdbcTemplate,
     private val protector: NotificationTokenProtector,
+    private val safety: NotificationSendSafetyPort,
     transactionManager: PlatformTransactionManager,
+    private val clock: Clock = Clock.systemUTC(),
 ) : NotificationPort {
     private val transactions = TransactionTemplate(transactionManager)
 
@@ -85,7 +91,8 @@ class NotificationPersistenceAdapter(
                     installation.previous, token.current, token.previous, fidCipher, tokenCipher, command.platform.name, Timestamp.from(now))
             } else {
                 jdbc.update("""UPDATE notification_device_registrations SET user_id=?,session_id=?,installation_digest=?,previous_installation_digest=?,
-                    token_digest=?,previous_token_digest=?,installation_ciphertext=?,token_ciphertext=?,updated_at=? WHERE id=?""".trimIndent(),
+                    token_digest=?,previous_token_digest=?,installation_ciphertext=?,token_ciphertext=?,updated_at=?,
+                    registration_version=registration_version+1 WHERE id=?""".trimIndent(),
                     command.userId, command.sessionId, installation.current, installation.previous, token.current, token.previous,
                     fidCipher, tokenCipher, Timestamp.from(now), prior.first)
             }
@@ -108,9 +115,11 @@ class NotificationPersistenceAdapter(
 
     override fun dispatchDue(now: Instant, limit: Int, sender: PushSenderPort): DispatchSummary = guarded {
         var resolved = 0
+        var safetyBlocked = 0
         for (index in 0 until 10) {
-            if (resolveOneDue(now) == null) break
+            val resolution = resolveOneDue(now) ?: break
             resolved++
+            if (resolution == Resolution.BLOCKED) safetyBlocked++
         }
         val claimed = claimDeliveries(now, limit)
         var finalFailures = 0
@@ -118,9 +127,9 @@ class NotificationPersistenceAdapter(
             val result = runCatching {
                 sender.sendWithRetryAfter(PushMessage(delivery.jobId, delivery.content, protector.decrypt(delivery.tokenCiphertext)))
             }.getOrDefault(PushSendOutcome(PushResult.RETRYABLE_FAILURE))
-            if (saveResult(delivery, result, now)) finalFailures++
+            if (saveResult(delivery, result, clock.instant())) finalFailures++
         }
-        finalizeJobs(now)
+        finalizeJobs(clock.instant())
         val overdue = jdbc.queryForObject("""SELECT COUNT(*) FROM notification_jobs WHERE status IN ('SCHEDULED','QUEUED','SENDING','RETRY_PENDING')
             AND COALESCE(scheduled_at,created_at) < ?""".trimIndent(), Long::class.java, Timestamp.from(now.minusSeconds(300))) ?: 0
         val pending = jdbc.queryForObject("SELECT COUNT(*) FROM notification_deliveries WHERE status IN ('PENDING','CLAIMED','RETRY_PENDING')", Long::class.java) ?: 0
@@ -128,18 +137,21 @@ class NotificationPersistenceAdapter(
             WHERE status IN ('SCHEDULED','QUEUED','SENDING','RETRY_PENDING')""".trimIndent(), Timestamp::class.java)
         DispatchSummary(claimed.size, overdue, resolved, finalFailures, pending,
             oldest?.toInstant()?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) } ?: 0,
-            claimed.count { it.recovered })
+            claimed.count { it.recovered }, safetyBlocked)
     }
 
-    private fun resolveOneDue(now: Instant): Long? = transactions.execute {
+    private enum class Resolution { READY, BLOCKED }
+
+    private fun resolveOneDue(now: Instant): Resolution? = transactions.execute {
         val job = jdbc.query("""SELECT id,target_role,target_position FROM notification_jobs
             WHERE status IN ('SCHEDULED','QUEUED') AND COALESCE(scheduled_at,created_at) <= ?
             ORDER BY COALESCE(scheduled_at,created_at),id FOR UPDATE SKIP LOCKED LIMIT 1""".trimIndent(),
             { rs, _ -> Triple(rs.getLong(1), NotificationTargetRole.valueOf(rs.getString(2)), rs.getString(3)) }, Timestamp.from(now)).singleOrNull()
             ?: return@execute null
         val (jobId, role, position) = job
-        jdbc.update("UPDATE notification_jobs SET status='SENDING',recipients_resolved_at=? WHERE id=?", Timestamp.from(now), jobId)
-        history(jobId, NotificationStatus.SENDING, now)
+        val resolvedAt = clock.instant()
+        jdbc.update("UPDATE notification_jobs SET status='SENDING',recipients_resolved_at=? WHERE id=?", Timestamp.from(resolvedAt), jobId)
+        history(jobId, NotificationStatus.SENDING, resolvedAt)
         val today = LocalDate.ofInstant(now, ZoneId.of("Asia/Seoul"))
         jdbc.update("""INSERT INTO notification_recipients(job_id,user_id,created_at)
             SELECT DISTINCT ?::bigint,u.id,?::timestamptz FROM users u JOIN members member ON member.user_id=u.id
@@ -154,8 +166,16 @@ class NotificationPersistenceAdapter(
                       AND ((?::text='PLAYER' AND m.status='PLAYER' AND g.activity_started_at<=?::date AND g.activity_ended_at>=?::date)
                            OR (?::text='OB_AND_PLAYER' AND m.status IN ('OB','PLAYER'))
                            OR (?::text='COMPLETED_MEMBER' AND m.status='COMPLETED_MEMBER')))))""".trimIndent(),
-            jobId, Timestamp.from(now), role.name, position, position, role.name, position, position,
+            jobId, Timestamp.from(resolvedAt), role.name, position, position, role.name, position, position,
             role.name, today, today, role.name, role.name)
+        val recipientIds = jdbc.query("SELECT user_id FROM notification_recipients WHERE job_id=?", { rs, _ -> rs.getLong(1) }, jobId).toSet()
+        if (recipientIds.isNotEmpty() && safety.inspectRecipients(recipientIds) == NotificationSafetyDecision.BLOCKED) {
+            val blockedAt = clock.instant()
+            jdbc.update("""UPDATE notification_jobs SET status='FAILED',recipient_count=?,failure_reason='DEV_SEND_SAFETY_BLOCKED',
+                finalized_at=? WHERE id=?""".trimIndent(), recipientIds.size, Timestamp.from(blockedAt), jobId)
+            history(jobId, NotificationStatus.FAILED, blockedAt)
+            return@execute Resolution.BLOCKED
+        }
         jdbc.update("""INSERT INTO notification_deliveries(job_id,recipient_id,registration_id,status,next_attempt_at,created_at)
             SELECT ?,r.id,d.id,'PENDING',?,? FROM notification_recipients r
             JOIN notification_device_registrations d ON d.user_id=r.user_id
@@ -166,14 +186,16 @@ class NotificationPersistenceAdapter(
         jdbc.update("UPDATE notification_jobs SET recipient_count=?,device_count=? WHERE id=?", recipients, devices, jobId)
         if (recipients == 0 || devices == 0) {
             val status = if (recipients == 0) NotificationStatus.NO_RECIPIENTS else NotificationStatus.NO_DEVICES
-            jdbc.update("UPDATE notification_jobs SET status=?,finalized_at=? WHERE id=?", status.name, Timestamp.from(now), jobId)
-            history(jobId, status, now)
+            val finalizedAt = clock.instant()
+            jdbc.update("UPDATE notification_jobs SET status=?,finalized_at=? WHERE id=?", status.name, Timestamp.from(finalizedAt), jobId)
+            history(jobId, status, finalizedAt)
         }
-        jobId
+        Resolution.READY
     }
 
     private data class ClaimedDelivery(val id: Long, val jobId: Long, val content: String, val tokenCiphertext: ByteArray,
-                                       val owner: UUID, val attempts: Int, val firstAttemptAt: Instant, val recovered: Boolean)
+                                       val owner: UUID, val attempts: Int, val firstAttemptAt: Instant, val recovered: Boolean,
+                                       val registrationId: Long, val tokenDigest: String, val registrationVersion: Long)
 
     private fun claimDeliveries(now: Instant, limit: Int): List<ClaimedDelivery> = requireNotNull(transactions.execute {
         jdbc.update("""UPDATE notification_deliveries d SET status='FAILED',failed_at=?,last_error_code='DEVICE_UNAVAILABLE',
@@ -181,23 +203,25 @@ class NotificationPersistenceAdapter(
             WHERE d.status IN ('PENDING','RETRY_PENDING','CLAIMED') AND (d.status<>'CLAIMED' OR d.lease_until<=?)
               AND NOT EXISTS (SELECT 1 FROM notification_device_registrations r JOIN auth_sessions s
                 ON s.session_id=r.session_id AND s.revoked_at IS NULL AND s.refresh_expires_at>?
-                WHERE r.id=d.registration_id)""".trimIndent(), Timestamp.from(now), Timestamp.from(now), Timestamp.from(now))
+                WHERE r.id=d.registration_id)""".trimIndent(), Timestamp.from(clock.instant()), Timestamp.from(now), Timestamp.from(now))
         val owner = UUID.randomUUID()
-        val picked = jdbc.query("""SELECT d.id,d.job_id,j.content,r.token_ciphertext,d.attempts,j.first_attempt_at,d.status FROM notification_deliveries d
+        val claimedAt = clock.instant()
+        val picked = jdbc.query("""SELECT d.id,d.job_id,j.content,r.token_ciphertext,d.attempts,j.first_attempt_at,d.status,
+            r.id,r.token_digest,r.registration_version FROM notification_deliveries d
             JOIN notification_jobs j ON j.id=d.job_id
             JOIN notification_device_registrations r ON r.id=d.registration_id
             JOIN auth_sessions s ON s.session_id=r.session_id AND s.revoked_at IS NULL AND s.refresh_expires_at>?
             WHERE ((d.status IN ('PENDING','RETRY_PENDING') AND d.next_attempt_at<=?) OR (d.status='CLAIMED' AND d.lease_until<=?))
             ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT ?""".trimIndent(),
             { rs, _ -> ClaimedDelivery(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getBytes(4), owner, rs.getInt(5) + 1,
-                rs.getTimestamp(6)?.toInstant() ?: now, rs.getString(7) == "CLAIMED") },
+                rs.getTimestamp(6)?.toInstant() ?: claimedAt, rs.getString(7) == "CLAIMED", rs.getLong(8), rs.getString(9), rs.getLong(10)) },
             Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), limit)
         picked.forEach {
             jdbc.update("""UPDATE notification_deliveries SET status='CLAIMED',attempts=?,lease_owner=?,lease_until=? WHERE id=?""".trimIndent(),
                 it.attempts, owner, Timestamp.from(now.plusSeconds(300)), it.id)
             jdbc.update("""INSERT INTO notification_delivery_attempts(delivery_id,attempt_number,lease_owner,claimed_at)
-                VALUES (?,?,?,?)""".trimIndent(), it.id, it.attempts, owner, Timestamp.from(now))
-            jdbc.update("UPDATE notification_jobs SET first_attempt_at=COALESCE(first_attempt_at,?) WHERE id=?", Timestamp.from(now), it.jobId)
+                VALUES (?,?,?,?)""".trimIndent(), it.id, it.attempts, owner, Timestamp.from(claimedAt))
+            jdbc.update("UPDATE notification_jobs SET first_attempt_at=COALESCE(first_attempt_at,?) WHERE id=?", Timestamp.from(claimedAt), it.jobId)
         }
         picked
     })
@@ -214,15 +238,18 @@ class NotificationPersistenceAdapter(
                 PushResult.RETRYABLE_FAILURE -> if (delivery.attempts >= 6 || !now.plusSeconds(retryDelay).isBefore(delivery.firstAttemptAt.plusSeconds(3600)))
                     "FAILED" to null else "RETRY_PENDING" to Timestamp.from(now.plusSeconds(retryDelay))
             }
-            jdbc.update("""UPDATE notification_deliveries SET status=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,
+            val updated = jdbc.update("""UPDATE notification_deliveries SET status=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,
                 accepted_at=?,failed_at=?,last_error_code=? WHERE id=? AND lease_owner=?""".trimIndent(), status, next,
                 if (status == "ACCEPTED") Timestamp.from(now) else null,
                 if (status == "FAILED") Timestamp.from(now) else null, outcome.result.name, delivery.id, delivery.owner)
+            if (updated != 1) return@execute false
             jdbc.update("""UPDATE notification_delivery_attempts SET result_at=?,result=?,retry_after_seconds=?
                 WHERE delivery_id=? AND attempt_number=? AND lease_owner=?""".trimIndent(), Timestamp.from(now), outcome.result.name,
                 outcome.retryAfterSeconds, delivery.id, delivery.attempts, delivery.owner)
             if (outcome.result == PushResult.INVALID_REGISTRATION) {
-                jdbc.update("""DELETE FROM notification_device_registrations WHERE id=(SELECT registration_id FROM notification_deliveries WHERE id=?)""".trimIndent(), delivery.id)
+                jdbc.update("""DELETE FROM notification_device_registrations
+                    WHERE id=? AND token_digest=? AND registration_version=?""".trimIndent(),
+                    delivery.registrationId, delivery.tokenDigest, delivery.registrationVersion)
             }
             status == "FAILED"
         })
@@ -269,5 +296,15 @@ class NotificationPersistenceAdapter(
         block()
     } catch (error: DataAccessException) {
         throw NotificationStorageException(error)
+    } catch (error: SdkException) {
+        throw NotificationInfrastructureException(error)
+    } catch (error: GeneralSecurityException) {
+        throw NotificationInfrastructureException(error)
+    } catch (error: IOException) {
+        throw NotificationInfrastructureException(error)
+    } catch (error: IllegalArgumentException) {
+        throw NotificationInfrastructureException(error)
+    } catch (error: IllegalStateException) {
+        throw NotificationInfrastructureException(error)
     }
 }

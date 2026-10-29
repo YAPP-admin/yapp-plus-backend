@@ -16,6 +16,8 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -89,14 +91,23 @@ class NotificationStateConflictException : RuntimeException("Notification cannot
 
 @RestControllerAdvice(assignableTypes = [AdminNotificationController::class, NotificationDeviceController::class])
 class NotificationExceptionHandler {
-    @ExceptionHandler(IllegalArgumentException::class)
-    fun badRequest(error: IllegalArgumentException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.badRequest().body(ErrorResponse("INVALID_NOTIFICATION_REQUEST", error.message))
+    @ExceptionHandler(HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class)
+    fun malformedRequest(request: jakarta.servlet.http.HttpServletRequest): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse(if (request.requestURI.contains("/notification-devices/"))
+            "INVALID_NOTIFICATION_DEVICE_REQUEST" else "INVALID_NOTIFICATION_REQUEST", "Notification request is invalid."))
 
-    @ExceptionHandler(NotificationIdempotencyConflictException::class, NotificationDeviceConflictException::class,
-        NotificationStateConflictException::class)
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun badRequest(error: IllegalArgumentException, request: jakarta.servlet.http.HttpServletRequest): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse(if (request.requestURI.contains("/notification-devices/"))
+            "INVALID_NOTIFICATION_DEVICE_REQUEST" else "INVALID_NOTIFICATION_REQUEST", error.message))
+
+    @ExceptionHandler(NotificationIdempotencyConflictException::class, NotificationStateConflictException::class)
     fun conflict(error: RuntimeException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("NOTIFICATION_CONFLICT", error.message))
+
+    @ExceptionHandler(NotificationDeviceConflictException::class)
+    fun deviceConflict(error: NotificationDeviceConflictException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("NOTIFICATION_DEVICE_CONFLICT", error.message))
 
     @ExceptionHandler(NotificationNotFoundException::class)
     fun notFound(error: NotificationNotFoundException): ResponseEntity<ErrorResponse> =
@@ -106,7 +117,8 @@ class NotificationExceptionHandler {
     fun unauthorized(error: NotificationSessionInvalidException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse("AUTHENTICATION_FAILED", error.message))
 
-    @ExceptionHandler(NotificationUnavailableException::class, NotificationStorageException::class, IllegalStateException::class)
+    @ExceptionHandler(NotificationUnavailableException::class, NotificationStorageException::class,
+        NotificationInfrastructureException::class, IllegalStateException::class)
     fun unavailable(error: RuntimeException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("NOTIFICATION_UNAVAILABLE", error.message))
 }

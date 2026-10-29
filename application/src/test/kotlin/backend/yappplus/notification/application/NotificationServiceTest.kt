@@ -48,5 +48,12 @@ class NotificationServiceTest : BehaviorSpec({
                 port.registered shouldBe true
             }
         }
+        `when`("FCM 토큰에 제어 문자가 있으면") {
+            then("영속화 전에 거부한다") {
+                shouldThrow<IllegalArgumentException> {
+                    service.register(DeviceRegistrationCommand(1, UUID.randomUUID(), "fid_1", DevicePlatform.ANDROID, "token\u0000value"))
+                }
+            }
+        }
     }
 })

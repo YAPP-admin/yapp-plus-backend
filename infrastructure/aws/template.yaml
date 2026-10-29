@@ -73,6 +73,12 @@ Parameters:
   NotificationFirebaseSecretArn:
     Type: String
     Default: ""
+  NotificationDevAllowlistSecretArn:
+    Type: String
+    Default: ""
+  NotificationExpectedFirebaseProjectId:
+    Type: String
+    Default: ""
   CorsAllowedOrigins:
     Type: String
     AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004|https://yapp-plus-web[.]vercel[.]app)$'
@@ -83,6 +89,7 @@ Conditions:
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
   NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
   HasPreviousNotificationHmacSecret: !Not [!Equals [!Ref NotificationPreviousHmacSecretArn, ""]]
+  HasNotificationDevAllowlistSecret: !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
 
 Resources:
   ImageBucket:
@@ -251,6 +258,7 @@ Resources:
                   Resource:
                     - !Ref NotificationHmacSecretArn
                     - !Ref NotificationFirebaseSecretArn
+                    - !If [HasNotificationDevAllowlistSecret, !Ref NotificationDevAllowlistSecretArn, !Ref "AWS::NoValue"]
                     - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
           - !Ref "AWS::NoValue"
       Tags:
@@ -299,6 +307,9 @@ Resources:
           NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
           NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
+          NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
+          ENVIRONMENT: !Ref Environment
       Tags:
         Project: yappplus
         Environment: !Ref Environment
@@ -565,6 +576,7 @@ Resources:
                 Resource:
                   - !Ref NotificationHmacSecretArn
                   - !Ref NotificationFirebaseSecretArn
+                  - !If [HasNotificationDevAllowlistSecret, !Ref NotificationDevAllowlistSecretArn, !Ref "AWS::NoValue"]
                   - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
 
   NotificationDispatchFunction:
@@ -604,6 +616,8 @@ Resources:
           NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
           NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
+          NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
 
   NotificationDispatchScheduleRole:
     Type: AWS::IAM::Role
@@ -688,6 +702,23 @@ Resources:
       AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-failed"
       Namespace: Yappplus/Notifications
       MetricName: NotificationFinalFailures
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  NotificationDispatchSafetyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-safety"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationSafetyBlocked
       Dimensions:
         - Name: Environment
           Value: !Ref Environment

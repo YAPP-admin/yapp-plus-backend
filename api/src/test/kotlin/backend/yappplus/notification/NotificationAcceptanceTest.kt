@@ -16,8 +16,13 @@ import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.security.MessageDigest
+import java.sql.Timestamp
+import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(classes = [YappplusApplication::class], properties = [
     "yappplus.notification.send-enabled=true",
@@ -61,4 +66,39 @@ internal class NotificationAcceptanceTest @Autowired constructor(
             }
         }
     }
+
+    given("로그인 세션의 기기 등록 요청이 있으면") {
+        then("인증·형식 오류와 암호화 설정 부재를 HTTP 계약으로 반환한다") {
+            val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
+                VALUES ('알림기기회원','+821099998603','APPLE','notify-device-http') RETURNING id""".trimIndent(), Long::class.java)!!
+            val session = UUID.randomUUID()
+            val accessToken = "notify-device-access"
+            val now = Instant.now()
+            jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
+                VALUES (?,?,?,?,?,?)""".trimIndent(), session, user, sha256ForNotificationTest(accessToken),
+                "e".repeat(64), Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(86400)))
+            val path = "/api/users/me/notification-devices/fid_8603"
+            try {
+                mvc.perform(put(path).contentType("application/json")
+                    .content("""{"platform":"ANDROID","registrationToken":"token-1"}"""))
+                    .andExpect(status().isUnauthorized)
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken").contentType("application/json")
+                    .content("""{"platform":"ANDROID","registrationToken":"token\u0000bad"}"""))
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_NOTIFICATION_DEVICE_REQUEST"))
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken").contentType("application/json")
+                    .content("""{"platform":"UNKNOWN","registrationToken":"token-1"}"""))
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_NOTIFICATION_DEVICE_REQUEST"))
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken").contentType("application/json")
+                    .content("""{"platform":"ANDROID","registrationToken":"token-1"}"""))
+                    .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("NOTIFICATION_UNAVAILABLE"))
+            } finally {
+                jdbc.update("DELETE FROM notification_device_registrations WHERE user_id=?", user)
+                jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", user)
+                jdbc.update("DELETE FROM users WHERE id=?", user)
+            }
+        }
+    }
 })
+
+private fun sha256ForNotificationTest(value: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

@@ -27,6 +27,7 @@ class NotificationDispatchLambdaHandler internal constructor(
         var pending = 0L
         var oldestDelaySeconds = 0L
         var recoveredLeases = 0
+        var safetyBlocked = 0
         do {
             val result = service.dispatch(100)
             processed += result.processed
@@ -35,9 +36,10 @@ class NotificationDispatchLambdaHandler internal constructor(
             pending = result.pending
             oldestDelaySeconds = result.oldestDelaySeconds
             recoveredLeases += result.recoveredLeases
+            safetyBlocked += result.safetyBlocked
             if (result.processed < 100 && result.resolved < 10) break
         } while (context.remainingTimeInMillis > 30_000)
-        println("""{"_aws":{"Timestamp":${System.currentTimeMillis()},"CloudWatchMetrics":[{"Namespace":"Yappplus/Notifications","Dimensions":[["Environment"]],"Metrics":[{"Name":"NotificationOverdue","Unit":"Count"},{"Name":"NotificationFinalFailures","Unit":"Count"},{"Name":"NotificationPending","Unit":"Count"},{"Name":"NotificationOldestDelaySeconds","Unit":"Seconds"},{"Name":"NotificationLeaseRecovered","Unit":"Count"}]}]},"Environment":"${System.getenv("ENVIRONMENT") ?: "unknown"}","NotificationOverdue":$overdue,"NotificationFinalFailures":$finalFailures,"NotificationPending":$pending,"NotificationOldestDelaySeconds":$oldestDelaySeconds,"NotificationLeaseRecovered":$recoveredLeases,"Processed":$processed}""")
+        println("""{"_aws":{"Timestamp":${System.currentTimeMillis()},"CloudWatchMetrics":[{"Namespace":"Yappplus/Notifications","Dimensions":[["Environment"]],"Metrics":[{"Name":"NotificationOverdue","Unit":"Count"},{"Name":"NotificationFinalFailures","Unit":"Count"},{"Name":"NotificationPending","Unit":"Count"},{"Name":"NotificationOldestDelaySeconds","Unit":"Seconds"},{"Name":"NotificationLeaseRecovered","Unit":"Count"},{"Name":"NotificationSafetyBlocked","Unit":"Count"}]}]},"Environment":"${System.getenv("ENVIRONMENT") ?: "unknown"}","NotificationOverdue":$overdue,"NotificationFinalFailures":$finalFailures,"NotificationPending":$pending,"NotificationOldestDelaySeconds":$oldestDelaySeconds,"NotificationLeaseRecovered":$recoveredLeases,"NotificationSafetyBlocked":$safetyBlocked,"Processed":$processed}""")
         output.write("{\"processed\":$processed,\"overdue\":$overdue}".toByteArray())
     }
 
