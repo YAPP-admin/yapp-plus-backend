@@ -2,6 +2,8 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
+import backend.yappplus.user.GenerationRosterRole
+import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.Position
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -70,6 +72,14 @@ internal class MemberReviewHistoryJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(name = "role", length = 20, updatable = false)
     var role: MemberRole? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "roster_role_snapshot", length = 20, updatable = false)
+    var rosterRoleSnapshot: GenerationRosterRole? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "selected_membership_status", length = 20, updatable = false)
+    var selectedMembershipStatus: MembershipStatus? = null,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "position", length = 20, updatable = false)

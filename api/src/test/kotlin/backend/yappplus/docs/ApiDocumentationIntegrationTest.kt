@@ -60,6 +60,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/roster-candidates",
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
+            "/api/admin/generations/{generationId}/roster-registrations",
             "/api/admin/generations/{generationId}/sessions",
             "/api/admin/generations/{generationId}/sessions/{sessionId}",
             "/api/admin/generations/{generationId}/teams",
@@ -284,7 +285,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                     operation.path("responses").fields().forEachRemaining { (statusCode, response) ->
                         if (statusCode.startsWith("4") || statusCode.startsWith("5")) {
                             val ref = response.at("/content/application~1json/schema/\$ref").asText()
-                            check(ref == "#/components/schemas/ErrorResponse") { "$method $path $statusCode: $ref" }
+                            val expected = if (method == "post" && path == "/api/admin/generations/{generationId}/roster-registrations" && statusCode == "422") {
+                                "#/components/schemas/GenerationRosterRegistrationErrorResponse"
+                            } else {
+                                "#/components/schemas/ErrorResponse"
+                            }
+                            check(ref == expected) { "$method $path $statusCode: $ref" }
                         }
                     }
                     if (path.startsWith("/api/admin/") && !(method == "post" && path == "/api/admin/auth/sessions")) {
@@ -297,6 +303,22 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val codes = document.at("/components/schemas/ErrorResponse/properties/code/enum").map { it.asText() }
         listOf("CURRENT_GENERATION_NOT_FOUND", "SESSION_DATE_CONFLICT", "STAFF_AUTHENTICATION_FAILED", "MEMBER_CONFLICT", "POST_NOT_FOUND")
             .forEach { check(it in codes) { "ErrorResponse.code에서 $it 누락" } }
+    }
+
+    test("명단 일괄 등록 OpenAPI는 네 역할과 행별 422 오류를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations/{generationId}/roster-registrations").path("post")
+        check(!operation.isMissingNode)
+        check(operation.at("/responses/201").isMissingNode.not())
+        check(operation.at("/responses/401/description").asText() == "STAFF_AUTHENTICATION_FAILED")
+        check(operation.at("/responses/422/description").asText() == "ROSTER_VALIDATION_FAILED")
+        check(operation.at("/responses/422/content/application~1json/schema/\$ref").asText() == "#/components/schemas/GenerationRosterRegistrationErrorResponse")
+        val roleValues = document.at("/components/schemas/GenerationRosterEntryRequest/properties/role/enum").map { it.asText() }
+        check(roleValues == listOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED")) {
+            document.at("/components/schemas/GenerationRosterEntryRequest/properties/role").toString()
+        }
+        val approvalValues = document.at("/components/schemas/ApproveMemberRequest/properties/role/enum").map { it.asText() }
+        check(approvalValues == roleValues)
     }
 
     test("필수 필드와 nullable enum이 생성 타입에서 모순되지 않는다") {

@@ -11,6 +11,7 @@ import backend.yappplus.user.MemberRole
 import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.Position
+import backend.yappplus.user.GenerationRosterRole
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -91,6 +92,92 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
                     String::class.java,
                     memberId,
                 ) shouldBe "SERVER"
+            }
+        }
+    }
+
+    given("명단 역할과 다른 최종 기수 상태를 선택한 가입 대기 Member") {
+        `when`("Staff가 DEFERRED로 명단 승인하면") {
+            val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "deferred-reviewer")
+            val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000018", "deferred-applicant")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+            val generationId = insertApprovalGeneration(jdbcTemplate, 150)
+            val rosterEntryId = requireNotNull(jdbcTemplate.queryForObject(
+                """INSERT INTO generation_roster_entries
+                   (generation_id, name, phone_number, position, roster_role, status, registered_by_staff_id)
+                   VALUES (?, '테스트 회원', '+821010000018', 'SERVER', 'COMPLETED_MEMBER', 'AVAILABLE', ?)
+                   RETURNING id""".trimIndent(),
+                Long::class.java, generationId, reviewerStaffId,
+            ))
+
+            val detail = memberApprovalPort.approve(
+                ApproveMemberCommand(
+                    memberId = MemberId(memberId),
+                    approvalType = MemberApprovalType.ROSTER,
+                    role = MemberRole.PLAYER,
+                    position = null,
+                    phoneNumber = null,
+                    generationId = null,
+                    rosterEntryId = rosterEntryId,
+                    selectedMembershipStatus = MembershipStatus.DEFERRED,
+                ),
+                reviewerStaffId,
+                approvedAt,
+            )
+
+            then("PLAYER 진입 경로와 DEFERRED 최종 상태 및 두 역할 snapshot을 남긴다") {
+                detail.role shouldBe MemberRole.PLAYER
+                detail.memberships.single().joinedAs shouldBe MembershipEntryRole.PLAYER
+                detail.memberships.single().status shouldBe MembershipStatus.DEFERRED
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM membership_status_histories h JOIN memberships m ON m.id = h.membership_id WHERE m.member_id = ? AND h.previous_status = 'PLAYER' AND h.changed_status = 'DEFERRED'",
+                    Int::class.java, memberId,
+                ) shouldBe 1
+                jdbcTemplate.queryForObject(
+                    "SELECT roster_role_snapshot FROM member_review_histories WHERE member_id = ? AND event_type = 'APPROVED_WITH_ROSTER'",
+                    String::class.java, memberId,
+                ) shouldBe GenerationRosterRole.COMPLETED_MEMBER.name
+                jdbcTemplate.queryForObject(
+                    "SELECT selected_membership_status FROM member_review_histories WHERE member_id = ? AND event_type = 'APPROVED_WITH_ROSTER'",
+                    String::class.java, memberId,
+                ) shouldBe MembershipStatus.DEFERRED.name
+            }
+        }
+    }
+
+    given("수동 승인으로 활동 완료 상태를 선택한 가입 대기 Member") {
+        `when`("Staff가 COMPLETED_MEMBER로 승인하면") {
+            val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "completed-reviewer")
+            val applicantUserId = insertApprovalUser(jdbcTemplate, "+821010000019", "completed-applicant")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, applicantUserId)
+            val generationId = insertApprovalGeneration(jdbcTemplate, 151)
+
+            val detail = memberApprovalPort.approve(
+                ApproveMemberCommand(
+                    memberId = MemberId(memberId),
+                    approvalType = MemberApprovalType.MANUAL,
+                    role = MemberRole.PLAYER,
+                    position = Position.SERVER,
+                    phoneNumber = null,
+                    generationId = generationId,
+                    rosterEntryId = null,
+                    selectedMembershipStatus = MembershipStatus.COMPLETED_MEMBER,
+                ),
+                reviewerStaffId,
+                approvedAt,
+            )
+
+            then("PLAYER 진입 경로와 완료 상태 전이 이력을 함께 남긴다") {
+                detail.memberships.single().joinedAs shouldBe MembershipEntryRole.PLAYER
+                detail.memberships.single().status shouldBe MembershipStatus.COMPLETED_MEMBER
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM membership_status_histories h JOIN memberships m ON m.id = h.membership_id WHERE m.member_id = ? AND h.previous_status = 'PLAYER' AND h.changed_status = 'COMPLETED_MEMBER'",
+                    Int::class.java, memberId,
+                ) shouldBe 1
+                jdbcTemplate.queryForObject(
+                    "SELECT selected_membership_status FROM member_review_histories WHERE member_id = ? AND event_type = 'APPROVED_MANUALLY'",
+                    String::class.java, memberId,
+                ) shouldBe MembershipStatus.COMPLETED_MEMBER.name
             }
         }
     }

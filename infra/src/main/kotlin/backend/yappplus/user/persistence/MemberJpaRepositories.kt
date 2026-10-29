@@ -38,6 +38,8 @@ internal interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 
 internal interface MemberReviewHistoryJpaRepository : JpaRepository<MemberReviewHistoryJpaEntity, Long>
 
+internal interface MembershipStatusHistoryJpaRepository : JpaRepository<MembershipStatusHistoryJpaEntity, Long>
+
 internal interface GenerationRosterEntryJpaRepository : JpaRepository<GenerationRosterEntryJpaEntity, Long> {
     fun findByGenerationIdAndNameAndPhoneNumberAndStatus(
         generationId: Long,

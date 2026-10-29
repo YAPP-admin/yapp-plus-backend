@@ -3,6 +3,7 @@ package backend.yappplus.member.application
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
+import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.Position
@@ -48,6 +49,7 @@ data class RosterCandidateView(
     val phoneNumber: String,
     val generationId: Long,
     val position: Position?,
+    val role: GenerationRosterRole? = null,
 )
 
 enum class MemberApprovalType {
@@ -63,6 +65,7 @@ data class ApproveMemberCommand(
     val phoneNumber: String?,
     val generationId: Long?,
     val rosterEntryId: Long?,
+    val selectedMembershipStatus: MembershipStatus? = null,
 )
 
 data class RejectMemberCommand(

@@ -16,17 +16,34 @@ enum class GenerationRosterEntryStatus {
     CANCELLED,
 }
 
+enum class GenerationRosterRole {
+    PLAYER,
+    OB,
+    COMPLETED_MEMBER,
+    DEFERRED,
+}
+
 class GenerationRosterEntry(
     val id: GenerationRosterEntryId? = null,
     val generationId: GenerationId,
-    val name: String,
+    name: String,
     val phoneNumber: PhoneNumber,
-    val position: Position? = null,
+    position: Position,
+    role: GenerationRosterRole,
     val registeredByStaffId: StaffId,
     status: GenerationRosterEntryStatus = GenerationRosterEntryStatus.AVAILABLE,
     matchedAt: Instant? = null,
     cancelledAt: Instant? = null,
 ) {
+    var name: String = name
+        private set
+
+    var position: Position = position
+        private set
+
+    var role: GenerationRosterRole = role
+        private set
+
     var status: GenerationRosterEntryStatus = status
         private set
 
@@ -52,6 +69,17 @@ class GenerationRosterEntry(
         require(status == GenerationRosterEntryStatus.AVAILABLE) { "Only an available roster entry can be cancelled." }
         status = GenerationRosterEntryStatus.CANCELLED
         this.cancelledAt = cancelledAt
+    }
+
+    fun correct(name: String, position: Position, role: GenerationRosterRole): Boolean {
+        require(status == GenerationRosterEntryStatus.AVAILABLE) { "Only an available roster entry can be corrected." }
+        require(name.isNotBlank()) { "Generation roster name must not be blank." }
+        require(name.length <= MAX_NAME_LENGTH) { "Generation roster name must be $MAX_NAME_LENGTH characters or fewer." }
+        if (this.name == name && this.position == position && this.role == role) return false
+        this.name = name
+        this.position = position
+        this.role = role
+        return true
     }
 
     private fun validateState() {

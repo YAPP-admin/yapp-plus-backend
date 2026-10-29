@@ -1,6 +1,7 @@
 package backend.yappplus.user.persistence
 
 import backend.yappplus.user.GenerationRosterEntryStatus
+import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.MembershipApplicationStatus
 import backend.yappplus.user.Position
 import jakarta.persistence.Column
@@ -37,6 +38,10 @@ internal class GenerationRosterEntryJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(name = "position", length = 20)
     var position: Position? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "roster_role", length = 20)
+    var rosterRole: GenerationRosterRole? = null,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)

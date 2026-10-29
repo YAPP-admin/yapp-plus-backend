@@ -248,7 +248,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 staffActorColumnCount shouldBe 17
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 18
+                staffForeignKeyCount shouldBe 20
             }
         }
 

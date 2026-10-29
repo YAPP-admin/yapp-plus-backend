@@ -31,6 +31,25 @@ class GenerationRosterEntryTest : BehaviorSpec({
                 }
             }
         }
+        `when`("이름·직군·역할을 정정하면") {
+            then("새 값이 반영되고 동일한 정정은 변경 없음으로 판정된다") {
+                val roster = aRosterEntry()
+                roster.correct("수정된 이름", Position.DESIGN, GenerationRosterRole.DEFERRED) shouldBe true
+                roster.name shouldBe "수정된 이름"
+                roster.position shouldBe Position.DESIGN
+                roster.role shouldBe GenerationRosterRole.DEFERRED
+                roster.correct("수정된 이름", Position.DESIGN, GenerationRosterRole.DEFERRED) shouldBe false
+            }
+        }
+        `when`("매칭된 명단을 정정하면") {
+            then("매칭 상태를 보존하고 정정을 거절한다") {
+                val roster = aRosterEntry()
+                roster.markMatched(changedAt)
+                shouldThrow<IllegalArgumentException> {
+                    roster.correct("수정된 이름", Position.DESIGN, GenerationRosterRole.OB)
+                }
+            }
+        }
     }
 })
 
@@ -38,5 +57,7 @@ private fun aRosterEntry() = GenerationRosterEntry(
     generationId = GenerationId(29),
     name = "플레이어",
     phoneNumber = PhoneNumber("+821012345678"),
+    position = Position.PM,
+    role = GenerationRosterRole.PLAYER,
     registeredByStaffId = StaffId(2),
 )

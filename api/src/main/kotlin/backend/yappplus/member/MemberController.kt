@@ -5,6 +5,7 @@ import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberApprovalService
 import backend.yappplus.member.application.MemberApprovalType
+import backend.yappplus.member.application.MembershipApprovalSelection
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberDetailView
 import backend.yappplus.member.application.MemberMembershipView
@@ -45,8 +46,8 @@ data class PendingMemberListResponse(
 data class ApproveMemberRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["ROSTER", "MANUAL"])
     val approvalType: MemberApprovalType,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB"])
-    val role: MemberRole,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED"])
+    val role: MembershipApprovalSelection,
     val position: Position? = null,
     val phoneNumber: String? = null,
     val generationId: Long? = null,
@@ -121,11 +122,12 @@ class MemberController(
         ApproveMemberCommand(
             memberId = backend.yappplus.user.MemberId(memberId),
             approvalType = request.approvalType,
-            role = request.role,
+            role = request.role.memberRole,
             position = request.position,
             phoneNumber = request.phoneNumber,
             generationId = request.generationId,
             rosterEntryId = request.rosterEntryId,
+            selectedMembershipStatus = request.role.finalStatus,
         ),
         reviewerStaffId,
     ).toResponse()

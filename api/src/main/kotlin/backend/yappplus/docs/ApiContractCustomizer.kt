@@ -32,7 +32,9 @@ class ApiContractCustomizer {
                 }
             }
             schema.properties?.toMap()?.forEach { (fieldName, property) ->
-                if (property.types?.contains("null") == true && !property.`enum`.isNullOrEmpty() && property.`enum`?.contains(null) != true) {
+                if (name in setOf("RegisterGenerationRosterRequest", "GenerationRosterEntryRequest")) {
+                    property.types = property.types?.filterNot { it == "null" }?.toMutableSet()
+                } else if (property.types?.contains("null") == true && !property.`enum`.isNullOrEmpty() && property.`enum`?.contains(null) != true) {
                     property.types = property.types.filterNot { it == "null" }.toMutableSet()
                     val nullSchema = Schema<Any>().apply { types = mutableSetOf("null") }
                     schema.properties[fieldName] = ComposedSchema().apply { oneOf = listOf(property, nullSchema) }
@@ -53,7 +55,8 @@ class ApiContractCustomizer {
                     errors["401"] = "AUTHENTICATION_FAILED"
                 }
                 operation.responses.filterKeys { it.firstOrNull() in listOf('4', '5') }.forEach { (status, response) ->
-                    if (status != "403" || errors.containsKey(status)) {
+                    if ((status != "403" || errors.containsKey(status)) &&
+                        !(key == "POST /api/admin/generations/{generationId}/roster-registrations" && status == "422")) {
                         setErrorContent(response)
                     }
                 }
@@ -93,6 +96,7 @@ class ApiContractCustomizer {
             "backend.yappplus.session",
             "backend.yappplus.team",
             "backend.yappplus.member",
+            "backend.yappplus.user",
             "backend.yappplus.post",
             "backend.yappplus.attendance",
             "backend.yappplus.member.application",
@@ -101,6 +105,10 @@ class ApiContractCustomizer {
         )
 
         val operationErrors = mapOf(
+            "POST /api/admin/generations/{generationId}/roster-registrations" to mapOf(
+                "400" to "INVALID_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "ROSTER_CONFLICT",
+                "500" to "ROSTER_PERSISTENCE_FAILED",
+            ),
             "GET /api/attendance-history" to mapOf("400" to "INVALID_ATTENDANCE_HISTORY_CURSOR", "409" to "ACTIVE_GENERATION_CONFLICT"),
             "GET /api/attendance-scores/me" to mapOf("403" to "ATTENDANCE_SCORE_NOT_ELIGIBLE", "404" to "CURRENT_GENERATION_NOT_FOUND", "409" to "ACTIVE_GENERATION_CONFLICT", "500" to "ATTENDANCE_SCORE_INCONSISTENT"),
             "POST /api/admin/auth/sessions" to mapOf("400" to "INVALID_STAFF_AUTHENTICATION_REQUEST", "401" to "STAFF_AUTHENTICATION_FAILED"),

@@ -13,12 +13,15 @@ import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationRosterEntryStatus
+import backend.yappplus.user.GenerationId
+import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.Member
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.Membership
 import backend.yappplus.user.PhoneNumber
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
@@ -35,6 +38,7 @@ internal class MemberApprovalPersistenceAdapter(
     private val generationRepository: GenerationJpaRepository,
     private val rosterRepository: GenerationRosterEntryJpaRepository,
     private val membershipRepository: MembershipJpaRepository,
+    private val membershipStatusHistoryRepository: MembershipStatusHistoryJpaRepository,
 ) : MemberApprovalPort {
     @Transactional(readOnly = true)
     override fun findPending(pageSize: Int, cursor: Long?): PendingMemberPage {
@@ -64,12 +68,21 @@ internal class MemberApprovalPersistenceAdapter(
                 phoneNumber = entry.phoneNumber,
                 generationId = entry.generationId,
                 position = entry.position,
+                role = entry.rosterRole,
             )
         }
     }
 
     @Transactional
     override fun approve(command: ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView {
+        val selectedStatus = command.selectedMembershipStatus ?: when (command.role) {
+            MemberRole.PLAYER -> MembershipStatus.PLAYER
+            MemberRole.OB -> MembershipStatus.OB
+        }
+        if (selectedStatus !in APPROVAL_STATUSES ||
+            (command.role == MemberRole.OB) != (selectedStatus == MembershipStatus.OB)) {
+            throw InvalidMemberApprovalException("Approval role and selected membership status do not match.")
+        }
         val userId = memberRepository.findUserId(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
         val user = userRepository.findForUpdate(userId)
@@ -87,6 +100,7 @@ internal class MemberApprovalPersistenceAdapter(
         )
         val generationId: Long?
         val position: Position?
+        var rosterRoleSnapshot: GenerationRosterRole? = null
         when (command.approvalType) {
             MemberApprovalType.ROSTER -> {
                 val rosterEntryId = command.rosterEntryId
@@ -101,6 +115,7 @@ internal class MemberApprovalPersistenceAdapter(
                 }
                 generationId = roster.generationId
                 position = roster.position ?: command.position
+                rosterRoleSnapshot = roster.rosterRole
                 roster.status = GenerationRosterEntryStatus.MATCHED
                 roster.matchedAt = now
                 rosterRepository.save(roster)
@@ -110,8 +125,8 @@ internal class MemberApprovalPersistenceAdapter(
                 if (command.rosterEntryId != null) {
                     throw InvalidMemberApprovalException("rosterEntryId is not allowed for manual approval.")
                 }
-                if (command.role == MemberRole.PLAYER && command.generationId == null) {
-                    throw InvalidMemberApprovalException("generationId is required for PLAYER approval.")
+                if (selectedStatus != MembershipStatus.OB && command.generationId == null) {
+                    throw InvalidMemberApprovalException("generationId is required for this approval status.")
                 }
                 if (command.generationId == null && command.position != null) {
                     throw InvalidMemberApprovalException("generationId is required when position is provided.")
@@ -142,23 +157,48 @@ internal class MemberApprovalPersistenceAdapter(
         if (generation != null) {
             val existing = membershipRepository.findByMember_IdAndGeneration_Id(requireNotNull(entity.id), requireNotNull(generation.id))
             if (existing != null) throw MemberConflictException("Membership already exists for this generation.")
-            val (joinedAs, status) = when (command.role) {
+            val (joinedAs, initialStatus) = when (command.role) {
                 MemberRole.PLAYER -> MembershipEntryRole.PLAYER to MembershipStatus.PLAYER
                 MemberRole.OB -> MembershipEntryRole.OB to MembershipStatus.OB
             }
-            membershipRepository.save(
+            val membership = membershipRepository.saveAndFlush(
                 MembershipJpaEntity(
                     user = entity.user,
                     member = entity,
                     generation = generation,
                     joinedAs = joinedAs,
-                    status = status,
+                    status = initialStatus,
                     position = position,
                     team = null,
                     joinedAt = now,
                     statusChangedAt = now,
                 ),
             )
+            if (selectedStatus != initialStatus) {
+                val domainMembership = Membership(
+                    userId = UserId(requireNotNull(entity.user.id)),
+                    generationId = GenerationId(requireNotNull(generation.id)),
+                    joinedAs = joinedAs,
+                    status = initialStatus,
+                    position = position,
+                    joinedAt = now,
+                )
+                val change = when (selectedStatus) {
+                    MembershipStatus.COMPLETED_MEMBER -> domainMembership.markAsCompletedMember(now)
+                    MembershipStatus.DEFERRED -> domainMembership.defer(now)
+                    else -> throw InvalidMemberApprovalException("Unsupported approval status transition.")
+                }
+                membership.status = change.changedStatus
+                membership.statusChangedAt = change.changedAt
+                membershipStatusHistoryRepository.save(
+                    MembershipStatusHistoryJpaEntity(
+                        membership = membership,
+                        previousStatus = change.previousStatus,
+                        changedStatus = change.changedStatus,
+                        changedAt = change.changedAt,
+                    ),
+                )
+            }
         }
 
         reviewHistoryRepository.save(
@@ -171,6 +211,8 @@ internal class MemberApprovalPersistenceAdapter(
                 },
                 reviewedByStaffId = reviewerStaffId,
                 role = command.role,
+                rosterRoleSnapshot = rosterRoleSnapshot,
+                selectedMembershipStatus = selectedStatus,
                 position = position,
                 generationId = generationId,
                 rosterEntryId = command.rosterEntryId,
@@ -178,6 +220,13 @@ internal class MemberApprovalPersistenceAdapter(
             ),
         )
         return entity.toDetailView(membershipRepository)
+    }
+
+    private companion object {
+        val APPROVAL_STATUSES = setOf(
+            MembershipStatus.PLAYER, MembershipStatus.OB,
+            MembershipStatus.COMPLETED_MEMBER, MembershipStatus.DEFERRED,
+        )
     }
 
     @Transactional

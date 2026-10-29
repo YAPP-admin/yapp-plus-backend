@@ -157,6 +157,7 @@
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
+| `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/users/{userId}/retained-history` | 탈퇴 사용자 보존 사유 이력 조회 |
@@ -495,6 +496,32 @@ version을 요구하지 않는다. Team은 soft delete되고 모든 팀원은 �
 | `409` | `TEAM_VERSION_CONFLICT` | Team version stale |
 | `409` | `TEAM_ASSIGNMENT_STALE` | 후보 조회 후 Membership 소속 변경 |
 
+## 백오피스 기수 명단 일괄 등록
+
+`POST /api/admin/generations/{generationId}/roster-registrations`는 Staff bearer token이 필요하며 명단 저장만 수행한다. 회원 가입 승인은 별도 API로 처리한다. 요청은 한 트랜잭션으로 처리하고 행 오류나 상태 충돌이 있으면 전체 요청을 반영하지 않는다.
+
+```json
+{
+  "generationId": 29,
+  "entries": [
+    {
+      "clientRowId": "row-1",
+      "generationId": 29,
+      "name": "홍길동",
+      "phoneNumber": "010-1234-5678",
+      "position": "SERVER",
+      "role": "PLAYER"
+    }
+  ]
+}
+```
+
+path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,000행이며 `clientRowId`는 요청 안에서 고유한 1~100자 문자열이다. 이름은 trim 후 1~100자, 전화번호는 `010-1234-5678` 형식만 허용하며 서버가 E.164로 정규화한다. `position`은 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE` 중 하나이며 필수다. 명단 `role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 필수다.
+
+동일 기수·전화번호의 `AVAILABLE` 명단은 정정하거나 동일하면 `UNCHANGED`로 기록한다. `MATCHED` 또는 `CANCELLED`이면 전체 요청이 `409`로 실패한다. 성공 시 `201` 응답은 `registrationId`, `generationId`, `rows` 배열, `createdCount`, `updatedCount`, `unchangedCount`를 반환한다. 각 행에는 `clientRowId`, `rosterEntryId`, `action`(`CREATED`/`UPDATED`/`UNCHANGED`)이 있다. 배치와 모든 행의 before/after·처리자·시각이 이력에 남는다. 이력 조회·복구 API는 제공하지 않는다. 계정 탈퇴로 연결 명단이 비식별화되면 행 이력의 이름·전화번호도 같은 트랜잭션에서 비식별화된다.
+
+오류: 잘못된 JSON 구조·path는 `400 INVALID_REQUEST`, 행별 필수값·형식·enum·중복·기수 불일치는 `422 ROSTER_VALIDATION_FAILED`다. 422 본문에는 `fieldErrors[]`의 `rowIndex`, `clientRowId`, `field`, `errorCode`가 포함된다. 없는 기수는 `404 GENERATION_NOT_FOUND`, 사용 불가 명단 또는 동시 삽입 충돌은 `409 ROSTER_CONFLICT`, 분류할 수 없는 저장 실패는 `500 ROSTER_PERSISTENCE_FAILED`다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
 ## 백오피스 멤버십 승인
 
 모든 승인 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 대상 기수와 무관하게 호출할 수 있으며, 토큰이 없거나 유효하지 않으면 `401 STAFF_AUTHENTICATION_FAILED`를 반환한다.
@@ -550,7 +577,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 탈퇴한 계정은 상세 조회에서 `name`과 `phoneNumber`가 `null`, `accountDeleted`가 `true`다. 심사 대기 목록과 명단 후보에서는 제외되며 승인·거절 요청은 `409 MEMBER_CONFLICT`로 거절된다.
 
-`GET /api/admin/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, 원본 전화번호와 상태를 포함한다.
+`GET /api/admin/membership-approvals/{memberId}/roster-candidates?generationId={generationId}`는 해당 기수의 사전 명단에서 이름과 전화번호가 모두 일치하는 `AVAILABLE` 후보를 반환한다. 매칭 후보에는 명단의 `generationId`, `position`, nullable `role`, 원본 전화번호를 포함한다. 레거시 명단은 `role`이 null일 수 있다.
 
 ### 승인
 
@@ -578,9 +605,9 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`role`은 `PLAYER`, `OB` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `PLAYER`는 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `OB`를 제외한 세 값은 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
-명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
+명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. Staff의 네 값 선택은 명단의 원래 `role`과 독립적이다. `PLAYER`/`OB`는 같은 이름의 최종 Membership 상태가 되고, `COMPLETED_MEMBER`/`DEFERRED`는 PLAYER로 가입한 뒤 같은 트랜잭션에서 해당 최종 상태로 전이하며 상태 이력을 남긴다. `Member.role`과 `Membership.joinedAs`는 진입 역할인 PLAYER/OB를 유지한다. 감사 이력에는 명단 원래 역할과 Staff가 선택한 최종 상태를 별도 snapshot으로 남긴다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
 ### 거절
 
