@@ -84,11 +84,28 @@ class AdminPostServiceTest : BehaviorSpec({
             }
         }
     }
+
+    given("삭제 대상 공지에 이미지가 있고 S3 정리가 실패하면") {
+        val port = FakeAdminPostPort().apply {
+            deletionJobs = listOf(PostImageDeletionJob("posts/29/key.png", now.plusSeconds(300)))
+        }
+        val storage = FakeStorage().apply { failPurge = true }
+        val service = service(port, now, storage)
+
+        `when`("관리자가 공지를 삭제하면") {
+            service.delete(29, 100, 1)
+
+            then("논리 삭제는 성공하고 이미지 정리 실패를 재시도 대상으로 기록한다") {
+                storage.purged shouldBe listOf("posts/29/key.png" to false)
+                port.failedKeys shouldBe listOf("posts/29/key.png")
+            }
+        }
+    }
 })
 
-private fun service(port: FakeAdminPostPort, now: Instant) = AdminPostService(
+private fun service(port: FakeAdminPostPort, now: Instant, storage: FakeStorage = FakeStorage()) = AdminPostService(
     port,
-    FakeStorage(),
+    storage,
     PostImageKeyGenerator { _, _ -> "posts/29/key.png" },
     Clock.fixed(now, ZoneOffset.UTC),
 )
@@ -106,12 +123,18 @@ private fun createCommand() = CreateAdminPostCommand(
 )
 
 private class FakeStorage : PostImageStoragePort {
+    var failPurge = false
+    val purged = mutableListOf<Pair<String, Boolean>>()
     override fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration) =
         PresignedPostImageUpload(imageKey, "https://upload.example", Instant.EPOCH.plus(ttl), emptyMap())
     override fun inspect(imageKey: String) = InspectedPostImage("image/png", 1, "checksum")
     override fun readPrefix(imageKey: String, maximumBytes: Int) = byteArrayOf()
     override fun presignGet(imageKey: String, ttl: Duration) = PresignedPostImageDownload("https://read.example", Instant.EPOCH.plus(ttl))
     override fun delete(imageKey: String) = Unit
+    override fun purgeVersions(imageKey: String, removeMarkers: Boolean) {
+        purged += imageKey to removeMarkers
+        if (failPurge) throw PostImageStorageException("S3 error")
+    }
 }
 
 private class FakeAdminPostPort(
@@ -119,6 +142,8 @@ private class FakeAdminPostPort(
 ) : AdminPostPort {
     var created: PersistAdminPostCommand? = null
     var listRows: List<AdminPostListItem> = emptyList()
+    var deletionJobs: List<PostImageDeletionJob> = emptyList()
+    val failedKeys = mutableListOf<String>()
     override fun generationExists(generationId: Long) = true
     override fun findCreatedPostId(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long? = null
     override fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant) = Unit
@@ -127,6 +152,11 @@ private class FakeAdminPostPort(
     override fun create(command: PersistAdminPostCommand): Long { created = command; return 100 }
     override fun findPost(generationId: Long, postId: Long): Post? = null
     override fun update(command: PersistAdminPostUpdateCommand) = Unit
+    override fun deletePost(generationId: Long, postId: Long, actorStaffId: Long, deletedAt: Instant) = deletionJobs
+    override fun claimPostImageDeletionJobs(now: Instant, limit: Int) = emptyList<PostImageDeletionJob>()
+    override fun markPostImageDeletionChecked(imageKey: String, checkedAt: Instant, nextCheckAt: Instant) = Unit
+    override fun markPostImageDeletionFailed(imageKey: String, failedAt: Instant) { failedKeys += imageKey }
+    override fun countOverduePostImageDeletionJobs(now: Instant) = 0L
     override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int) = listRows
     override fun countPosts(generationId: Long, categoryCode: PostCategoryCode?) = listRows.size.toLong()
     override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? = null

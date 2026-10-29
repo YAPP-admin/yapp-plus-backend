@@ -105,6 +105,36 @@ internal class StaffAuthAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("로그인한 Staff와 게시된 공지") {
+        val accessToken = objectMapper.readTree(
+            login(mockMvc, "acceptance-staff", "correct-password").andReturn().response.contentAsString,
+        )["accessToken"].asText()
+        val generationId = insertGeneration(jdbcTemplate, 9103)
+        val staffId = jdbcTemplate.queryForObject("SELECT id FROM staff WHERE login_id = 'acceptance-staff'", Long::class.java)!!
+        val postId = jdbcTemplate.queryForObject(
+            """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind, audience_group, title,
+                content_markdown, published_at, created_at, updated_at)
+                VALUES (?, ?, 'SESSION', 'GROUP', 'ALL_USERS', '삭제할 공지', '본문', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(),
+            Long::class.java, generationId, staffId,
+        )!!
+
+        `when`("공지를 두 번 삭제하면") {
+            mockMvc.perform(delete("/api/admin/generations/$generationId/posts/$postId").staffBearer(accessToken))
+                .andExpect(status().isNoContent)
+            mockMvc.perform(delete("/api/admin/generations/$generationId/posts/$postId").staffBearer(accessToken))
+                .andExpect(status().isNoContent)
+
+            then("관리자 상세에서 숨기고 삭제 감사 정보를 보존한다") {
+                mockMvc.perform(get("/api/admin/generations/$generationId/posts/$postId").staffBearer(accessToken))
+                    .andExpect(status().isNotFound)
+                    .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"))
+                org.junit.jupiter.api.Assertions.assertNotNull(jdbcTemplate.queryForObject(
+                    "SELECT deleted_at FROM posts WHERE id = ?", java.sql.Timestamp::class.java, postId,
+                ))
+            }
+        }
+    }
+
     given("Staff 로그인 공개 경로") {
         then("정확한 POST 경로 외에는 인증 우회를 허용하지 않는다") {
             mockMvc.perform(post("/api/admin/auth/sessions/"))

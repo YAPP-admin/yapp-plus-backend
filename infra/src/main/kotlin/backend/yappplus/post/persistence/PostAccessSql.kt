@@ -14,7 +14,7 @@ internal object PostAccessSql {
         "EXISTS (SELECT 1 FROM members approved_member WHERE approved_member.user_id = $user AND approved_member.review_status = 'APPROVED')"
 
     fun visible(post: String, user: String): String = """(
-        ${activeUser(user)} AND ${notWithdrawn(user)} AND (
+        $post.deleted_at IS NULL AND ${activeUser(user)} AND ${notWithdrawn(user)} AND (
             ($post.audience_kind = 'GROUP' AND $post.audience_group = 'ALL_USERS' AND ${approved(user)})
             OR (($post.audience_kind <> 'GROUP' OR $post.audience_group <> 'ALL_USERS') AND
                 EXISTS (SELECT 1 FROM post_recipients visible_recipient

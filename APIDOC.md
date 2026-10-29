@@ -418,6 +418,20 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 
 제목·본문·이미지만 수정한다. 제거한 이미지는 즉시 상세에서 제외하고 `DETACHED` 전환 시각으로부터 7일 뒤 정리 대상으로 만든다. `ATTACHED` 이미지는 자동 만료하지 않는다. 정리 작업 실행 주기는 삭제 기준이 아니며 각 객체의 `cleanupAfter`가 지난 미연결 객체만 삭제한다.
 
+### 공지 삭제
+
+`DELETE /api/admin/generations/{generationId}/posts/{postId}`
+
+Staff Bearer 인증이 필수다. `generationId`와 `postId`는 양의 정수 path parameter다. 요청 body, query parameter, cookie 및 추가 header는 없다. 게시 시점과 무관하게 삭제할 수 있다.
+
+존재하는 공지와 이미 삭제된 공지를 삭제하면 모두 `204 No Content`이며 응답 body와 `Content-Type`은 없다. `204`는 DB 논리 삭제 완료를 뜻한다. 과제 상세·발행 수신자·읽음·생성 이력은 내부 감사 기록으로 남지만 일반 API에서는 보이지 않는다. 복구 API는 없다.
+
+삭제된 공지는 어드민·사용자 목록과 목록의 총건수에서 제외한다. 어드민·사용자 상세, 수신자 현황, 공지 수정, 사용자 읽음 처리는 `404 POST_NOT_FOUND`다. 삭제된 공지의 기존 `Idempotency-Key`로 작성 요청을 반복하면 `409 POST_IDEMPOTENCY_CONFLICT`이며 재노출·재생성하지 않는다.
+
+첨부 이미지는 삭제 요청에서 S3 모든 버전 제거를 시도한다. S3 오류나 기존에 발급된 PUT URL의 늦은 완료로 남거나 재생성된 객체는 별도 정리 작업이 반복 확인한다. 따라서 `204`는 S3 물리 삭제 완료를 보증하지 않는다. 이미 발급된 GET URL은 S3 오류 중 최대 유효기간 동안 접근될 수 있다.
+
+오류: `400 INVALID_POST_REQUEST`(잘못된 path 값), `401 STAFF_AUTHENTICATION_FAILED`(Staff 인증 실패), `404 GENERATION_NOT_FOUND`(기수 없음) 또는 `POST_NOT_FOUND`(해당 기수의 공지 없음). 오류 응답은 공통 `ErrorResponse` JSON이다.
+
 ### 공지 오류
 
 | HTTP status | code | 의미 |
@@ -427,7 +441,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 | `400` | `INVALID_POST_IMAGE` | 이미지 개수·MIME·크기·checksum·signature·상태 오류 |
 | `400` | `EMPTY_POST_AUDIENCE` | 발행 시점 수신자 0명 |
 | `404` | `POST_NOT_FOUND` | 해당 기수 공지 없음 |
-| `409` | `POST_IDEMPOTENCY_CONFLICT` | 같은 Idempotency-Key에 다른 payload 사용 |
+| `409` | `POST_IDEMPOTENCY_CONFLICT` | 같은 Idempotency-Key에 다른 payload 사용 또는 삭제된 공지의 키 재사용 |
 | `409` | `POST_IMAGE_CONFLICT` | 이미지 key 소유권 또는 귀속 상태 충돌 |
 | `503` | `POST_IMAGE_STORAGE_FAILED` | AWS S3 저장·검증 실패 |
 

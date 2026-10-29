@@ -11,7 +11,14 @@ import software.amazon.awssdk.core.checksums.RequestChecksumCalculation
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
+import software.amazon.awssdk.services.s3.model.DeleteMarkerEntry
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
+import software.amazon.awssdk.services.s3.model.DeleteObjectResponse
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsResponse
+import software.amazon.awssdk.services.s3.model.ObjectVersion
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.Base64
 
@@ -76,6 +83,53 @@ class S3PostImageStorageAdapterTest : FunSpec({
 
         download.url shouldContain "yappplus-test-images"
         download.url shouldContain "posts/1/image.png"
+    }
+
+    test("공지 이미지 삭제는 마커를 먼저 만들고 모든 버전을 지운 뒤 늦은 재업로드도 재검사한다") {
+        val key = "posts/1/image.png"
+        val versions = mutableListOf("v1", "v2")
+        val markers = mutableListOf<String>()
+        val events = mutableListOf<String>()
+        val fake = Proxy.newProxyInstance(S3Client::class.java.classLoader, arrayOf(S3Client::class.java)) { _, method, args ->
+            when (method.name) {
+                "deleteObject" -> {
+                    val request = args!![0] as DeleteObjectRequest
+                    check(request.key() == key)
+                    val versionId = request.versionId()
+                    if (versionId == null) {
+                        markers += "m${markers.size + 1}"
+                        events += "marker"
+                    } else {
+                        versions.remove(versionId)
+                        markers.remove(versionId)
+                        events += "delete:$versionId"
+                    }
+                    DeleteObjectResponse.builder().build()
+                }
+                "listObjectVersions" -> {
+                    val request = args!![0] as ListObjectVersionsRequest
+                    check(request.prefix() == key)
+                    ListObjectVersionsResponse.builder()
+                        .versions(versions.map { ObjectVersion.builder().key(key).versionId(it).build() })
+                        .deleteMarkers(markers.map { DeleteMarkerEntry.builder().key(key).versionId(it).build() })
+                        .isTruncated(false)
+                        .build()
+                }
+                else -> error("예상하지 못한 S3 호출: ${method.name}")
+            }
+        } as S3Client
+        val adapter = S3PostImageStorageAdapter(fake, presigner, "yappplus-test-images")
+
+        adapter.purgeVersions(key, removeMarkers = false)
+        events.first() shouldBe "marker"
+        versions shouldBe emptyList()
+        markers.isNotEmpty() shouldBe true
+
+        versions += "late-upload"
+        adapter.purgeVersions(key, removeMarkers = true)
+        versions shouldBe emptyList()
+        markers shouldBe emptyList()
+        ("delete:late-upload" in events) shouldBe true
     }
 })
 

@@ -17,6 +17,7 @@ import software.amazon.awssdk.services.s3.model.ChecksumMode
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest
@@ -106,6 +107,45 @@ internal class S3PostImageStorageAdapter(
             requireBucket()
             s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(imageKey).build())
         }
+    }
+
+    override fun purgeVersions(imageKey: String, removeMarkers: Boolean) = storageCall {
+        requireBucket()
+        require(imageKey.startsWith("posts/")) { "Only post image keys may be purged." }
+        // Hide versionless presigned GETs before deleting any older version.
+        s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(imageKey).build())
+        repeat(3) {
+            val versions = listExactVersions(imageKey)
+            versions.first.forEach { versionId ->
+                s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(imageKey).versionId(versionId).build())
+            }
+            if (removeMarkers) {
+                versions.second.forEach { versionId ->
+                    s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(imageKey).versionId(versionId).build())
+                }
+            }
+            val remaining = listExactVersions(imageKey)
+            if (remaining.first.isEmpty() && (!removeMarkers || remaining.second.isEmpty())) return@storageCall
+        }
+        throw PostImageStorageException("공지 이미지 버전 삭제를 확인할 수 없습니다.")
+    }
+
+    private fun listExactVersions(imageKey: String): Pair<List<String>, List<String>> {
+        val versions = mutableListOf<String>()
+        val markers = mutableListOf<String>()
+        var keyMarker: String? = null
+        var versionIdMarker: String? = null
+        do {
+            val page = s3.listObjectVersions(
+                ListObjectVersionsRequest.builder().bucket(bucket).prefix(imageKey)
+                    .keyMarker(keyMarker).versionIdMarker(versionIdMarker).build(),
+            )
+            page.versions().filter { it.key() == imageKey }.forEach { versions += it.versionId() }
+            page.deleteMarkers().filter { it.key() == imageKey }.forEach { markers += it.versionId() }
+            keyMarker = page.nextKeyMarker()
+            versionIdMarker = page.nextVersionIdMarker()
+        } while (page.isTruncated == true)
+        return versions to markers
     }
 
     private fun requireBucket() {

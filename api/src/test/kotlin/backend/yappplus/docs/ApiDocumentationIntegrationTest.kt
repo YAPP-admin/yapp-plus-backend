@@ -291,6 +291,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.at("/responses/404/description").asText() == "POST_NOT_FOUND")
     }
 
+    test("관리자 공지 삭제 OpenAPI는 204 무본문과 인증·조회 오류를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations/{generationId}/posts/{postId}").path("delete")
+        check(!operation.isMissingNode)
+        check(operation.path("parameters").any { it.path("name").asText() == "generationId" && it.path("required").asBoolean() })
+        check(operation.path("parameters").any { it.path("name").asText() == "postId" && it.path("required").asBoolean() })
+        check(!operation.has("requestBody"))
+        check(!operation.path("responses").path("204").has("content"))
+        check(operation.at("/responses/400/description").asText() == "INVALID_POST_REQUEST")
+        check(operation.at("/responses/401/description").asText() == "STAFF_AUTHENTICATION_FAILED")
+        check(operation.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND|POST_NOT_FOUND")
+        check(operation.path("security").any { it.has("staffBearerAuth") })
+    }
+
     test("오류 응답은 ErrorResponse를 사용하고 이전 Staff 권한 오류는 없다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         document.path("paths").fields().forEachRemaining { (path, pathItem) ->

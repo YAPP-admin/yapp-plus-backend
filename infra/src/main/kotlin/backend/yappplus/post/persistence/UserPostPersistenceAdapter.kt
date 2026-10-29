@@ -36,7 +36,7 @@ internal class UserPostPersistenceAdapter(
     override fun findVisibleDetail(userId: Long, postId: Long): UserPostDetailRecord? {
         val sql = """WITH viewer AS (SELECT ?::bigint AS user_id),
             authorized_post AS MATERIALIZED (
-                SELECT p.id, p.category_code, p.title, p.content_markdown, p.created_at, p.audience_kind, p.audience_group
+                SELECT p.id, p.category_code, p.title, p.content_markdown, p.created_at, p.audience_kind, p.audience_group, p.deleted_at
                 FROM posts p CROSS JOIN viewer v
                 WHERE p.id = ? AND ${PostAccessSql.visible("p", "v.user_id")}
             ), read_stats AS (

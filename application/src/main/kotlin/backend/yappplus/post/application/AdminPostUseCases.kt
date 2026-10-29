@@ -49,6 +49,7 @@ data class StoredPostImage(
 data class InspectedPostImage(val contentType: String, val sizeBytes: Long, val checksumSha256: String)
 data class PresignedPostImageDownload(val url: String, val expiresAt: Instant)
 data class CleanupPostImage(val imageKey: String)
+data class PostImageDeletionJob(val imageKey: String, val uploadExpiresAt: Instant)
 
 interface PostImageStoragePort {
     fun presignPut(imageKey: String, contentType: String, checksumSha256: String, ttl: Duration): PresignedPostImageUpload
@@ -56,6 +57,7 @@ interface PostImageStoragePort {
     fun readPrefix(imageKey: String, maximumBytes: Int): ByteArray
     fun presignGet(imageKey: String, ttl: Duration): PresignedPostImageDownload
     fun delete(imageKey: String)
+    fun purgeVersions(imageKey: String, removeMarkers: Boolean) = delete(imageKey)
 }
 
 fun interface PostImageKeyGenerator {
@@ -159,6 +161,11 @@ interface AdminPostPort {
     fun create(command: PersistAdminPostCommand): Long
     fun findPost(generationId: Long, postId: Long): Post?
     fun update(command: PersistAdminPostUpdateCommand)
+    fun deletePost(generationId: Long, postId: Long, actorStaffId: Long, deletedAt: Instant): List<PostImageDeletionJob>
+    fun claimPostImageDeletionJobs(now: Instant, limit: Int): List<PostImageDeletionJob>
+    fun markPostImageDeletionChecked(imageKey: String, checkedAt: Instant, nextCheckAt: Instant)
+    fun markPostImageDeletionFailed(imageKey: String, failedAt: Instant)
+    fun countOverduePostImageDeletionJobs(now: Instant): Long
     fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem>
     fun countPosts(generationId: Long, categoryCode: PostCategoryCode?): Long
     fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail?
@@ -246,6 +253,33 @@ class AdminPostService(
         val new = verified.map { it.storageKey }.toSet()
         port.update(PersistAdminPostUpdateCommand(updated, new - old, old - new, clock.instant().plus(cleanupDelay)))
     }
+
+    fun delete(generationId: Long, postId: Long, actorStaffId: Long) {
+        requireGeneration(generationId)
+        require(postId > 0 && actorStaffId > 0) { "Invalid post or actor." }
+        val now = clock.instant()
+        port.deletePost(generationId, postId, actorStaffId, now).forEach { job ->
+            runCatching { storage.purgeVersions(job.imageKey, now >= job.uploadExpiresAt) }
+                .onSuccess { port.markPostImageDeletionChecked(job.imageKey, now, nextImageCheck(now, job.uploadExpiresAt)) }
+                .onFailure { port.markPostImageDeletionFailed(job.imageKey, now) }
+        }
+    }
+
+    fun cleanupDeletedPostImages(limit: Int = 100): Int {
+        val now = clock.instant()
+        val jobs = port.claimPostImageDeletionJobs(now, limit)
+        jobs.forEach { job ->
+            runCatching { storage.purgeVersions(job.imageKey, now >= job.uploadExpiresAt) }
+                .onSuccess { port.markPostImageDeletionChecked(job.imageKey, now, nextImageCheck(now, job.uploadExpiresAt)) }
+                .onFailure { port.markPostImageDeletionFailed(job.imageKey, now) }
+        }
+        return jobs.size
+    }
+
+    fun overdueDeletedPostImageCount(): Long = port.countOverduePostImageDeletionJobs(clock.instant())
+
+    private fun nextImageCheck(now: Instant, uploadExpiresAt: Instant): Instant =
+        if (now < uploadExpiresAt) uploadExpiresAt.plusSeconds(1) else now.plus(Duration.ofDays(1))
 
     fun findList(generationId: Long, categoryCode: PostCategoryCode?, cursor: String?, size: Int = 20): AdminPostListSlice {
         requireGeneration(generationId)

@@ -178,6 +178,39 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             }
         }
 
+        `when`("이미지와 읽음 기록이 있는 공지를 삭제하면") {
+            val postId = port.create(PersistAdminPostCommand(post, "idem-delete", "e".repeat(64), recipients))
+            val imageKey = "posts/$generationId/delete-image.png"
+            jdbc.update(
+                "INSERT INTO post_images (post_id, storage_key, original_filename, content_type, size_bytes, display_order) VALUES (?, ?, 'delete-image.png', 'image/png', 10, 0)",
+                postId, imageKey,
+            )
+            jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)",
+                postId, playerId, java.sql.Timestamp.from(now))
+
+            then("재삭제는 같은 작업을 유지하고 공지 조회는 모두 차단하되 감사 기록은 남긴다") {
+                val first = port.deletePost(generationId, postId, actorId, now)
+                port.deletePost(generationId, postId, actorId, now.plusSeconds(1)) shouldBe emptyList()
+                first.map { it.imageKey } shouldBe listOf(imageKey)
+                port.claimPostImageDeletionJobs(now, 10) shouldBe emptyList()
+                port.markPostImageDeletionFailed(imageKey, now)
+                port.claimPostImageDeletionJobs(now.plusSeconds(299), 10) shouldBe emptyList()
+                port.claimPostImageDeletionJobs(now.plusSeconds(300), 10).map { it.imageKey } shouldBe listOf(imageKey)
+                port.findPost(generationId, postId) shouldBe null
+                port.findPostDetail(generationId, postId) shouldBe null
+                port.findPostList(generationId, null, null, 20).any { it.postId == postId } shouldBe false
+                userPostPort.canRead(playerId, postId) shouldBe false
+                userPostPort.findVisibleDetail(playerId, postId) shouldBe null
+                userPostPort.findVisiblePage(playerId, null, null, 21).totalPostCount shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_recipients WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_acknowledgements WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_images WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+                shouldThrow<PostIdempotencyConflictException> {
+                    port.findCreatedPostId(generationId, actorId, "idem-delete", "e".repeat(64))
+                }
+            }
+        }
+
         `when`("게시 시각이 같은 공지 21건을 여러 기수에 게시하면") {
             val otherGenerationId = jdbc.queryForObject(
                 "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (402, '402기', ?, ?) RETURNING id",

@@ -134,6 +134,12 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-team-photo-cleanup"
       RetentionInDays: !If [IsProd, 30, 7]
 
+  PostImageDeletionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-post-image-deletion"
+      RetentionInDays: !If [IsProd, 30, 7]
+
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -185,6 +191,19 @@ Resources:
                 Action:
                   - s3:GetObjectVersion
                 Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
+        - PolicyName: delete-post-image-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "posts/*"
+              - Effect: Allow
+                Action: ["s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/posts/*"
       Tags:
         - Key: Project
           Value: yappplus
@@ -352,6 +371,123 @@ Resources:
       AlarmName: !Sub "yappplus-${Environment}-team-photo-cleanup-overdue"
       Namespace: Yappplus/Attendance
       MetricName: TeamPhotoCleanupOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  PostImageDeletionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-post-image-deletion-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-deletion-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${PostImageDeletionLogGroup.Arn}:*"
+        - PolicyName: delete-post-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/posts/*"
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "posts/*"
+
+  PostImageDeletionFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [PostImageDeletionLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-post-image-deletion"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.PostImageDeletionLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt PostImageDeletionRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+
+  PostImageDeletionScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-post-image-deletion-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-post-image-deletion
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt PostImageDeletionFunction.Arn
+
+  PostImageDeletionSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "yappplus-${Environment}-post-image-deletion"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 hour)"
+      Target:
+        Arn: !GetAtt PostImageDeletionFunction.Arn
+        RoleArn: !GetAtt PostImageDeletionScheduleRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 3
+
+  PostImageDeletionOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-image-deletion-overdue"
+      Namespace: Yappplus/Post
+      MetricName: PostImageDeletionOverdue
       Dimensions:
         - Name: Environment
           Value: !Ref Environment

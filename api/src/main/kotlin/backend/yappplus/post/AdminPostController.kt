@@ -28,6 +28,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -152,7 +153,7 @@ data class AdminPostRecipientListResponse(
 
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}")
-@Tag(name = "Admin Posts", description = "기수별 어드민 공지 작성·조회·수정")
+@Tag(name = "Admin Posts", description = "기수별 어드민 공지 작성·조회·수정·삭제")
 @SecurityRequirement(name = "staffBearerAuth")
 internal class AdminPostController(private val service: AdminPostService) {
     @PostMapping("/post-images/presign")
@@ -229,6 +230,18 @@ internal class AdminPostController(private val service: AdminPostService) {
     ): AdminPostDetailResponse {
         service.update(UpdateAdminPostCommand(generationId, postId, actorStaffId, request.title, request.contentMarkdown, request.imageKeys))
         return service.findDetail(generationId, postId).toResponse(service)
+    }
+
+    @DeleteMapping("/posts/{postId}")
+    @Operation(summary = "공지 삭제", description = "공지와 첨부 이미지의 일반 열람을 즉시 차단한다. 204는 논리 삭제 완료를 뜻하며 S3 버전 정리는 재시도될 수 있다.")
+    @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "404"))
+    fun delete(
+        @PathVariable generationId: Long,
+        @PathVariable postId: Long,
+        @RequestAttribute(STAFF_ID_ATTRIBUTE) actorStaffId: Long,
+    ): ResponseEntity<Void> {
+        service.delete(generationId, postId, actorStaffId)
+        return ResponseEntity.noContent().build()
     }
 
     @ExceptionHandler(AdminPostNotFoundException::class)

@@ -21,6 +21,7 @@ import backend.yappplus.post.application.PersistAdminPostCommand
 import backend.yappplus.post.application.PersistAdminPostUpdateCommand
 import backend.yappplus.post.application.PostIdempotencyConflictException
 import backend.yappplus.post.application.PostImageUploadStatus
+import backend.yappplus.post.application.PostImageDeletionJob
 import backend.yappplus.post.application.PostListCursor
 import backend.yappplus.post.application.RecipientCursor
 import backend.yappplus.post.application.StoredPostImage
@@ -49,7 +50,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         requestFingerprint: String,
     ): Long? {
         val prior = findCreationRequest(generationId, actorStaffId, idempotencyKey) ?: return null
-        if (prior.second != requestFingerprint) throw PostIdempotencyConflictException()
+        if (prior.second != requestFingerprint || prior.third) throw PostIdempotencyConflictException()
         return prior.first
     }
 
@@ -144,7 +145,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         )
         val prior = findCreationRequest(post.generationId.value, post.authorStaffId.value, command.idempotencyKey)
         if (prior != null) {
-            if (prior.second != command.requestFingerprint) throw PostIdempotencyConflictException()
+            if (prior.second != command.requestFingerprint || prior.third) throw PostIdempotencyConflictException()
             return prior.first
         }
 
@@ -184,7 +185,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
     override fun update(command: PersistAdminPostUpdateCommand) {
         val postId = requireNotNull(command.post.id).value
         val updated = jdbc.update(
-            "UPDATE posts SET title = ?, content_markdown = ?, updated_at = ? WHERE id = ? AND generation_id = ?",
+            "UPDATE posts SET title = ?, content_markdown = ?, updated_at = ? WHERE id = ? AND generation_id = ? AND deleted_at IS NULL",
             command.post.title, command.post.contentMarkdown, Timestamp.from(command.post.updatedAt), postId, command.post.generationId.value,
         )
         if (updated == 0) throw AdminPostNotFoundException(postId)
@@ -198,8 +199,70 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         }
     }
 
+    @Transactional
+    override fun deletePost(generationId: Long, postId: Long, actorStaffId: Long, deletedAt: Instant): List<PostImageDeletionJob> {
+        val active = jdbc.query(
+            "SELECT deleted_at FROM posts WHERE generation_id = ? AND id = ? FOR UPDATE",
+            { rs, _ -> rs.getTimestamp(1) == null }, generationId, postId,
+        ).singleOrNull() ?: throw AdminPostNotFoundException(postId)
+        if (active) {
+            jdbc.update(
+                "UPDATE posts SET deleted_at = ?, deleted_by_staff_id = ? WHERE id = ?",
+                Timestamp.from(deletedAt), actorStaffId, postId,
+            )
+            jdbc.update(
+                """INSERT INTO post_image_deletion_jobs (storage_key, post_id, upload_expires_at, next_check_at)
+                   SELECT i.storage_key, i.post_id, COALESCE(u.upload_expires_at, ?), ?
+                   FROM post_images i LEFT JOIN post_image_uploads u ON u.storage_key = i.storage_key
+                   WHERE i.post_id = ? ON CONFLICT (storage_key) DO NOTHING""".trimIndent(),
+                Timestamp.from(deletedAt), Timestamp.from(deletedAt), postId,
+            )
+        }
+        return jdbc.query(
+            """WITH due AS (SELECT storage_key FROM post_image_deletion_jobs
+                   WHERE post_id = ? AND next_check_at <= ? AND (claimed_at IS NULL OR claimed_at < ?)
+                   ORDER BY storage_key FOR UPDATE SKIP LOCKED)
+               UPDATE post_image_deletion_jobs j SET claimed_at = ? FROM due
+               WHERE j.storage_key = due.storage_key RETURNING j.storage_key, j.upload_expires_at""".trimIndent(),
+            { rs, _ -> PostImageDeletionJob(rs.getString(1), rs.getTimestamp(2).toInstant()) },
+            postId, Timestamp.from(deletedAt), Timestamp.from(deletedAt.minusSeconds(1800)), Timestamp.from(deletedAt),
+        )
+    }
+
+    @Transactional
+    override fun claimPostImageDeletionJobs(now: Instant, limit: Int): List<PostImageDeletionJob> = jdbc.query(
+        """WITH due AS (SELECT storage_key FROM post_image_deletion_jobs
+               WHERE next_check_at <= ? AND (claimed_at IS NULL OR claimed_at < ?)
+               ORDER BY next_check_at, storage_key FOR UPDATE SKIP LOCKED LIMIT ?)
+           UPDATE post_image_deletion_jobs j SET claimed_at = ? FROM due
+           WHERE j.storage_key = due.storage_key RETURNING j.storage_key, j.upload_expires_at""".trimIndent(),
+        { rs, _ -> PostImageDeletionJob(rs.getString(1), rs.getTimestamp(2).toInstant()) },
+        Timestamp.from(now), Timestamp.from(now.minusSeconds(1800)), limit, Timestamp.from(now),
+    )
+
+    override fun markPostImageDeletionChecked(imageKey: String, checkedAt: Instant, nextCheckAt: Instant) {
+        jdbc.update(
+            "UPDATE post_image_deletion_jobs SET claimed_at = NULL, last_checked_at = ?, next_check_at = ?, last_error_at = NULL WHERE storage_key = ?",
+            Timestamp.from(checkedAt), Timestamp.from(nextCheckAt), imageKey,
+        )
+    }
+
+    override fun markPostImageDeletionFailed(imageKey: String, failedAt: Instant) {
+        jdbc.update(
+            """UPDATE post_image_deletion_jobs SET claimed_at = NULL, last_error_at = ?,
+                   next_check_at = ?::timestamptz + (INTERVAL '5 minutes' * (1 << LEAST(attempt_count, 8))),
+                   attempt_count = attempt_count + 1 WHERE storage_key = ?""".trimIndent(),
+            Timestamp.from(failedAt), Timestamp.from(failedAt), imageKey,
+        )
+    }
+
+    override fun countOverduePostImageDeletionJobs(now: Instant): Long = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM post_image_deletion_jobs WHERE next_check_at < ?",
+        Long::class.java, Timestamp.from(now.minusSeconds(3600)),
+    ) ?: 0L
+
     override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem> {
-        val conditions = mutableListOf("p.generation_id = ?")
+        val conditions = mutableListOf("p.generation_id = ?", "p.deleted_at IS NULL")
         val args = mutableListOf<Any>(generationId)
         categoryCode?.let { conditions += "p.category_code = ?"; args += it.value }
         cursor?.let {
@@ -232,9 +295,9 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
     }
 
     override fun countPosts(generationId: Long, categoryCode: PostCategoryCode?): Long = if (categoryCode == null) {
-        jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id = ?", Long::class.java, generationId) ?: 0
+        jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id = ? AND deleted_at IS NULL", Long::class.java, generationId) ?: 0
     } else {
-        jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id = ? AND category_code = ?", Long::class.java, generationId, categoryCode.value) ?: 0
+        jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id = ? AND category_code = ? AND deleted_at IS NULL", Long::class.java, generationId, categoryCode.value) ?: 0
     }
 
     override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? {
@@ -256,11 +319,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
     }
 
     override fun findRecipients(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): List<AdminPostRecipient> {
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE id = ? AND generation_id = ?", Long::class.java, postId, generationId) == 0L) {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE id = ? AND generation_id = ? AND deleted_at IS NULL", Long::class.java, postId, generationId) == 0L) {
             throw AdminPostNotFoundException(postId)
         }
         val allUsers = jdbc.queryForObject(
-            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ?", Boolean::class.java, postId,
+            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ? AND deleted_at IS NULL", Boolean::class.java, postId,
         ) ?: false
         if (allUsers) return findRecipientPage(generationId, postId, cursor, asOf, size).items
         val asOfTimestamp = Timestamp.from(asOf)
@@ -300,7 +363,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
 
     override fun countRecipients(generationId: Long, postId: Long, asOf: Instant): Pair<Long, Long> {
         val allUsers = jdbc.queryForObject(
-            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ? AND generation_id = ?",
+            "SELECT audience_kind = 'GROUP' AND audience_group = 'ALL_USERS' FROM posts WHERE id = ? AND generation_id = ? AND deleted_at IS NULL",
             Boolean::class.java, postId, generationId,
         ) ?: false
         if (allUsers) return jdbc.queryForObject(
@@ -315,7 +378,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
            FROM post_recipients r
            JOIN posts p ON p.id = r.post_id
            LEFT JOIN post_acknowledgements ack ON ack.post_id = r.post_id AND ack.user_id = r.user_id
-           WHERE p.generation_id = ? AND r.post_id = ? AND ${PostAccessSql.notWithdrawn("r.user_id")}""".trimIndent(),
+           WHERE p.generation_id = ? AND p.deleted_at IS NULL AND r.post_id = ? AND ${PostAccessSql.notWithdrawn("r.user_id")}""".trimIndent(),
         { rs, _ -> rs.getLong("recipient_count") to rs.getLong("read_count") },
         Timestamp.from(asOf), generationId, postId,
     )
@@ -323,7 +386,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
 
     override fun findRecipientPage(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): AdminPostRecipientPage {
         val audience = jdbc.query(
-            "SELECT audience_group FROM posts WHERE id = ? AND generation_id = ?", { rs, _ -> rs.getString(1) ?: "" }, postId, generationId,
+            "SELECT audience_group FROM posts WHERE id = ? AND generation_id = ? AND deleted_at IS NULL", { rs, _ -> rs.getString(1) ?: "" }, postId, generationId,
         ).firstOrNull() ?: throw AdminPostNotFoundException(postId)
         if (audience != "ALL_USERS") return super<AdminPostPort>.findRecipientPage(generationId, postId, cursor, asOf, size)
 
@@ -423,10 +486,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         if (post.images.isNotEmpty()) attachImages(post.images.map { it.storageKey }.toSet(), postId)
     }
 
-    private fun findCreationRequest(generationId: Long, actorStaffId: Long, idempotencyKey: String): Pair<Long, String>? = jdbc.query(
-        """SELECT post_id, request_fingerprint FROM post_creation_requests
-           WHERE generation_id = ? AND actor_staff_id = ? AND idempotency_key = ?""".trimIndent(),
-        { rs, _ -> rs.getLong("post_id") to rs.getString("request_fingerprint") },
+    private fun findCreationRequest(generationId: Long, actorStaffId: Long, idempotencyKey: String): Triple<Long, String, Boolean>? = jdbc.query(
+        """SELECT r.post_id, r.request_fingerprint, p.deleted_at IS NOT NULL AS deleted
+           FROM post_creation_requests r JOIN posts p ON p.id = r.post_id
+           WHERE r.generation_id = ? AND r.actor_staff_id = ? AND r.idempotency_key = ?""".trimIndent(),
+        { rs, _ -> Triple(rs.getLong("post_id"), rs.getString("request_fingerprint"), rs.getBoolean("deleted")) },
         generationId, actorStaffId, idempotencyKey,
     ).firstOrNull()
 
@@ -470,7 +534,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
     private fun loadPost(generationId: Long, postId: Long): Post? = jdbc.query(
         """SELECT p.*, a.deadline_date, a.submission_url, a.submission_link_text
             FROM posts p LEFT JOIN assignment_post_details a ON a.post_id = p.id
-            WHERE p.generation_id = ? AND p.id = ?""".trimIndent(),
+            WHERE p.generation_id = ? AND p.id = ? AND p.deleted_at IS NULL""".trimIndent(),
         { rs, _ ->
             val id = rs.getLong("id")
             val details = rs.getObject("deadline_date", LocalDate::class.java)?.let {
