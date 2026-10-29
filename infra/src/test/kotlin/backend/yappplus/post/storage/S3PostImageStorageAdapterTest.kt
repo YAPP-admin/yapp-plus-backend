@@ -109,10 +109,15 @@ class S3PostImageStorageAdapterTest : FunSpec({
                 "listObjectVersions" -> {
                     val request = args!![0] as ListObjectVersionsRequest
                     check(request.prefix() == key)
+                    val firstPage = request.keyMarker() == null && versions.size > 1
                     ListObjectVersionsResponse.builder()
-                        .versions(versions.map { ObjectVersion.builder().key(key).versionId(it).build() })
-                        .deleteMarkers(markers.map { DeleteMarkerEntry.builder().key(key).versionId(it).build() })
-                        .isTruncated(false)
+                        .versions((if (firstPage) versions.take(1) else if (request.keyMarker() != null) versions.drop(1) else versions)
+                            .map { ObjectVersion.builder().key(key).versionId(it).build() })
+                        .deleteMarkers((if (firstPage) emptyList() else markers)
+                            .map { DeleteMarkerEntry.builder().key(key).versionId(it).build() })
+                        .isTruncated(firstPage)
+                        .nextKeyMarker(if (firstPage) key else null)
+                        .nextVersionIdMarker(if (firstPage) versions.first() else null)
                         .build()
                 }
                 else -> error("예상하지 못한 S3 호출: ${method.name}")
