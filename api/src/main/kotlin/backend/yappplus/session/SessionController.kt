@@ -3,6 +3,9 @@ package backend.yappplus.session
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.session.application.CreateSessionCommand
 import backend.yappplus.session.application.CreateSessionUseCase
+import backend.yappplus.session.application.UpdateSessionCommand
+import backend.yappplus.session.application.UpdateSessionUseCase
+import backend.yappplus.session.application.SessionUpdateConflictException
 import backend.yappplus.session.application.GenerationNotFoundException
 import backend.yappplus.session.application.DeleteSessionUseCase
 import backend.yappplus.session.application.FindSessionsUseCase
@@ -29,6 +32,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -93,10 +97,11 @@ enum class AttendanceSummaryStatus {
 
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}/sessions")
-@Tag(name = "Admin Sessions", description = "기수별 세션 등록·조회·삭제")
+@Tag(name = "Admin Sessions", description = "기수별 세션 등록·조회·수정·삭제")
 @SecurityRequirement(name = "staffBearerAuth")
 class SessionController(
     private val createSession: CreateSessionUseCase,
+    private val updateSession: UpdateSessionUseCase,
     private val findSessions: FindSessionsUseCase,
     private val deleteSession: DeleteSessionUseCase,
     private val properties: AdminSessionProperties,
@@ -130,6 +135,39 @@ class SessionController(
             ),
         )
         return ResponseEntity.status(HttpStatus.CREATED).body(CreateSessionResponse(sessionId.value))
+    }
+
+    @Operation(summary = "기수 세션 수정", description = "생성과 동일한 본문으로 세션 정보를 전체 덮어쓴다. 연결된 출결 자료에 영향을 주는 시각·유형 변경은 제한한다.")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "204", description = "수정 성공"),
+            ApiResponse(responseCode = "400", description = "INVALID_SESSION_REQUEST"),
+            ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED"),
+            ApiResponse(responseCode = "404", description = "SESSION_NOT_FOUND"),
+            ApiResponse(responseCode = "409", description = "SESSION_UPDATE_CONFLICT 또는 SESSION_DATE_CONFLICT"),
+            ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
+        ],
+    )
+    @PutMapping("/{sessionId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun update(
+        @PathVariable generationId: Long,
+        @PathVariable sessionId: Long,
+        @RequestBody request: CreateSessionRequest,
+    ) {
+        if (!properties.writeEnabled) throw SessionManagementDisabledException()
+        updateSession.update(
+            UpdateSessionCommand(
+                generationId = GenerationId(generationId),
+                sessionId = SessionId(sessionId),
+                name = request.name,
+                location = request.location,
+                date = request.date,
+                startTime = request.startTime,
+                endTime = request.endTime,
+                type = request.type,
+            ),
+        )
     }
 
     @Operation(summary = "기수 세션 목록 조회", description = "기수의 세션을 유형별로 페이지네이션 없이 조회한다.")
@@ -181,6 +219,10 @@ class SessionController(
     @ExceptionHandler(SessionDeleteConflictException::class)
     fun deleteConflict(exception: SessionDeleteConflictException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_DELETE_CONFLICT", exception.message))
+
+    @ExceptionHandler(SessionUpdateConflictException::class)
+    fun updateConflict(exception: SessionUpdateConflictException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_UPDATE_CONFLICT", exception.message))
 
     @ExceptionHandler(SessionDateConflictException::class)
     fun dateConflict(exception: SessionDateConflictException): ResponseEntity<ErrorResponse> =

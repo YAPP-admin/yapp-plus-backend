@@ -20,6 +20,17 @@ data class CreateSessionCommand(
     val type: SessionType,
 )
 
+data class UpdateSessionCommand(
+    val generationId: GenerationId,
+    val sessionId: SessionId,
+    val name: String,
+    val location: String?,
+    val date: LocalDate,
+    val startTime: LocalTime,
+    val endTime: LocalTime,
+    val type: SessionType,
+)
+
 data class SessionListQuery(
     val generationId: GenerationId,
     val type: SessionType? = null,
@@ -61,6 +72,10 @@ interface CreateSessionUseCase {
     fun create(command: CreateSessionCommand): SessionId
 }
 
+interface UpdateSessionUseCase {
+    fun update(command: UpdateSessionCommand)
+}
+
 interface FindSessionsUseCase {
     fun find(query: SessionListQuery): SessionListView
 }
@@ -72,7 +87,7 @@ interface DeleteSessionUseCase {
 class SessionManagementService(
     private val port: SessionManagementPort,
     private val transactionRunner: SessionTransactionRunner,
-) : CreateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
+) : CreateSessionUseCase, UpdateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
     override fun create(command: CreateSessionCommand): SessionId {
         require(command.endTime > command.startTime) { "Session end time must be after its start time." }
         if (!port.generationExists(command.generationId)) throw GenerationNotFoundException(command.generationId)
@@ -106,6 +121,25 @@ class SessionManagementService(
             teamCount = all.count { it.type == SessionType.TEAM },
             sessions = filtered.map(::toView),
         )
+    }
+
+    override fun update(command: UpdateSessionCommand) {
+        require(command.endTime > command.startTime) { "Session end time must be after its start time." }
+        val zone = ZoneId.of(SESSION_ZONE_ID)
+        val session = GenerationSession(
+            id = command.sessionId,
+            generationId = command.generationId,
+            name = command.name.trim(),
+            type = command.type,
+            startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
+            endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
+            location = command.location?.trim()?.takeIf(String::isNotBlank)?.let(::SessionLocation),
+        )
+        when (transactionRunner.required { port.update(session) }) {
+            UpdateSessionResult.UPDATED -> Unit
+            UpdateSessionResult.NOT_FOUND -> throw SessionNotFoundException(command.sessionId)
+            UpdateSessionResult.CONFLICT -> throw SessionUpdateConflictException(command.sessionId)
+        }
     }
 
     override fun delete(generationId: GenerationId, sessionId: SessionId) {
@@ -165,10 +199,18 @@ enum class DeleteSessionResult {
     CONFLICT,
 }
 
+enum class UpdateSessionResult {
+    UPDATED,
+    NOT_FOUND,
+    CONFLICT,
+}
+
 interface SessionManagementPort {
     fun generationExists(generationId: GenerationId): Boolean
 
     fun insert(session: GenerationSession): SessionId
+
+    fun update(session: GenerationSession): UpdateSessionResult
 
     fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean
 

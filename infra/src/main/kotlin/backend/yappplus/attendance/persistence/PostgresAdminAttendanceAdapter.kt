@@ -97,8 +97,9 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         if (session.closedAt != null) recalculateOne(session, membershipId.value)
     }
 
+    @Transactional
     override fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
-        requireSession(generationId, sessionId)
+        requireSession(generationId, sessionId, forUpdate = true)
         jdbc.update("UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?", if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
     }
 
@@ -117,8 +118,8 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
 
     @Transactional
     override fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) {
-        requireSession(generationId, sessionId)
-        val reopened = jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ? AND attendance_closed_at IS NOT NULL AND CURRENT_TIMESTAMP < (SELECT ends_at FROM sessions WHERE id = ?)", sessionId, sessionId)
+        requireSession(generationId, sessionId, forUpdate = true)
+        val reopened = jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ? AND attendance_closed_at IS NOT NULL AND clock_timestamp() < (SELECT ends_at FROM sessions WHERE id = ?)", sessionId, sessionId)
         if (reopened == 1) {
             jdbc.update("UPDATE attendance_records SET presence_status = 'UNDECIDED', close_generated_at = NULL, score_delta = NULL, score_calculated_at = NULL WHERE session_id = ? AND close_generated_at IS NOT NULL", sessionId)
         }

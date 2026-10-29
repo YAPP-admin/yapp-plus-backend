@@ -9,6 +9,7 @@ import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionPersistenceException
 import backend.yappplus.session.application.SessionDateConflictException
 import backend.yappplus.session.application.SessionRecord
+import backend.yappplus.session.application.UpdateSessionResult
 import backend.yappplus.user.GenerationId
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
@@ -63,6 +64,104 @@ internal class JdbcSessionManagementAdapter(
             throw exception
         }
     }
+
+    override fun update(session: GenerationSession): UpdateSessionResult = translatePersistenceFailure {
+        val id = requireNotNull(session.id).value
+        val stored = jdbcTemplate.query(
+            """
+            SELECT name, session_type, starts_at, ends_at, location_name, location_url, attendance_closed_at
+            FROM sessions
+            WHERE id = ? AND generation_id = ? AND deleted_at IS NULL
+            FOR UPDATE
+            """.trimIndent(),
+            { rs: ResultSet, _: Int ->
+                StoredSession(
+                    name = rs.getString("name"),
+                    type = SessionType.valueOf(rs.getString("session_type")),
+                    startsAt = rs.getTimestamp("starts_at").toInstant(),
+                    endsAt = rs.getTimestamp("ends_at").toInstant(),
+                    locationName = rs.getString("location_name"),
+                    locationUrl = rs.getString("location_url"),
+                    attendanceClosed = rs.getTimestamp("attendance_closed_at") != null,
+                )
+            },
+            id,
+            session.generationId.value,
+        ).singleOrNull() ?: return@translatePersistenceFailure UpdateSessionResult.NOT_FOUND
+
+        val timeChanged = stored.startsAt != session.startsAt || stored.endsAt != session.endsAt
+        val typeChanged = stored.type != session.type
+        val nameChanged = stored.name != session.name
+        val locationChanged = stored.locationName != session.location?.name
+        if (!timeChanged && !typeChanged && !nameChanged && !locationChanged) {
+            return@translatePersistenceFailure UpdateSessionResult.UPDATED
+        }
+        if ((timeChanged || typeChanged) && (stored.attendanceClosed || hasProtectedAttendance(id))) {
+            return@translatePersistenceFailure UpdateSessionResult.CONFLICT
+        }
+        if (typeChanged && hasAttendanceCode(id)) {
+            return@translatePersistenceFailure UpdateSessionResult.CONFLICT
+        }
+
+        try {
+            jdbcTemplate.update(
+                """
+                UPDATE sessions
+                SET name = ?, session_type = ?, starts_at = ?, ends_at = ?,
+                    location_name = ?, location_url = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND generation_id = ? AND deleted_at IS NULL
+                """.trimIndent(),
+                session.name,
+                session.type.name,
+                Timestamp.from(session.startsAt),
+                Timestamp.from(session.endsAt),
+                session.location?.name,
+                stored.locationUrl.takeIf { !locationChanged && !typeChanged },
+                id,
+                session.generationId.value,
+            )
+        } catch (exception: DataIntegrityViolationException) {
+            if (exception.isSaturdaySessionConflict()) {
+                throw SessionDateConflictException(session.generationId, session.startsAt.atZone(SESSION_ZONE).toLocalDate())
+            }
+            throw exception
+        }
+        UpdateSessionResult.UPDATED
+    }
+
+    private fun hasAttendanceCode(sessionId: Long): Boolean = jdbcTemplate.queryForObject(
+        "SELECT EXISTS (SELECT 1 FROM session_attendance_code_states WHERE session_id = ?)",
+        Boolean::class.java,
+        sessionId,
+    ) == true
+
+    private fun hasProtectedAttendance(sessionId: Long): Boolean = jdbcTemplate.queryForObject(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM attendance_records ar
+            WHERE ar.session_id = ? AND (
+                ar.presence_status <> 'UNDECIDED' OR ar.checked_in_at IS NOT NULL
+                OR ar.early_leave_at IS NOT NULL OR ar.staff_override_status IS NOT NULL
+                OR ar.badge_verified_at IS NOT NULL OR ar.score_delta IS NOT NULL
+                OR ar.close_generated_at IS NOT NULL
+            )
+        ) OR EXISTS (
+            SELECT 1 FROM attendance_record_histories h
+            JOIN attendance_records ar ON ar.id = h.attendance_record_id
+            WHERE ar.session_id = ?
+        ) OR EXISTS (
+            SELECT 1 FROM attendance_reports WHERE target_session_id = ?
+        ) OR EXISTS (
+            SELECT 1 FROM attendance_report_histories WHERE target_session_id = ?
+        ) OR EXISTS (
+            SELECT 1 FROM attendance_report_submissions WHERE session_id = ?
+        ) OR EXISTS (
+            SELECT 1 FROM team_attendance_photos WHERE session_id = ?
+        )
+        """.trimIndent(),
+        Boolean::class.java,
+        sessionId, sessionId, sessionId, sessionId, sessionId, sessionId,
+    ) == true
 
     override fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean =
         translatePersistenceFailure {
@@ -185,6 +284,16 @@ internal class JdbcSessionManagementAdapter(
             )
         }
     }
+
+    private data class StoredSession(
+        val name: String,
+        val type: SessionType,
+        val startsAt: java.time.Instant,
+        val endsAt: java.time.Instant,
+        val locationName: String?,
+        val locationUrl: String?,
+        val attendanceClosed: Boolean,
+    )
 }
 
 private const val SATURDAY_SESSION_UNIQUE_INDEX = "uk_sessions_active_generation_saturday_date"

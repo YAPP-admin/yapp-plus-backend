@@ -50,6 +50,7 @@ class AttendancePersistenceException(cause: Throwable) : AttendanceApplicationEx
 
 class AttendanceReportSessionNotFoundException : AttendanceApplicationException("There is no active session for this week.")
 class AttendanceReportSessionConflictException : AttendanceApplicationException("More than one eligible Saturday session exists.")
+class AttendanceReportSessionChangedException : AttendanceApplicationException("The report target session changed. Please retry.")
 class AttendanceReportNotEligibleException : AttendanceApplicationException("Only PLAYER memberships can submit attendance reports.")
 class AttendanceReportBlockedByCodeAuthenticationException : AttendanceApplicationException("A successful attendance code authentication already exists.")
 class AttendanceReportWindowClosedException : AttendanceApplicationException("Attendance reports are outside the allowed time window.")

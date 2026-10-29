@@ -169,6 +169,7 @@
 | `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상태·Position 정정 |
 | `GET` | `/api/admin/generations/{generationId}/member-team-options` | 필터용 활성 Team·PLAYER 수 |
 | `POST` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
+| `PUT` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 기수 세션 정보 전체 수정 |
 | `GET` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
 | `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
 | `POST` | `/api/admin/generations/{generationId}/teams` | Team 생성 및 최초 팀원 배정 |
@@ -195,7 +196,7 @@
 
 ### 출결 보고·점수·TEAM 사진 계약
 
-`POST /api/attendance-reports`는 사용자 `Authorization: Bearer <access-token>`과 JSON `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": "선택, 최대 30자" }`를 받는다. 성공하면 `200`과 `{ "sessionId": 42, "submittedAt": "2026-10-24T05:00:00Z" }`를 반환한다. 보고 시각은 서버 DB 시각이다. 토요일 당일 세션 종료 시각까지는 그 세션, 이후에는 다음 토요일 세션을 대상으로 한다. 후보가 여러 개면 `409 ATTENDANCE_REPORT_SESSION_CONFLICT`, 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`다. 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_REPORT_NOT_ELIGIBLE`, 이미 실제 도착·퇴장했거나 마감된 보고는 `409 ATTENDANCE_REPORT_UNAVAILABLE`, 잘못된 종류·사유는 `400 INVALID_ATTENDANCE_REPORT`다. 같은 종류의 최신 보고가 감점 판정에 적용되며 이전 제출 이력은 보존된다. 사용자는 보고를 취소할 수 없다.
+`POST /api/attendance-reports`는 사용자 `Authorization: Bearer <access-token>`과 JSON `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": "선택, 최대 30자" }`를 받는다. 성공하면 `200`과 `{ "sessionId": 42, "submittedAt": "2026-10-24T05:00:00Z" }`를 반환한다. 보고 시각은 서버 DB 시각이다. 토요일 당일 세션 종료 시각까지는 그 세션, 이후에는 다음 토요일 세션을 대상으로 한다. 후보가 여러 개면 `409 ATTENDANCE_REPORT_SESSION_CONFLICT`, 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`다. 보고 대상을 고른 뒤 세션이 수정되어 대상·시간이 달라졌으면 저장하지 않고 `409 ATTENDANCE_REPORT_SESSION_CHANGED`를 반환하므로 새 세션 정보를 조회한 뒤 재시도한다. 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_REPORT_NOT_ELIGIBLE`, 이미 실제 도착·퇴장했거나 마감된 보고는 `409 ATTENDANCE_REPORT_UNAVAILABLE`, 잘못된 종류·사유는 `400 INVALID_ATTENDANCE_REPORT`다. 같은 종류의 최신 보고가 감점 판정에 적용되며 이전 제출 이력은 보존된다. 사용자는 보고를 취소할 수 없다.
 
 출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 두 사건은 합산한다. 자동 판정에서 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 지각 보고는 실제 도착 전, 조퇴 보고는 실제 퇴장 전이어야 사전 보고로 인정된다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다. 운영진이 PRESENT로 정정하면 과거 실제 시각은 감사용으로 보존하고 감점 0점·출석 1회만 반영한다. 운영진이 LATE 또는 EARLY_LEAVE로 정정한 실제 사건이 3시간을 초과하면 저장 상태를 유지하고 3시간 구간 `-8`/`-14`를 적용한다. 운영진 LATE와 보존된 조퇴 사건은 각각 감점·횟수에 반영한다. `LATE_ONE_HOUR`로 정정한 상태도 실제 도착이 3시간을 초과하면 상태는 유지하고 3시간 구간 점수를 쓴다.
 
@@ -745,6 +746,20 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
 - `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
+
+### 세션 수정
+
+`PUT /api/admin/generations/{generationId}/sessions/{sessionId}`
+
+세션 등록과 동일한 JSON 본문 (`name`, `location`, `date`, `startTime`, `endTime`, `type`)을 모두 보내 전체 덮어쓴다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소는 출결 진행 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
+
+- `204 No Content`: 수정 성공. 응답 body 없음
+- `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
+- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
+- `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
+- `409 SESSION_UPDATE_CONFLICT`: 출결 자료나 마감 상태로 인해 요청한 시각·유형 변경 불가
+- `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
+- `503 SESSION_MANAGEMENT_DISABLED`: 세션 쓰기 API가 비활성화됨
 
 ### 세션 목록
 

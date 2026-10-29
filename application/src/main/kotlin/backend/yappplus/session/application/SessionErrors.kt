@@ -11,6 +11,9 @@ class SessionNotFoundException(val sessionId: SessionId) : RuntimeException("Ses
 class SessionDeleteConflictException(val sessionId: SessionId) :
     RuntimeException("Session cannot be deleted after attendance has started or been linked: ${sessionId.value}")
 
+class SessionUpdateConflictException(val sessionId: SessionId) :
+    RuntimeException("Session cannot be changed after attendance data has been linked.")
+
 class SessionPersistenceException(cause: Throwable) : RuntimeException("Session persistence failed.", cause)
 
 class SessionDateConflictException(

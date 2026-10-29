@@ -7,8 +7,17 @@ import backend.yappplus.session.SessionType
 import backend.yappplus.session.application.DeleteSessionResult
 import backend.yappplus.session.application.SessionManagementPort
 import backend.yappplus.session.application.SessionDateConflictException
+import backend.yappplus.session.application.UpdateSessionResult
+import backend.yappplus.attendance.AttendanceReportType
+import backend.yappplus.attendance.application.AttendanceReportCommandPort
+import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
+import backend.yappplus.attendance.application.TeamPhotoPort
+import backend.yappplus.attendance.application.TeamPhotoSubmitCommand
+import backend.yappplus.attendance.application.TeamPhotoInspect
+import backend.yappplus.attendance.application.TeamPhotoUnavailableException
 import backend.yappplus.session.application.SessionTransactionRunner
 import backend.yappplus.user.GenerationId
+import backend.yappplus.user.UserId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -25,9 +34,14 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.UUID
+import java.sql.Timestamp
 
 @SpringBootTest(
     classes = [SessionManagementAdapterIntegrationTestApplication::class],
@@ -43,6 +57,8 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     private val port: SessionManagementPort,
     private val transactionRunner: SessionTransactionRunner,
     private val jdbcTemplate: JdbcTemplate,
+    private val reports: AttendanceReportCommandPort,
+    private val photos: TeamPhotoPort,
 ) : BehaviorSpec({
     given("기수에 등록된 세션") {
         val generationId = insertGeneration(jdbcTemplate, 201)
@@ -145,6 +161,171 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
             executor.shutdownNow()
         }
     }
+
+    given("출석 코드만 발급된 REGULAR 세션") {
+        val generationId = insertGeneration(jdbcTemplate, 203)
+        val original = GenerationSession(
+            generationId = GenerationId(generationId), name = "기존 세션", type = SessionType.REGULAR,
+            startsAt = Instant.parse("2026-10-17T05:00:00Z"), endsAt = Instant.parse("2026-10-17T09:00:00Z"),
+            location = SessionLocation("기존 장소"),
+        )
+        val sessionId = transactionRunner.required { port.insert(original) }
+        val staffId = jdbcTemplate.queryForObject(
+            "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            Long::class.java, "session-update-${UUID.randomUUID()}",
+        )!!
+        jdbcTemplate.update(
+            """INSERT INTO session_attendance_code_states(session_id, generation_id, current_code, revision, first_issued_at, last_issued_at, last_issued_by_staff_id)
+               VALUES (?, ?, 1234, 1, now(), now(), ?)""",
+            sessionId.value, generationId, staffId,
+        )
+        val changed = original.copy(id = sessionId, name = "변경 세션", startsAt = original.startsAt.plusSeconds(600), endsAt = original.endsAt.plusSeconds(600))
+
+        then("코드 발급만 있는 상태에서 시간과 이름을 바꾸되 유형 변경은 거부한다") {
+            transactionRunner.required { port.update(changed) } shouldBe UpdateSessionResult.UPDATED
+            transactionRunner.required { port.update(changed.copy(type = SessionType.TEAM, location = null)) } shouldBe UpdateSessionResult.CONFLICT
+            port.findActive(GenerationId(generationId)).single().session.startsAt shouldBe changed.startsAt
+        }
+
+        then("실제 인증이 생긴 뒤에는 시간 변경을 막고 동일 시간의 이름 변경은 허용한다") {
+            transactionRunner.required { port.update(changed) } shouldBe UpdateSessionResult.UPDATED
+            val userId = insertTestUser(jdbcTemplate)
+            val membershipId = insertTestMembership(jdbcTemplate, userId, generationId)
+            jdbcTemplate.update(
+                """INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method)
+                   VALUES (?, ?, ?, 'PRESENT', ?, 'CODE')""",
+                generationId, sessionId.value, membershipId, Timestamp.from(changed.startsAt),
+            )
+            transactionRunner.required { port.update(changed.copy(endsAt = changed.endsAt.plusSeconds(60))) } shouldBe UpdateSessionResult.CONFLICT
+            transactionRunner.required { port.update(changed.copy(name = "표시만 변경")) } shouldBe UpdateSessionResult.UPDATED
+        }
+    }
+
+    given("TEAM 사진 업로드 예약만 존재하는 세션") {
+        val generationId = insertGeneration(jdbcTemplate, 204)
+        val teamId = jdbcTemplate.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '수정 테스트 팀') RETURNING id", Long::class.java, generationId)!!
+        val userId = insertTestUser(jdbcTemplate)
+        val membershipId = insertTestMembership(jdbcTemplate, userId, generationId, teamId)
+        val original = GenerationSession(
+            generationId = GenerationId(generationId), name = "팀 세션", type = SessionType.TEAM,
+            startsAt = Instant.parse("2026-10-24T05:00:00Z"), endsAt = Instant.parse("2026-10-24T09:00:00Z"), location = null,
+        )
+        val sessionId = transactionRunner.required { port.insert(original) }
+        val imageKey = "attendance/team/${UUID.randomUUID()}"
+        jdbcTemplate.update(
+            """INSERT INTO team_attendance_photo_uploads(generation_id, session_id, team_id, uploader_membership_id,
+                   image_key, content_type, size_bytes, checksum_sha256, expires_at)
+                   VALUES (?, ?, ?, ?, ?, 'image/png', 100, 'checksum', now() + interval '10 minutes')""",
+            generationId, sessionId.value, teamId, membershipId, imageKey,
+        )
+
+        then("사진 최종 제출 전에는 시각과 유형 변경을 허용한다") {
+            val changed = original.copy(id = sessionId, type = SessionType.REGULAR, location = SessionLocation("변경 장소"),
+                startsAt = original.startsAt.plusSeconds(600), endsAt = original.endsAt.plusSeconds(600))
+            transactionRunner.required { port.update(changed) } shouldBe UpdateSessionResult.UPDATED
+            port.findActive(GenerationId(generationId)).single().session.type shouldBe SessionType.REGULAR
+            shouldThrow<TeamPhotoUnavailableException> {
+                transactionRunner.required {
+                    photos.submit(
+                        TeamPhotoSubmitCommand(sessionId.value, UserId(userId), imageKey, setOf(membershipId)),
+                        TeamPhotoInspect("image/png", 100, "checksum", "version-1", Instant.now()),
+                    )
+                }
+            }
+        }
+    }
+
+    given("같은 기수에 토요일 세션 두 건이 서로 다른 날짜에 있는 경우") {
+        val generationId = insertGeneration(jdbcTemplate, 205)
+        val first = GenerationSession(generationId = GenerationId(generationId), name = "첫 세션", type = SessionType.REGULAR,
+            startsAt = Instant.parse("2026-10-17T05:00:00Z"), endsAt = Instant.parse("2026-10-17T09:00:00Z"), location = SessionLocation("장소"))
+        val second = first.copy(name = "둘째 세션", startsAt = first.startsAt.plusSeconds(604800), endsAt = first.endsAt.plusSeconds(604800))
+        transactionRunner.required { port.insert(first) }
+        val secondId = transactionRunner.required { port.insert(second) }
+
+        then("둘째 세션을 첫 토요일로 옮기면 DB 중복을 409 대상 오류로 변환한다") {
+            shouldThrow<SessionDateConflictException> {
+                transactionRunner.required { port.update(second.copy(id = secondId, startsAt = first.startsAt, endsAt = first.endsAt)) }
+            }
+        }
+    }
+
+    given("사전 보고와 출석 마감이 연결된 세션") {
+        val generationId = insertGeneration(jdbcTemplate, 206)
+        val original = GenerationSession(generationId = GenerationId(generationId), name = "보고 대상", type = SessionType.REGULAR,
+            startsAt = Instant.parse("2026-10-31T05:00:00Z"), endsAt = Instant.parse("2026-10-31T09:00:00Z"), location = SessionLocation("장소"))
+        val sessionId = transactionRunner.required { port.insert(original) }
+        val userId = insertTestUser(jdbcTemplate)
+        val membershipId = insertTestMembership(jdbcTemplate, userId, generationId)
+        jdbcTemplate.update(
+            """INSERT INTO attendance_report_submissions(generation_id, session_id, membership_id, report_type, submitted_at)
+               VALUES (?, ?, ?, 'LATE', now())""",
+            generationId, sessionId.value, membershipId,
+        )
+        val stored = original.copy(id = sessionId)
+
+        then("보고 이후에는 시간 변경을 막고 같은 값과 이름 변경은 허용한다") {
+            transactionRunner.required { port.update(stored.copy(startsAt = stored.startsAt.plusSeconds(60))) } shouldBe UpdateSessionResult.CONFLICT
+            transactionRunner.required { port.update(stored) } shouldBe UpdateSessionResult.UPDATED
+            transactionRunner.required { port.update(stored.copy(name = "이름만 변경")) } shouldBe UpdateSessionResult.UPDATED
+        }
+
+        then("마감 뒤에도 이름과 장소는 바꾸지만 시간은 바꾸지 못한다") {
+            jdbcTemplate.update("UPDATE sessions SET attendance_closed_at = now() WHERE id = ?", sessionId.value)
+            transactionRunner.required { port.update(stored.copy(name = "마감 후 변경", location = SessionLocation("새 장소"))) } shouldBe UpdateSessionResult.UPDATED
+            transactionRunner.required { port.update(stored.copy(endsAt = stored.endsAt.plusSeconds(60))) } shouldBe UpdateSessionResult.CONFLICT
+        }
+    }
+
+    given("보고 제출이 세션 수정 잠금 뒤에 대기하는 경우") {
+        val saturday = LocalDate.now(ZoneId.of("Asia/Seoul")).with(TemporalAdjusters.next(DayOfWeek.SATURDAY))
+        val generationId = jdbcTemplate.queryForObject(
+            "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (207, '동시보고테스트', ?, ?) RETURNING id",
+            Long::class.java, saturday.minusDays(7), saturday.plusDays(7),
+        )!!
+        val startsAt = saturday.atTime(14, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()
+        val sessionId = transactionRunner.required {
+            port.insert(GenerationSession(generationId = GenerationId(generationId), name = "경합 세션", type = SessionType.REGULAR,
+                startsAt = startsAt, endsAt = startsAt.plusSeconds(14400), location = SessionLocation("장소")))
+        }
+        val userId = insertTestUser(jdbcTemplate)
+        insertTestMembership(jdbcTemplate, userId, generationId)
+
+        then("잠금 대기 중 일정이 바뀌면 예전 일정으로 보고를 저장하지 않는다") {
+            val marker = "session-update-report-${UUID.randomUUID()}"
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val result = transactionRunner.required {
+                    jdbcTemplate.queryForObject("SELECT id FROM sessions WHERE id = ? FOR UPDATE", Long::class.java, sessionId.value)
+                    val pending = executor.submit<Result<Unit>> {
+                        runCatching {
+                            transactionRunner.required {
+                                jdbcTemplate.queryForObject("SELECT set_config('application_name', ?, true)", String::class.java, marker)
+                                reports.submit(UserId(userId), AttendanceReportType.LATE, null)
+                                Unit
+                            }
+                        }
+                    }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    var waiting = false
+                    while (System.nanoTime() < deadline && !waiting) {
+                        waiting = jdbcTemplate.queryForObject(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND wait_event_type = 'Lock')",
+                            Boolean::class.java, marker,
+                        ) == true
+                        if (!waiting) Thread.sleep(20)
+                    }
+                    check(waiting) { "Report submission did not reach the session lock." }
+                    jdbcTemplate.update("UPDATE sessions SET ends_at = ends_at + interval '10 minutes' WHERE id = ?", sessionId.value)
+                    pending
+                }
+                (result.get(5, TimeUnit.SECONDS).exceptionOrNull() is AttendanceReportSessionChangedException) shouldBe true
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id = ?", Long::class.java, sessionId.value) shouldBe 0L
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
 })
 
 @SpringBootConfiguration
@@ -152,6 +333,8 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
 @Import(
     JdbcSessionManagementAdapter::class,
     SpringSessionTransactionRunner::class,
+    backend.yappplus.attendance.persistence.PostgresAttendanceReportCommandAdapter::class,
+    backend.yappplus.attendance.persistence.PostgresTeamAttendancePhotoAdapter::class,
 )
 internal class SessionManagementAdapterIntegrationTestApplication {
     @Bean
@@ -171,3 +354,17 @@ private fun insertGeneration(jdbcTemplate: JdbcTemplate, number: Int): Long = jd
     LocalDate.of(1800 + number, 1, 1),
     LocalDate.of(1800 + number, 12, 31),
 )!!
+
+private fun insertTestUser(jdbcTemplate: JdbcTemplate): Long = jdbcTemplate.queryForObject(
+    "INSERT INTO users(name, phone_number, oidc_provider, oidc_subject) VALUES ('수정 대상', ?, 'APPLE', ?) RETURNING id",
+    Long::class.java,
+    "+8210${UUID.randomUUID().toString().filter(Char::isDigit).padEnd(8, '0').take(8)}",
+    UUID.randomUUID().toString(),
+)!!
+
+private fun insertTestMembership(jdbcTemplate: JdbcTemplate, userId: Long, generationId: Long, teamId: Long? = null): Long =
+    jdbcTemplate.queryForObject(
+        """INSERT INTO memberships(user_id, generation_id, joined_as, status, team_id, joined_at, status_changed_at)
+           VALUES (?, ?, 'PLAYER', 'PLAYER', ?, now(), now()) RETURNING id""",
+        Long::class.java, userId, generationId, teamId,
+    )!!

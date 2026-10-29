@@ -4,6 +4,7 @@ import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuth
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
 import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
+import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
 import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
@@ -11,6 +12,8 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.user.UserId
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
@@ -36,6 +39,12 @@ internal class AttendanceReportController(
 ) {
     @PostMapping
     @Operation(summary = "이번 주 세션 사전 출결 보고")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "보고 제출 성공"),
+            ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT 또는 ATTENDANCE_REPORT_SESSION_CHANGED"),
+        ],
+    )
     fun submit(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody request: SubmitAttendanceReportRequest,
@@ -58,6 +67,10 @@ internal class AttendanceReportController(
     @ExceptionHandler(AttendanceReportSessionConflictException::class)
     fun sessionConflict(exception: AttendanceReportSessionConflictException) = ResponseEntity.status(HttpStatus.CONFLICT)
         .body(ErrorResponse("ATTENDANCE_REPORT_SESSION_CONFLICT", exception.message))
+
+    @ExceptionHandler(AttendanceReportSessionChangedException::class)
+    fun sessionChanged(exception: AttendanceReportSessionChangedException) = ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(ErrorResponse("ATTENDANCE_REPORT_SESSION_CHANGED", exception.message))
 
     @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
     fun invalidRequest(exception: Exception) = ResponseEntity.badRequest()

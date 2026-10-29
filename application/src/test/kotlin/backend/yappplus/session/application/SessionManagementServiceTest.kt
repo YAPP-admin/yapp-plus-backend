@@ -88,6 +88,30 @@ class SessionManagementServiceTest : FunSpec({
             )
         }
     }
+
+    test("세션 수정은 공백을 정규화하고 세션 ID와 서울 시각을 유지해 저장한다") {
+        val port = FakeSessionPort()
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+
+        service.update(UpdateSessionCommand(GenerationId(1), SessionId(9), "  변경 세션  ", "  새 장소  ",
+            LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR))
+
+        port.updatedSession?.id shouldBe SessionId(9)
+        port.updatedSession?.name shouldBe "변경 세션"
+        port.updatedSession?.location?.name shouldBe "새 장소"
+        port.updatedSession?.startsAt shouldBe LocalDate.of(2026, 10, 17).atTime(14, 0)
+            .atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant()
+    }
+
+    test("연결된 기록 때문에 수정이 거부되면 수정 충돌로 변환한다") {
+        val port = FakeSessionPort(updateResult = UpdateSessionResult.CONFLICT)
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+
+        shouldThrow<SessionUpdateConflictException> {
+            service.update(UpdateSessionCommand(GenerationId(1), SessionId(9), "세션", "장소",
+                LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR))
+        }
+    }
 })
 
 private class ImmediateSessionTransactionRunner : SessionTransactionRunner {
@@ -98,10 +122,17 @@ private class FakeSessionPort(
     private val sessions: List<SessionRecord> = emptyList(),
     private val deleteResult: DeleteSessionResult = DeleteSessionResult.DELETED,
     private val activeSessionExists: Boolean = false,
+    private val updateResult: UpdateSessionResult = UpdateSessionResult.UPDATED,
 ) : SessionManagementPort {
+    var updatedSession: GenerationSession? = null
     override fun generationExists(generationId: GenerationId): Boolean = true
 
     override fun insert(session: GenerationSession): SessionId = SessionId(1)
+
+    override fun update(session: GenerationSession): UpdateSessionResult {
+        updatedSession = session
+        return updateResult
+    }
 
     override fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean = activeSessionExists
 

@@ -3,17 +3,21 @@ package backend.yappplus.session
 import backend.yappplus.session.application.CreateSessionCommand
 import backend.yappplus.config.AdminSessionProperties
 import backend.yappplus.session.application.CreateSessionUseCase
+import backend.yappplus.session.application.UpdateSessionCommand
+import backend.yappplus.session.application.UpdateSessionUseCase
 import backend.yappplus.session.application.DeleteSessionUseCase
 import backend.yappplus.session.application.FindSessionsUseCase
 import backend.yappplus.session.application.SessionAttendanceStatus
 import backend.yappplus.session.application.SessionAttendanceSummary
 import backend.yappplus.session.application.SessionDateConflictException
+import backend.yappplus.session.application.SessionUpdateConflictException
 import backend.yappplus.session.application.SessionListQuery
 import backend.yappplus.session.application.SessionListView
 import backend.yappplus.user.GenerationId
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -25,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.LocalDate
@@ -40,9 +45,12 @@ internal class SessionControllerTest @Autowired constructor(
     private val mockMvc: MockMvc,
     @Qualifier("createSession")
     private val createSessionUseCase: CreateSessionUseCase,
+    @Qualifier("updateSession")
+    private val updateSessionUseCase: UpdateSessionUseCase,
 ) : FunSpec({
     beforeTest {
         (createSessionUseCase as SessionUseCaseStub).createFailure = null
+        (updateSessionUseCase as SessionUseCaseStub).updateFailure = null
     }
     test("세션 등록 요청을 생성 유스케이스로 전달하고 201을 반환한다") {
         mockMvc.perform(
@@ -82,6 +90,25 @@ internal class SessionControllerTest @Autowired constructor(
             .andExpect(status().isNoContent)
     }
 
+    test("세션 수정은 전체 본문을 전달하고 204를 반환한다") {
+        mockMvc.perform(
+            put("/api/admin/generations/33/sessions/42")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"name":"변경 세션","location":"새 장소","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""),
+        ).andExpect(status().isNoContent)
+        (updateSessionUseCase as SessionUseCaseStub).lastUpdate?.sessionId shouldBe SessionId(42)
+        (updateSessionUseCase as SessionUseCaseStub).lastUpdate?.name shouldBe "변경 세션"
+    }
+
+    test("출결 자료와 충돌하는 세션 수정은 409와 수정 충돌 코드를 반환한다") {
+        (updateSessionUseCase as SessionUseCaseStub).updateFailure = SessionUpdateConflictException(SessionId(42))
+        mockMvc.perform(
+            put("/api/admin/generations/33/sessions/42")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"name":"변경 세션","location":"새 장소","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""),
+        ).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("SESSION_UPDATE_CONFLICT"))
+    }
+
     test("지원하지 않는 세션 유형은 400과 오류 코드를 반환한다") {
         mockMvc.perform(get("/api/admin/generations/33/sessions").queryParam("type", "UNKNOWN"))
             .andExpect(status().isBadRequest)
@@ -113,18 +140,28 @@ internal class SessionControllerTestConfiguration {
     fun createSession(): CreateSessionUseCase = SessionUseCaseStub()
 
     @Bean
+    fun updateSession(): UpdateSessionUseCase = SessionUseCaseStub()
+
+    @Bean
     fun findSessions(): FindSessionsUseCase = SessionUseCaseStub()
 
     @Bean
     fun deleteSession(): DeleteSessionUseCase = SessionUseCaseStub()
 }
 
-internal class SessionUseCaseStub : CreateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
+internal class SessionUseCaseStub : CreateSessionUseCase, UpdateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
     var createFailure: RuntimeException? = null
+    var updateFailure: RuntimeException? = null
+    var lastUpdate: UpdateSessionCommand? = null
 
     override fun create(command: CreateSessionCommand): SessionId {
         createFailure?.let { throw it }
         return SessionId(42)
+    }
+
+    override fun update(command: UpdateSessionCommand) {
+        lastUpdate = command
+        updateFailure?.let { throw it }
     }
 
     override fun find(query: SessionListQuery): SessionListView = SessionListView(

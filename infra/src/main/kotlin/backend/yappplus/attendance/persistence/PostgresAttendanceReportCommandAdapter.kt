@@ -6,6 +6,7 @@ import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuth
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
 import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
+import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.AttendanceReportSubmitted
@@ -26,23 +27,18 @@ internal class PostgresAttendanceReportCommandAdapter(
     private val jdbc: JdbcTemplate,
 ) : AttendanceReportCommandPort {
     override fun submit(userId: UserId, type: AttendanceReportType, reason: String?): AttendanceReportSubmitted = translate {
-        val initialNow = databaseNow()
-        val today = initialNow.atZone(SEOUL).toLocalDate()
-        val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
         if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = ? AND status = 'PLAYER')", Boolean::class.java, userId.value) != true) throw AttendanceReportNotEligibleException()
-        val first = candidates(saturday, userId)
-        val targetDate = if (today.dayOfWeek == DayOfWeek.SATURDAY &&
-            (first.isEmpty() || initialNow.isAfter(first.singleOrConflict().endsAt))
-        ) saturday.plusWeeks(1) else saturday
-        var target = if (targetDate == saturday) first.singleOrConflict() else candidates(targetDate, userId).singleOrConflict()
+        val target = targetAt(userId, databaseNow())
         lockSession(target.sessionId)
-        var submittedAt = databaseNow()
-        if (today.dayOfWeek == DayOfWeek.SATURDAY && targetDate == saturday && submittedAt.isAfter(target.endsAt)) {
-            target = candidates(saturday.plusWeeks(1), userId).singleOrConflict()
-            lockSession(target.sessionId)
-            submittedAt = databaseNow()
+        val submittedAt = databaseNow()
+        val currentTarget = try {
+            targetAt(userId, submittedAt)
+        } catch (_: AttendanceReportSessionNotFoundException) {
+            throw AttendanceReportSessionChangedException()
+        } catch (_: AttendanceReportSessionConflictException) {
+            throw AttendanceReportSessionChangedException()
         }
-        if (targetDate != saturday && submittedAt.isAfter(target.endsAt)) throw AttendanceReportWindowClosedException()
+        if (currentTarget != target) throw AttendanceReportSessionChangedException()
         val membershipId = jdbc.query(
             "SELECT id FROM memberships WHERE generation_id = ? AND user_id = ? AND status = 'PLAYER' FOR SHARE",
             { rs, _ -> rs.getLong(1) }, target.generationId, userId.value,
@@ -68,15 +64,25 @@ internal class PostgresAttendanceReportCommandAdapter(
 
     private fun databaseNow(): Instant = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
 
+    private fun targetAt(userId: UserId, at: Instant): Target {
+        val today = at.atZone(SEOUL).toLocalDate()
+        val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+        val first = candidates(saturday, userId)
+        val targetDate = if (today.dayOfWeek == DayOfWeek.SATURDAY &&
+            (first.isEmpty() || at.isAfter(first.singleOrConflict().endsAt))
+        ) saturday.plusWeeks(1) else saturday
+        return if (targetDate == saturday) first.singleOrConflict() else candidates(targetDate, userId).singleOrConflict()
+    }
+
     private fun candidates(date: LocalDate, userId: UserId): List<Target> = jdbc.query(
-        """SELECT s.id, s.generation_id, s.ends_at
+        """SELECT s.id, s.generation_id, s.starts_at, s.ends_at
            FROM sessions s JOIN generations g ON g.id = s.generation_id
            JOIN memberships m ON m.generation_id = g.id AND m.user_id = ? AND m.status = 'PLAYER'
            WHERE s.deleted_at IS NULL
              AND (s.starts_at AT TIME ZONE 'Asia/Seoul')::date = ?
              AND g.activity_started_at <= ? AND g.activity_ended_at >= ?
            ORDER BY s.id""",
-        { rs, _ -> Target(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant()) }, userId.value, date, date, date,
+        { rs, _ -> Target(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant()) }, userId.value, date, date, date,
     )
 
     private fun lockSession(sessionId: Long) {
@@ -89,7 +95,7 @@ internal class PostgresAttendanceReportCommandAdapter(
         else -> throw AttendanceReportSessionConflictException()
     }
 
-    private data class Target(val sessionId: Long, val generationId: Long, val endsAt: Instant)
+    private data class Target(val sessionId: Long, val generationId: Long, val startsAt: Instant, val endsAt: Instant)
     private data class Actual(val checkedInAt: Instant?, val earlyLeaveAt: Instant?)
     private companion object { val SEOUL: ZoneId = ZoneId.of("Asia/Seoul") }
 }
