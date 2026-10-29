@@ -158,6 +158,75 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                 blockedAdapter.dispatchDue(now.plusSeconds(5), 100, PushSenderPort { error("안전 차단 후 전송하면 안 된다") }).safetyBlocked shouldBe 1
                 jdbc.queryForObject("SELECT failure_reason FROM notification_jobs WHERE id=?", String::class.java, blocked.id) shouldBe "DEV_SEND_SAFETY_BLOCKED"
 
+                var safetyChecks = 0
+                val shrinkingSafety = NotificationSendSafetyPort {
+                    safetyChecks++
+                    if (safetyChecks == 1) NotificationSafetyDecision.ALLOWED else NotificationSafetyDecision.BLOCKED
+                }
+                val preSendAdapter = NotificationPersistenceAdapter(jdbc, protector, shrinkingSafety, DataSourceTransactionManager(jdbc.dataSource!!))
+                val preSendJob = preSendAdapter.create(staff, "allowlist-before-send", NotificationDraft(NotificationContent("직전 차단 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                var preSendCalls = 0
+                preSendAdapter.dispatchDue(now.plusSeconds(6), 100, PushSenderPort {
+                    preSendCalls++
+                    PushResult.ACCEPTED
+                }).safetyBlocked shouldBe 1
+                safetyChecks shouldBe 2
+                preSendCalls shouldBe 0
+                jdbc.queryForObject("SELECT failure_reason FROM notification_jobs WHERE id=?", String::class.java, preSendJob.id) shouldBe "DEV_SEND_SAFETY_BLOCKED"
+
+                var currentSafety = NotificationSafetyDecision.ALLOWED
+                val changingSafety = NotificationSendSafetyPort { currentSafety }
+                val retryAdapter = NotificationPersistenceAdapter(jdbc, protector, changingSafety, DataSourceTransactionManager(jdbc.dataSource!!))
+                val retryJob = retryAdapter.create(staff, "allowlist-restart", NotificationDraft(NotificationContent("재시도 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                var retrySends = 0
+                retryAdapter.dispatchDue(now.plusSeconds(7), 100, PushSenderPort {
+                    retrySends++
+                    PushResult.RETRYABLE_FAILURE
+                })
+                retrySends shouldBe 1
+                currentSafety = NotificationSafetyDecision.BLOCKED
+                val restartedWorker = NotificationPersistenceAdapter(jdbc, protector, changingSafety, DataSourceTransactionManager(jdbc.dataSource!!))
+                (restartedWorker.dispatchDue(now.plusSeconds(600), 100, PushSenderPort {
+                    retrySends++
+                    PushResult.ACCEPTED
+                }).safetyBlocked > 0) shouldBe true
+                retrySends shouldBe 1
+                jdbc.queryForObject("SELECT failure_reason FROM notification_jobs WHERE id=?", String::class.java, retryJob.id) shouldBe "DEV_SEND_SAFETY_BLOCKED"
+
+                val oldRegistrationId = jdbc.queryForObject("SELECT id FROM notification_device_registrations WHERE user_id=?", Long::class.java, user)!!
+                val crossUserJob = adapter.create(staff, "cross-user-pending", NotificationDraft(NotificationContent("소유권 공지"),
+                    NotificationAudience(NotificationTargetRole.PLAYER, backend.yappplus.user.Position.PM), null, now))
+                var crossUserSends = 0
+                adapter.dispatchDue(now.plusSeconds(700), 100, PushSenderPort {
+                    crossUserSends++
+                    PushResult.RETRYABLE_FAILURE
+                })
+                crossUserSends shouldBe 1
+                val otherUser = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
+                    VALUES ('기기이전회원','+821099998602','APPLE','notify-other-user') RETURNING id""".trimIndent(), Long::class.java)!!
+                val otherSession = UUID.randomUUID()
+                jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
+                    VALUES (?,?,?,?,?,?)""".trimIndent(), otherSession, otherUser, "1".repeat(64), "2".repeat(64),
+                    Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(86400)))
+                try {
+                    adapter.registerDevice(DeviceRegistrationCommand(otherUser, otherSession, "fid_8601", DevicePlatform.ANDROID, "other-user-token"), now.plusSeconds(701))
+                    val newRegistrationId = jdbc.queryForObject("SELECT id FROM notification_device_registrations WHERE user_id=?", Long::class.java, otherUser)!!
+                    (newRegistrationId != oldRegistrationId) shouldBe true
+                    adapter.dispatchDue(now.plusSeconds(1200), 100, PushSenderPort {
+                        crossUserSends++
+                        PushResult.ACCEPTED
+                    })
+                    crossUserSends shouldBe 1
+                    jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, crossUserJob.id) shouldBe "FAILED"
+                    jdbc.queryForObject("SELECT last_error_code FROM notification_deliveries WHERE job_id=?", String::class.java, crossUserJob.id) shouldBe "DEVICE_UNAVAILABLE"
+                } finally {
+                    jdbc.update("DELETE FROM notification_device_registrations WHERE user_id=?", otherUser)
+                    jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", otherUser)
+                    jdbc.update("DELETE FROM users WHERE id=?", otherUser)
+                }
+
                 val unavailableProtector = object : NotificationTokenProtector {
                     override fun encrypt(value: String): ByteArray = error("unused")
                     override fun decrypt(value: ByteArray): String = error("unused")
