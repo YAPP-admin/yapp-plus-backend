@@ -21,6 +21,7 @@ import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -35,7 +36,7 @@ internal class AppleRevokeGateIntegrationTest @Autowired constructor(
     private val jdbc: JdbcTemplate,
     private val manager: PlatformTransactionManager,
 ) : BehaviorSpec({
-    val base = Instant.now().plusSeconds(60)
+    val base = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(60)
     val appId = "org.yapp.yappplus"
     val lock = OidcIdentityLock(jdbc)
     val transaction = TransactionTemplate(manager)
