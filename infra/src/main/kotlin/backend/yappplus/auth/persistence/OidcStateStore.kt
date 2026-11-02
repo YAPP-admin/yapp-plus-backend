@@ -96,6 +96,8 @@ internal class JpaOidcStateStore(
                 oidcProvider = identity.provider,
                 oidcSubject = identity.subject,
                 oidcEmail = identity.email,
+                appleAttemptId = identity.appleAttemptId,
+                verifiedTokenIssuedAt = identity.verifiedTokenIssuedAt,
                 expiresAt = expiresAt,
             ),
         )
@@ -112,7 +114,7 @@ internal class JpaOidcStateStore(
             throw OidcAuthorizationException("Mobile handoff is expired or already used.")
         }
         entity.consumedAt = now
-        return OidcIdentity(entity.oidcProvider, entity.oidcSubject, entity.oidcEmail)
+        return OidcIdentity(entity.oidcProvider, entity.oidcSubject, entity.oidcEmail, entity.appleAttemptId, entity.verifiedTokenIssuedAt)
     }
 
     @Transactional

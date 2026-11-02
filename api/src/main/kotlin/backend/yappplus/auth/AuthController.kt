@@ -1,6 +1,8 @@
 package backend.yappplus.auth
 
 import backend.yappplus.auth.application.AuthService
+import backend.yappplus.auth.application.AppleRevokePendingException
+import backend.yappplus.auth.application.AppleLifecycleUnavailableException
 import backend.yappplus.auth.application.AuthenticationResult
 import backend.yappplus.auth.application.AuthenticateHandoffCommand
 import backend.yappplus.auth.application.AuthenticateNativeCommand
@@ -244,6 +246,7 @@ class AuthController(
                 description = "ID Token/authorization code/nonce 검증 실패 또는 재사용된 credential",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. 철회 대기 또는 Apple 계정 상태 확인 실패", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/auth/oidc/apple/native-authentications")
@@ -438,6 +441,7 @@ class AuthController(
                 description = "state가 만료·사용되었거나 code/token 검증 실패",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. 새 Apple authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/auth/oidc/apple/callback")
@@ -472,9 +476,10 @@ class AuthController(
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "handoff code가 만료되었거나 이미 소비됨",
+                description = "AUTHENTICATION_STATE_INVALID: handoff code 만료·재사용; AUTHENTICATION_FAILED: 이전 형식 Apple 인계 코드",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. 새 Apple authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/auth/oidc/mobile-handoffs")
@@ -520,6 +525,7 @@ class AuthController(
                 description = "USER_REGISTRATION_FAILED. 가입 또는 세션 저장·커밋 오류",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. Apple 가입은 새 authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/users")
@@ -656,6 +662,17 @@ class AuthController(
     @ExceptionHandler(OidcAuthenticationException::class)
     fun unauthorized(exception: OidcAuthenticationException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse("AUTHENTICATION_FAILED", exception.message))
+
+    @ExceptionHandler(AppleRevokePendingException::class)
+    fun appleRevokePending(exception: AppleRevokePendingException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .header(HttpHeaders.RETRY_AFTER, "300")
+            .body(ErrorResponse("APPLE_REVOKE_PENDING", exception.message))
+
+    @ExceptionHandler(AppleLifecycleUnavailableException::class)
+    fun appleUnavailable(exception: AppleLifecycleUnavailableException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ErrorResponse("APPLE_UNAVAILABLE", exception.message))
 
     @ExceptionHandler(
         OidcAuthorizationException::class,

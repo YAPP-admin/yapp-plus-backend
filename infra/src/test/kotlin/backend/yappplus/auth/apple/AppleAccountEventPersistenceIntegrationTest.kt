@@ -15,11 +15,13 @@ import org.springframework.context.annotation.Bean
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @SpringBootTest(
@@ -34,6 +36,7 @@ internal class AppleAccountEventPersistenceIntegrationTest @Autowired constructo
 ) : BehaviorSpec({
     val now = Instant.now().plusSeconds(60)
     val adapter = AppleAccountEventPersistence(jdbc, OidcIdentityLock(jdbc), transactions, Clock.fixed(now, ZoneOffset.UTC))
+    val transaction = TransactionTemplate(transactions)
 
     given("Apple 계정의 동의 철회 알림") {
         val subject = "event-subject-${UUID.randomUUID()}"
@@ -78,6 +81,98 @@ internal class AppleAccountEventPersistenceIntegrationTest @Autowired constructo
                 jdbc.queryForObject("SELECT name FROM users WHERE id=?", String::class.java, userId) shouldBe "Apple 이벤트 사용자"
                 jdbc.queryForObject("SELECT deleted_at IS NULL FROM users WHERE id=?", Boolean::class.java, userId) shouldBe true
             }
+        }
+    }
+
+    given("새 인증보다 이른 시각의 Apple 계정 영구 삭제 알림") {
+        val subject = "late-deletion-${UUID.randomUUID()}"
+        val userId = createUser(jdbc, subject)
+        val authenticatedAt = now.plusSeconds(10)
+        transaction.executeWithoutResult {
+            adapter.recordAuthentication("org.yapp.yappplus", subject, userId, authenticatedAt)
+        }
+        val deletion = appleEvent(subject, now, "late-deletion-${UUID.randomUUID()}", AppleAccountEventType.ACCOUNT_DELETED)
+
+        `when`("서명이 검증된 삭제 알림이 뒤늦게 도착하면") {
+            adapter.process(deletion) shouldBe AppleEventOutcome.APPLIED
+
+            then("최근 인증 시각과 관계없이 같은 Apple 신원을 영구 차단한다") {
+                jdbc.queryForObject("SELECT status FROM apple_identity_states WHERE oidc_subject=?", String::class.java, subject) shouldBe
+                    "PERMANENTLY_BLOCKED"
+                shouldThrow<AppleIdentityBlockedException> {
+                    adapter.recordAuthentication("org.yapp.yappplus", subject, userId, now.plusSeconds(20))
+                }
+            }
+        }
+    }
+
+    given("Apple 인증 직후 같은 초에 동의 철회가 일어나면") {
+        val subject = "same-second-auth-${UUID.randomUUID()}"
+        val userId = createUser(jdbc, subject)
+        val sessionId = UUID.randomUUID()
+        createSession(jdbc, userId, sessionId, now)
+        val second = now.truncatedTo(ChronoUnit.SECONDS)
+        transaction.executeWithoutResult { adapter.recordAuthentication("org.yapp.yappplus", subject, userId, second) }
+
+        then("동률 이벤트를 과거로 오인하지 않고 세션을 폐기한다") {
+            adapter.process(appleEvent(subject, now, "same-auth-${UUID.randomUUID()}", AppleAccountEventType.CONSENT_REVOKED)
+                .copy(occurredAt = second)) shouldBe AppleEventOutcome.APPLIED
+            jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE session_id=?", Boolean::class.java, sessionId) shouldBe true
+        }
+    }
+
+    given("새 User가 생성된 초에 동의 철회가 일어나면") {
+        val subject = "same-second-user-${UUID.randomUUID()}"
+        val userId = createUser(jdbc, subject)
+        val sessionId = UUID.randomUUID()
+        createSession(jdbc, userId, sessionId, now)
+        val second = now.truncatedTo(ChronoUnit.SECONDS)
+        jdbc.update("UPDATE users SET created_at = ? WHERE id = ?", Timestamp.from(second.plusMillis(500)), userId)
+
+        then("millisecond 차이로 알림을 버리지 않고 세션을 폐기한다") {
+            adapter.process(appleEvent(subject, now, "same-user-${UUID.randomUUID()}", AppleAccountEventType.CONSENT_REVOKED)
+                .copy(occurredAt = second)) shouldBe AppleEventOutcome.APPLIED
+            jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE session_id=?", Boolean::class.java, sessionId) shouldBe true
+        }
+    }
+
+    given("같은 초의 이메일 변경 알림 뒤에 동의 철회가 도착하면") {
+        val subject = "same-second-events-${UUID.randomUUID()}"
+        val userId = createUser(jdbc, subject)
+        val sessionId = UUID.randomUUID()
+        createSession(jdbc, userId, sessionId, now)
+        val second = now.truncatedTo(ChronoUnit.SECONDS)
+        val emailEvent = appleEvent(subject, now, "email-${UUID.randomUUID()}", AppleAccountEventType.EMAIL_ENABLED)
+            .copy(occurredAt = second)
+
+        then("서로 다른 JTI의 동률 보안 이벤트를 폐기하지 않는다") {
+            adapter.process(emailEvent) shouldBe AppleEventOutcome.APPLIED
+            adapter.process(emailEvent.copy(notificationId = "revoke-${UUID.randomUUID()}", type = AppleAccountEventType.CONSENT_REVOKED)) shouldBe AppleEventOutcome.APPLIED
+            jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE session_id=?", Boolean::class.java, sessionId) shouldBe true
+        }
+    }
+
+    given("진짜 과거의 동의 철회가 새 Apple 인증 뒤에 도착하면") {
+        val subject = "prior-event-${UUID.randomUUID()}"
+        val userId = createUser(jdbc, subject)
+        val second = now.truncatedTo(ChronoUnit.SECONDS)
+        transaction.executeWithoutResult { adapter.recordAuthentication("org.yapp.yappplus", subject, userId, second) }
+
+        then("이전 초의 알림만 과거로 처리하고 새 인증을 유지한다") {
+            adapter.process(appleEvent(subject, now, "prior-${UUID.randomUUID()}", AppleAccountEventType.CONSENT_REVOKED)
+                .copy(occurredAt = second.minusSeconds(1))) shouldBe AppleEventOutcome.STALE
+            jdbc.queryForObject("SELECT status FROM apple_identity_states WHERE oidc_subject=?", String::class.java, subject) shouldBe "ACTIVE"
+        }
+    }
+
+    given("YAPP에 가입하지 않은 Apple 신원의 이메일 알림") {
+        val subject = "unknown-email-${UUID.randomUUID()}"
+        val event = appleEvent(subject, now, "unknown-${UUID.randomUUID()}", AppleAccountEventType.EMAIL_DISABLED)
+
+        then("멱등 영수증만 남기고 신원 상태를 계속 보관하지 않는다") {
+            adapter.process(event) shouldBe AppleEventOutcome.UNKNOWN_SUBJECT
+            jdbc.queryForObject("SELECT COUNT(*) FROM apple_identity_states WHERE oidc_subject=?", Int::class.java, subject) shouldBe 0
+            jdbc.queryForObject("SELECT COUNT(*) FROM apple_notification_receipts WHERE jti=?", Int::class.java, event.notificationId) shouldBe 1
         }
     }
 }) {

@@ -7,9 +7,14 @@ yappplus:
       client-secret: ${KAKAO_CLIENT_SECRET:}
       redirect-uri: ${KAKAO_REDIRECT_URI:}
     apple:
+      enabled: ${APPLE_LOGIN_ENABLED:false}
+      notification-enabled: ${APPLE_NOTIFICATION_ENABLED:false}
+      revoke-worker-enabled: ${APPLE_REVOKE_WORKER_ENABLED:false}
+      revoke-scheduling-configured: ${APPLE_REVOKE_SCHEDULING_CONFIGURED:false}
+      private-key-secret-arn: ${APPLE_PRIVATE_KEY_SECRET_ARN:}
+      credential-kms-key-arn: ${APPLE_CREDENTIAL_KMS_KEY_ARN:}
       team-id: ${APPLE_TEAM_ID:}
       key-id: ${APPLE_KEY_ID:}
-      private-key-p8-base64: ${APPLE_PRIVATE_KEY_P8_BASE64:}
       ios-client-id: ${APPLE_IOS_CLIENT_ID:}
       service-id: ${APPLE_SERVICE_ID:}
       redirect-uri: ${APPLE_REDIRECT_URI:}

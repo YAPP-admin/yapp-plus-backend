@@ -32,8 +32,8 @@ internal class AppleCredentialLifecycleIntegrationTest @Autowired constructor(
     val subject = "credential-${UUID.randomUUID()}"
     val attemptId = UUID.randomUUID()
     val cipher = AppleCredentialCipher("test-key", LifecycleDataKeys())
-    val credentials = AppleCredentialPersistence(jdbc, cipher, OidcIdentityLock(jdbc))
-    val outbox = AppleRevokeOutboxPersistence(jdbc, transactions)
+    val credentials = AppleCredentialPersistence(jdbc, cipher, OidcIdentityLock(jdbc), transactions)
+    val outbox = AppleRevokeOutboxPersistence(jdbc, OidcIdentityLock(jdbc), transactions)
     val transaction = TransactionTemplate(transactions)
 
     given("Apple code 교환에서 얻은 refresh token") {

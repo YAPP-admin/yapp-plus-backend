@@ -19,9 +19,14 @@ class OidcProperties {
     }
 
     class Apple {
+        var enabled: Boolean = false
+        var notificationEnabled: Boolean = false
+        var revokeWorkerEnabled: Boolean = false
+        var revokeSchedulingConfigured: Boolean = false
+        var privateKeySecretArn: String = ""
+        var credentialKmsKeyArn: String = ""
         var teamId: String = ""
         var keyId: String = ""
-        var privateKeyP8Base64: String = ""
         var iosClientId: String = ""
         var serviceId: String = ""
         var redirectUri: String = ""

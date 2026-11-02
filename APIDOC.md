@@ -162,6 +162,7 @@
 | `GET` | `/api/auth/oidc/kakao/callback` | Kakao Web callback |
 | `GET` | `/api/auth/oidc/google/callback` | Google Web callback |
 | `POST` | `/api/auth/oidc/apple/callback` | Apple Web/Android form_post callback |
+| `POST` | `/api/auth/oidc/apple/notifications` | Apple 계정 변경 JWS 수신 (기본 비활성) |
 | `POST` | `/api/auth/oidc/mobile-handoffs` | Android handoff code 소비 |
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
@@ -921,6 +922,8 @@ iOS 클라이언트가 Apple에서 받은 ID Token, authorization code와 원본
 - `200 OK`: `AuthenticationResponse`
 - `400 INVALID_REQUEST`: JSON 또는 요청 값 오류
 - `401 AUTHENTICATION_FAILED`: ID Token/code/nonce 검증 실패 또는 credential 재사용
+- `503 APPLE_REVOKE_PENDING`: 동일 Apple 신원의 이전 토큰 철회 중. `Retry-After: 300`; 기다린 뒤 새 Apple 인증부터 다시 시작한다. 이전 code/ID Token은 재사용하지 않는다.
+- `503 APPLE_UNAVAILABLE`: Apple 서명 키, 토큰 보관 또는 계정 상태 확인이 일시적으로 불가하다. 새 Apple 인증부터 다시 시작한다.
 
 ## Google Native OIDC 인증
 
@@ -968,6 +971,7 @@ body와 query parameter가 없다.
 `GET /api/auth/oidc/apple/authorization-requests?client={client}`
 
 Web 또는 Android browser flow를 시작한다.
+`APPLE_LOGIN_ENABLED=false`가 기본값이며, 켜기 전 App ID/Services ID/Secrets Manager/KMS와 알림 수신을 검증해야 한다.
 
 ### Request
 
@@ -1006,6 +1010,7 @@ Kakao가 호출하는 callback이다. 클라이언트가 직접 credential을 �
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
 - `401 AUTHENTICATION_STATE_INVALID`: state 만료 또는 재사용
 
+
 ## Google Web 로그인
 
 `GET /api/auth/oidc/google/authorization-requests`는 요청 body·query 없이 호출한다. 서버는 state, nonce, PKCE를 저장하고 `302 Found`와 `Location: https://accounts.google.com/...`로 응답한다. 브라우저는 이 URL로 이동한다. `401 AUTHENTICATION_FAILED`는 OIDC 비활성화, `400 INVALID_REQUEST`는 authorization 요청 생성 실패다.
@@ -1036,6 +1041,8 @@ Content-Type은 Apple callback의 `application/x-www-form-urlencoded`다.
 - `400 INVALID_REQUEST`: callback parameter 또는 반환 URI 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
 - `401 AUTHENTICATION_STATE_INVALID`: state 만료 또는 재사용
+- `503 APPLE_REVOKE_PENDING`: 이전 Apple 토큰 철회 중. `Retry-After: 300`; 새 Apple authorization 요청부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple 서명 키 또는 토큰 보관 경계가 일시적으로 불가하다. 새 Apple authorization 요청부터 다시 시작한다.
 
 Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-handoffs`에서 한 번만 소비한다.
 
@@ -1060,6 +1067,9 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 - `200 OK`: `AuthenticationResponse`
 - `400 INVALID_REQUEST`: JSON 또는 요청 값 오류
 - `401 AUTHENTICATION_STATE_INVALID`: handoff code 만료 또는 재사용
+- `401 AUTHENTICATION_FAILED`: 검증된 발급 시각이 없는 이전 형식 Apple 인계 코드. 새 Apple 인증이 필요하다.
+- `503 APPLE_REVOKE_PENDING`: 옛 Apple 토큰 철회 중. `Retry-After: 300`; 새 Apple browser authorization부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple 계정 상태 확인 또는 credential 저장이 일시적으로 불가하다. 새 Apple browser authorization부터 다시 시작한다.
 
 ## 8. User 가입 완료
 
@@ -1103,9 +1113,11 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
   - Web: registration cookie 만료 + refresh cookie 발급, body의 refresh token은 `null`
 - `400 INVALID_REQUEST`: 이름·전화번호 값 또는 JSON 오류. 필드를 특정할 수 있으면 아래 `fieldErrors`를 포함
 - `401 AUTHENTICATION_FAILED`: registration token이 body/cookie 모두 없음
-- `401 AUTHENTICATION_STATE_INVALID`: registration token 만료 또는 재사용
+- `401 AUTHENTICATION_STATE_INVALID`: registration token 만료 또는 재사용. Apple의 이전 형식 가입 토큰에는 새 Apple 인증이 필요하다.
 - `409 USER_ALREADY_EXISTS`: 전화번호 중복이면 `phoneNumber / ALREADY_EXISTS` field error 포함. OIDC identity 중복이면 `fieldErrors` 없음
 - `500 USER_REGISTRATION_FAILED`: 가입 저장 또는 세션 저장·커밋 실패. 입력 오류 `400`과 구분한다.
+- `503 APPLE_REVOKE_PENDING`: Apple 가입에 사용한 동일 신원의 이전 토큰 철회 중. `Retry-After: 300`; 새 Apple 인증부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple 계정 상태 확인 또는 credential 저장이 일시적으로 불가하다. 새 Apple 인증부터 다시 시작한다.
 
 `fieldErrors`의 `field`는 `name` 또는 `phoneNumber`다. `code`는 `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG`, `ALREADY_EXISTS` 중 하나다. 클라이언트는 `field`와 `code`로 입력 화면과 메시지를 결정하고 응답의 `message` 문자열을 파싱하지 않는다.
 
@@ -1119,6 +1131,25 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 | 전화번호 중복 | `phoneNumber` | `ALREADY_EXISTS` |
 
 이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 입력 오류, DB 중복, 세션 저장 실패로 가입 트랜잭션이 롤백되면 만료 전 동일 token으로 수정 또는 재시도할 수 있다. 실패한 Web 응답은 registration cookie를 만료시키거나 refresh cookie를 발급하지 않는다. 성공한 token은 다시 사용할 수 없으며, Web 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다. DB 커밋은 성공했지만 HTTP 응답만 유실됐거나 커밋 결과를 확인할 수 없다면, 소비된 token의 멱등 재사용을 기대하지 않고 새 OIDC 로그인을 시작한다. 기존 User로 확인되면 Native/Web/Android handoff의 `SIGNED_IN` 경로에서 새 세션을 받으며 Web callback은 남아 있는 registration cookie를 만료한다.
+
+## Apple 계정 변경 알림
+
+`POST /api/auth/oidc/apple/notifications`는 `APPLE_NOTIFICATION_ENABLED=true`에서만 등록되는 Apple 서버 간 알림 수신 경로다. 인증 header/cookie는 없으며 본문의 JWS 서명, Apple issuer, primary App ID audience, 발급 시각과 `jti`를 서버가 검증한다. `jti`와 계정 상태·세션 폐기는 한 DB 트랜잭션으로 기록한다. 탈퇴나 Membership 변경은 수행하지 않는다.
+
+```json
+{ "payload": "<apple-signed-notification-jws>" }
+```
+
+| field | type | required | 설명 |
+| --- | --- | --- | --- |
+| `payload` | string | yes | Apple이 전송한 서명된 JWS |
+
+- `200 OK`: 새 알림, 중복 알림 또는 지난 알림을 처리했다. 응답 body/header/cookie 없음.
+- `400 APPLE_NOTIFICATION_INVALID`: JSON/JWS가 잘못됐거나 서명·issuer·audience·시각 검증에 실패했다.
+- `503 APPLE_NOTIFICATION_UNAVAILABLE`: Apple 공개키를 일시 조회할 수 없다. 같은 payload로 재시도한다.
+- `500 APPLE_NOTIFICATION_FAILED`: 상태 저장에 실패했다. 같은 payload로 재시도한다.
+
+`consent-revoked`는 YAPP 세션을 폐기하고 Apple 신원을 재인증 전까지 막는다. 이전 토큰 철회 완료 시각보다 지난 알림은 새 User 기수에 적용하지 않는다. `account-deleted`는 같은 Apple 신원을 영구 차단한다. 알림은 User 또는 Membership을 삭제하지 않는다. Apple 응답 재전송 간격은 보장되지 않으므로 live 설정 전 실제 계정 순서 검증이 필요하다.
 
 ## 9. 세션 갱신
 

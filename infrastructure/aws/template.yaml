@@ -61,6 +61,39 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
+  EnableAppleLogin:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleNotifications:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleRevokeWorker:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  AppleIosClientId:
+    Type: String
+    Default: ""
+  AppleServiceId:
+    Type: String
+    Default: ""
+  AppleRedirectUri:
+    Type: String
+    Default: ""
+  AppleTeamId:
+    Type: String
+    Default: ""
+  AppleKeyId:
+    Type: String
+    Default: ""
+  ApplePrivateKeySecretArn:
+    Type: String
+    Default: ""
+  AppleCredentialKmsKeyArn:
+    Type: String
+    Default: ""
   NotificationKmsKeyArn:
     Type: String
     Default: ""
@@ -84,10 +117,43 @@ Parameters:
     AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004|https://yapp-plus-web[.]vercel[.]app)$'
     Description: Exact comma-separated browser origins allowed by both the API and image bucket.
 
+Rules:
+  AppleLoginNeedsLifecycle:
+    RuleCondition: !Equals [!Ref EnableAppleLogin, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleNotifications, "true"]
+        AssertDescription: Apple login requires the verified notification route.
+      - Assert: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+        AssertDescription: Apple login requires scheduled token revoke and privacy cleanup.
+      - Assert: !Not [!Equals [!Ref AppleServiceId, ""]]
+        AssertDescription: Apple browser login requires a Services ID.
+      - Assert: !Not [!Equals [!Ref AppleRedirectUri, ""]]
+        AssertDescription: Apple browser login requires a registered HTTPS callback URI.
+  AppleNotificationNeedsCleanup:
+    RuleCondition: !Equals [!Ref EnableAppleNotifications, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+        AssertDescription: Apple notifications require scheduled privacy cleanup.
+  AppleWorkerNeedsCrypto:
+    RuleCondition: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ApplePrivateKeySecretArn, ""]]
+        AssertDescription: Apple worker requires a Secrets Manager private key ARN.
+      - Assert: !Not [!Equals [!Ref AppleCredentialKmsKeyArn, ""]]
+        AssertDescription: Apple worker requires a KMS key ARN.
+      - Assert: !Not [!Equals [!Ref AppleIosClientId, ""]]
+        AssertDescription: Apple worker requires the primary App ID.
+      - Assert: !Not [!Equals [!Ref AppleTeamId, ""]]
+        AssertDescription: Apple worker requires the Apple Team ID.
+      - Assert: !Not [!Equals [!Ref AppleKeyId, ""]]
+        AssertDescription: Apple worker requires the Apple signing key ID.
+
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
   NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
+  AppleLoginEnabled: !Equals [!Ref EnableAppleLogin, "true"]
+  AppleWorkerEnabled: !Equals [!Ref EnableAppleRevokeWorker, "true"]
   HasPreviousNotificationHmacSecret: !Not [!Equals [!Ref NotificationPreviousHmacSecretArn, ""]]
   HasNotificationDevAllowlistSecret: !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
 
@@ -261,6 +327,19 @@ Resources:
                     - !If [HasNotificationDevAllowlistSecret, !Ref NotificationDevAllowlistSecretArn, !Ref "AWS::NoValue"]
                     - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
           - !Ref "AWS::NoValue"
+        - !If
+          - AppleLoginEnabled
+          - PolicyName: apple-credential-encryption-and-signing
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref AppleCredentialKmsKeyArn
+                - Effect: Allow
+                  Action: "secretsmanager:GetSecretValue"
+                  Resource: !Ref ApplePrivateKeySecretArn
+          - !Ref "AWS::NoValue"
       Tags:
         - Key: Project
           Value: yappplus
@@ -302,6 +381,17 @@ Resources:
           GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
           GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
           GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+          APPLE_LOGIN_ENABLED: !Ref EnableAppleLogin
+          APPLE_NOTIFICATION_ENABLED: !Ref EnableAppleNotifications
+          APPLE_REVOKE_WORKER_ENABLED: "false"
+          APPLE_REVOKE_SCHEDULING_CONFIGURED: !Ref EnableAppleRevokeWorker
+          APPLE_IOS_CLIENT_ID: !Ref AppleIosClientId
+          APPLE_SERVICE_ID: !Ref AppleServiceId
+          APPLE_REDIRECT_URI: !Ref AppleRedirectUri
+          APPLE_TEAM_ID: !Ref AppleTeamId
+          APPLE_KEY_ID: !Ref AppleKeyId
+          APPLE_PRIVATE_KEY_SECRET_ARN: !Ref ApplePrivateKeySecretArn
+          APPLE_CREDENTIAL_KMS_KEY_ARN: !Ref AppleCredentialKmsKeyArn
           NOTIFICATION_SEND_ENABLED: !Ref EnableNotificationSend
           NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
           NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
@@ -828,6 +918,113 @@ Resources:
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: breaching
+
+  AppleRevokeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: AppleWorkerEnabled
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-apple-revoke"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  AppleRevokeRole:
+    Type: AWS::IAM::Role
+    Condition: AppleWorkerEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-apple-revoke-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: apple-revoke-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${AppleRevokeLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                Resource: !Ref AppleCredentialKmsKeyArn
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource: !Ref ApplePrivateKeySecretArn
+
+  AppleRevokeFunction:
+    Type: AWS::Serverless::Function
+    Condition: AppleWorkerEnabled
+    DependsOn: [AppleRevokeLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-apple-revoke"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.AppleRevokeLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 60
+      Role: !GetAtt AppleRevokeRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          AUTH_OIDC_ENABLED: "false"
+          APPLE_LOGIN_ENABLED: "false"
+          APPLE_NOTIFICATION_ENABLED: "false"
+          APPLE_REVOKE_WORKER_ENABLED: "true"
+          APPLE_REVOKE_SCHEDULING_CONFIGURED: "true"
+          APPLE_IOS_CLIENT_ID: !Ref AppleIosClientId
+          APPLE_TEAM_ID: !Ref AppleTeamId
+          APPLE_KEY_ID: !Ref AppleKeyId
+          APPLE_PRIVATE_KEY_SECRET_ARN: !Ref ApplePrivateKeySecretArn
+          APPLE_CREDENTIAL_KMS_KEY_ARN: !Ref AppleCredentialKmsKeyArn
+
+  AppleRevokeScheduleRole:
+    Type: AWS::IAM::Role
+    Condition: AppleWorkerEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-apple-revoke-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-apple-revoke
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt AppleRevokeFunction.Arn
+
+  AppleRevokeSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: AppleWorkerEnabled
+    Properties:
+      Name: !Sub "yappplus-${Environment}-apple-revoke"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 minute)"
+      Target:
+        Arn: !GetAtt AppleRevokeFunction.Arn
+        RoleArn: !GetAtt AppleRevokeScheduleRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 600
+          MaximumRetryAttempts: 1
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api

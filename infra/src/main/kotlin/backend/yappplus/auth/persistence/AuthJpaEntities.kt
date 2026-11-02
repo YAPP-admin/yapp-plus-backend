@@ -28,6 +28,12 @@ internal class RegistrationTokenJpaEntity(
     @Column(name = "oidc_email", length = 320)
     var oidcEmail: String?,
 
+    @Column(name = "apple_attempt_id")
+    var appleAttemptId: UUID? = null,
+
+    @Column(name = "verified_token_issued_at")
+    var verifiedTokenIssuedAt: Instant? = null,
+
     @Column(name = "expires_at", nullable = false)
     var expiresAt: Instant,
 
@@ -105,6 +111,12 @@ internal class OidcMobileHandoffJpaEntity(
 
     @Column(name = "oidc_email", length = 320)
     var oidcEmail: String?,
+
+    @Column(name = "apple_attempt_id")
+    var appleAttemptId: UUID? = null,
+
+    @Column(name = "verified_token_issued_at")
+    var verifiedTokenIssuedAt: Instant? = null,
 
     @Column(name = "expires_at", nullable = false)
     var expiresAt: Instant,

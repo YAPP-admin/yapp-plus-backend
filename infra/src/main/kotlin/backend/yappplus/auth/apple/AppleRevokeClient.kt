@@ -6,6 +6,7 @@ import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
+import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -75,18 +76,24 @@ internal class HttpAppleTokenRevoker(
             .timeout(Duration.ofSeconds(8))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-        val status = try {
-            client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+        val response = try {
+            client.send(request, HttpResponse.BodyHandlers.ofString())
         } catch (_: Exception) {
             return AppleRevokeResult.Retry("provider_unavailable")
         }
-        return when {
-            status == 200 -> AppleRevokeResult.Succeeded
-            status == 429 || status >= 500 -> AppleRevokeResult.Retry("provider_$status")
-            status in 400..499 -> AppleRevokeResult.Terminal("provider_$status")
-            else -> AppleRevokeResult.Retry("provider_$status")
-        }
+        return classifyRevokeResponse(response.statusCode(), response.body())
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
+}
+
+/** A 400 can reflect repairable signing or client configuration; never mark it revoked. */
+internal fun classifyRevokeResponse(status: Int, body: String): AppleRevokeResult {
+    if (status == 200) return AppleRevokeResult.Succeeded
+    if (status == 429 || status >= 500) return AppleRevokeResult.Retry("provider_$status")
+    if (status != 400) return AppleRevokeResult.Retry("provider_$status")
+    val error = try { JsonMapper.builder().build().readTree(body.take(2_048)).get("error")?.asText() }
+        catch (_: Exception) { null }
+    val documented = setOf("invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope")
+    return AppleRevokeResult.Retry(if (error in documented) "apple_$error" else "provider_400_unclassified")
 }

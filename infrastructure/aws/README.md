@@ -162,6 +162,32 @@ Kakao/Apple credentials must still be supplied for their respective flows.
 Browser cookie behavior from localhost also depends on `SameSite`, `Secure`,
 and browser third-party-cookie policy.
 
+## Apple lifecycle preparation
+
+The deploy workflow passes Apple parameters to CloudFormation. All three Apple
+enable flags default to `false`; its dev and prod validation steps reject
+incomplete lifecycle and secret-reference combinations when enabled. Current
+GitHub environment settings remain inactive. Enabling the feature requires a
+separately approved environment change and real Apple account verification.
+
+For each environment, configure `APPLE_IOS_CLIENT_ID`, `APPLE_SERVICE_ID`,
+`APPLE_REDIRECT_URI`, `APPLE_TEAM_ID`, and `APPLE_KEY_ID` as GitHub environment
+variables. Configure `APPLE_PRIVATE_KEY_SECRET_ARN` and
+`APPLE_CREDENTIAL_KMS_KEY_ARN` as environment secrets. Store the `.p8` key only
+in Secrets Manager; the ARN is passed through CloudFormation and the key content
+is never a parameter or Lambda environment value. The KMS key must permit the
+API Lambda to generate data keys and the revoke Lambda to decrypt them.
+
+After the Apple Console primary App ID, Services ID, redirect URI, and
+server-to-server notification URL are configured, run real-account tests for
+login, `consent-revoked`, `account-deleted`, delayed notification ordering,
+token revocation, and recovery. Confirm the one-minute revoke schedule and
+privacy cleanup, IAM permissions, alarms, and retry backlog in the target
+environment before setting `ENABLE_APPLE_REVOKE_WORKER`,
+`ENABLE_APPLE_NOTIFICATIONS`, and `ENABLE_APPLE_LOGIN` to `true` together.
+The existing deployment approval and manual trigger remain in force. No Apple
+credentials or account identifiers belong in this repository.
+
 ## Rollback and recovery
 
 Before production deployment, record the current stack's artifact key, S3 object

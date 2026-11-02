@@ -9,17 +9,19 @@ import backend.yappplus.auth.application.OidcAuthenticationException
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.OidcPort
 import backend.yappplus.auth.application.RandomTokenGenerator
+import backend.yappplus.auth.apple.AppleClientSecretSigner
+import backend.yappplus.auth.apple.AppleCredentialPersistence
+import backend.yappplus.auth.apple.AppleIdentityBlockedException
+import backend.yappplus.auth.application.AppleLifecycleUnavailableException
 import backend.yappplus.auth.config.OidcProperties
 import backend.yappplus.auth.persistence.OidcStateStore
 import backend.yappplus.auth.persistence.sha256
 import backend.yappplus.user.OidcProvider
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSVerifier
-import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jose.crypto.RSASSAVerifier
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.RSAKey
-import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -29,11 +31,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
-import java.security.KeyFactory
-import java.security.interfaces.ECPrivateKey
-import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 
 @Component
 internal class HttpOidcAdapter(
@@ -42,28 +42,32 @@ internal class HttpOidcAdapter(
     private val oidcProperties: OidcProperties,
     private val objectMapper: ObjectMapper,
     private val jwksFetcher: OidcJwksFetcher,
+    private val appleCredentials: AppleCredentialPersistence? = null,
+    private val appleSigner: AppleClientSecretSigner? = null,
 ) : OidcPort {
     private val httpClient: HttpClient = HttpClient.newHttpClient()
 
     override fun verifyNative(credential: NativeOidcCredential): OidcIdentity {
-        requireEnabled()
+        requireEnabled(credential.provider)
+        val appleExchange = if (credential.provider == OidcProvider.APPLE) {
+            exchangeAppleCode(credential.authorizationCode ?: throw OidcAuthenticationException("Apple authorization code is required."), null)
+        } else null
         val token = when (credential.provider) {
-            OidcProvider.KAKAO -> credential.idToken
-            OidcProvider.APPLE -> exchangeAppleCodeIfPresent(credential)
-            OidcProvider.GOOGLE -> credential.idToken
+            OidcProvider.KAKAO, OidcProvider.GOOGLE -> credential.idToken
+            OidcProvider.APPLE -> requireNotNull(appleExchange).idToken
         }
         val expectedAudience = when (credential.provider) {
             OidcProvider.KAKAO -> oidcProperties.kakao.nativeAppKey
             OidcProvider.APPLE -> oidcProperties.apple.iosClientId
             OidcProvider.GOOGLE -> oidcProperties.google.webClientId
         }
-        val identity = verifyIdToken(credential.provider, token, sha256(credential.rawNonce), null, expectedAudience)
+        val identity = verifyIdToken(credential.provider, token, sha256(credential.rawNonce), credential.idToken.takeIf { credential.provider == OidcProvider.APPLE }, expectedAudience)
         consumeCredential(token, credential.provider)
-        return identity
+        return stageAppleCredential(identity, appleExchange, expectedAudience)
     }
 
     override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization {
-        requireEnabled()
+        requireEnabled(provider)
         val state = tokenGenerator.generate()
         val rawNonce = tokenGenerator.generate()
         val providerNonce = sha256(rawNonce)
@@ -104,15 +108,17 @@ internal class HttpOidcAdapter(
     }
 
     override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication {
+        requireEnabled(callback.provider)
         val attempt = stateStore.consumeAuthorizationAttempt(
             stateHash = sha256(callback.state),
             provider = callback.provider,
             now = Instant.now(),
         )
 
+        val appleExchange = if (callback.provider == OidcProvider.APPLE) exchangeAppleCode(callback.code, attempt.clientType) else null
         val token = when (callback.provider) {
             OidcProvider.KAKAO -> exchangeKakaoCode(callback.code, attempt.pkceVerifier)
-            OidcProvider.APPLE -> exchangeAppleCode(callback.code, attempt.clientType)
+            OidcProvider.APPLE -> requireNotNull(appleExchange).idToken
             OidcProvider.GOOGLE -> exchangeGoogleCode(callback.code, attempt.pkceVerifier)
         }
         val expectedAudience = when (callback.provider) {
@@ -120,7 +126,10 @@ internal class HttpOidcAdapter(
             OidcProvider.APPLE -> clientId(OidcProvider.APPLE, attempt.clientType)
             OidcProvider.GOOGLE -> oidcProperties.google.webClientId
         }
-        val identity = verifyIdToken(callback.provider, token, attempt.expectedNonce, callback.idToken, expectedAudience)
+        val identity = stageAppleCredential(
+            verifyIdToken(callback.provider, token, attempt.expectedNonce, callback.idToken, expectedAudience),
+            appleExchange, expectedAudience,
+        )
 
         val handoffCode = if (attempt.clientType == ClientType.ANDROID) {
             createHandoff(identity)
@@ -159,31 +168,40 @@ internal class HttpOidcAdapter(
             ),
         ).requiredText("id_token")
 
-    private fun exchangeAppleCode(code: String, clientType: ClientType): String {
-        val clientId = clientId(OidcProvider.APPLE, clientType)
-        return postForm(
+    private data class AppleExchange(val idToken: String, val refreshToken: String?)
+
+    private fun exchangeAppleCode(code: String, clientType: ClientType?): AppleExchange {
+        val clientId = clientType?.let { clientId(OidcProvider.APPLE, it) } ?: oidcProperties.apple.iosClientId
+        val values = linkedMapOf(
+            "client_id" to clientId,
+            "client_secret" to try {
+                (appleSigner ?: throw AppleLifecycleUnavailableException()).sign(clientId)
+            } catch (_: Exception) { throw AppleLifecycleUnavailableException() },
+            "code" to code,
+            "grant_type" to "authorization_code",
+        )
+        if (clientType != null) values["redirect_uri"] = oidcProperties.apple.redirectUri
+        val response = postForm(
             URI.create("https://appleid.apple.com/auth/token"),
-            linkedMapOf(
-                "client_id" to clientId,
-                "client_secret" to createAppleClientSecret(clientId),
-                "code" to code,
-                "grant_type" to "authorization_code",
-                "redirect_uri" to oidcProperties.apple.redirectUri,
-            ),
-        ).requiredText("id_token")
+            values,
+        )
+        return AppleExchange(response.requiredText("id_token"), response.get("refresh_token")?.asText()?.takeIf(String::isNotBlank))
     }
 
-    private fun exchangeAppleCodeIfPresent(credential: NativeOidcCredential): String {
-        val code = credential.authorizationCode ?: return credential.idToken
-        return postForm(
-            URI.create("https://appleid.apple.com/auth/token"),
-            linkedMapOf(
-                "client_id" to oidcProperties.apple.iosClientId,
-                "client_secret" to createAppleClientSecret(oidcProperties.apple.iosClientId),
-                "code" to code,
-                "grant_type" to "authorization_code",
-            ),
-        ).requiredText("id_token")
+    private fun stageAppleCredential(identity: OidcIdentity, exchange: AppleExchange?, clientId: String): OidcIdentity {
+        if (exchange == null) return identity
+        val refresh = exchange.refreshToken ?: return identity
+        val issuedAt = identity.verifiedTokenIssuedAt ?: throw OidcAuthenticationException("Apple token issue time is missing.")
+        val attemptId = UUID.randomUUID()
+        try {
+            (appleCredentials ?: throw AppleLifecycleUnavailableException())
+                .stage(attemptId, oidcProperties.apple.iosClientId, identity.subject, clientId, issuedAt, refresh, Instant.now().plusSeconds(600))
+        } catch (_: AppleIdentityBlockedException) {
+            throw OidcAuthenticationException("Apple identity is unavailable.")
+        } catch (_: Exception) {
+            throw AppleLifecycleUnavailableException()
+        }
+        return identity.copy(appleAttemptId = attemptId)
     }
 
     private fun verifyIdToken(
@@ -212,19 +230,26 @@ internal class HttpOidcAdapter(
             throw OidcAuthenticationException("OIDC ID Token is expired.")
         }
         if (claims.getStringClaim("nonce") != expectedNonce) throw OidcAuthenticationException("OIDC nonce is invalid.")
-        if (provider == OidcProvider.GOOGLE && signedJwt.header.algorithm != JWSAlgorithm.RS256) {
+        if (provider in setOf(OidcProvider.GOOGLE, OidcProvider.APPLE) && signedJwt.header.algorithm != JWSAlgorithm.RS256) {
             throw OidcAuthenticationException("OIDC signing algorithm is invalid.")
         }
-        if (provider == OidcProvider.APPLE && callbackIdToken != null && callbackIdToken != token) {
+        val callbackIdentity = if (provider == OidcProvider.APPLE && callbackIdToken != null && callbackIdToken != token) {
             verifyIdToken(provider, callbackIdToken, expectedNonce, null, expectedAudience)
-        }
+        } else null
         val jwkJson = jwksFetcher.fetch(provider)
         val key = JWKSet.parse(jwkJson).keys.firstOrNull { it.keyID == signedJwt.header.keyID } as? RSAKey
             ?: throw OidcAuthenticationException("OIDC signing key is not found.")
         val verifier: JWSVerifier = RSASSAVerifier(key.toRSAPublicKey())
         if (!signedJwt.verify(verifier)) throw OidcAuthenticationException("OIDC signature is invalid.")
         val subject = claims.subject ?: throw OidcAuthenticationException("OIDC subject is missing.")
-        return OidcIdentity(provider, subject, claims.getStringClaim("email"))
+        if (callbackIdentity != null && callbackIdentity.subject != subject) {
+            throw OidcAuthenticationException("Apple callback identity does not match code exchange.")
+        }
+        val appleIssuedAt = if (provider == OidcProvider.APPLE) {
+            claims.issueTime?.toInstant()?.takeIf { !it.isAfter(Instant.now().plusSeconds(300)) }
+                ?: throw OidcAuthenticationException("Apple token issue time is invalid.")
+        } else null
+        return OidcIdentity(provider, subject, claims.getStringClaim("email"), verifiedTokenIssuedAt = appleIssuedAt)
     }
 
     private fun consumeCredential(token: String, provider: OidcProvider) {
@@ -245,32 +270,6 @@ internal class HttpOidcAdapter(
         return code
     }
 
-    private fun createAppleClientSecret(clientId: String): String {
-        try {
-            val privateKeyBytes = Base64.getDecoder().decode(oidcProperties.apple.privateKeyP8Base64)
-            val privateKey = KeyFactory.getInstance("EC")
-                .generatePrivate(PKCS8EncodedKeySpec(privateKeyBytes)) as ECPrivateKey
-            val claims = JWTClaimsSet.Builder()
-                .issuer(oidcProperties.apple.teamId)
-                .subject(clientId)
-                .audience("https://appleid.apple.com")
-                .expirationTime(java.util.Date.from(Instant.now().plusSeconds(300)))
-                .issueTime(java.util.Date.from(Instant.now()))
-                .build()
-            val signed = SignedJWT(
-                com.nimbusds.jose.JWSHeader.Builder(JWSAlgorithm.ES256)
-                    .keyID(oidcProperties.apple.keyId)
-                    .type(com.nimbusds.jose.JOSEObjectType.JWT)
-                    .build(),
-                claims,
-            )
-            signed.sign(ECDSASigner(privateKey))
-            return signed.serialize()
-        } catch (exception: Exception) {
-            throw OidcAuthenticationException("Apple client secret could not be generated.", exception)
-        }
-    }
-
     private fun postForm(uri: URI, values: Map<String, String>): tools.jackson.databind.JsonNode {
         val request = HttpRequest.newBuilder(uri)
             .header("Content-Type", "application/x-www-form-urlencoded")
@@ -282,7 +281,8 @@ internal class HttpOidcAdapter(
             throw OidcAuthenticationException("OIDC provider request failed.", exception)
         }
         if (response.statusCode() !in 200..299) throw OidcAuthenticationException("OIDC provider rejected the request.")
-        return objectMapper.readTree(response.body())
+        return try { objectMapper.readTree(response.body()) }
+            catch (_: Exception) { throw OidcAuthenticationException("OIDC provider response is invalid.") }
     }
 
     private fun clientId(provider: OidcProvider, clientType: ClientType): String = when (provider) {
@@ -301,8 +301,9 @@ internal class HttpOidcAdapter(
         OidcProvider.GOOGLE -> oidcProperties.google.redirectUri
     }
 
-    private fun requireEnabled() {
+    private fun requireEnabled(provider: OidcProvider) {
         if (!oidcProperties.enabled) throw OidcAuthenticationException("OIDC login is disabled.")
+        if (provider == OidcProvider.APPLE && !oidcProperties.apple.enabled) throw OidcAuthenticationException("Apple login is disabled.")
     }
 }
 

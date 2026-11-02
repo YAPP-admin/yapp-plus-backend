@@ -59,6 +59,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
         jdbc.update("DELETE FROM members WHERE user_id IN ($matchingUsers)")
         jdbc.update("DELETE FROM users WHERE oidc_subject LIKE 'field-error-%'")
         jdbc.update("DELETE FROM registration_tokens WHERE oidc_subject LIKE 'field-error-%'")
+        jdbc.update("DELETE FROM apple_identity_states WHERE oidc_subject LIKE 'field-error-%'")
     }
 
     beforeSpec { cleanRegistrationRows() }
@@ -91,7 +92,7 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
     }
 
     given("이미 가입한 OIDC 식별자") {
-        val identity = OidcIdentity(OidcProvider.APPLE, "field-error-identity", null)
+        val identity = OidcIdentity(OidcProvider.KAKAO, "field-error-identity", null)
         completion.complete(registrations.issue(identity, now.plusSeconds(600)).token, "기존 사용자", "+821011110004", now)
         val duplicateToken = registrations.issue(identity, now.plusSeconds(600)).token
 
@@ -104,6 +105,23 @@ internal class RegistrationCompletionIntegrationTest @Autowired constructor(
                 Int::class.java,
                 sha256(duplicateToken),
             ) shouldBe 1
+        }
+    }
+
+    given("V38 적용 전 발급된 Apple 가입 토큰에 검증된 발급 시각이 없으면") {
+        val subject = "field-error-legacy-apple"
+        val token = registrations.issue(OidcIdentity(OidcProvider.APPLE, subject, null), now.plusSeconds(600)).token
+        jdbc.update(
+            "INSERT INTO apple_identity_states(primary_app_id, oidc_subject, status) VALUES (?, ?, 'PERMANENTLY_BLOCKED')",
+            "legacy-primary-app", subject,
+        )
+
+        then("영구 차단 상태를 우회해 신규 User와 세션을 생성하지 않는다") {
+            shouldThrow<RegistrationTokenInvalidException> {
+                completion.complete(token, "차단 사용자", "+821011110099", now)
+            }
+            jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE oidc_subject = ?", Long::class.java, subject) shouldBe 0L
+            jdbc.queryForObject("SELECT COUNT(*) FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE oidc_subject = ?)", Long::class.java, subject) shouldBe 0L
         }
     }
 

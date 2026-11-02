@@ -35,6 +35,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(
     classes = [AuthPersistenceAdapterIntegrationTest.TestApplication::class],
@@ -69,7 +70,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
     }
 
     given("일회성 가입 토큰") {
-        val identity = OidcIdentity(OidcProvider.APPLE, "registration-subject", null)
+        val identity = OidcIdentity(OidcProvider.APPLE, "registration-subject", null, UUID.randomUUID(), now)
         val grant = registrationTokenPort.issue(identity, now.plusSeconds(600))
 
         then("한 번만 소비할 수 있다") {
@@ -147,7 +148,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
             }
         }
 
-        val handoffIdentity = OidcIdentity(OidcProvider.APPLE, "handoff-subject", null)
+        val handoffIdentity = OidcIdentity(OidcProvider.APPLE, "handoff-subject", null, UUID.randomUUID(), now)
         val handoffHash = sha256("handoff")
         oidcStateStore.createMobileHandoff(handoffHash, handoffIdentity, now.plusSeconds(60))
 

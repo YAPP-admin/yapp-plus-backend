@@ -64,7 +64,8 @@ internal class AppleNotificationVerifier(
         val now = clock.instant()
         val issuedAt = claims.issueTime?.toInstant() ?: throw InvalidAppleNotificationException()
         if (claims.issuer != APPLE_ISSUER || claims.audience != listOf(primaryAppId) ||
-            issuedAt.isAfter(now.plusSeconds(MAX_CLOCK_SKEW_SECONDS))
+            issuedAt.isAfter(now.plusSeconds(MAX_CLOCK_SKEW_SECONDS)) ||
+            issuedAt.isBefore(now.minusSeconds(MAX_JWS_AGE_SECONDS))
         ) throw InvalidAppleNotificationException()
         val notificationId = claims.jwtid?.takeIf { it.isNotBlank() && it.length <= 255 }
             ?: throw InvalidAppleNotificationException()
@@ -105,5 +106,8 @@ internal class AppleNotificationVerifier(
     private companion object {
         const val APPLE_ISSUER = "https://appleid.apple.com"
         const val MAX_CLOCK_SKEW_SECONDS = 300L
+        // Apple's Sign in with Apple notification guide does not publish a retry window.
+        // Keep durable JTI receipts without pruning so bounded-age replays remain idempotent.
+        const val MAX_JWS_AGE_SECONDS = 30L * 24 * 60 * 60
     }
 }

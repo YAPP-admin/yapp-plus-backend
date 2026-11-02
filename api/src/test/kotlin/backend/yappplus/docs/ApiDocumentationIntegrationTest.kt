@@ -26,6 +26,8 @@ import java.time.Instant
         "yappplus.client.web-app-origin=https://web.example.test",
         "yappplus.client.cors-allowed-origins=https://web.example.test",
         "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
+        "yappplus.oidc.apple.notification-enabled=true",
+        "yappplus.oidc.apple.revoke-scheduling-configured=true",
     ],
 )
 @AutoConfigureMockMvc
@@ -47,6 +49,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/auth/oidc/kakao/callback",
             "/api/auth/oidc/google/callback",
             "/api/auth/oidc/apple/callback",
+            "/api/auth/oidc/apple/notifications",
             "/api/auth/oidc/mobile-handoffs",
             "/api/users",
             "/api/users/me",
@@ -147,6 +150,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/auth/oidc/google/native-authentications'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/google/authorization-requests'].get.responses['302']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/oidc/google/callback'].get.responses['302']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/apple/notifications'].post.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/apple/notifications'].post.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/auth/oidc/apple/notifications'].post.responses['503']").exists())
             .andExpect(jsonPath("$.paths['/api/auth/sessions/current'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/users/me'].delete.responses['204']").exists())
             .andExpect(jsonPath("$.paths['/api/users/me'].delete.responses['401']").exists())

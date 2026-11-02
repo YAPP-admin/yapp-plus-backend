@@ -4,11 +4,14 @@ import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.UserId
 import java.net.URI
 import java.time.Instant
+import java.util.UUID
 
 data class OidcIdentity(
     val provider: OidcProvider,
     val subject: String,
     val email: String?,
+    val appleAttemptId: UUID? = null,
+    val verifiedTokenIssuedAt: Instant? = null,
 )
 
 data class NativeOidcCredential(
@@ -114,6 +117,8 @@ interface RandomTokenGenerator {
 }
 
 class OidcAuthenticationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class AppleRevokePendingException : RuntimeException("Apple token revocation is still settling; start a fresh authorization later.")
+class AppleLifecycleUnavailableException : RuntimeException("Apple authentication is temporarily unavailable; start a fresh authorization later.")
 class RegistrationTokenInvalidException : RuntimeException("Registration token is invalid or expired.")
 class UserAlreadyExistsException : RuntimeException("A user with the same identity or phone number already exists.")
 class PhoneNumberAlreadyExistsException : RuntimeException("A user with the same phone number already exists.")

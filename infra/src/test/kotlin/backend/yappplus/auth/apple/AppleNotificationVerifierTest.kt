@@ -49,6 +49,12 @@ class AppleNotificationVerifierTest : FunSpec({
         }
     }
 
+    test("30일을 넘긴 서명 시각의 최초 JWS도 거부한다") {
+        shouldThrow<InvalidAppleNotificationException> {
+            verifier.verify(signedEvent(key, now, issuedAt = now.minusSeconds(30L * 24 * 60 * 60 + 1)))
+        }
+    }
+
     test("알 수 없는 Key ID는 공개키를 갱신해 검증한다") {
         var refreshes = 0
         val rotating = AppleNotificationVerifier(
@@ -78,12 +84,13 @@ private fun signedEvent(
     now: Instant,
     audience: String = "org.yapp.yappplus",
     eventTime: Instant = now.minusSeconds(30),
+    issuedAt: Instant = now,
     type: String = "consent-revoked",
 ): String {
     val claims = JWTClaimsSet.Builder()
         .issuer("https://appleid.apple.com")
         .audience(audience)
-        .issueTime(Date.from(now))
+        .issueTime(Date.from(issuedAt))
         .jwtID("event-1")
         .claim("events", mapOf("type" to type, "sub" to "apple-subject", "event_time" to eventTime.epochSecond))
         .build()

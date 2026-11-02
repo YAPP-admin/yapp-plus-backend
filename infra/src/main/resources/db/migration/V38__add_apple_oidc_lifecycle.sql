@@ -3,9 +3,12 @@ CREATE TABLE apple_identity_states (
     oidc_subject VARCHAR(255) NOT NULL,
     user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
     generation_started_at TIMESTAMPTZ,
+    unbound_at TIMESTAMPTZ,
     status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
     last_event_at TIMESTAMPTZ,
     last_auth_at TIMESTAMPTZ,
+    last_revoke_completed_at TIMESTAMPTZ,
+    reactivation_not_before TIMESTAMPTZ,
     email_forwarding_enabled BOOLEAN,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -19,7 +22,7 @@ CREATE INDEX ix_apple_identity_user ON apple_identity_states(user_id) WHERE user
 CREATE TABLE apple_notification_receipts (
     jti VARCHAR(255) PRIMARY KEY,
     primary_app_id VARCHAR(255) NOT NULL,
-    oidc_subject VARCHAR(255) NOT NULL,
+    oidc_subject VARCHAR(255),
     event_type VARCHAR(64) NOT NULL,
     event_time TIMESTAMPTZ NOT NULL,
     outcome VARCHAR(32) NOT NULL,
@@ -49,13 +52,16 @@ CREATE INDEX ix_apple_credential_pending_expiry ON apple_credentials(expires_at)
 CREATE INDEX ix_apple_credential_user ON apple_credentials(user_id) WHERE user_id IS NOT NULL;
 
 ALTER TABLE registration_tokens ADD COLUMN apple_attempt_id UUID;
+ALTER TABLE registration_tokens ADD COLUMN verified_token_issued_at TIMESTAMPTZ;
 ALTER TABLE oidc_mobile_handoffs ADD COLUMN apple_attempt_id UUID;
+ALTER TABLE oidc_mobile_handoffs ADD COLUMN verified_token_issued_at TIMESTAMPTZ;
 
 CREATE TABLE apple_revoke_outbox (
     id UUID PRIMARY KEY,
     credential_id UUID NOT NULL UNIQUE,
+    primary_app_id VARCHAR(255) NOT NULL,
     client_id VARCHAR(255) NOT NULL,
-    oidc_subject VARCHAR(255) NOT NULL,
+    oidc_subject VARCHAR(255),
     encrypted_refresh_token BYTEA,
     state VARCHAR(20) NOT NULL DEFAULT 'READY',
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -68,7 +74,8 @@ CREATE TABLE apple_revoke_outbox (
     CONSTRAINT ck_apple_revoke_state CHECK (state IN ('READY', 'LEASED', 'RETRY', 'SUCCEEDED', 'TERMINAL')),
     CONSTRAINT ck_apple_revoke_attempts CHECK (attempts >= 0),
     CONSTRAINT ck_apple_revoke_lease CHECK ((state = 'LEASED') = (lease_owner IS NOT NULL AND lease_until IS NOT NULL)),
-    CONSTRAINT ck_apple_revoke_done CHECK (state <> 'SUCCEEDED' OR (encrypted_refresh_token IS NULL AND completed_at IS NOT NULL))
+    CONSTRAINT ck_apple_revoke_done CHECK (state <> 'SUCCEEDED' OR (encrypted_refresh_token IS NULL AND completed_at IS NOT NULL)),
+    CONSTRAINT ck_apple_revoke_live_subject CHECK ((state NOT IN ('READY', 'RETRY', 'LEASED') AND encrypted_refresh_token IS NULL) OR oidc_subject IS NOT NULL)
 );
 
 CREATE INDEX ix_apple_revoke_due ON apple_revoke_outbox(next_attempt_at) WHERE state IN ('READY', 'RETRY', 'LEASED');

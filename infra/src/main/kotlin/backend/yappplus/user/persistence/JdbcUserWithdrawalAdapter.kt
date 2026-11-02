@@ -4,6 +4,7 @@ import backend.yappplus.user.UserId
 import backend.yappplus.user.application.UserAlreadyWithdrawnException
 import backend.yappplus.user.application.UserWithdrawalPort
 import backend.yappplus.user.application.UserWithdrawalPersistenceException
+import backend.yappplus.auth.apple.AppleCredentialPersistence
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
@@ -17,6 +18,7 @@ import java.time.Instant
 internal class JdbcUserWithdrawalAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
+    private val appleCredentials: AppleCredentialPersistence? = null,
 ) : UserWithdrawalPort {
     private val transactions = TransactionTemplate(transactionManager)
 
@@ -61,6 +63,17 @@ internal class JdbcUserWithdrawalAdapter(
                 val completedAt = maxOf(now, requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant(),
                     memberships.maxOfOrNull { it.third.plusMillis(1) } ?: now)
                 val completedTimestamp = Timestamp.from(completedAt)
+                if (identity.first == "APPLE") {
+                    (appleCredentials ?: throw UserWithdrawalPersistenceException(IllegalStateException("Apple revoke storage is unavailable.")))
+                        .enqueueForUser(userId.value, subject, completedAt)
+                    jdbc.update(
+                        """UPDATE apple_identity_states SET user_id = NULL, generation_started_at = NULL, unbound_at = ?,
+                           status = CASE WHEN status = 'PERMANENTLY_BLOCKED' THEN status ELSE 'REVOKED' END,
+                           last_event_at = CASE WHEN status = 'PERMANENTLY_BLOCKED' THEN last_event_at ELSE ? END,
+                           updated_at = ? WHERE oidc_subject = ?""".trimIndent(),
+                        completedTimestamp, completedTimestamp, completedTimestamp, subject,
+                    )
+                }
                 memberships.filter { it.second != "WITHDRAWN" }.forEach { (membershipId, previousStatus, _) ->
                     jdbc.update(
                         "UPDATE memberships SET status = 'WITHDRAWN', status_changed_at = ?, withdrawn_at = ?, updated_at = ? WHERE id = ?",

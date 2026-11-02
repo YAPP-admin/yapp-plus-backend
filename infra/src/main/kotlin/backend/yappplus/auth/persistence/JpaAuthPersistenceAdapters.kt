@@ -16,6 +16,13 @@ import backend.yappplus.auth.application.OidcIdentityAlreadyExistsException
 import backend.yappplus.auth.application.UserRegistrationPersistenceException
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRecord
+import backend.yappplus.auth.application.OidcAuthenticationException
+import backend.yappplus.auth.application.AppleRevokePendingException
+import backend.yappplus.auth.application.AppleLifecycleUnavailableException
+import backend.yappplus.auth.apple.AppleAccountEventPersistence
+import backend.yappplus.auth.apple.AppleCredentialPersistence
+import backend.yappplus.auth.apple.AppleIdentityBlockedException
+import backend.yappplus.auth.config.OidcProperties
 import backend.yappplus.auth.config.AuthTokenProperties
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.UserId
@@ -25,6 +32,7 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.DataAccessException
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.stereotype.Component
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Repository
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
@@ -90,6 +98,9 @@ internal class JpaRegistrationCompletionPort(
     private val identityLock: OidcIdentityLock,
     transactionManager: PlatformTransactionManager,
     private val autoApproval: RegistrationAutoApproval,
+    private val appleEvents: AppleAccountEventPersistence? = null,
+    private val appleCredentials: AppleCredentialPersistence? = null,
+    private val oidcProperties: OidcProperties? = null,
 ) : RegistrationCompletionPort {
     private val transactionTemplate = TransactionTemplate(transactionManager)
 
@@ -102,7 +113,30 @@ internal class JpaRegistrationCompletionPort(
                     ?: throw RegistrationTokenInvalidException()
                 identityLock.acquire(candidate.provider, candidate.subject)
                 val identity = registrationTokenPort.consume(token, now)
+                if (identity.provider == OidcProvider.APPLE && identity.verifiedTokenIssuedAt == null) {
+                    throw RegistrationTokenInvalidException()
+                }
+                identity.verifiedTokenIssuedAt?.takeIf { identity.provider == OidcProvider.APPLE }?.let { issuedAt ->
+                    (appleEvents ?: throw OidcAuthenticationException("Apple identity checks are unavailable."))
+                        .assertRevokeClear(oidcProperties?.apple?.iosClientId.orEmpty(), identity.subject, issuedAt, now)
+                }
                 val user = userPort.create(name, phoneNumber, identity)
+                identity.verifiedTokenIssuedAt?.takeIf { identity.provider == OidcProvider.APPLE }?.let { issuedAt ->
+                    try {
+                        (appleEvents ?: throw OidcAuthenticationException("Apple identity checks are unavailable."))
+                            .recordAuthentication(oidcProperties?.apple?.iosClientId.orEmpty(), identity.subject, user.id, issuedAt)
+                    } catch (_: AppleIdentityBlockedException) {
+                        throw OidcAuthenticationException("Apple identity is unavailable.")
+                    } catch (exception: AppleRevokePendingException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        throw AppleLifecycleUnavailableException()
+                    }
+                    identity.appleAttemptId?.let { attempt ->
+                        (appleCredentials ?: throw OidcAuthenticationException("Apple credential storage is unavailable."))
+                            .attach(attempt, identity.subject, user.id, now)
+                    }
+                }
                 if (!autoApproval.approveIfMatched(user.id, name, phoneNumber, now)) {
                     autoApproval.recordPending(user.id, now)
                 }
@@ -115,6 +149,12 @@ internal class JpaRegistrationCompletionPort(
         } catch (exception: OidcIdentityAlreadyExistsException) {
             throw exception
         } catch (exception: UserRegistrationPersistenceException) {
+            throw exception
+        } catch (exception: AppleRevokePendingException) {
+            throw exception
+        } catch (exception: AppleLifecycleUnavailableException) {
+            throw exception
+        } catch (exception: OidcAuthenticationException) {
             throw exception
         } catch (_: RuntimeException) {
             // Includes failures raised while TransactionTemplate commits or rolls back.
@@ -139,6 +179,8 @@ internal class JpaRegistrationTokenPort(
                 oidcProvider = identity.provider,
                 oidcSubject = identity.subject,
                 oidcEmail = identity.email,
+                appleAttemptId = identity.appleAttemptId,
+                verifiedTokenIssuedAt = identity.verifiedTokenIssuedAt,
                 expiresAt = expiresAt,
             ),
         )
@@ -152,7 +194,7 @@ internal class JpaRegistrationTokenPort(
         val entity = repository.findForUpdate(sha256(token)) ?: throw RegistrationTokenInvalidException()
         if (entity.consumedAt != null || !entity.expiresAt.isAfter(now)) throw RegistrationTokenInvalidException()
         entity.consumedAt = now
-        return OidcIdentity(entity.oidcProvider, entity.oidcSubject, entity.oidcEmail)
+        return OidcIdentity(entity.oidcProvider, entity.oidcSubject, entity.oidcEmail, entity.appleAttemptId, entity.verifiedTokenIssuedAt)
     }
 }
 
@@ -163,6 +205,9 @@ internal class JpaSessionPort(
     private val tokenGenerator: RandomTokenGenerator,
     private val tokenProperties: AuthTokenProperties,
     private val jdbc: JdbcTemplate,
+    private val identityLock: OidcIdentityLock,
+    private val appleEvents: ObjectProvider<AppleAccountEventPersistence>,
+    private val oidcConfiguration: ObjectProvider<OidcProperties>,
 ) : SessionPort {
     @Transactional
     override fun issue(userId: Long, now: Instant): SessionTokens {
@@ -185,6 +230,7 @@ internal class JpaSessionPort(
     @Transactional
     override fun revoke(refreshToken: String, now: Instant) {
         val userId = repository.findUserIdByRefreshTokenHash(sha256(refreshToken)) ?: return
+        acquireIdentityLock(userId)
         users.findForUpdate(userId) ?: return
         repository.findByRefreshTokenHashForUpdate(sha256(refreshToken))
             ?.takeIf { it.revokedAt == null }
@@ -195,8 +241,30 @@ internal class JpaSessionPort(
     }
 
     private fun requireActiveUser(userId: Long) {
-        users.findForUpdate(userId)?.takeIf { it.deletedAt == null } ?: throw SessionInvalidException()
+        acquireIdentityLock(userId)
+        val user = users.findForUpdate(userId)?.takeIf { it.deletedAt == null } ?: throw SessionInvalidException()
+        // The pre-lock identity lookup can place an old User entity in the persistence context.
+        // Read committed state after the lock before issuing a session.
+        val active = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM users WHERE id = ? AND deleted_at IS NULL",
+            Long::class.java,
+            userId,
+        ) ?: 0L
+        if (active == 0L) throw SessionInvalidException()
+        if (user.oidcProvider == OidcProvider.APPLE) appleSessionState()?.assertUserSessionActive(userId)
     }
+
+    private fun acquireIdentityLock(userId: Long) {
+        val user = users.findById(userId).orElse(null) ?: return
+        val subject = user.oidcSubject ?: return
+        identityLock.acquire(user.oidcProvider, subject)
+    }
+
+    private fun appleSessionState(): AppleAccountEventPersistence? =
+        appleEvents.getIfAvailable() ?: run {
+            if (oidcConfiguration.getIfAvailable()?.apple?.enabled == true) throw SessionInvalidException()
+            null
+        }
 
     private fun issueNew(userId: Long, now: Instant): Pair<SessionTokens, UUID> {
         val tokens = SessionTokens(
@@ -224,20 +292,31 @@ internal class JpaSessionPort(
 internal class JpaAccessTokenAuthenticationAdapter(
     private val repository: AuthSessionJpaRepository,
     private val users: AuthUserJpaRepository,
+    private val appleEvents: ObjectProvider<AppleAccountEventPersistence>,
+    private val oidcConfiguration: ObjectProvider<OidcProperties>,
 ) : AccessTokenAuthenticationPort {
     @Transactional(readOnly = true)
     override fun authenticate(accessToken: String, now: Instant): UserId? =
         repository.findByAccessTokenHash(sha256(accessToken))
             ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
-            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null } == true }
+            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null && activeAppleSession(it) } == true }
             ?.let { UserId(it.userId) }
 
     @Transactional(readOnly = true)
     override fun authenticateSession(accessToken: String, now: Instant): backend.yappplus.auth.application.AuthenticatedUserSession? =
         repository.findByAccessTokenHash(sha256(accessToken))
             ?.takeIf { it.revokedAt == null && it.accessExpiresAt.isAfter(now) }
-            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null } == true }
+            ?.takeIf { session -> users.findById(session.userId).orElse(null)?.let { it.deletedAt == null && activeAppleSession(it) } == true }
             ?.let { backend.yappplus.auth.application.AuthenticatedUserSession(UserId(it.userId), it.sessionId) }
+
+    private fun activeAppleSession(user: UserJpaEntity): Boolean = try {
+        if (user.oidcProvider == OidcProvider.APPLE) {
+            val state = appleEvents.getIfAvailable()
+            if (state == null && oidcConfiguration.getIfAvailable()?.apple?.enabled == true) throw SessionInvalidException()
+            state?.assertUserSessionActive(requireNotNull(user.id))
+        }
+        true
+    } catch (_: SessionInvalidException) { false }
 }
 
 internal fun UserJpaEntity.toRecord(): UserRecord = UserRecord(

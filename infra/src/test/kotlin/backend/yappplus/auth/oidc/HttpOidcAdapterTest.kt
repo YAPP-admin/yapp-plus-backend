@@ -61,6 +61,7 @@ internal class HttpOidcAdapterTest : FunSpec({
             kakao.redirectUri = "https://api.example.test/kakao/callback"
             apple.serviceId = "apple-service-id"
             apple.redirectUri = "https://api.example.test/apple/callback"
+            apple.enabled = true
         }
         val tokens = object : RandomTokenGenerator {
             override fun generate(): String = "reusable-test-token"
