@@ -46,6 +46,8 @@ import backend.yappplus.notification.application.NotificationService
 import backend.yappplus.notification.application.PushSenderPort
 import backend.yappplus.notification.application.NotificationHistoryReadPort
 import backend.yappplus.notification.application.NotificationHistoryService
+import backend.yappplus.notification.application.UserNotificationListPort
+import backend.yappplus.notification.application.UserNotificationListService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -154,6 +156,11 @@ class AuthConfiguration {
     @Bean
     @ConditionalOnBean(NotificationHistoryReadPort::class)
     fun notificationHistoryService(port: NotificationHistoryReadPort): NotificationHistoryService = NotificationHistoryService(port)
+
+    @Bean
+    @ConditionalOnBean(UserNotificationListPort::class)
+    fun userNotificationListService(port: UserNotificationListPort): UserNotificationListService =
+        UserNotificationListService(port)
 
     @Bean
     @ConditionalOnBean(StaffAccessTokenAuthenticationPort::class)

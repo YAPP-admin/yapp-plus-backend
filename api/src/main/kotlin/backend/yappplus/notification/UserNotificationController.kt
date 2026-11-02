@@ -1,0 +1,64 @@
+package backend.yappplus.notification
+
+import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.notification.application.InvalidUserNotificationCursorException
+import backend.yappplus.notification.application.NotificationStorageException
+import backend.yappplus.notification.application.UserNotificationListService
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestAttribute
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import java.time.LocalDate
+
+data class UserNotificationListItemResponse(
+    val id: Long,
+    val content: String,
+    @field:Schema(description = "논리 발송 시각의 한국 날짜", example = "2026-11-02", format = "date")
+    val sentDate: LocalDate,
+)
+data class UserNotificationListResponse(
+    val items: List<UserNotificationListItemResponse>,
+    @field:Schema(description = "다음 페이지 커서. 마지막 페이지이면 null", nullable = true)
+    val nextCursor: String?,
+)
+
+@RestController
+@Tag(name = "User Notifications", description = "본인 알림 목록")
+@SecurityRequirement(name = "userBearerAuth")
+internal class UserNotificationController(private val service: UserNotificationListService) {
+    @GetMapping("/api/users/me/notifications")
+    @Operation(summary = "본인 알림 목록 조회", description = "확정된 본인 수신 기록을 생성 시각과 ID 역순으로 20건 조회한다. 날짜는 Asia/Seoul 기준이다. 기기·푸시 결과와 무관하게 표시한다.")
+    @ApiResponses(value = [
+        ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = UserNotificationListResponse::class))]),
+        ApiResponse(responseCode = "400", description = "INVALID_USER_NOTIFICATION_CURSOR", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "NOTIFICATION_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ])
+    fun find(
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(description = "이전 응답의 nextCursor") @RequestParam(required = false) cursor: String?,
+    ): UserNotificationListResponse {
+        val result = service.find(userId, cursor)
+        return UserNotificationListResponse(result.items.map { UserNotificationListItemResponse(it.id, it.content, it.sentDate) }, result.nextCursor)
+    }
+
+    @ExceptionHandler(InvalidUserNotificationCursorException::class)
+    fun invalidCursor(error: InvalidUserNotificationCursorException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_USER_NOTIFICATION_CURSOR", error.message))
+
+    @ExceptionHandler(NotificationStorageException::class)
+    fun unavailable(error: NotificationStorageException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("NOTIFICATION_UNAVAILABLE", error.message))
+}

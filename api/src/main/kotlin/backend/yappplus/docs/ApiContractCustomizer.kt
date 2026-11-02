@@ -107,6 +107,7 @@ class ApiContractCustomizer {
 
         val operationErrors = mapOf(
             "GET /api/admin/notifications" to mapOf("400" to "INVALID_NOTIFICATION_HISTORY_CURSOR", "503" to "NOTIFICATION_UNAVAILABLE"),
+            "GET /api/users/me/notifications" to mapOf("400" to "INVALID_USER_NOTIFICATION_CURSOR", "503" to "NOTIFICATION_UNAVAILABLE"),
             "POST /api/admin/notifications" to mapOf("400" to "INVALID_NOTIFICATION_REQUEST", "409" to "NOTIFICATION_CONFLICT", "503" to "NOTIFICATION_UNAVAILABLE"),
             "POST /api/admin/notifications/{notificationId}/cancel" to mapOf("404" to "NOTIFICATION_NOT_FOUND", "409" to "NOTIFICATION_CONFLICT"),
             "PUT /api/users/me/notification-devices/{installationId}" to mapOf("400" to "INVALID_NOTIFICATION_DEVICE_REQUEST", "409" to "NOTIFICATION_DEVICE_CONFLICT"),

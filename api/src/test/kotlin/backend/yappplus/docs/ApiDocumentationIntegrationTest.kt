@@ -51,6 +51,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/users",
             "/api/users/me",
             "/api/users/me/notification-devices/{installationId}",
+            "/api/users/me/notifications",
             "/api/admin/notifications",
             "/api/admin/notifications/{notificationId}/cancel",
             "/api/auth/session-renewals",
@@ -452,5 +453,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .containsAll(listOf("membershipId", "name", "generationNumber", "totalScore", "attendanceCount", "lateCount", "absentCount", "earlyLeaveCount")))
         check(schemas.path("AdminAttendanceDeductionResponse").path("required").map { it.asText() }
             .containsAll(listOf("sessionId", "sessionName", "status", "delta", "checkedInAt", "earlyLeaveAt")))
+    }
+    test("사용자 알림 목록 OpenAPI의 인증·날짜·오류 코드가 공개 계약과 일치한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/users/me/notifications").path("get")
+        check(operation.path("security").toString().contains("userBearerAuth"))
+        check(operation.at("/responses/400/description").asText() == "INVALID_USER_NOTIFICATION_CURSOR")
+        check(operation.at("/responses/401/description").asText() == "AUTHENTICATION_FAILED")
+        check(operation.at("/responses/503/description").asText() == "NOTIFICATION_UNAVAILABLE")
+        val schemas = document.path("components").path("schemas")
+        check(schemas.path("ErrorResponse").path("properties").path("code").path("enum")
+            .map { it.asText() }.contains("INVALID_USER_NOTIFICATION_CURSOR"))
+        val item = schemas.path("UserNotificationListItemResponse")
+        check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate")))
+        check(item.at("/properties/sentDate/format").asText() == "date")
+        val page = schemas.path("UserNotificationListResponse")
+        check(page.path("required").map { it.asText() }.containsAll(listOf("items", "nextCursor")))
     }
 })

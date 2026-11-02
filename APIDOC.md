@@ -9,6 +9,9 @@
 | `POST` | `/api/admin/notifications/{notificationId}/cancel` | Staff Bearer | `204` 본문 없음 |
 | `PUT` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
 | `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
+| `GET` | `/api/users/me/notifications` | User Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02" }], "nextCursor": null }` |
+
+본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 사용자별 수신 기록 ID, `content`는 운영진 발송 내용, `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
 
 알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 Staff와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 User, 직군 지정 시 유효한 과거·현재 Membership 중 하나라도 일치하는 User다. 다른 역할과 직군의 조합은 동일 Membership에서 일치해야 한다. User당 알림 수신 기록은 한 건이다.
 

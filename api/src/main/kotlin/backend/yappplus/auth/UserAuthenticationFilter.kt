@@ -20,6 +20,7 @@ class UserAuthenticationFilter(
         (request.requestPath() !in USER_SESSION_PATHS &&
             !request.requestPath().startsWith("/api/posts/") &&
             request.requestPath() != "/api/users/me" &&
+            request.requestPath() != "/api/users/me/notifications" &&
             !NOTIFICATION_DEVICE_PATH.matches(request.requestPath()) &&
             !TEAM_PHOTO_PATH.matches(request.requestPath())) ||
             request.method == HttpMethod.OPTIONS.name() ||
