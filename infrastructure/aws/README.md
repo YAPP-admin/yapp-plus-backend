@@ -119,7 +119,7 @@ Settings required in both `dev` and `prod` environments:
 | Secret | `AWS_ARTIFACT_BUCKET_NAME` | Bootstrap output |
 | Secret | `AWS_DEPLOY_ROLE_ARN` | Matching bootstrap role output |
 | Secret | `AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN` | Matching bootstrap output |
-| Secret | `LAMBDA_PERMISSIONS_BOUNDARY_ARN` | Bootstrap output |
+| Secret | `LAMBDA_PERMISSIONS_BOUNDARY_ARN` | Shared bootstrap output; dev uses the separate dev activation boundary output when Apple is enabled |
 | Secret | `DB_JDBC_URL` | Environment transaction-pooler JDBC URL |
 | Secret | `DB_USERNAME` | Environment database user |
 | Secret | `DB_PASSWORD` | Environment database password |
@@ -228,6 +228,13 @@ references in the **dev GitHub environment only**. Confirm the KMS key policy
 and API/worker role permissions before enabling Apple. The Secret value and
 KMS key material never belong in CloudFormation parameters, workflow output,
 GitHub issues, logs, or this file.
+
+The app template accepts only the shared `yappplus-lambda-boundary` or the
+`yappplus-dev-activation-lambda-boundary` policy ARN. A dev deployment with
+all Apple flags off may use either boundary, preserving the existing shared
+configuration. Enabling Apple login, notifications, or the revoke worker in
+dev requires the dev activation boundary. The prod workflow accepts only the
+shared boundary. Do not copy the dev boundary reference into prod settings.
 
 Next create and inspect a **separate dev application-stack change set** using
 the exact artifact tuple and the new dev boundary reference. Verify that the

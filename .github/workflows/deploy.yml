@@ -297,6 +297,7 @@ jobs:
       APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
       APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
       APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
 
     steps:
       - name: Check out the built commit
@@ -324,7 +325,7 @@ jobs:
           test -n "${ARTIFACT_BUCKET}"
           test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
           test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
-          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
+          [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ ^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary)$ ]] || exit 1
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
@@ -335,6 +336,9 @@ jobs:
           for flag in ENABLE_APPLE_LOGIN ENABLE_APPLE_BROWSER_LOGIN ENABLE_APPLE_NOTIFICATIONS ENABLE_APPLE_REVOKE_WORKER; do
             case "${!flag}" in true|false) ;; *) exit 1 ;; esac
           done
+          if [ "${ENABLE_APPLE_LOGIN}" = "true" ] || [ "${ENABLE_APPLE_NOTIFICATIONS}" = "true" ] || [ "${ENABLE_APPLE_REVOKE_WORKER}" = "true" ]; then
+            [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ :policy/yappplus-dev-activation-lambda-boundary$ ]] || exit 1
+          fi
           if [ -n "${APPLE_REDIRECT_URI}" ]; then
             [[ "${APPLE_REDIRECT_URI}" =~ ^https://[A-Za-z0-9.-]+/[^?#]+$ ]] || exit 1
           fi
@@ -396,7 +400,7 @@ jobs:
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
-              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
@@ -461,6 +465,7 @@ jobs:
       APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
       APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
       APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
 
     steps:
       - name: Check out the built commit
@@ -488,7 +493,7 @@ jobs:
           test -n "${ARTIFACT_BUCKET}"
           test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
           test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
-          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
+          [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ ^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/yappplus-lambda-boundary$ ]] || exit 1
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
@@ -560,7 +565,7 @@ jobs:
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
-              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \

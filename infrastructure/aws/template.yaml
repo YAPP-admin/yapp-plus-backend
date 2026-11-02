@@ -25,7 +25,8 @@ Parameters:
     AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
   LambdaPermissionsBoundaryArn:
     Type: String
-    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/yappplus-lambda-boundary$"
+    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary)$"
+    Description: Existing shared boundary or dev-only Apple activation boundary; deployment workflow restricts the choice by environment and Apple state.
   DatabaseJdbcUrl:
     Type: String
     NoEcho: true
