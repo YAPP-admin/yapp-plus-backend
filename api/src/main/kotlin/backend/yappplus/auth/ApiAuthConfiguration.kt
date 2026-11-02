@@ -44,6 +44,8 @@ import backend.yappplus.user.application.RetainedHistoryService
 import backend.yappplus.notification.application.NotificationPort
 import backend.yappplus.notification.application.NotificationService
 import backend.yappplus.notification.application.PushSenderPort
+import backend.yappplus.notification.application.NotificationHistoryReadPort
+import backend.yappplus.notification.application.NotificationHistoryService
 
 @ConfigurationProperties(prefix = "yappplus.auth")
 class ApiAuthProperties {
@@ -148,6 +150,10 @@ class AuthConfiguration {
     @ConditionalOnBean(NotificationPort::class, PushSenderPort::class)
     fun notificationService(port: NotificationPort, sender: PushSenderPort): NotificationService =
         NotificationService(port, sender, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(NotificationHistoryReadPort::class)
+    fun notificationHistoryService(port: NotificationHistoryReadPort): NotificationHistoryService = NotificationHistoryService(port)
 
     @Bean
     @ConditionalOnBean(StaffAccessTokenAuthenticationPort::class)

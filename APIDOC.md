@@ -5,6 +5,7 @@
 | Method | Path | 인증 | 정상 응답 |
 | --- | --- | --- | --- |
 | `POST` | `/api/admin/notifications` | Staff Bearer | `202` `{ "id": 1, "status": "QUEUED|SCHEDULED", "scheduledAt": null }` |
+| `GET` | `/api/admin/notifications` | Staff Bearer | `200` `{ "items": [...], "nextCursor": null }` |
 | `POST` | `/api/admin/notifications/{notificationId}/cancel` | Staff Bearer | `204` 본문 없음 |
 | `PUT` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
 | `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
@@ -13,9 +14,15 @@
 
 취소의 `notificationId`는 양의 정수이며 `SCHEDULED` 상태만 취소할 수 있다. 이미 취소된 예약에 같은 요청을 다시 보내면 `204`다. 그 외 상태는 `409 NOTIFICATION_CONFLICT`, 없는 ID는 `404 NOTIFICATION_NOT_FOUND`다. 알림 기능이 비활성화된 환경에서 생성은 `503 NOTIFICATION_UNAVAILABLE`이다. 생성 요청 형식 오류는 `400 INVALID_NOTIFICATION_REQUEST`이며 Staff 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다. 정상 응답에 추가 header/cookie는 없다.
 
+발송 이력 `GET`은 query `cursor`만 선택적으로 받으며 크기는 20건 고정이다. 응답은 `{ "items": [{ "id": 1, "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "status": "SCHEDULED", "referenceAt": "2026-11-02T12:00:00Z" }], "nextCursor": null }` 형식이다. `position=ALL`은 요청 당시 전체 직군 선택을 뜻한다. `status`는 `SCHEDULED`(예약), `IN_PROGRESS`(발송 중), `COMPLETED`(완료), `PARTIALLY_FAILED`(부분 실패), `FAILED`(실패), `NO_RECIPIENTS`(대상 없음), `NO_DEVICES`(기기 없음), `CANCELED`(취소) 중 하나다. 내부 `QUEUED`·`SENDING`·`RETRY_PENDING`은 모두 `IN_PROGRESS`로 표시한다.
+
+`referenceAt`은 정렬 기준 시각이며 ISO-8601 UTC다. 예약은 예정 시각, 발송 중은 마지막 처리 결과 기록 시각(없으면 예약 예정 시각 또는 즉시 발송 생성 시각), 완료·부분 실패·실패는 마지막 처리 결과 기록 시각, 처리 결과가 없는 실패와 대상·기기 없음 및 취소는 최종 판정 시각을 사용한다. 취소의 최종 판정 시각은 취소 시각이다. 처리 결과에는 FCM 응답 외 복호화 실패·안전 차단도 포함되므로 실제 FCM 호출·수락·단말 전달 시각을 뜻하지 않는다. `(referenceAt, id)` 내림차순으로 조회하므로 먼 미래 예약이 완료 건보다 앞설 수 있다.
+
+각 페이지는 요청 시점의 현재 원본을 읽는다. 상태와 정렬 시각이 페이지 사이에 바뀌면 중복·일시적 누락이 가능하다. 클라이언트는 ID로 중복을 제거할 수 있으나 누락 방지는 보장되지 않는다. 새로고침은 최신 첫 페이지를 다시 조회한다. 빈 목록은 `items=[]`, 마지막 페이지는 `nextCursor=null`이다. 잘못된 cursor는 `400 INVALID_NOTIFICATION_HISTORY_CURSOR`, Staff 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다. 별도 request body/header/cookie와 추가 response header/cookie는 없다. 발송 비활성화 설정과 관계없이 조회할 수 있다. 목록에 예약으로 보인 건도 취소 시점의 현재 상태에 따라 취소 API가 `409`를 반환할 수 있다.
+
 기기 등록의 `installationId`는 FID 형식의 영숫자·`_`·`-` 1–128자다. 등록 본문은 `{ "platform": "ANDROID|IOS", "registrationToken": "<fcm-registration-token>" }`이며 registration token은 공백·제어 문자가 없는 UTF-8 1–4096바이트 문자열이다. FID는 설치 식별 키이고 실제 FCM 전송 주소는 registration token이다. 기기 등록은 현재 User access token의 세션에 연결된다. 삭제는 현재 세션의 해당 FID만 제거하며, 없는 FID에도 `204`를 반환한다. 두 API에 별도 query/header/cookie 또는 응답 body/header는 없다. 형식 오류는 `400 INVALID_NOTIFICATION_DEVICE_REQUEST`, 만료·무효 세션은 `401 AUTHENTICATION_FAILED`, 등록 충돌은 `409 NOTIFICATION_DEVICE_CONFLICT`, 암호화 설정 부재 등은 `503 NOTIFICATION_UNAVAILABLE`이다.
 
-유효한 refresh token으로 로그아웃하면 해당 세션 기기 등록을 삭제하고, 토큰 없는 로그아웃은 기존 `204` 무동작 계약에 따라 기기를 해제하지 않는다. refresh 시 세션 연결을 새 세션으로 옮기고, 탈퇴 시 모든 기기 등록을 제거한다. 발송 결과는 수신자 없음, 기기 없음, 일부 실패를 별도 상태로 저장한다. FCM payload의 `notificationId`를 클라이언트 중복 표시 억제 키로 사용한다. FCM 수락은 단말 표시 확인을 뜻하지 않으며 응답 유실 뒤 재시도 시 같은 알림이 다시 도착할 수 있다. 발송 이력 조회 API는 이 기능 범위에 포함되지 않는다. dev 발송은 최초 수신자 확정 때와 각 기기 전송 직전에 현재 승인된 테스트 사용자 allowlist와 Firebase 서비스 계정의 프로젝트 ID가 기대값과 일치할 때만 허용한다. 하나라도 일치하지 않으면 FCM 호출 전에 작업을 차단하고 안전 경보를 발생시킨다. FCM과 비밀 키가 준비되지 않은 환경은 기본적으로 발송을 비활성화한다.
+유효한 refresh token으로 로그아웃하면 해당 세션 기기 등록을 삭제하고, 토큰 없는 로그아웃은 기존 `204` 무동작 계약에 따라 기기를 해제하지 않는다. refresh 시 세션 연결을 새 세션으로 옮기고, 탈퇴 시 모든 기기 등록을 제거한다. 발송 결과는 수신자 없음, 기기 없음, 일부 실패를 별도 상태로 저장한다. FCM payload의 `notificationId`를 클라이언트 중복 표시 억제 키로 사용한다. FCM 수락은 단말 표시 확인을 뜻하지 않으며 응답 유실 뒤 재시도 시 같은 알림이 다시 도착할 수 있다. dev 발송은 최초 수신자 확정 때와 각 기기 전송 직전에 현재 승인된 테스트 사용자 allowlist와 Firebase 서비스 계정의 프로젝트 ID가 기대값과 일치할 때만 허용한다. 하나라도 일치하지 않으면 FCM 호출 전에 작업을 차단하고 안전 경보를 발생시킨다. FCM과 비밀 키가 준비되지 않은 환경은 기본적으로 발송을 비활성화한다.
 
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
 

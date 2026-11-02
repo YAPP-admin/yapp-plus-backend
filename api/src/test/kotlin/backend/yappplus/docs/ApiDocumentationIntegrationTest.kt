@@ -165,6 +165,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions'].post.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions'].post.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/auth/sessions/current'].delete.responses['204']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/notifications'].get.responses['200']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/notifications'].get.responses['400'].description").value("INVALID_NOTIFICATION_HISTORY_CURSOR"))
+            .andExpect(jsonPath("$.paths['/api/admin/notifications'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/admin/notifications'].get.security[0].staffBearerAuth").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/teams'].post.responses['201']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members'].get.responses['200']").exists())
             .andExpect(jsonPath("$.paths['/api/admin/generations/{generationId}/members'].get.responses['400']").exists())
@@ -340,7 +344,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             }
         }
         val codes = document.at("/components/schemas/ErrorResponse/properties/code/enum").map { it.asText() }
-        listOf("CURRENT_GENERATION_NOT_FOUND", "SESSION_DATE_CONFLICT", "SESSION_UPDATE_CONFLICT", "ATTENDANCE_REPORT_SESSION_CHANGED", "STAFF_AUTHENTICATION_FAILED", "MEMBER_CONFLICT", "POST_NOT_FOUND")
+        listOf("CURRENT_GENERATION_NOT_FOUND", "SESSION_DATE_CONFLICT", "SESSION_UPDATE_CONFLICT", "ATTENDANCE_REPORT_SESSION_CHANGED", "STAFF_AUTHENTICATION_FAILED", "MEMBER_CONFLICT", "POST_NOT_FOUND", "INVALID_NOTIFICATION_HISTORY_CURSOR")
             .forEach { check(it in codes) { "ErrorResponse.code에서 $it 누락" } }
     }
 

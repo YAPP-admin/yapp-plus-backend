@@ -15,6 +15,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 import software.amazon.awssdk.core.exception.SdkClientException
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import java.sql.Timestamp
 
@@ -22,7 +24,7 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
     val postgres = PostgreSQLContainer("postgres:17-alpine")
     lateinit var jdbc: JdbcTemplate
     lateinit var adapter: NotificationPersistenceAdapter
-    val now = Instant.parse("2026-10-30T00:00:00Z")
+    val now = Instant.now()
     val protector = object : NotificationTokenProtector {
         var activeKey = "key-1"
         var previousKey: String? = null
@@ -85,8 +87,10 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
     given("현재 기수에 승인된 PLAYER 회원이 있지만 등록 기기가 없으면") {
         then("사용자 수신 기록을 남기고 기기 없음으로 확정한다") {
             val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-3',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val today = LocalDate.ofInstant(now, ZoneId.of("Asia/Seoul"))
             val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
-                VALUES (86001,'알림 기수',DATE '2026-01-01',DATE '2026-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
+                VALUES (86001,'알림 기수',?,?) RETURNING id""".trimIndent(), Long::class.java,
+                java.sql.Date.valueOf(today.minusDays(1)), java.sql.Date.valueOf(today.plusDays(1)))!!
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('알림회원','+821099998601','APPLE','notify-user') RETURNING id""".trimIndent(), Long::class.java)!!
             val member = jdbc.queryForObject("""INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at)
@@ -105,7 +109,7 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                 val sessionId = UUID.randomUUID()
                 jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
                     VALUES (?,?,?,?,?,?)""".trimIndent(), sessionId, user, "c".repeat(64), "d".repeat(64),
-                    Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(86400)))
+                    Timestamp.from(Instant.now().plusSeconds(3600)), Timestamp.from(Instant.now().plusSeconds(86400)))
                 adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.ANDROID, "fcm-token-8601"), now)
                 shouldThrow<NotificationDeviceConflictException> {
                     adapter.registerDevice(DeviceRegistrationCommand(user, sessionId, "fid_8601", DevicePlatform.IOS, "different-token"), now)

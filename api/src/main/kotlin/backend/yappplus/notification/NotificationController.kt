@@ -26,6 +26,15 @@ data class CreateNotificationRequest(val content: String, val targetRole: Notifi
                                      val position: String, val scheduledAt: OffsetDateTime? = null)
 data class CreatedNotificationResponse(val id: Long, val status: NotificationStatus, val scheduledAt: Instant?)
 data class RegisterNotificationDeviceRequest(val platform: DevicePlatform, val registrationToken: String)
+data class NotificationHistoryItemResponse(
+    val id: Long,
+    val content: String,
+    val targetRole: NotificationTargetRole,
+    val position: String,
+    val status: NotificationHistoryStatus,
+    val referenceAt: Instant,
+)
+data class NotificationHistoryPageResponse(val items: List<NotificationHistoryItemResponse>, val nextCursor: String?)
 
 @RestController
 @RequestMapping("/api/admin/notifications")
@@ -33,8 +42,21 @@ data class RegisterNotificationDeviceRequest(val platform: DevicePlatform, val r
 @SecurityRequirement(name = "staffBearerAuth")
 class AdminNotificationController(
     private val service: NotificationService,
+    private val historyService: NotificationHistoryService,
     @Value("\${yappplus.notification.send-enabled:false}") private val sendEnabled: Boolean,
 ) {
+    @GetMapping
+    @Operation(summary = "알림 발송 이력 조회", description = "20건 고정 커서로 현재 원본 작업 상태를 조회한다. referenceAt은 처리 결과 기록 시각이며 FCM 호출·전달 시각이 아니다. 상태 전이 중 페이지 간 중복·일시적 누락이 가능하다.")
+    @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400", description = "INVALID_NOTIFICATION_HISTORY_CURSOR"),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED"), ApiResponse(responseCode = "503", description = "NOTIFICATION_UNAVAILABLE"))
+    fun history(@Parameter(description = "이전 응답의 nextCursor") @RequestParam(required = false) cursor: String?): NotificationHistoryPageResponse {
+        val page = historyService.list(cursor)
+        return NotificationHistoryPageResponse(
+            page.items.map { NotificationHistoryItemResponse(it.id, it.content, it.targetRole, it.position, it.status, it.referenceAt) },
+            page.nextCursor,
+        )
+    }
+
     @PostMapping
     @Operation(summary = "알림 즉시·예약 발송 접수", description = "Idempotency-Key가 필수다. 발송 기능이 비활성화된 환경에서는 503을 반환한다.")
     @ApiResponses(ApiResponse(responseCode = "202"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
@@ -91,6 +113,10 @@ class NotificationStateConflictException : RuntimeException("Notification cannot
 
 @RestControllerAdvice(assignableTypes = [AdminNotificationController::class, NotificationDeviceController::class])
 class NotificationExceptionHandler {
+    @ExceptionHandler(InvalidNotificationHistoryCursorException::class)
+    fun invalidHistoryCursor(error: InvalidNotificationHistoryCursorException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.badRequest().body(ErrorResponse("INVALID_NOTIFICATION_HISTORY_CURSOR", error.message))
+
     @ExceptionHandler(HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class)
     fun malformedRequest(request: jakarta.servlet.http.HttpServletRequest): ResponseEntity<ErrorResponse> =
         ResponseEntity.badRequest().body(ErrorResponse(if (request.requestURI.contains("/notification-devices/"))
