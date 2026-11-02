@@ -67,7 +67,7 @@ internal class HttpOidcAdapter(
     }
 
     override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization {
-        requireEnabled(provider)
+        requireBrowserEnabled(provider)
         val state = tokenGenerator.generate()
         val rawNonce = tokenGenerator.generate()
         val providerNonce = sha256(rawNonce)
@@ -108,7 +108,7 @@ internal class HttpOidcAdapter(
     }
 
     override fun completeBrowser(callback: BrowserCallback): BrowserAuthentication {
-        requireEnabled(callback.provider)
+        requireBrowserEnabled(callback.provider)
         val attempt = stateStore.consumeAuthorizationAttempt(
             stateHash = sha256(callback.state),
             provider = callback.provider,
@@ -140,7 +140,9 @@ internal class HttpOidcAdapter(
     }
 
     override fun consumeMobileHandoff(code: String): OidcIdentity =
-        stateStore.consumeMobileHandoff(sha256(code), Instant.now())
+        stateStore.consumeMobileHandoff(sha256(code), Instant.now()).also { identity ->
+            if (identity.provider == OidcProvider.APPLE) requireBrowserEnabled(OidcProvider.APPLE)
+        }
 
     private fun exchangeKakaoCode(code: String, codeVerifier: String?): String =
         postForm(
@@ -304,6 +306,11 @@ internal class HttpOidcAdapter(
     private fun requireEnabled(provider: OidcProvider) {
         if (!oidcProperties.enabled) throw OidcAuthenticationException("OIDC login is disabled.")
         if (provider == OidcProvider.APPLE && !oidcProperties.apple.enabled) throw OidcAuthenticationException("Apple login is disabled.")
+    }
+
+    private fun requireBrowserEnabled(provider: OidcProvider) {
+        requireEnabled(provider)
+        if (provider == OidcProvider.APPLE && !oidcProperties.apple.browserEnabled) throw AppleLifecycleUnavailableException()
     }
 }
 

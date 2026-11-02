@@ -329,6 +329,7 @@ class AuthController(
                 description = "OIDC 로그인이 비활성화됨",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
+            ApiResponse(responseCode = "503", description = "APPLE_UNAVAILABLE. Apple browser 로그인이 비활성화됨", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @GetMapping("/auth/oidc/apple/authorization-requests")
@@ -441,7 +442,7 @@ class AuthController(
                 description = "state가 만료·사용되었거나 code/token 검증 실패",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
-            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. 새 Apple authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. Apple browser 비활성화·계정 상태 확인 실패 시 새 authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/auth/oidc/apple/callback")
@@ -479,7 +480,7 @@ class AuthController(
                 description = "AUTHENTICATION_STATE_INVALID: handoff code 만료·재사용; AUTHENTICATION_FAILED: 이전 형식 Apple 인계 코드",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
-            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. 새 Apple authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+            ApiResponse(responseCode = "503", description = "APPLE_REVOKE_PENDING 또는 APPLE_UNAVAILABLE. Apple browser 비활성화·계정 상태 확인 실패 시 새 authorization 요청부터 다시 시작", headers = [Header(name = "Retry-After", description = "철회 대기일 때 재시도 권장 대기 초")], content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ],
     )
     @PostMapping("/auth/oidc/mobile-handoffs")

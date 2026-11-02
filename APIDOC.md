@@ -900,6 +900,7 @@ Android/iOS 클라이언트가 Kakao에서 받은 ID Token과 Kakao OIDC 요청�
 `POST /api/auth/oidc/apple/native-authentications`
 
 iOS 클라이언트가 Apple에서 받은 ID Token, authorization code와 원본 nonce를 전달한다. Android의 Apple 로그인은 이 endpoint 대신 browser/handoff 흐름을 사용한다.
+Native 활성화에는 iOS Bundle ID와 Apple signing key, 계정 알림·철회 worker가 필요하다. Services ID와 browser redirect URI는 browser 로그인을 별도로 켤 때만 필요하다.
 
 ### Request
 
@@ -971,7 +972,7 @@ body와 query parameter가 없다.
 `GET /api/auth/oidc/apple/authorization-requests?client={client}`
 
 Web 또는 Android browser flow를 시작한다.
-`APPLE_LOGIN_ENABLED=false`가 기본값이며, 켜기 전 App ID/Services ID/Secrets Manager/KMS와 알림 수신을 검증해야 한다.
+`APPLE_BROWSER_LOGIN_ENABLED=false`가 기본값이다. Apple native 로그인만 활성화한 환경에서는 browser 시작과 callback을 `503 APPLE_UNAVAILABLE`로 거부한다. Browser를 켜려면 Apple 로그인·계정 알림·철회 worker가 활성화돼야 하고 실제 Services ID와 등록된 HTTPS redirect URI가 필요하다.
 
 ### Request
 
@@ -985,6 +986,7 @@ Web 또는 Android browser flow를 시작한다.
   - `Location`: Apple authorization URL
 - `400 INVALID_REQUEST`: client enum 또는 authorization 요청 오류
 - `401 AUTHENTICATION_FAILED`: OIDC 로그인이 비활성화됨
+- `503 APPLE_UNAVAILABLE`: Apple browser 로그인이 비활성화됨. redirect나 cookie를 발급하지 않는다.
 
 ## 5. Kakao Web callback
 
@@ -1042,7 +1044,7 @@ Content-Type은 Apple callback의 `application/x-www-form-urlencoded`다.
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
 - `401 AUTHENTICATION_STATE_INVALID`: state 만료 또는 재사용
 - `503 APPLE_REVOKE_PENDING`: 이전 Apple 토큰 철회 중. `Retry-After: 300`; 새 Apple authorization 요청부터 다시 시작한다.
-- `503 APPLE_UNAVAILABLE`: Apple 서명 키 또는 토큰 보관 경계가 일시적으로 불가하다. 새 Apple authorization 요청부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple browser 로그인이 비활성화됐거나 서명 키·토큰 보관 경계가 일시적으로 불가하다. redirect나 cookie를 발급하지 않으며 새 Apple authorization 요청부터 다시 시작한다.
 
 Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-handoffs`에서 한 번만 소비한다.
 
@@ -1069,7 +1071,7 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 - `401 AUTHENTICATION_STATE_INVALID`: handoff code 만료 또는 재사용
 - `401 AUTHENTICATION_FAILED`: 검증된 발급 시각이 없는 이전 형식 Apple 인계 코드. 새 Apple 인증이 필요하다.
 - `503 APPLE_REVOKE_PENDING`: 옛 Apple 토큰 철회 중. `Retry-After: 300`; 새 Apple browser authorization부터 다시 시작한다.
-- `503 APPLE_UNAVAILABLE`: Apple 계정 상태 확인 또는 credential 저장이 일시적으로 불가하다. 새 Apple browser authorization부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple browser 로그인이 비활성화됐거나 계정 상태 확인·credential 저장이 일시적으로 불가하다. 이미 발급된 Apple handoff code도 신규 User·세션 판정 전에 차단되며 새 Apple browser authorization부터 다시 시작한다.
 
 ## 8. User 가입 완료
 

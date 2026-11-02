@@ -164,22 +164,29 @@ and browser third-party-cookie policy.
 
 ## Apple lifecycle preparation
 
-The deploy workflow passes Apple parameters to CloudFormation. All three Apple
-enable flags default to `false`; its dev and prod validation steps reject
-incomplete lifecycle and secret-reference combinations when enabled. Current
-GitHub environment settings remain inactive. Enabling the feature requires a
-separately approved environment change and real Apple account verification.
+The deploy workflow passes Apple parameters to CloudFormation. Apple login,
+browser login, notification, and revoke worker flags default to `false`; its dev
+and prod validation steps reject incomplete lifecycle and secret-reference
+combinations when enabled. Current GitHub environment settings remain inactive.
+Enabling the feature requires a separately approved environment change and real
+Apple account verification.
 
-For each environment, configure `APPLE_IOS_CLIENT_ID`, `APPLE_SERVICE_ID`,
-`APPLE_REDIRECT_URI`, `APPLE_TEAM_ID`, and `APPLE_KEY_ID` as GitHub environment
-variables. Configure `APPLE_PRIVATE_KEY_SECRET_ARN` and
+For each environment, configure `APPLE_IOS_CLIENT_ID`, `APPLE_TEAM_ID`, and
+`APPLE_KEY_ID` as GitHub environment variables. Configure
+`APPLE_PRIVATE_KEY_SECRET_ARN` and
 `APPLE_CREDENTIAL_KMS_KEY_ARN` as environment secrets. Store the `.p8` key only
 in Secrets Manager; the ARN is passed through CloudFormation and the key content
 is never a parameter or Lambda environment value. The KMS key must permit the
 API Lambda to generate data keys and the revoke Lambda to decrypt them.
 
-After the Apple Console primary App ID, Services ID, redirect URI, and
-server-to-server notification URL are configured, run real-account tests for
+The iOS native flow uses the Bundle ID and does not require a Services ID or
+browser redirect URI. Keep `ENABLE_APPLE_BROWSER_LOGIN=false` for native-only
+dev activation; `APPLE_SERVICE_ID` and `APPLE_REDIRECT_URI` may be empty. Browser
+activation requires a separately configured Services ID and registered HTTPS
+redirect URI, then `ENABLE_APPLE_BROWSER_LOGIN=true`.
+
+After the Apple Console primary App ID and server-to-server notification URL are
+configured, run real-account tests for
 login, `consent-revoked`, `account-deleted`, delayed notification ordering,
 token revocation, and recovery. Confirm the one-minute revoke schedule and
 privacy cleanup, IAM permissions, alarms, and retry backlog in the target

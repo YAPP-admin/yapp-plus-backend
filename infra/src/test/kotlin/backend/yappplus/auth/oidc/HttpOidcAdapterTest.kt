@@ -1,6 +1,8 @@
 package backend.yappplus.auth.oidc
 
 import backend.yappplus.auth.application.ClientType
+import backend.yappplus.auth.application.BrowserCallback
+import backend.yappplus.auth.application.AppleLifecycleUnavailableException
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.RandomTokenGenerator
 import backend.yappplus.auth.config.OidcProperties
@@ -9,6 +11,7 @@ import backend.yappplus.auth.persistence.OidcStateStore
 import backend.yappplus.auth.persistence.sha256
 import backend.yappplus.user.OidcProvider
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import tools.jackson.databind.json.JsonMapper
 import java.net.URLDecoder
@@ -62,6 +65,7 @@ internal class HttpOidcAdapterTest : FunSpec({
             apple.serviceId = "apple-service-id"
             apple.redirectUri = "https://api.example.test/apple/callback"
             apple.enabled = true
+            apple.browserEnabled = true
         }
         val tokens = object : RandomTokenGenerator {
             override fun generate(): String = "reusable-test-token"
@@ -78,9 +82,38 @@ internal class HttpOidcAdapterTest : FunSpec({
             check(uri.rawQuery?.contains("state=") == true) { "$provider state가 query에 없습니다." }
         }
     }
+
+    test("Apple native만 활성화하면 browser 시작과 callback을 state 소비 전에 거부한다") {
+        val store = RecordingOidcStateStore()
+        val properties = OidcProperties().apply { apple.enabled = true }
+        val adapter = HttpOidcAdapter(store, object : RandomTokenGenerator {
+            override fun generate(): String = "test-token"
+        }, properties, JsonMapper.builder().build(), OidcJwksFetcher { error("사용하지 않음") })
+
+        shouldThrow<AppleLifecycleUnavailableException> { adapter.startBrowser(OidcProvider.APPLE, ClientType.WEB) }
+        shouldThrow<AppleLifecycleUnavailableException> {
+            adapter.completeBrowser(BrowserCallback(OidcProvider.APPLE, "code", null, "state"))
+        }
+        store.stateHash shouldBe null
+        store.authorizationConsumeCount shouldBe 0
+    }
+
+    test("browser 비활성화 뒤 남은 Apple Android handoff는 로그인 판정 전에 차단한다") {
+        val store = RecordingOidcStateStore().apply { handoffIdentity = OidcIdentity(OidcProvider.APPLE, "subject", null) }
+        val properties = OidcProperties().apply { apple.enabled = true }
+        val adapter = HttpOidcAdapter(store, object : RandomTokenGenerator {
+            override fun generate(): String = "test-token"
+        }, properties, JsonMapper.builder().build(), OidcJwksFetcher { error("사용하지 않음") })
+
+        shouldThrow<AppleLifecycleUnavailableException> { adapter.consumeMobileHandoff("old-code") }
+        store.handoffConsumeCount shouldBe 1
+    }
 })
 
 private class RecordingOidcStateStore : OidcStateStore {
+    var authorizationConsumeCount = 0
+    var handoffConsumeCount = 0
+    var handoffIdentity: OidcIdentity? = null
     var stateHash: String? = null
     var provider: OidcProvider? = null
     var clientType: ClientType? = null
@@ -106,9 +139,15 @@ private class RecordingOidcStateStore : OidcStateStore {
         stateHash: String,
         provider: OidcProvider,
         now: Instant,
-    ): OidcAuthorizationAttempt = error("사용하지 않음")
+    ): OidcAuthorizationAttempt {
+        authorizationConsumeCount++
+        error("사용하지 않음")
+    }
 
     override fun createMobileHandoff(codeHash: String, identity: OidcIdentity, expiresAt: Instant) = error("사용하지 않음")
-    override fun consumeMobileHandoff(codeHash: String, now: Instant): OidcIdentity = error("사용하지 않음")
+    override fun consumeMobileHandoff(codeHash: String, now: Instant): OidcIdentity {
+        handoffConsumeCount++
+        return handoffIdentity ?: error("사용하지 않음")
+    }
     override fun recordCredentialConsumption(fingerprint: String, provider: OidcProvider, expiresAt: Instant) = error("사용하지 않음")
 }

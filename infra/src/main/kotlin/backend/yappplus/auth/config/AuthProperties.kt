@@ -20,6 +20,7 @@ class OidcProperties {
 
     class Apple {
         var enabled: Boolean = false
+        var browserEnabled: Boolean = false
         var notificationEnabled: Boolean = false
         var revokeWorkerEnabled: Boolean = false
         var revokeSchedulingConfigured: Boolean = false

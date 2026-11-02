@@ -8,6 +8,7 @@ yappplus:
       redirect-uri: ${KAKAO_REDIRECT_URI:}
     apple:
       enabled: ${APPLE_LOGIN_ENABLED:false}
+      browser-enabled: ${APPLE_BROWSER_LOGIN_ENABLED:false}
       notification-enabled: ${APPLE_NOTIFICATION_ENABLED:false}
       revoke-worker-enabled: ${APPLE_REVOKE_WORKER_ENABLED:false}
       revoke-scheduling-configured: ${APPLE_REVOKE_SCHEDULING_CONFIGURED:false}

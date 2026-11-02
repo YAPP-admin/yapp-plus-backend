@@ -65,6 +65,10 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
+  EnableAppleBrowserLogin:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
   EnableAppleNotifications:
     Type: String
     Default: "false"
@@ -82,6 +86,8 @@ Parameters:
   AppleRedirectUri:
     Type: String
     Default: ""
+    AllowedPattern: '^$|^https://[A-Za-z0-9.-]+/[^?#]+$'
+    ConstraintDescription: Must be empty or an absolute HTTPS URL with host and path.
   AppleTeamId:
     Type: String
     Default: ""
@@ -125,6 +131,11 @@ Rules:
         AssertDescription: Apple login requires the verified notification route.
       - Assert: !Equals [!Ref EnableAppleRevokeWorker, "true"]
         AssertDescription: Apple login requires scheduled token revoke and privacy cleanup.
+  AppleBrowserNeedsLogin:
+    RuleCondition: !Equals [!Ref EnableAppleBrowserLogin, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleLogin, "true"]
+        AssertDescription: Apple browser login requires Apple login to be enabled.
       - Assert: !Not [!Equals [!Ref AppleServiceId, ""]]
         AssertDescription: Apple browser login requires a Services ID.
       - Assert: !Not [!Equals [!Ref AppleRedirectUri, ""]]
@@ -382,6 +393,7 @@ Resources:
           GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
           GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
           APPLE_LOGIN_ENABLED: !Ref EnableAppleLogin
+          APPLE_BROWSER_LOGIN_ENABLED: !Ref EnableAppleBrowserLogin
           APPLE_NOTIFICATION_ENABLED: !Ref EnableAppleNotifications
           APPLE_REVOKE_WORKER_ENABLED: "false"
           APPLE_REVOKE_SCHEDULING_CONFIGURED: !Ref EnableAppleRevokeWorker
@@ -980,6 +992,7 @@ Resources:
           SPRING_FLYWAY_ENABLED: "false"
           AUTH_OIDC_ENABLED: "false"
           APPLE_LOGIN_ENABLED: "false"
+          APPLE_BROWSER_LOGIN_ENABLED: "false"
           APPLE_NOTIFICATION_ENABLED: "false"
           APPLE_REVOKE_WORKER_ENABLED: "true"
           APPLE_REVOKE_SCHEDULING_CONFIGURED: "true"

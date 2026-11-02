@@ -27,6 +27,8 @@ import java.time.Instant
         "yappplus.client.cors-allowed-origins=https://web.example.test",
         "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
         "yappplus.oidc.apple.notification-enabled=true",
+        "yappplus.oidc.apple.enabled=true",
+        "yappplus.oidc.apple.browser-enabled=false",
         "yappplus.oidc.apple.revoke-scheduling-configured=true",
     ],
 )
@@ -114,6 +116,30 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val document = result.response.contentAsString
         paths.forEach { path ->
             check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
+        }
+    }
+
+    test("Apple native만 활성화하면 browser 시작과 callback은 503이며 redirect와 cookie가 없다") {
+        mockMvc.perform(get("/api/auth/oidc/apple/authorization-requests").param("client", "WEB"))
+            .andExpect(status().isServiceUnavailable)
+            .andExpect(jsonPath("$.code").value("APPLE_UNAVAILABLE"))
+            .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+            .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        mockMvc.perform(post("/api/auth/oidc/apple/callback").param("code", "code").param("state", "state"))
+            .andExpect(status().isServiceUnavailable)
+            .andExpect(jsonPath("$.code").value("APPLE_UNAVAILABLE"))
+            .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+            .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+    }
+
+    test("Apple browser OpenAPI는 비활성 503을 시작과 callback에 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        listOf(
+            "/api/auth/oidc/apple/authorization-requests" to "get",
+            "/api/auth/oidc/apple/callback" to "post",
+            "/api/auth/oidc/mobile-handoffs" to "post",
+        ).forEach { (path, method) ->
+            check("APPLE_UNAVAILABLE" in document.path("paths").path(path).path(method).at("/responses/503/description").asText())
         }
     }
 
