@@ -186,6 +186,8 @@ never be edited. Stack deletion is not a rollback mechanism.
 
 # 알림 발송 준비
 
+공지 최초 발행의 앱 푸시는 같은 notification dispatch Lambda/Scheduler와 `EnableNotificationSend` 게이트를 사용한다. 비활성화 상태에서는 공지 작성과 영속 푸시 작업 기록은 성공하지만 FCM을 호출하지 않아 대기 작업이 누적된다. 활성화하면 삭제되지 않은 대기 작업부터 처리한다. 공지 작업을 각 호출에서 일반 알림보다 먼저 처리하고 양쪽을 번갈아 실행한다. 공지 새 발송은 Lambda 남은 시간이 120초를 넘을 때만 시작해 일반 알림 처리 예산을 남긴다. 전체 남은 시간이 60초 이하이면 새 배치를 시작하지 않는다. 외부 호출 한 건이 오래 걸리면 일반 배치가 실행되지 않을 수 있고 다음 주기에서 재시도한다. `PostPushOverdue`, `PostPushFinalFailures`, `PostPushSafetyBlocked`, `PostPushDispatchErrors`를 별도 지표·경보로 본다. 공지 배치 DB 오류가 발생해도 일반 배치를 실행한 뒤 Lambda 오류로 전파해 로그·경보에서 추적한다. 공지 삭제 시 아직 시작하지 않은 푸시·재시도는 중단하지만 이미 시작된 FCM 호출은 철회할 수 없다.
+
 알림 발송은 `EnableNotificationSend=false`가 기본값이다. Firebase dev 프로젝트와 서비스 계정, Secrets Manager 비밀, KMS 키가 준비되고 별도 배포 승인을 받은 뒤에만 활성화한다. 활성화할 때 `NotificationKmsKeyArn`, `NotificationHmacSecretArn`, 선택적인 `NotificationPreviousHmacSecretArn`, `NotificationFirebaseSecretArn`을 함께 전달한다. dev 활성화에는 `NotificationDevAllowlistSecretArn`과 `NotificationExpectedFirebaseProjectId`도 필수이며, allowlist Secret에는 승인된 테스트 User ID를 쉼표로 구분해 저장한다. 허용 목록 밖 수신자가 한 명이라도 있거나 서비스 계정의 프로젝트 ID가 다르면 최초 수신자 확정 및 재시도 포함 각 기기 전송 직전에 작업을 실패 처리하고 안전 경보를 발생시킨다. 서비스 계정 JSON과 HMAC 키의 실제 값은 CloudFormation 매개변수나 Lambda 환경 변수에 넣지 않는다. HMAC Secret은 Base64로 인코딩한 32바이트 키이며 Firebase Secret은 서버용 서비스 계정 JSON이다. 알림 관련 Secret 이름은 `yappplus-<environment>-notification-` 접두사를 사용해야 permissions boundary가 허용한다. KMS key policy도 API·dispatch Lambda 역할에 데이터 키 생성과 복호화를 허용해야 한다.
 
 활성화된 환경에는 1분 주기 Scheduler, 별도 dispatch Lambda, 실패 호출용 SQS DLQ 및 지연·DLQ 경보가 생성된다. 현재 GitHub 배포 workflow는 알림 매개변수를 전달하지 않으므로 기본 비활성 상태를 유지한다. 실제 dev 활성화 작업에는 환경별 비밀·키 생성과 workflow 매개변수 연결, CloudFormation 권한 검증, FCM 실기기 전송 확인이 추가로 필요하다. FCM 응답 수락은 단말 표시 확인이 아니다.

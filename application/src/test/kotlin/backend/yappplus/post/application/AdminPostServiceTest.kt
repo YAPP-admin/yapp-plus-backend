@@ -27,11 +27,10 @@ class AdminPostServiceTest : BehaviorSpec({
         `when`("SESSION 공지를 생성하면") {
             val postId = service.create(createCommand())
 
-            then("생성 시각과 게시 시각을 동일하게 저장하고 수신자를 중복 제거한다") {
+            then("생성 시각과 게시 시각을 동일하게 저장한다") {
                 postId shouldBe 100L
                 port.created!!.post.createdAt shouldBe now
                 port.created!!.post.publishedAt shouldBe now
-                port.created!!.recipients.size shouldBe 1
             }
         }
     }
@@ -43,6 +42,24 @@ class AdminPostServiceTest : BehaviorSpec({
             then("빈 대상 오류로 거부한다") {
                 shouldThrow<EmptyPostAudienceException> { service.create(createCommand()) }
             }
+        }
+    }
+
+    given("같은 Idempotency-Key의 선행 요청이 이미지 검증 중 먼저 완료되면") {
+        val base = FakeAdminPostPort(recipients = listOf(EligiblePostRecipient(7, "회원", 29, Position.PM)))
+        val port = object : AdminPostPort by base {
+            override fun findCreatedPostId(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long? = null
+            override fun findImagesForUpdate(imageKeys: Set<String>): List<StoredPostImage> =
+                throw PostImageConflictException("먼저 완료된 요청이 이미지를 연결했다")
+            override fun findCreatedPostIdAfterValidationFailure(
+                generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String,
+            ): Long? = 100L
+        }
+        then("완료된 같은 요청의 postId를 재생하고 새 작업을 만들지 않는다") {
+            val command = createCommand().copy(
+                contentMarkdown = "본문 ![이미지](post-image://image-key)", imageKeys = listOf("image-key"))
+            service(port, now).create(command) shouldBe 100L
+            base.created shouldBe null
         }
     }
 
@@ -126,7 +143,7 @@ class AdminPostServiceTest : BehaviorSpec({
 })
 
 private fun service(
-    port: FakeAdminPostPort,
+    port: AdminPostPort,
     now: Instant,
     storage: FakeStorage = FakeStorage(),
     immediatePurgeBudget: Duration = Duration.ofSeconds(2),
@@ -181,7 +198,11 @@ private class FakeAdminPostPort(
     override fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant) = Unit
     override fun findImagesForUpdate(imageKeys: Set<String>) = emptyList<StoredPostImage>()
     override fun findEligibleRecipients(generationId: Long, audience: backend.yappplus.post.PostAudience) = recipients
-    override fun create(command: PersistAdminPostCommand): Long { created = command; return 100 }
+    override fun create(command: PersistAdminPostCommand): Long {
+        if (recipients.isEmpty()) throw EmptyPostAudienceException()
+        created = command
+        return 100
+    }
     override fun findPost(generationId: Long, postId: Long): Post? = null
     override fun update(command: PersistAdminPostUpdateCommand) = Unit
     override fun deletePost(generationId: Long, postId: Long, actorStaffId: Long, deletedAt: Instant) = deletionJobs

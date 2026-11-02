@@ -54,6 +54,18 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         return prior.first
     }
 
+    @Transactional
+    override fun findCreatedPostIdAfterValidationFailure(
+        generationId: Long,
+        actorStaffId: Long,
+        idempotencyKey: String,
+        requestFingerprint: String,
+    ): Long? {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", { _, _ -> Unit },
+            "$generationId:$actorStaffId:$idempotencyKey")
+        return findCreatedPostId(generationId, actorStaffId, idempotencyKey, requestFingerprint)
+    }
+
     override fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant) {
         try {
             jdbc.update(
@@ -130,7 +142,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 ORDER BY g.number DESC, m.id DESC
                 LIMIT 1
             ) latest ON TRUE
-            WHERE ${PostAccessSql.notWithdrawn("u.id")}
+            WHERE u.deleted_at IS NULL AND ${PostAccessSql.notWithdrawn("u.id")}
             ORDER BY u.id""".trimIndent()
         return jdbc.query(sql, recipientSnapshotMapper, *(arguments + snapshotArguments).toTypedArray())
     }
@@ -148,6 +160,10 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             if (prior.second != command.requestFingerprint || prior.third) throw PostIdempotencyConflictException()
             return prior.first
         }
+
+        // The same SELECT result is used for publication and push recipients.
+        val recipients = findEligibleRecipients(post.generationId.value, post.audience).distinctBy { it.userId }
+        if (recipients.isEmpty()) throw backend.yappplus.post.application.EmptyPostAudienceException()
 
         val keyHolder: KeyHolder = GeneratedKeyHolder()
         jdbc.update({ connection ->
@@ -171,7 +187,15 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             }
         }, keyHolder)
         val postId = requireNotNull(keyHolder.key).toLong()
-        insertPostChildren(postId, post, command.recipients)
+        insertPostChildren(postId, post, recipients)
+        val pushJobId = jdbc.queryForObject(
+            """INSERT INTO post_push_jobs(post_id,title_at_publish,status,created_at,recipient_count)
+               VALUES (?,?,'QUEUED',?,?) RETURNING id""".trimIndent(),
+            Long::class.java, postId, post.title, Timestamp.from(post.publishedAt), recipients.size,
+        )!!
+        recipients.forEach { recipient ->
+            jdbc.update("INSERT INTO post_push_recipients(job_id,user_id) VALUES (?,?)", pushJobId, recipient.userId)
+        }
         jdbc.update(
             "INSERT INTO post_creation_requests (generation_id, actor_staff_id, idempotency_key, request_fingerprint, post_id) VALUES (?, ?, ?, ?, ?)",
             post.generationId.value, post.authorStaffId.value, command.idempotencyKey, command.requestFingerprint, postId,
@@ -210,6 +234,15 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 "UPDATE posts SET deleted_at = ?, deleted_by_staff_id = ? WHERE id = ?",
                 Timestamp.from(deletedAt), actorStaffId, postId,
             )
+            jdbc.update("""UPDATE post_push_jobs SET status='CANCELED',finalized_at=?
+                WHERE post_id=? AND status IN ('QUEUED','SENDING','RETRY_PENDING','NO_DEVICES')""".trimIndent(), Timestamp.from(deletedAt), postId)
+            jdbc.update("""UPDATE post_push_deliveries d SET status='CANCELED',next_attempt_at=NULL,
+                lease_owner=NULL,lease_until=NULL,cancellation_requested_at=?
+                FROM post_push_jobs j WHERE d.job_id=j.id AND j.post_id=? AND d.status IN ('PENDING','RETRY_PENDING')""".trimIndent(),
+                Timestamp.from(deletedAt), postId)
+            jdbc.update("""UPDATE post_push_deliveries d SET cancellation_requested_at=?
+                FROM post_push_jobs j WHERE d.job_id=j.id AND j.post_id=? AND d.status='CLAIMED'""".trimIndent(),
+                Timestamp.from(deletedAt), postId)
             jdbc.update(
                 """INSERT INTO post_image_deletion_jobs (storage_key, post_id, upload_expires_at, next_check_at)
                    SELECT i.storage_key, i.post_id, COALESCE(u.upload_expires_at, ?), ?

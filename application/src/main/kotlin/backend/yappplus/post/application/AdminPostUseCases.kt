@@ -99,7 +99,6 @@ data class PersistAdminPostCommand(
     val post: Post,
     val idempotencyKey: String,
     val requestFingerprint: String,
-    val recipients: List<EligiblePostRecipient>,
 )
 
 data class PersistAdminPostUpdateCommand(
@@ -158,6 +157,8 @@ data class RecipientCursor(val generationId: Long, val postId: Long, val asOf: I
 interface AdminPostPort {
     fun generationExists(generationId: Long): Boolean
     fun findCreatedPostId(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long?
+    fun findCreatedPostIdAfterValidationFailure(generationId: Long, actorStaffId: Long, idempotencyKey: String, requestFingerprint: String): Long? =
+        findCreatedPostId(generationId, actorStaffId, idempotencyKey, requestFingerprint)
     fun registerImage(image: StoredPostImage, expiresAt: Instant, cleanupAfter: Instant)
     fun findImagesForUpdate(imageKeys: Set<String>): List<StoredPostImage>
     fun findEligibleRecipients(generationId: Long, audience: PostAudience): List<EligiblePostRecipient>
@@ -226,7 +227,13 @@ class AdminPostService(
         val requestFingerprint = fingerprint(command)
         port.findCreatedPostId(command.generationId, command.actorStaffId, command.idempotencyKey, requestFingerprint)?.let { return it }
         val now = clock.instant()
-        val images = verifyImages(command.generationId, command.actorStaffId, orderedImageKeys(command.contentMarkdown, command.imageKeys))
+        val images = try {
+            verifyImages(command.generationId, command.actorStaffId, orderedImageKeys(command.contentMarkdown, command.imageKeys))
+        } catch (validationFailure: RuntimeException) {
+            port.findCreatedPostIdAfterValidationFailure(command.generationId, command.actorStaffId, command.idempotencyKey, requestFingerprint)
+                ?.let { return it }
+            throw validationFailure
+        }
         val post = Post(
             generationId = backend.yappplus.user.GenerationId(command.generationId),
             authorStaffId = StaffId(command.actorStaffId),
@@ -239,9 +246,7 @@ class AdminPostService(
             assignmentDetails = command.assignmentDetails,
             images = images,
         )
-        val recipients = port.findEligibleRecipients(command.generationId, command.audience).distinctBy { it.userId }
-        if (recipients.isEmpty()) throw EmptyPostAudienceException()
-        return port.create(PersistAdminPostCommand(post, command.idempotencyKey, requestFingerprint, recipients))
+        return port.create(PersistAdminPostCommand(post, command.idempotencyKey, requestFingerprint))
     }
 
     fun update(command: UpdateAdminPostCommand) {

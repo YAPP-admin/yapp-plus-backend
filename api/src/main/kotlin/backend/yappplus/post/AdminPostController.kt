@@ -168,7 +168,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     ).let { PresignPostImageResponse(it.imageKey, it.uploadUrl, it.requiredHeaders, it.expiresAt) }
 
     @PostMapping("/posts")
-    @Operation(summary = "공지 작성", description = "Idempotency-Key를 사용해 즉시 게시한다. ALL_USERS는 현재 승인·비탈퇴 회원을 대상으로 하고 발행 수신자 snapshot을 보존한다.")
+    @Operation(summary = "공지 작성", description = "Idempotency-Key로 즉시 게시하고 발행 당시 열람자의 공지 앱 푸시 작업을 원자적으로 저장한다. 201은 FCM 수락·단말 표시를 뜻하지 않는다. 푸시 data의 postId로 사용자 상세로 이동하며 일반 알림 목록에는 포함되지 않는다.")
     @ApiResponses(ApiResponse(responseCode = "201"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun create(
         @PathVariable generationId: Long,
@@ -221,7 +221,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @PatchMapping("/posts/{postId}")
-    @Operation(summary = "공지 제목·본문·이미지 수정")
+    @Operation(summary = "공지 제목·본문·이미지 수정", description = "수정 때 앱 푸시를 다시 보내지 않고 최초 발행 푸시 제목도 바꾸지 않는다.")
     fun update(
         @PathVariable generationId: Long,
         @PathVariable postId: Long,
@@ -233,7 +233,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     }
 
     @DeleteMapping("/posts/{postId}")
-    @Operation(summary = "공지 삭제", description = "공지와 첨부 이미지의 일반 열람을 즉시 차단한다. 204는 논리 삭제 완료를 뜻하며 S3 버전 정리는 재시도될 수 있다.")
+    @Operation(summary = "공지 삭제", description = "공지 열람과 아직 시작하지 않은 앱 푸시·실패 재시도를 중단한다. 이미 수락된 푸시는 유지하며 외부 호출과 삭제가 경합하면 삭제 후 수락될 수 있다. 204는 논리 삭제 완료를 뜻하며 S3 버전 정리는 재시도될 수 있다.")
     @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "404"))
     fun delete(
         @PathVariable generationId: Long,

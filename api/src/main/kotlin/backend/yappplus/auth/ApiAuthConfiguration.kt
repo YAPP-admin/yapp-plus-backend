@@ -46,6 +46,9 @@ import backend.yappplus.notification.application.NotificationService
 import backend.yappplus.notification.application.PushSenderPort
 import backend.yappplus.notification.application.NotificationHistoryReadPort
 import backend.yappplus.notification.application.NotificationHistoryService
+import backend.yappplus.post.application.PostPushDispatchPort
+import backend.yappplus.post.application.PostPushSenderPort
+import backend.yappplus.post.application.PostPushService
 import backend.yappplus.notification.application.UserNotificationListPort
 import backend.yappplus.notification.application.UserNotificationListService
 
@@ -152,6 +155,11 @@ class AuthConfiguration {
     @ConditionalOnBean(NotificationPort::class, PushSenderPort::class)
     fun notificationService(port: NotificationPort, sender: PushSenderPort): NotificationService =
         NotificationService(port, sender, Clock.systemUTC())
+
+    @Bean
+    @ConditionalOnBean(PostPushDispatchPort::class, PostPushSenderPort::class)
+    fun postPushService(port: PostPushDispatchPort, sender: PostPushSenderPort): PostPushService =
+        PostPushService(port, sender, Clock.systemUTC())
 
     @Bean
     @ConditionalOnBean(NotificationHistoryReadPort::class)

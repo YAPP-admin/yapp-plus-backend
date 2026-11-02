@@ -1,0 +1,97 @@
+package backend.yappplus.post.persistence
+
+import backend.yappplus.post.AudienceGroup
+import backend.yappplus.post.GroupAudience
+import backend.yappplus.post.PostCategoryCode
+import backend.yappplus.post.application.AdminPostPort
+import backend.yappplus.post.application.AdminPostService
+import backend.yappplus.post.application.CreateAdminPostCommand
+import backend.yappplus.post.application.InspectedPostImage
+import backend.yappplus.post.application.PostImageKeyGenerator
+import backend.yappplus.post.application.PostImageStoragePort
+import backend.yappplus.post.application.PostImageUploadStatus
+import backend.yappplus.post.application.PresignedPostImageDownload
+import backend.yappplus.post.application.PresignedPostImageUpload
+import backend.yappplus.post.application.StoredPostImage
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.jdbc.core.JdbcTemplate
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+@SpringBootTest(classes = [AdminPostPersistenceTestApplication::class],
+    properties = ["spring.config.import=classpath:application-db.yml"])
+@ApplyExtension(SpringExtension::class)
+internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
+    private val port: AdminPostPort,
+    private val jdbc: JdbcTemplate,
+) : BehaviorSpec({
+    given("같은 멱등 키와 이미지 키로 동시에 공지를 작성하면") {
+        then("두 요청은 같은 공지 ID를 받고 공지 푸시 작업은 하나만 남긴다") {
+            val seed = UUID.randomUUID().toString().replace("-", "").take(12)
+            val now = Instant.parse("2026-11-02T12:00:00Z")
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+                Long::class.java, "concurrent-$seed")!!
+            val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
+                VALUES (?,?,?,?) RETURNING id""".trimIndent(), Long::class.java, 30000 + staff.toInt(), "경합 $seed",
+                LocalDate.of(2300, 1, 1), LocalDate.of(2300, 6, 30))!!
+            val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
+                VALUES ('경합 독자',?,'APPLE',?) RETURNING id""".trimIndent(), Long::class.java,
+                "+8210" + (20000000 + staff).toString(), "concurrent-$seed")!!
+            jdbc.update("INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','PLAYER',?,?)",
+                user, staff, Timestamp.from(now))
+            val key = "post/$seed/image.jpg"
+            val checksum = "A".repeat(43) + "="
+            port.registerImage(StoredPostImage(key, generation, staff, "image.jpg", "image/jpeg", 3, checksum,
+                PostImageUploadStatus.PENDING), now.plusSeconds(3600), now.plusSeconds(7200))
+            val bothInspect = CountDownLatch(2)
+            val releaseInspect = CountDownLatch(1)
+            val storage = object : PostImageStoragePort {
+                override fun presignPut(imageKey: String, contentType: String, checksumSha256: String,
+                    ttl: java.time.Duration): PresignedPostImageUpload = error("unused")
+                override fun inspect(imageKey: String): InspectedPostImage {
+                    bothInspect.countDown()
+                    check(releaseInspect.await(10, TimeUnit.SECONDS))
+                    return InspectedPostImage("image/jpeg", 3, checksum)
+                }
+                override fun readPrefix(imageKey: String, maximumBytes: Int) = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+                override fun presignGet(imageKey: String, ttl: java.time.Duration): PresignedPostImageDownload = error("unused")
+                override fun delete(imageKey: String) = Unit
+            }
+            val service = AdminPostService(port, storage, PostImageKeyGenerator { _, _ -> key }, Clock.fixed(now, ZoneOffset.UTC))
+            val request = CreateAdminPostCommand(generation, staff, "same-$seed", PostCategoryCode.SESSION,
+                GroupAudience(AudienceGroup.ALL_USERS), "경합 공지", "![사진](post-image://$key)", listOf(key), null)
+            Executors.newFixedThreadPool(2).use { pool ->
+                val results = (1..2).map { pool.submit<Long> { service.create(request) } }
+                check(bothInspect.await(10, TimeUnit.SECONDS))
+                releaseInspect.countDown()
+                val ids = results.map { it.get(15, TimeUnit.SECONDS) }
+                ids.distinct().size shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_push_jobs WHERE post_id=?", Long::class.java, ids.first()) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_images WHERE post_id=?", Long::class.java, ids.first()) shouldBe 1
+            }
+            jdbc.update("DELETE FROM post_image_uploads WHERE storage_key=?", key)
+            jdbc.update("DELETE FROM post_images WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
+            jdbc.update("DELETE FROM post_push_recipients WHERE job_id IN (SELECT id FROM post_push_jobs WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?))", generation)
+            jdbc.update("DELETE FROM post_push_jobs WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
+            jdbc.update("DELETE FROM post_creation_requests WHERE generation_id=?", generation)
+            jdbc.update("DELETE FROM post_recipients WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
+            jdbc.update("DELETE FROM posts WHERE generation_id=?", generation)
+            jdbc.update("DELETE FROM members WHERE user_id=?", user)
+            jdbc.update("DELETE FROM users WHERE id=?", user)
+            jdbc.update("DELETE FROM staff WHERE id=?", staff)
+            jdbc.update("DELETE FROM generations WHERE id=?", generation)
+        }
+    }
+})

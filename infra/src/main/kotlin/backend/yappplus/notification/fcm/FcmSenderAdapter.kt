@@ -4,6 +4,8 @@ import backend.yappplus.notification.application.PushMessage
 import backend.yappplus.notification.application.PushResult
 import backend.yappplus.notification.application.PushSendOutcome
 import backend.yappplus.notification.application.PushSenderPort
+import backend.yappplus.post.application.PostPushMessage
+import backend.yappplus.post.application.PostPushSenderPort
 import com.google.auth.oauth2.ServiceAccountCredentials
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -28,7 +30,7 @@ class FcmSenderAdapter(
     @Value("\${yappplus.notification.firebase-secret-arn:}") private val firebaseSecretArn: String,
     @Value("\${yappplus.notification.environment:local}") private val environment: String,
     @Value("\${yappplus.notification.expected-firebase-project-id:}") private val expectedProjectId: String,
-) : PushSenderPort {
+) : PushSenderPort, PostPushSenderPort {
     private val messaging: FirebaseMessaging by lazy {
         check(firebaseSecretArn.isNotBlank()) { "FCM credentials are not configured." }
         val secrets = SecretsManagerClient.builder().region(Region.AP_NORTHEAST_2).build()
@@ -47,11 +49,28 @@ class FcmSenderAdapter(
 
     override fun sendWithRetryAfter(message: PushMessage): PushSendOutcome {
         check(sendEnabled) { "FCM sending is disabled." }
-        val payload = Message.builder()
-            .setToken(message.registrationToken)
-            .setNotification(Notification.builder().setBody(message.content).build())
-            .putData("notificationId", message.notificationId.toString())
-            .build()
+        val payload = buildNotificationMessage(message)
+        return try {
+            messaging.send(payload)
+            PushSendOutcome(PushResult.ACCEPTED)
+        } catch (exception: FirebaseMessagingException) {
+            val retryAfter = if (exception.messagingErrorCode in setOf(MessagingErrorCode.QUOTA_EXCEEDED,
+                    MessagingErrorCode.UNAVAILABLE, MessagingErrorCode.INTERNAL)) {
+                exception.httpResponse?.headers?.entries?.firstOrNull { it.key.equals("Retry-After", true) }
+                    ?.value?.toString()?.trim('[', ']')?.let { value ->
+                        value.toLongOrNull() ?: runCatching {
+                            (ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond() - Instant.now().epochSecond)
+                                .coerceAtLeast(0)
+                        }.getOrNull()
+                    }
+            } else null
+            classifyFcmFailure(exception.messagingErrorCode, retryAfter)
+        }
+    }
+
+    override fun sendPostWithRetryAfter(message: PostPushMessage): PushSendOutcome {
+        check(sendEnabled) { "FCM sending is disabled." }
+        val payload = buildPostMessage(message)
         return try {
             messaging.send(payload)
             PushSendOutcome(PushResult.ACCEPTED)
@@ -70,6 +89,20 @@ class FcmSenderAdapter(
         }
     }
 }
+
+internal fun buildNotificationMessage(message: PushMessage): Message = Message.builder()
+    .setToken(message.registrationToken)
+    .setNotification(Notification.builder().setBody(message.content).build())
+    .putData("notificationId", message.notificationId.toString())
+    .build()
+
+internal fun buildPostMessage(message: PostPushMessage): Message = Message.builder()
+    .setToken(message.registrationToken)
+    .setNotification(Notification.builder().setTitle(message.title).build())
+    .putData("source", "POST")
+    .putData("postId", message.postId.toString())
+    .putData("postPushDeliveryId", message.deliveryId.toString())
+    .build()
 
 internal fun classifyFcmFailure(code: MessagingErrorCode?, retryAfterSeconds: Long?): PushSendOutcome = when (code) {
     MessagingErrorCode.UNREGISTERED -> PushSendOutcome(PushResult.INVALID_REGISTRATION)

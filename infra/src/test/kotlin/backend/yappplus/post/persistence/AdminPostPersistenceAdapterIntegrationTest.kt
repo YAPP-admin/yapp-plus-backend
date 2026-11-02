@@ -93,7 +93,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
         }
 
         `when`("동일한 멱등 키와 payload로 두 번 생성하면") {
-            val command = PersistAdminPostCommand(post, "idem-1", "a".repeat(64), recipients)
+            val command = PersistAdminPostCommand(post, "idem-1", "a".repeat(64))
             val first = port.create(command)
             val second = port.create(command)
 
@@ -101,6 +101,10 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 first shouldBe second
                 port.findPostList(generationId, null, null, 20).first { it.postId == first }.recipientCount shouldBe 1
                 port.findRecipients(generationId, first, null, now.plusSeconds(1), 20).single().userId shouldBe playerId
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_push_jobs WHERE post_id=?", Long::class.java, first) shouldBe 1
+                jdbc.queryForObject("""SELECT COUNT(*) FROM post_push_recipients r JOIN post_push_jobs j ON j.id=r.job_id
+                    WHERE j.post_id=?""".trimIndent(), Long::class.java, first) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_jobs", Long::class.java) shouldBe 0
             }
 
             then("같은 키에 다른 payload fingerprint는 충돌한다") {
@@ -112,8 +116,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
 
         `when`("ALL_USERS 공지를 게시한 뒤 신규 회원이 승인되고 기존 수신자가 전역 탈퇴하면") {
             val dynamic = post.copy(audience = GroupAudience(AudienceGroup.ALL_USERS))
-            val postId = port.create(PersistAdminPostCommand(dynamic, "idem-dynamic", "c".repeat(64),
-                port.findEligibleRecipients(generationId, dynamic.audience)))
+            val postId = port.create(PersistAdminPostCommand(dynamic, "idem-dynamic", "c".repeat(64)))
             val laterId = insertPostUser(jdbc, "+821040100004", "later-approved")
             jdbc.update("INSERT INTO members (user_id, review_status) VALUES (?, 'PENDING')", laterId)
             userPostPort.canRead(laterId, postId) shouldBe false
@@ -161,15 +164,32 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             }
         }
 
+        `when`("Membership이 없는 승인 회원의 ALL_USERS 공지 푸시 작업을 만들면") {
+            val memberlessId = insertPostUser(jdbc, "+821040100099", "push-memberless")
+            approveMember(jdbc, memberlessId, actorId)
+            val dynamic = post.copy(audience = GroupAudience(AudienceGroup.ALL_USERS))
+            val postId = port.create(PersistAdminPostCommand(dynamic, "idem-push-all-users", "e".repeat(64)))
+            then("발행 당시 열람 가능한 회원만 푸시 수신자로 저장하고 나중에 승인된 회원은 추가하지 않는다") {
+                val users = jdbc.query("""SELECT r.user_id FROM post_push_recipients r JOIN post_push_jobs j ON j.id=r.job_id
+                    WHERE j.post_id=? ORDER BY r.user_id""".trimIndent(), { rs, _ -> rs.getLong(1) }, postId)
+                (memberlessId in users) shouldBe true
+                jdbc.update("UPDATE users SET deleted_at=CURRENT_TIMESTAMP WHERE id=?", memberlessId)
+                val nextId = port.create(PersistAdminPostCommand(dynamic, "idem-push-after-delete", "f".repeat(64)))
+                jdbc.query("""SELECT r.user_id FROM post_push_recipients r JOIN post_push_jobs j ON j.id=r.job_id
+                    WHERE j.post_id=? ORDER BY r.user_id""".trimIndent(), { rs, _ -> rs.getLong(1) }, nextId) shouldBe users.filterNot { it == memberlessId }
+            }
+        }
+
         `when`("발행 당시 PLAYER 수신자가 모든 기수에서 탈퇴하면") {
-            val postId = port.create(PersistAdminPostCommand(post, "idem-static", "d".repeat(64), recipients))
+            val postId = port.create(PersistAdminPostCommand(post, "idem-static", "d".repeat(64)))
+            val recipientId = jdbc.queryForObject("SELECT user_id FROM post_recipients WHERE post_id=?", Long::class.java, postId)!!
             jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)",
-                postId, playerId, java.sql.Timestamp.from(now))
-            jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
+                postId, recipientId, java.sql.Timestamp.from(now))
             then("수신자 snapshot을 보존하면서 목록과 공통 열람에서 제외한다") {
-                userPostPort.canRead(playerId, postId) shouldBe false
-                userPostPort.findVisibleDetail(playerId, postId) shouldBe null
-                userPostPort.findVisiblePage(playerId, null, null, 21).totalPostCount shouldBe 0
+                jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", recipientId)
+                userPostPort.canRead(recipientId, postId) shouldBe false
+                userPostPort.findVisibleDetail(recipientId, postId) shouldBe null
+                userPostPort.findVisiblePage(recipientId, null, null, 21).totalPostCount shouldBe 0
                 jdbc.queryForObject("SELECT COUNT(*) FROM post_recipients WHERE post_id = ?", Long::class.java, postId) shouldBe 1
                 port.findPostDetail(generationId, postId)?.recipientCount shouldBe 0
                 port.findPostDetail(generationId, postId)?.readCount shouldBe 0
@@ -179,7 +199,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
         }
 
         `when`("이미지와 읽음 기록이 있는 공지를 삭제하면") {
-            val postId = port.create(PersistAdminPostCommand(post, "idem-delete", "e".repeat(64), recipients))
+            val postId = port.create(PersistAdminPostCommand(post, "idem-delete", "e".repeat(64)))
             val imageKey = "posts/$generationId/delete-image.png"
             jdbc.update(
                 "INSERT INTO post_images (post_id, storage_key, original_filename, content_type, size_bytes, display_order) VALUES (?, ?, 'delete-image.png', 'image/png', 10, 0)",
@@ -191,6 +211,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             then("재삭제는 같은 작업을 유지하고 공지 조회는 모두 차단하되 감사 기록은 남긴다") {
                 val first = port.deletePost(generationId, postId, actorId, now)
                 port.deletePost(generationId, postId, actorId, now.plusSeconds(1)) shouldBe emptyList()
+                jdbc.queryForObject("SELECT status FROM post_push_jobs WHERE post_id=?", String::class.java, postId) shouldBe "CANCELED"
                 first.map { it.imageKey } shouldBe listOf(imageKey)
                 port.claimPostImageDeletionJobs(now, 10) shouldBe emptyList()
                 port.markPostImageDeletionFailed(imageKey, now)
@@ -224,8 +245,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 val targetGeneration = if (number % 2 == 0) otherGenerationId else generationId
                 val nextPost = post.copy(generationId = GenerationId(targetGeneration), audience = otherAudience,
                     categoryCode = PostCategoryCode.OPERATION, title = "공지 $number")
-                port.create(PersistAdminPostCommand(nextPost, "page-$number", number.toString().padStart(64, 'a'),
-                    port.findEligibleRecipients(targetGeneration, otherAudience)))
+                port.create(PersistAdminPostCommand(nextPost, "page-$number", number.toString().padStart(64, 'a')))
             }
             then("ID 역순으로 누락 없이 두 페이지를 반환하고 전체 건수를 유지한다") {
                 val first = userPostPort.findVisiblePage(approvedWithoutMembershipId, PostCategoryCode.OPERATION, null, 20)

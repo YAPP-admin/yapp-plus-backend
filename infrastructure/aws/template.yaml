@@ -729,6 +729,74 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
 
+  PostPushOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-overdue"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  PostPushFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-failed"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushFinalFailures
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostPushSafetyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-safety"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushSafetyBlocked
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostPushDispatchErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-dispatch-error"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushDispatchErrors
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
   PostImageDeletionOverdueAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
