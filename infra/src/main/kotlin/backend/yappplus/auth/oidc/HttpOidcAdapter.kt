@@ -41,6 +41,7 @@ internal class HttpOidcAdapter(
     private val tokenGenerator: RandomTokenGenerator,
     private val oidcProperties: OidcProperties,
     private val objectMapper: ObjectMapper,
+    private val jwksFetcher: OidcJwksFetcher,
 ) : OidcPort {
     private val httpClient: HttpClient = HttpClient.newHttpClient()
 
@@ -217,11 +218,7 @@ internal class HttpOidcAdapter(
         if (provider == OidcProvider.APPLE && callbackIdToken != null && callbackIdToken != token) {
             verifyIdToken(provider, callbackIdToken, expectedNonce, null, expectedAudience)
         }
-        val jwkJson = httpGet(when (provider) {
-            OidcProvider.KAKAO -> "https://kauth.kakao.com/.well-known/jwks.json"
-            OidcProvider.APPLE -> "https://appleid.apple.com/auth/keys"
-            OidcProvider.GOOGLE -> "https://www.googleapis.com/oauth2/v3/certs"
-        })
+        val jwkJson = jwksFetcher.fetch(provider)
         val key = JWKSet.parse(jwkJson).keys.firstOrNull { it.keyID == signedJwt.header.keyID } as? RSAKey
             ?: throw OidcAuthenticationException("OIDC signing key is not found.")
         val verifier: JWSVerifier = RSASSAVerifier(key.toRSAPublicKey())
@@ -286,19 +283,6 @@ internal class HttpOidcAdapter(
         }
         if (response.statusCode() !in 200..299) throw OidcAuthenticationException("OIDC provider rejected the request.")
         return objectMapper.readTree(response.body())
-    }
-
-    private fun httpGet(url: String): String {
-        val response = try {
-            httpClient.send(
-                HttpRequest.newBuilder(URI.create(url)).GET().build(),
-                HttpResponse.BodyHandlers.ofString(),
-            )
-        } catch (exception: Exception) {
-            throw OidcAuthenticationException("OIDC provider request failed.", exception)
-        }
-        if (response.statusCode() !in 200..299) throw OidcAuthenticationException("OIDC provider key request failed.")
-        return response.body()
     }
 
     private fun clientId(provider: OidcProvider, clientType: ClientType): String = when (provider) {

@@ -28,7 +28,7 @@ internal class HttpOidcAdapterTest : FunSpec({
         val tokens = object : RandomTokenGenerator {
             override fun generate(): String = values.next()
         }
-        val adapter = HttpOidcAdapter(store, tokens, properties, JsonMapper.builder().build())
+        val adapter = HttpOidcAdapter(store, tokens, properties, JsonMapper.builder().build(), OidcJwksFetcher { error("사용하지 않음") })
 
         val authorization = adapter.startBrowser(OidcProvider.GOOGLE, ClientType.WEB)
         val query = authorization.redirectUri.rawQuery.split('&').associate { parameter ->
@@ -65,7 +65,7 @@ internal class HttpOidcAdapterTest : FunSpec({
         val tokens = object : RandomTokenGenerator {
             override fun generate(): String = "reusable-test-token"
         }
-        val adapter = HttpOidcAdapter(RecordingOidcStateStore(), tokens, properties, JsonMapper.builder().build())
+        val adapter = HttpOidcAdapter(RecordingOidcStateStore(), tokens, properties, JsonMapper.builder().build(), OidcJwksFetcher { error("사용하지 않음") })
 
         listOf(
             OidcProvider.KAKAO to "kauth.kakao.com",

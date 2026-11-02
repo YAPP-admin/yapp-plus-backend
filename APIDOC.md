@@ -928,6 +928,8 @@ iOS 클라이언트가 Apple에서 받은 ID Token, authorization code와 원본
 
 Android/iOS 클라이언트는 Google 로그인에 사용할 원본 nonce를 생성하고, UTF-8 바이트의 SHA-256 소문자 16진수 해시값을 Google SDK에 전달한다. Google에서 받은 ID Token과 원본 nonce를 서버에 전달한다. 서버는 서명, issuer, Web Client ID audience, 만료, nonce 및 credential 재사용을 검증한다.
 
+iOS 앱은 Google Auth Platform에 Bundle ID `org.yapp.yappplus`로 등록된 iOS OAuth 클라이언트의 ID를 `GIDClientID`에, 해당 클라이언트의 reversed client ID를 URL scheme에 설정한다. `GIDServerClientID`에는 백엔드가 검증하는 기존 Google Web Client ID를 설정한다. 원본 nonce를 서버에 보낼 수 있는 사용자 지정 nonce 기능은 GoogleSignIn iOS SDK 9.0.0 이상에서 지원한다. 실제 SDK 버전과 지원 iOS 버전은 iOS 담당자가 확정한다. iOS OAuth client secret이나 별도 iOS 백엔드 환경 변수는 사용하지 않는다.
+
 ```json
 {
   "idToken": "<google-id-token>",
