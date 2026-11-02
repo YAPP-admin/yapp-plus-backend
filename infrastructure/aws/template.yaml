@@ -23,6 +23,12 @@ Parameters:
   ArtifactCodeSha256:
     Type: String
     AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
+  DeploymentRevision:
+    Type: String
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: "^[A-Za-z0-9._-]+$"
+    Description: Public workflow run revision that republishes a Lambda version for configuration-only deployments.
   LambdaPermissionsBoundaryArn:
     Type: String
     AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary)$"
@@ -366,7 +372,7 @@ Resources:
       - LambdaLogGroup
     Properties:
       FunctionName: !Sub "yappplus-${Environment}-lambda"
-      Description: !Sub "YAPP Plus ${Environment} API"
+      Description: !Sub "YAPP Plus ${Environment} API; deployment ${DeploymentRevision}"
       Runtime: java21
       Architectures:
         - x86_64
@@ -423,7 +429,7 @@ Resources:
     Properties:
       FunctionName: !Ref ApplicationFunction
       CodeSha256: !Ref ArtifactCodeSha256
-      Description: !Sub "Artifact ${ArtifactDigest}; CORS ${CorsAllowedOrigins}; Web ${WebAppOrigin}"
+      Description: !Sub "Artifact ${ArtifactDigest}; deployment ${DeploymentRevision}"
 
   ApplicationAlias:
     Type: AWS::Lambda::Alias

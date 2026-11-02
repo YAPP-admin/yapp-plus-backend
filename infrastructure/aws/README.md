@@ -28,6 +28,14 @@ Gateway, S3, IAM, or log resources manually in the console.
   버전과 삭제 표시를 삭제한다. 24시간 넘게 남은 객체는 CloudWatch 경보 대상이다.
 - A ZIP is built once per workflow run. Its SHA-256 is part of its artifact key,
   and deployment uses an exact S3 `VersionId` plus Lambda `CodeSha256`.
+- Each manual deployment passes the public GitHub run ID and attempt as
+  `DeploymentRevision`. The API Lambda configuration and version descriptions
+  both include it, so a configuration-only deployment publishes a fresh
+  immutable version and advances the `live` alias even with the same ZIP.
+  The revision contains no credential or configuration-value digest.
+  Manual CloudFormation operations must supply a new public revision for each
+  deployment, including retries and rollbacks; do not reuse the previous
+  parameter value with `UsePreviousValue`.
 - Lambda startup never applies database migrations.
 
 The image and artifact buckets use retain policies so deleting a stack does not

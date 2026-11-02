@@ -1,0 +1,38 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class DeploymentRevisionContractTest(unittest.TestCase):
+    def test_template_requires_public_revision_for_function_and_version(self):
+        template = (ROOT / "infrastructure/aws/template.yaml").read_text()
+        parameter = template.split("  DeploymentRevision:\n", 1)[1].split("\n  LambdaPermissionsBoundaryArn:", 1)[0]
+        function = template.split("  ApplicationFunction:\n", 1)[1].split("\n  ApplicationVersion:", 1)[0]
+        version = template.split("  ApplicationVersion:\n", 1)[1].split("\n  ApplicationAlias:", 1)[0]
+        self.assertIn("Type: String", parameter)
+        self.assertNotIn("Default:", parameter)
+        self.assertIn("MaxLength: 64", parameter)
+        self.assertIn('AllowedPattern: "^[A-Za-z0-9._-]+$"', parameter)
+        self.assertIn("${DeploymentRevision}", function)
+        self.assertIn("${DeploymentRevision}", version)
+        self.assertIn("CodeSha256: !Ref ArtifactCodeSha256", version)
+        self.assertIn("${ArtifactDigest}", version)
+        self.assertNotIn("${CorsAllowedOrigins}", version)
+        self.assertNotIn("${WebAppOrigin}", version)
+
+    def test_both_manual_deploy_jobs_pass_unique_run_attempt(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        dev = workflow.split("  deploy-dev:\n", 1)[1].split("\n  deploy-prod:", 1)[0]
+        prod = workflow.split("  deploy-prod:\n", 1)[1]
+        expected = 'DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
+        self.assertEqual(dev.count(expected), 1)
+        self.assertEqual(prod.count(expected), 1)
+        for job in (dev, prod):
+            self.assertRegex(job, re.compile(r'ArtifactCodeSha256="\$\{ARTIFACT_CODE_SHA256\}"'))
+
+
+if __name__ == "__main__":
+    unittest.main()

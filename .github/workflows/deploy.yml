@@ -406,6 +406,7 @@ jobs:
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
+              DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
@@ -571,6 +572,7 @@ jobs:
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
+              DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
