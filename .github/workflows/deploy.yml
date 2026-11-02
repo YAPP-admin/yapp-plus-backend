@@ -370,6 +370,12 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
 
+      - name: Sync dev Apple signing key to runtime Secret
+        if: ${{ env.ENABLE_APPLE_LOGIN == 'true' || env.ENABLE_APPLE_NOTIFICATIONS == 'true' || env.ENABLE_APPLE_REVOKE_WORKER == 'true' }}
+        env:
+          APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}
+        run: python3 scripts/aws/sync_apple_signing_key.py
+
       - name: Reverify the exact artifact version
         shell: bash
         run: |

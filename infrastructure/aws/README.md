@@ -178,9 +178,13 @@ Apple account verification.
 For each environment, configure `APPLE_IOS_CLIENT_ID`, `APPLE_TEAM_ID`, and
 `APPLE_KEY_ID` as GitHub environment variables. Configure
 `APPLE_PRIVATE_KEY_SECRET_ARN` and
-`APPLE_CREDENTIAL_KMS_KEY_ARN` as environment secrets. Store the `.p8` key only
-in Secrets Manager; the ARN is passed through CloudFormation and the key content
-is never a parameter or Lambda environment value. The KMS key must permit the
+`APPLE_CREDENTIAL_KMS_KEY_ARN` as environment secrets. For dev, store the `.p8`
+source as the encrypted `APPLE_PRIVATE_KEY_P8` secret in the GitHub **dev**
+Environment. The manual dev deploy job copies it to the exact dev Secrets
+Manager runtime Secret when an Apple flag is enabled; the application reads
+only that Secret ARN. The key content is never a CloudFormation parameter,
+Lambda environment value, or deploy artifact. Production key management is a
+separate procedure. The KMS key must permit the
 API Lambda to generate data keys and the revoke Lambda to decrypt them.
 
 The iOS native flow uses the Bundle ID and does not require a Services ID or
@@ -206,6 +210,10 @@ credential resources and the permissions needed for the first post-image
 deletion worker deployment. It creates a rotated KMS key and alias, Secret
 metadata with no value, a dev-only Lambda permissions boundary, and a
 supplemental inline policy on the existing dev CloudFormation execution role.
+It also attaches a narrowly scoped publishing policy to the existing
+`yappplus-dev-deploy` role: DescribeSecret, PutSecretValue, and
+UpdateSecretVersionStage on the one dev Apple signing key Secret. The deploy
+role cannot read the stored key value.
 The key, alias, Secret, and boundary are retained if the stack is deleted.
 The parent `bootstrap.yaml`, its shared boundary, and prod roles stay as they
 are. Do not use the shared boundary's updated source file as a substitute for
@@ -215,19 +223,29 @@ Before creating this stack, compare the deployed parent bootstrap and dev
 application templates with their source. Confirm that the existing dev role
 still has its separate S3 CORS, SAM transform, Lambda read, and log discovery
 permissions. Review a **CREATE change set** for this new stack: it must add
-only the dev key, alias, empty Secret metadata, dev boundary, and the dev role
-supplemental policy. It must not delete or replace resources or change the
+only the dev key, alias, empty Secret metadata, dev boundary, the dev role
+supplemental policy, and the dev signing key publishing policy. For an update
+to an already-created activation stack, only the publishing policy is added.
+It must not delete or replace resources or change the
 parent or prod stacks. Review the named IAM capability and retain behavior.
 Apply only after the dev-specific approval for that exact change set.
 
 The three outputs are references, not credential values. Keep the previous
 dev boundary reference in the restricted operations record. After the new
-stack is applied, install the approved `.p8` value directly in Secrets
-Manager without echoing it, then place the new boundary, key, and Secret ARN
-references in the **dev GitHub environment only**. Confirm the KMS key policy
-and API/worker role permissions before enabling Apple. The Secret value and
-KMS key material never belong in CloudFormation parameters, workflow output,
-GitHub issues, logs, or this file.
+stack is applied, put the approved `.p8` source in the encrypted
+`APPLE_PRIVATE_KEY_P8` **dev GitHub Environment Secret** and place the new
+boundary, KMS key, and runtime Secret ARN references in the same dev
+Environment. Do not put the private key in a variable, repository secret,
+workflow output, command argument, CloudFormation parameter, artifact, issue,
+log, or this file. The dev sync step runs only when Apple login, notification,
+or revoke worker is enabled. It verifies the dev branch/stack, Secret
+name/region/tags, and EC P-256 key before any write. It uses the canonical
+key digest as the version token: an unchanged key causes no write, a changed
+key creates a new version, and restoring an earlier key promotes that version
+back to `AWSCURRENT`. It uses a mode-0600 temporary file in a mode-0700
+directory and removes both after success or failure. Review and approve the
+actual credential transfer before running the enabled dev workflow. Confirm
+the KMS key policy and API/worker role permissions before enabling Apple.
 
 The app template accepts only the shared `yappplus-lambda-boundary` or the
 `yappplus-dev-activation-lambda-boundary` policy ARN. A dev deployment with

@@ -49,6 +49,23 @@ Resources:
         - Key: ManagedBy
           Value: cloudformation
 
+  DevAppleSigningKeyPublishPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-dev-apple-signing-key-publish
+      Roles:
+        - yappplus-dev-deploy
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublishDevAppleSigningKey
+            Effect: Allow
+            Action:
+              - secretsmanager:DescribeSecret
+              - secretsmanager:PutSecretValue
+              - secretsmanager:UpdateSecretVersionStage
+            Resource: !Ref DevApplePrivateKeySecret
+
   DevActivationLambdaBoundary:
     Type: AWS::IAM::ManagedPolicy
     DeletionPolicy: Retain
