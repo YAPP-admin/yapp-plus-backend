@@ -9,6 +9,10 @@ Gateway, S3, IAM, or log resources manually in the console.
 - `bootstrap.yaml` is the account-level CloudFormation IaC. It creates the
   GitHub OIDC provider, versioned artifact bucket, permissions boundary, artifact
   publisher role, and environment-scoped deployment/execution roles.
+- `dev-activation-bootstrap.yaml` adds a separate dev permissions boundary,
+  Apple key and empty Secret metadata, and narrow permissions on the existing
+  dev CloudFormation execution role. It does not update the shared bootstrap
+  boundary or any prod role.
 - `template.yaml` is the environment-level SAM/CloudFormation IaC. The
   `yappplus-dev` and `yappplus-prod` stacks each own a Java 21 Lambda, HTTP API,
   log groups, execution role, and private versioned image bucket.
@@ -194,6 +198,53 @@ environment before setting `ENABLE_APPLE_REVOKE_WORKER`,
 `ENABLE_APPLE_NOTIFICATIONS`, and `ENABLE_APPLE_LOGIN` to `true` together.
 The existing deployment approval and manual trigger remain in force. No Apple
 credentials or account identifiers belong in this repository.
+
+### Dev-only activation bootstrap
+
+The separate `dev-activation-bootstrap.yaml` stack prepares dev Apple
+credential resources and the permissions needed for the first post-image
+deletion worker deployment. It creates a rotated KMS key and alias, Secret
+metadata with no value, a dev-only Lambda permissions boundary, and a
+supplemental inline policy on the existing dev CloudFormation execution role.
+The key, alias, Secret, and boundary are retained if the stack is deleted.
+The parent `bootstrap.yaml`, its shared boundary, and prod roles stay as they
+are. Do not use the shared boundary's updated source file as a substitute for
+checking the live parent stack.
+
+Before creating this stack, compare the deployed parent bootstrap and dev
+application templates with their source. Confirm that the existing dev role
+still has its separate S3 CORS, SAM transform, Lambda read, and log discovery
+permissions. Review a **CREATE change set** for this new stack: it must add
+only the dev key, alias, empty Secret metadata, dev boundary, and the dev role
+supplemental policy. It must not delete or replace resources or change the
+parent or prod stacks. Review the named IAM capability and retain behavior.
+Apply only after the dev-specific approval for that exact change set.
+
+The three outputs are references, not credential values. Keep the previous
+dev boundary reference in the restricted operations record. After the new
+stack is applied, install the approved `.p8` value directly in Secrets
+Manager without echoing it, then place the new boundary, key, and Secret ARN
+references in the **dev GitHub environment only**. Confirm the KMS key policy
+and API/worker role permissions before enabling Apple. The Secret value and
+KMS key material never belong in CloudFormation parameters, workflow output,
+GitHub issues, logs, or this file.
+
+Next create and inspect a **separate dev application-stack change set** using
+the exact artifact tuple and the new dev boundary reference. Verify that the
+existing API and TEAM photo permissions still intersect with the new boundary;
+the post-image deletion role, schedule, and alarms are dev-only. With Apple
+flags off, the Apple worker is absent. With the approved worker flag on, verify
+the Apple worker role and schedule, while login and notification remain gated
+until their own setup and live verification are complete. Keep prod deployment
+disabled for this procedure.
+
+If a change set is wrong, discard it before execution. If the new stack is
+already applied, switch Apple login and notification off while preserving
+needed revoke/privacy cleanup. Restore the old dev boundary reference only
+after checking that the current dev Lambda inline policies fit it. Do not
+delete the retained key or Secret as a rollback, edit applied Flyway versions,
+or deploy the parent bootstrap template to undo this stack. Revert application
+code using a reviewed immutable artifact tuple or a forward fix.
 
 ## Rollback and recovery
 

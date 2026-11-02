@@ -1,0 +1,177 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Dev-only Apple activation resources and application deployment permissions.
+
+Resources:
+  DevAppleCredentialKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Dev Apple provider credential envelope encryption.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnableAccountIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: dev
+        - Key: ManagedBy
+          Value: cloudformation
+
+  DevAppleCredentialKeyAlias:
+    Type: AWS::KMS::Alias
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AliasName: alias/yappplus-dev-apple-credentials
+      TargetKeyId: !Ref DevAppleCredentialKey
+
+  DevApplePrivateKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: yappplus-dev-apple-private-key
+      Description: Dev Apple signing key metadata; value is installed separately after review.
+      Tags:
+        - Key: Project
+          Value: yappplus
+        - Key: Environment
+          Value: dev
+        - Key: ManagedBy
+          Value: cloudformation
+
+  DevActivationLambdaBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ManagedPolicyName: yappplus-dev-activation-lambda-boundary
+      Description: Dev Lambda maximum permissions, including Apple lifecycle resources.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DevApplicationLogs
+            Effect: Allow
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-dev-lambda:*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-dev-team-photo-cleanup:*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-dev-post-image-deletion:*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-dev-apple-revoke:*"
+          - Sid: DevImageObjectAccess
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:DeleteObject
+              - s3:GetObjectVersion
+              - s3:DeleteObjectVersion
+            Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-dev-images-${AWS::AccountId}-${AWS::Region}/*"
+          - Sid: DevImageVersionListing
+            Effect: Allow
+            Action: s3:ListBucketVersions
+            Resource: !Sub "arn:${AWS::Partition}:s3:::yappplus-dev-images-${AWS::AccountId}-${AWS::Region}"
+          - Sid: DevCleanupInvocation
+            Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource:
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-dev-team-photo-cleanup"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-dev-post-image-deletion"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-dev-apple-revoke"
+          - Sid: DevAppleCredentialCrypto
+            Effect: Allow
+            Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+            Resource: !GetAtt DevAppleCredentialKey.Arn
+          - Sid: DevAppleSigningKeyRead
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Ref DevApplePrivateKeySecret
+
+  DevApplicationExecutionSupplement:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: yappplus-dev-activation-execution-supplement
+      Roles:
+        - yappplus-dev-cloudformation-execution
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ManageNewDevWorkerRoles
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:DeleteRole
+              - iam:DeleteRolePolicy
+              - iam:GetRole
+              - iam:GetRolePolicy
+              - iam:ListRolePolicies
+              - iam:ListRoleTags
+              - iam:PutRolePermissionsBoundary
+              - iam:PutRolePolicy
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:UpdateAssumeRolePolicy
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-post-image-deletion-role"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-post-image-deletion-schedule-role"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-apple-revoke-role"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-apple-revoke-schedule-role"
+          - Sid: PassNewDevLambdaRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-post-image-deletion-role"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-apple-revoke-role"
+            Condition:
+              StringEquals:
+                iam:PassedToService: lambda.amazonaws.com
+          - Sid: PassNewDevSchedulerRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-post-image-deletion-schedule-role"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-dev-apple-revoke-schedule-role"
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com
+          - Sid: ManageNewDevSchedules
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:UpdateSchedule
+              - scheduler:DeleteSchedule
+              - scheduler:GetSchedule
+            Resource:
+              - !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-dev-post-image-deletion"
+              - !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-dev-apple-revoke"
+          - Sid: ManagePostImageDeletionAlarms
+            Effect: Allow
+            Action:
+              - cloudwatch:PutMetricAlarm
+              - cloudwatch:DeleteAlarms
+              - cloudwatch:DescribeAlarms
+              - cloudwatch:TagResource
+              - cloudwatch:UntagResource
+            Resource:
+              - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-dev-post-image-deletion-overdue"
+              - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-dev-post-image-deletion-failed"
+
+Outputs:
+  DevLambdaPermissionsBoundaryArn:
+    Description: Dev-only boundary reference for the dev application stack.
+    Value: !Ref DevActivationLambdaBoundary
+  DevAppleCredentialKmsKeyArn:
+    Description: Dev-only credential encryption key reference.
+    Value: !GetAtt DevAppleCredentialKey.Arn
+  DevApplePrivateKeySecretArn:
+    Description: Empty dev Secret metadata reference; no key material is an output.
+    Value: !Ref DevApplePrivateKeySecret
