@@ -8,6 +8,8 @@ import backend.yappplus.auth.application.SessionTokens
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.auth.application.UserRegistrationPersistenceException
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.user.UserId
+import backend.yappplus.user.application.UserWithdrawalPort
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.assertions.throwables.shouldThrow
@@ -42,12 +44,15 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
     private val identityLock: OidcIdentityLock,
     private val transactionManager: PlatformTransactionManager,
     private val autoApproval: RegistrationAutoApproval,
+    private val withdrawal: UserWithdrawalPort,
 ) : BehaviorSpec({
     val now = Instant.parse("2031-01-02T00:00:00Z")
     val userSelector = "SELECT id FROM users WHERE oidc_subject LIKE 'auto-approval-%'"
     val generationNumber = 19300
     var generationId = 0L
     var staffId = 0L
+    val withdrawnUserIds = mutableListOf<Long>()
+    val allUserIds = "SELECT id FROM users WHERE oidc_subject LIKE 'auto-approval-%'" // Includes active accounts only.
 
     fun register(subjectSuffix: String, name: String, phone: String): Long {
         val grant = tokens.issue(OidcIdentity(OidcProvider.KAKAO, "auto-approval-$subjectSuffix", null), now.plusSeconds(600))
@@ -66,13 +71,19 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
     }
 
     afterSpec {
-        jdbc.update("DELETE FROM auth_sessions WHERE user_id IN ($userSelector)")
-        jdbc.update("DELETE FROM membership_status_histories WHERE membership_id IN (SELECT id FROM memberships WHERE user_id IN ($userSelector))")
-        jdbc.update("DELETE FROM memberships WHERE user_id IN ($userSelector)")
-        jdbc.update("DELETE FROM member_review_histories WHERE member_id IN (SELECT id FROM members WHERE user_id IN ($userSelector))")
-        jdbc.update("DELETE FROM members WHERE user_id IN ($userSelector)")
-        jdbc.update("DELETE FROM users WHERE oidc_subject LIKE 'auto-approval-%'")
+        val cleanupUserIds = jdbc.queryForList(allUserIds, Long::class.java).filterNotNull() + withdrawnUserIds
+        val cleanupIds = cleanupUserIds.distinct().joinToString(", ").ifEmpty { "NULL" }
+        val cleanupSelector = "SELECT id FROM users WHERE id IN ($cleanupIds)"
+        jdbc.update("DELETE FROM auth_sessions WHERE user_id IN ($cleanupSelector)")
+        jdbc.update("DELETE FROM membership_applications WHERE user_id IN ($cleanupSelector)")
+        jdbc.update("DELETE FROM membership_status_histories WHERE membership_id IN (SELECT id FROM memberships WHERE user_id IN ($cleanupSelector))")
+        jdbc.update("DELETE FROM memberships WHERE user_id IN ($cleanupSelector)")
+        jdbc.update("DELETE FROM member_review_histories WHERE member_id IN (SELECT id FROM members WHERE user_id IN ($cleanupSelector))")
+        jdbc.update("DELETE FROM members WHERE user_id IN ($cleanupSelector)")
+        jdbc.update("DELETE FROM users WHERE id IN ($cleanupIds)")
         jdbc.update("DELETE FROM registration_tokens WHERE oidc_subject LIKE 'auto-approval-%'")
+        jdbc.update("DELETE FROM generation_roster_registration_rows WHERE registration_id IN (SELECT id FROM generation_roster_registrations WHERE generation_id=?)", generationId)
+        jdbc.update("DELETE FROM generation_roster_registrations WHERE generation_id=?", generationId)
         jdbc.update("DELETE FROM generation_roster_entries WHERE generation_id = ?", generationId)
         jdbc.update("DELETE FROM generations WHERE id = ?", generationId)
         jdbc.update("DELETE FROM staff WHERE id = ?", staffId)
@@ -127,15 +138,49 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
         }
     }
 
-    given("명단 조회 시점에 행이 없다가 가입 완료 뒤 등록될 때") {
-        val phone = "+821091000012"
-        val userId = register("late-roster", "뒤늦은 명단", phone)
-        jdbc.update(
-            "INSERT INTO generation_roster_entries (generation_id, name, phone_number, position, roster_role, registered_by_staff_id) VALUES (?, '뒤늦은 명단', ?, 'PM', 'PLAYER', ?)",
-            generationId, phone, staffId,
-        )
-        then("기존 가입자를 소급 승인하지 않는다") {
-            jdbc.queryForObject("SELECT review_status FROM members WHERE user_id = ?", String::class.java, userId) shouldBe "PENDING"
+    given("명단 INSERT와 가입 명단 조회의 커밋 순서가 다를 때") {
+        then("조회 부재 뒤 INSERT 커밋이 가입 커밋보다 먼저여도 PENDING이고 반대 순서는 자동 승인한다") {
+            val latePhone = "+821091000012"
+            val lateGrant = tokens.issue(OidcIdentity(OidcProvider.KAKAO, "auto-approval-late-roster", null), now.plusSeconds(600))
+            val lookupFinished = CountDownLatch(1)
+            val releaseSignup = CountDownLatch(1)
+            val pausedSessions = object : SessionPort by sessions {
+                override fun issue(userId: Long, now: Instant): SessionTokens {
+                    // Reaching session issue proves the roster lookup already returned absent.
+                    lookupFinished.countDown()
+                    check(releaseSignup.await(15, TimeUnit.SECONDS))
+                    return sessions.issue(userId, now)
+                }
+            }
+            val pausedCompletion = JpaRegistrationCompletionPort(tokens, users, pausedSessions,
+                tokenRepository, identityLock, transactionManager, autoApproval)
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val signup = executor.submit<Long> {
+                    pausedCompletion.complete(lateGrant.token, "뒤늦은 명단", latePhone, now).user.id
+                }
+                check(lookupFinished.await(15, TimeUnit.SECONDS))
+                // JdbcTemplate uses another connection; this INSERT commits while signup is still open.
+                jdbc.update(
+                    "INSERT INTO generation_roster_entries (generation_id,name,phone_number,position,roster_role,registered_by_staff_id) VALUES (?,'뒤늦은 명단',?,'PM','PLAYER',?)",
+                    generationId, latePhone, staffId,
+                )
+                signup.isDone shouldBe false
+                releaseSignup.countDown()
+                val lateUserId = signup.get(15, TimeUnit.SECONDS)
+                jdbc.queryForObject("SELECT review_status FROM members WHERE user_id=?", String::class.java, lateUserId) shouldBe "PENDING"
+
+                val earlyPhone = "+821091000018"
+                jdbc.update(
+                    "INSERT INTO generation_roster_entries (generation_id,name,phone_number,position,roster_role,registered_by_staff_id) VALUES (?,'미리 등록',?,'PM','PLAYER',?)",
+                    generationId, earlyPhone, staffId,
+                )
+                val earlyUserId = register("early-roster", "미리 등록", earlyPhone)
+                jdbc.queryForObject("SELECT review_status FROM members WHERE user_id=?", String::class.java, earlyUserId) shouldBe "APPROVED"
+            } finally {
+                releaseSignup.countDown()
+                executor.shutdownNow()
+            }
         }
     }
 
@@ -160,6 +205,44 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
             jdbc.queryForObject("SELECT review_status FROM members WHERE user_id=?", String::class.java, cancelledUser) shouldBe "PENDING"
             jdbc.queryForObject("SELECT status FROM memberships WHERE user_id=?", String::class.java, updatedUser) shouldBe "DEFERRED"
             jdbc.queryForObject("SELECT position FROM memberships WHERE user_id=?", String::class.java, updatedUser) shouldBe "DESIGN"
+        }
+    }
+
+    given("명단 자동 승인 회원이 탈퇴한 뒤 새 계정으로 재가입할 때") {
+        then("기존 명단과 등록 snapshot을 비식별화하고 새 AVAILABLE 명단만 새 계정에 연결한다") {
+            val phone = "+821091000019"
+            val oldRosterId = jdbc.queryForObject(
+                "INSERT INTO generation_roster_entries (generation_id,name,phone_number,position,roster_role,registered_by_staff_id) VALUES (?,'재가입 회원',?,'PM','PLAYER',?) RETURNING id",
+                Long::class.java, generationId, phone, staffId,
+            )!!
+            val registrationId = jdbc.queryForObject(
+                "INSERT INTO generation_roster_registrations (generation_id,registered_by_staff_id,registered_at,row_count) VALUES (?,?,?,1) RETURNING id",
+                Long::class.java, generationId, staffId, java.sql.Timestamp.from(now),
+            )!!
+            jdbc.update(
+                "INSERT INTO generation_roster_registration_rows (registration_id,roster_entry_id,client_row_id,action,after_name,after_phone_number,after_position,after_role,changed_by_staff_id,changed_at) VALUES (?,?,'withdrawal-copy','CREATED','재가입 회원',?,'PM','PLAYER',?,?)",
+                registrationId, oldRosterId, phone, staffId, java.sql.Timestamp.from(now),
+            )
+            val oldUserId = register("withdrawn-original", "재가입 회원", phone)
+            withdrawnUserIds += oldUserId
+            withdrawal.withdraw(UserId(oldUserId), now.plusSeconds(1))
+            jdbc.queryForObject("SELECT name FROM generation_roster_entries WHERE id=?", String::class.java, oldRosterId) shouldBe null
+            jdbc.queryForObject("SELECT phone_number FROM generation_roster_entries WHERE id=?", String::class.java, oldRosterId) shouldBe null
+            jdbc.queryForObject("SELECT after_name FROM generation_roster_registration_rows WHERE roster_entry_id=?", String::class.java, oldRosterId) shouldBe null
+            jdbc.queryForObject("SELECT after_phone_number FROM generation_roster_registration_rows WHERE roster_entry_id=?", String::class.java, oldRosterId) shouldBe null
+            jdbc.queryForObject("SELECT phone_number FROM users WHERE id=?", String::class.java, oldUserId) shouldBe null
+            jdbc.queryForObject("SELECT status FROM memberships WHERE user_id=?", String::class.java, oldUserId) shouldBe "WITHDRAWN"
+
+            val newRosterId = jdbc.queryForObject(
+                "INSERT INTO generation_roster_entries (generation_id,name,phone_number,position,roster_role,registered_by_staff_id) VALUES (?,'재가입 회원',?,'DESIGN','OB',?) RETURNING id",
+                Long::class.java, generationId, phone, staffId,
+            )!!
+            val newUserId = register("withdrawn-new", "재가입 회원", phone)
+            (newUserId != oldUserId) shouldBe true
+            jdbc.queryForObject("SELECT status FROM memberships WHERE user_id=?", String::class.java, newUserId) shouldBe "OB"
+            jdbc.queryForObject("SELECT roster_entry_id FROM member_review_histories h JOIN members m ON m.id=h.member_id WHERE m.user_id=? AND h.event_type='AUTO_APPROVED_WITH_ROSTER'", Long::class.java, oldUserId) shouldBe oldRosterId
+            jdbc.queryForObject("SELECT roster_entry_id FROM member_review_histories h JOIN members m ON m.id=h.member_id WHERE m.user_id=? AND h.event_type='AUTO_APPROVED_WITH_ROSTER'", Long::class.java, newUserId) shouldBe newRosterId
+            jdbc.queryForObject("SELECT COUNT(*) FROM memberships WHERE user_id=? AND status<>'WITHDRAWN'", Int::class.java, oldUserId) shouldBe 0
         }
     }
 
