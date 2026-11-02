@@ -86,7 +86,7 @@ data class MemberMembershipResponse(
 class MemberController(
     private val service: MemberApprovalService,
 ) {
-    @Operation(summary = "가입 대기 회원 목록 조회", description = "검색 없이 PENDING 회원을 가입 시각 오름차순으로 조회한다.")
+    @Operation(summary = "가입 대기 회원 목록 조회", description = "자동 승인되지 않은 PENDING 회원을 검색 없이 가입 시각 오름차순으로 조회한다.")
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공"),

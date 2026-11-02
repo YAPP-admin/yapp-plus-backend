@@ -1,6 +1,7 @@
 package backend.yappplus.user.persistence
 
 import backend.yappplus.user.MemberReviewStatus
+import backend.yappplus.user.MemberReviewSource
 import backend.yappplus.user.MemberRole
 import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.MembershipStatus
@@ -34,6 +35,10 @@ internal class MemberJpaEntity(
     var reviewStatus: MemberReviewStatus = MemberReviewStatus.PENDING,
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "review_source", length = 20)
+    var reviewSource: MemberReviewSource? = null,
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "role", length = 20)
     var role: MemberRole? = null,
 
@@ -65,6 +70,10 @@ internal class MemberReviewHistoryJpaEntity(
 
     @Column(name = "event_type", nullable = false, length = 40, updatable = false)
     var eventType: String,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "review_source", length = 20, updatable = false)
+    var reviewSource: MemberReviewSource? = null,
 
     @Column(name = "reviewed_by_staff_id", updatable = false)
     var reviewedByStaffId: Long? = null,

@@ -46,7 +46,7 @@ internal class UserPostAcknowledgementAdapterIntegrationTest @Autowired construc
             )!!
             if (approved) {
                 jdbc.update(
-                    "INSERT INTO members (user_id, review_status, role, reviewed_by_staff_id, reviewed_at) VALUES (?, 'APPROVED', 'PLAYER', ?, CURRENT_TIMESTAMP)",
+                    "INSERT INTO members (user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at) VALUES (?, 'APPROVED', 'STAFF', 'PLAYER', ?, CURRENT_TIMESTAMP)",
                     id, staffId,
                 )
             } else {

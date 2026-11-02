@@ -376,6 +376,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("RegistrationFieldError").path("properties").has("code"))
         val registerRequestSchema = document.at("/paths/~1api~1users/post/requestBody/content/application~1json/schema/\$ref").asText()
         check(registerRequestSchema == "#/components/schemas/RegisterUserRequest") { "회원가입 요청의 공개 DTO 스키마가 변경되었습니다: $registerRequestSchema" }
+        val registrationProperties = schemas.path("RegisterUserRequest").path("properties")
+        check(!registrationProperties.has("generationId") && !registrationProperties.has("position") && !registrationProperties.has("role"))
+        val registrationDescription = document.at("/paths/~1api~1users/post/description").asText()
+        check(registrationDescription.contains("AVAILABLE 명단 자동 승인") && registrationDescription.contains("PENDING"))
         check("location" in schemas.path("CreateSessionRequest").path("required").map { it.asText() })
         check(schemas.path("StaffLoginRequest").path("required").map { it.asText() }.containsAll(listOf("loginId", "password")))
         check(schemas.path("SessionListResponse").path("required").map { it.asText() }.size == 5)

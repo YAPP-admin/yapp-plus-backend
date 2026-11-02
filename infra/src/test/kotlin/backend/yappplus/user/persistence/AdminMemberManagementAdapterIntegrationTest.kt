@@ -209,8 +209,8 @@ private fun memberFixture(jdbc: JdbcTemplate): AdminMemberFixture {
             VALUES (?, ?, 'APPLE', ?, ?) RETURNING id""".trimIndent(), Long::class.java,
             name, "+8210$suffix${if (status == "OB") "0001" else "0002"}", "$name-$suffix",
             java.sql.Timestamp.from(Instant.parse("2026-10-01T00:00:00Z")))!!
-        val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-            VALUES (?, 'APPROVED', ?, ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
+        val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+            VALUES (?, 'APPROVED', 'STAFF', ?, ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
             userId, joinedAs, staffId)!!
         jdbc.update("""INSERT INTO memberships(user_id, member_id, generation_id, joined_as, status,
             joined_at, status_changed_at, team_id) VALUES (?, ?, ?, ?, ?, TIMESTAMPTZ '2026-01-01 00:00:00+09',

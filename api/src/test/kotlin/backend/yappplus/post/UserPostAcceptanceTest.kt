@@ -50,7 +50,7 @@ internal class UserPostAcceptanceTest @Autowired constructor(
             Long::class.java, "post-$marker",
         )!!
         jdbc.update(
-            "INSERT INTO members (user_id, review_status, role, reviewed_by_staff_id, reviewed_at) VALUES (?, 'APPROVED', 'PLAYER', ?, CURRENT_TIMESTAMP)",
+            "INSERT INTO members (user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at) VALUES (?, 'APPROVED', 'STAFF', 'PLAYER', ?, CURRENT_TIMESTAMP)",
             userId, staffId,
         )
         val generationId = jdbc.queryForObject(

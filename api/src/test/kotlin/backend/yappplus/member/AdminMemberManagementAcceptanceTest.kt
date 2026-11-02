@@ -45,8 +45,8 @@ internal class AdminMemberManagementAcceptanceTest @Autowired constructor(
             val userId = jdbc.queryForObject("""INSERT INTO users(name, phone_number, oidc_provider, oidc_subject, created_at)
                 VALUES ('관리회원', '+821088881001', 'APPLE', 'member-acceptance', ?) RETURNING id""".trimIndent(),
                 Long::class.java, Timestamp.from(Instant.parse("2026-10-01T15:00:00Z")))!!
-            val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-                VALUES (?, 'APPROVED', 'OB', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, userId, staffId)!!
+            val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+                VALUES (?, 'APPROVED', 'STAFF', 'OB', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, userId, staffId)!!
             val membershipId = jdbc.queryForObject("""INSERT INTO memberships(user_id, member_id, generation_id, joined_as, status, joined_at, status_changed_at)
                 VALUES (?, ?, ?, 'OB', 'OB', TIMESTAMPTZ '2040-01-01 00:00:00+09', TIMESTAMPTZ '2040-01-01 00:00:00+09') RETURNING id""".trimIndent(),
                 Long::class.java, userId, memberId, generationId)!!
@@ -102,8 +102,8 @@ internal class AdminMemberManagementAcceptanceTest @Autowired constructor(
                         VALUES ('목록회원', ?, 'APPLE', ?, TIMESTAMPTZ '2026-10-01 15:00:00+00') RETURNING id""".trimIndent(),
                         Long::class.java, "+82108889${index.toString().padStart(4, '0')}", "member-page-$index")!!
                     userIds += userId
-                    val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-                        VALUES (?, 'APPROVED', 'OB', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, userId, staffId)!!
+                    val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+                        VALUES (?, 'APPROVED', 'STAFF', 'OB', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, userId, staffId)!!
                     memberIds += memberId
                     membershipIds += jdbc.queryForObject("""INSERT INTO memberships(user_id, member_id, generation_id, joined_as, status, joined_at, status_changed_at)
                         VALUES (?, ?, ?, 'OB', 'OB', TIMESTAMPTZ '2041-01-01 00:00:00+09', TIMESTAMPTZ '2041-01-01 00:00:00+09') RETURNING id""".trimIndent(),

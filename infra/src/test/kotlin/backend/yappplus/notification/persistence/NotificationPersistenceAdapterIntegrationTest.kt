@@ -93,8 +93,8 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                 java.sql.Date.valueOf(today.minusDays(1)), java.sql.Date.valueOf(today.plusDays(1)))!!
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('알림회원','+821099998601','APPLE','notify-user') RETURNING id""".trimIndent(), Long::class.java)!!
-            val member = jdbc.queryForObject("""INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at)
-                VALUES (?,'APPROVED','PLAYER',?,CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, user, staff)!!
+            val member = jdbc.queryForObject("""INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at)
+                VALUES (?,'APPROVED','STAFF','PLAYER',?,CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java, user, staff)!!
             val membership = jdbc.queryForObject("""INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at)
                 VALUES (?,?,?,'PLAYER','PLAYER','PM',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
                 user, member, generation)!!

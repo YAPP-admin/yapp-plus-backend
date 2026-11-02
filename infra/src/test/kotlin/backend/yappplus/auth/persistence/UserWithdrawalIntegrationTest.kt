@@ -119,13 +119,13 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
         )
         val otherMemberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, other.id)!!
         jdbc.update(
-            "INSERT INTO member_review_histories (member_id, event_type, generation_id, roster_entry_id) VALUES (?, 'APPROVED_WITH_ROSTER', ?, ?)",
-            otherMemberId, generationId, rosterId,
+            "INSERT INTO member_review_histories (member_id, event_type, review_source, reviewed_by_staff_id, generation_id, roster_entry_id) VALUES (?, 'APPROVED_WITH_ROSTER', 'STAFF', ?, ?, ?)",
+            otherMemberId, staffId, generationId, rosterId,
         )
         val memberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, user.id)!!
         jdbc.update(
-            "INSERT INTO member_review_histories (member_id, event_type, rejection_reason) VALUES (?, 'REJECTED', '보존할 심사 사유')",
-            memberId,
+            "INSERT INTO member_review_histories (member_id, event_type, review_source, reviewed_by_staff_id, rejection_reason) VALUES (?, 'REJECTED', 'STAFF', ?, '보존할 심사 사유')",
+            memberId, staffId,
         )
         jdbc.update(
             "INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'PLAYER', 'PLAYER', ?, ?)",
@@ -356,7 +356,7 @@ internal class UserWithdrawalIntegrationTest @Autowired constructor(
             Long::class.java, "withdrawal-rejected-reviewer-${rejectedUser.id}",
         )!!
         staffIds += reviewerId
-        jdbc.update("UPDATE members SET review_status = 'REJECTED', reviewed_by_staff_id = ?, reviewed_at = ?, rejection_reason = '보존할 거절 사유' WHERE user_id = ?",
+        jdbc.update("UPDATE members SET review_status = 'REJECTED', review_source = 'STAFF', reviewed_by_staff_id = ?, reviewed_at = ?, rejection_reason = '보존할 거절 사유' WHERE user_id = ?",
             reviewerId, java.sql.Timestamp.from(now), rejectedUser.id)
 
         `when`("계정을 탈퇴하면") {

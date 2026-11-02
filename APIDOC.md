@@ -638,7 +638,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 모든 승인 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 대상 기수와 무관하게 호출할 수 있으며, 토큰이 없거나 유효하지 않으면 `401 STAFF_AUTHENTICATION_FAILED`를 반환한다.
 
-가입 완료 직후에는 `User`와 PENDING 상태의 `Member`가 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
+가입 완료 직후 현재 활동 기수의 `AVAILABLE` 명단과 이름·정규화 전화번호가 모두 일치하면 `Member`가 자동 승인된다. 그 외에는 `PENDING`으로 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 
 ### 가입 대기 목록
 
@@ -1063,7 +1063,9 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 
 `POST /api/users`
 
-OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. Membership 승인 처리는 별도 기능이다.
+OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. 서버의 Asia/Seoul 날짜에 활동 중인 기수가 정확히 하나이고, 그 기수의 `AVAILABLE` 명단에서 이름(trim 비교)과 정규화된 E.164 전화번호가 모두 일치하며 명단의 직군·역할이 유효하면 `Member`를 자동 승인한다. 명단의 기수·직군과 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 최종 Membership 상태를 반영하고 명단을 `MATCHED`로 소비한다. 자동 승인에는 Staff 처리자가 없으며 별도 심사 출처·감사 이벤트를 기록한다. 자동 승인 결과와 token 소비·User/Member·Membership·세션은 한 트랜잭션으로 확정된다.
+
+현재 활동 기수가 없거나 둘 이상이면 기수를 추측하지 않고, 명단이 없거나 이름·전화번호가 불일치하거나 이미 `MATCHED`/`CANCELLED`이면 `PENDING`으로 가입한다. 명단 조회 후 새 명단이 등록된 기존 PENDING 계정은 소급 승인되지 않는다. 탈퇴 뒤 새 계정도 같은 명단 기준을 적용하며 과거 계정과 연결하지 않는다. 이후 Staff의 기존 명단·수동 승인/거절 API를 사용할 수 있다. 가입 요청에는 기수·직군·회원 상태 필드가 없다.
 
 ### Request — Native
 

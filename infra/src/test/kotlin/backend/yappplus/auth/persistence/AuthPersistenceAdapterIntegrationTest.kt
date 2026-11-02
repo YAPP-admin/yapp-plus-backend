@@ -180,6 +180,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         JpaUserPort::class,
         JpaRegistrationTokenPort::class,
         JpaRegistrationCompletionPort::class,
+        RegistrationAutoApproval::class,
         JpaSessionPort::class,
         JpaAccessTokenAuthenticationAdapter::class,
         JpaAuthenticationDecisionAdapter::class,

@@ -41,8 +41,8 @@ internal class AdminAttendanceStatisticsAcceptanceTest @Autowired constructor(
             val userId = jdbc.queryForObject("""INSERT INTO users(name, phone_number, oidc_provider, oidc_subject)
                 VALUES ('통계회원', '+821088883001', 'APPLE', 'statistics-acceptance') RETURNING id""".trimIndent(),
                 Long::class.java)!!
-            val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-                VALUES (?, 'APPROVED', 'PLAYER', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
+            val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+                VALUES (?, 'APPROVED', 'STAFF', 'PLAYER', ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
                 userId, staffId)!!
             val membershipId = jdbc.queryForObject("""INSERT INTO memberships(user_id, member_id, generation_id, joined_as,
                 status, position, joined_at, status_changed_at) VALUES (?, ?, ?, 'PLAYER', 'PLAYER', 'PM',

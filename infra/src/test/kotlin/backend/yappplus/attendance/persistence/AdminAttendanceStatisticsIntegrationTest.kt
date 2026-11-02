@@ -164,8 +164,8 @@ private fun statisticsFixture(jdbc: JdbcTemplate): StatisticsFixture {
         val userId = jdbc.queryForObject("""INSERT INTO users(name, phone_number, oidc_provider, oidc_subject)
             VALUES (?, ?, 'APPLE', ?) RETURNING id""".trimIndent(), Long::class.java,
             name, "+8210${suffix}${index.toString().padStart(3, '0')}", "stats-$suffix-$index")!!
-        val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-            VALUES (?, 'APPROVED', ?, ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
+        val memberId = jdbc.queryForObject("""INSERT INTO members(user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+            VALUES (?, 'APPROVED', 'STAFF', ?, ?, CURRENT_TIMESTAMP) RETURNING id""".trimIndent(), Long::class.java,
             userId, if (status == "OB") "OB" else "PLAYER", staffId)!!
         val joinedAs = if (status == "OB") "OB" else "PLAYER"
         val statusChangedAt = if (status == joinedAs) joinedAt else changedAt

@@ -490,13 +490,13 @@ class AuthController(
 
     @Operation(
         summary = "User 가입 완료",
-        description = "가입 토큰 소비, User/Member 생성, 세션 저장을 한 트랜잭션으로 완료한다. 입력 오류·저장 충돌·세션 저장 실패로 롤백되면 만료 전 토큰으로 재시도할 수 있다. 커밋 후 응답이 유실되면 새 OIDC 로그인으로 기존 User 세션을 발급받는다.",
+        description = "가입 토큰 소비, User/Member 생성, 현재 활동 기수의 이름·정규화 전화번호 일치 AVAILABLE 명단 자동 승인 및 세션 저장을 한 트랜잭션으로 완료한다. 현재 기수나 일치 명단이 없으면 PENDING으로 가입한다. 입력 오류·저장 충돌·세션 저장 실패로 롤백되면 만료 전 토큰으로 재시도할 수 있다. 커밋 후 응답이 유실되면 새 OIDC 로그인으로 기존 User 세션을 발급받는다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "User 생성 및 SIGNED_IN 세션 발급",
+                description = "User 생성 및 SIGNED_IN 세션 발급. 명단 일치 시 자동 승인, 그 외 PENDING",
                 content = [Content(schema = Schema(implementation = AuthenticationResponse::class))],
                 headers = [Header(name = "Set-Cookie", description = "Web 가입 흐름의 HttpOnly refresh cookie")],
             ),

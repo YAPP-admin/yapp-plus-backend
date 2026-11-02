@@ -49,6 +49,14 @@ internal interface GenerationRosterEntryJpaRepository : JpaRepository<Generation
     ): List<GenerationRosterEntryJpaEntity>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select entry from GenerationRosterEntryJpaEntity entry where entry.generationId = :generationId and entry.phoneNumber = :phoneNumber and entry.status = :status")
+    fun findMatchingPhoneForUpdate(
+        @Param("generationId") generationId: Long,
+        @Param("phoneNumber") phoneNumber: String,
+        @Param("status") status: GenerationRosterEntryStatus,
+    ): GenerationRosterEntryJpaEntity?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select entry from GenerationRosterEntryJpaEntity entry where entry.id = :id")
     fun findForUpdate(@Param("id") id: Long): GenerationRosterEntryJpaEntity?
 }

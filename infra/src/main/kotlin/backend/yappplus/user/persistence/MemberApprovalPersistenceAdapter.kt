@@ -146,6 +146,7 @@ internal class MemberApprovalPersistenceAdapter(
 
         member.approve(command.role, StaffId(reviewerStaffId), now)
         entity.reviewStatus = member.reviewStatus
+        entity.reviewSource = member.reviewSource
         entity.role = member.role
         entity.reviewedByStaffId = reviewerStaffId
         entity.reviewedAt = now
@@ -210,6 +211,7 @@ internal class MemberApprovalPersistenceAdapter(
                     "APPROVED_MANUALLY"
                 },
                 reviewedByStaffId = reviewerStaffId,
+                reviewSource = member.reviewSource,
                 role = command.role,
                 rosterRoleSnapshot = rosterRoleSnapshot,
                 selectedMembershipStatus = selectedStatus,
@@ -248,6 +250,7 @@ internal class MemberApprovalPersistenceAdapter(
         )
         member.reject(command.reason, StaffId(reviewerStaffId), now)
         entity.reviewStatus = member.reviewStatus
+        entity.reviewSource = member.reviewSource
         entity.reviewedByStaffId = reviewerStaffId
         entity.reviewedAt = now
         entity.rejectionReason = member.rejectionReason
@@ -257,6 +260,7 @@ internal class MemberApprovalPersistenceAdapter(
                 memberId = requireNotNull(entity.id),
                 eventType = "REJECTED",
                 reviewedByStaffId = reviewerStaffId,
+                reviewSource = member.reviewSource,
                 rejectionReason = command.reason,
                 createdAt = now,
             ),

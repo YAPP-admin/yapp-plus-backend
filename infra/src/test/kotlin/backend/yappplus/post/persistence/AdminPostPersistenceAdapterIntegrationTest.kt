@@ -120,7 +120,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             val laterId = insertPostUser(jdbc, "+821040100004", "later-approved")
             jdbc.update("INSERT INTO members (user_id, review_status) VALUES (?, 'PENDING')", laterId)
             userPostPort.canRead(laterId, postId) shouldBe false
-            jdbc.update("UPDATE members SET review_status = 'APPROVED', role = 'PLAYER', reviewed_by_staff_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE user_id = ?", actorId, laterId)
+            jdbc.update("UPDATE members SET review_status = 'APPROVED', review_source = 'STAFF', role = 'PLAYER', reviewed_by_staff_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE user_id = ?", actorId, laterId)
             jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", postId, laterId, java.sql.Timestamp.from(now))
             jdbc.update("INSERT INTO post_acknowledgements (post_id, user_id, acknowledged_at) VALUES (?, ?, ?)", postId, playerId, java.sql.Timestamp.from(now))
             jdbc.update("UPDATE users SET name = '현재 이름' WHERE id = ?", approvedWithoutMembershipId)
@@ -296,8 +296,8 @@ private fun insertPostStaff(jdbc: JdbcTemplate, loginId: String): Long = jdbc.qu
 
 private fun approveMember(jdbc: JdbcTemplate, userId: Long, reviewerId: Long) {
     jdbc.update(
-        """INSERT INTO members (user_id, review_status, role, reviewed_by_staff_id, reviewed_at)
-            VALUES (?, 'APPROVED', 'PLAYER', ?, CURRENT_TIMESTAMP)""".trimIndent(),
+        """INSERT INTO members (user_id, review_status, review_source, role, reviewed_by_staff_id, reviewed_at)
+            VALUES (?, 'APPROVED', 'STAFF', 'PLAYER', ?, CURRENT_TIMESTAMP)""".trimIndent(),
         userId, reviewerId,
     )
 }

@@ -21,7 +21,6 @@ import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.UserId
 import backend.yappplus.user.persistence.UserJpaEntity
 import backend.yappplus.user.persistence.MemberJpaEntity
-import backend.yappplus.user.persistence.MemberReviewHistoryJpaEntity
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.DataAccessException
 import org.hibernate.exception.ConstraintViolationException
@@ -54,7 +53,6 @@ internal class SecureRandomTokenGenerator : RandomTokenGenerator {
 internal class JpaUserPort(
     private val repository: AuthUserJpaRepository,
     private val memberRepository: AuthMemberJpaRepository,
-    private val reviewHistoryRepository: backend.yappplus.user.persistence.MemberReviewHistoryJpaRepository,
 ) : UserPort {
     @Transactional(readOnly = true)
     override fun find(provider: OidcProvider, subject: String): UserRecord? =
@@ -71,18 +69,7 @@ internal class JpaUserPort(
                 oidcSubject = identity.subject,
                 oidcEmail = identity.email,
             ),
-        ).also { userEntity ->
-            val member = memberRepository.saveAndFlush(
-                MemberJpaEntity(user = userEntity),
-            )
-            reviewHistoryRepository.save(
-                MemberReviewHistoryJpaEntity(
-                    memberId = requireNotNull(member.id),
-                    eventType = "QUEUED_AFTER_SIGNUP",
-                    createdAt = Instant.now(),
-                ),
-            )
-        }.toRecord()
+        ).also { userEntity -> memberRepository.saveAndFlush(MemberJpaEntity(user = userEntity)) }.toRecord()
     } catch (exception: DataIntegrityViolationException) {
         when (exception.constraintName()) {
             "uk_users_phone_number", "uk_users_active_phone_number" -> throw PhoneNumberAlreadyExistsException()
@@ -102,6 +89,7 @@ internal class JpaRegistrationCompletionPort(
     private val tokenRepository: RegistrationTokenJpaRepository,
     private val identityLock: OidcIdentityLock,
     transactionManager: PlatformTransactionManager,
+    private val autoApproval: RegistrationAutoApproval,
 ) : RegistrationCompletionPort {
     private val transactionTemplate = TransactionTemplate(transactionManager)
 
@@ -115,6 +103,9 @@ internal class JpaRegistrationCompletionPort(
                 identityLock.acquire(candidate.provider, candidate.subject)
                 val identity = registrationTokenPort.consume(token, now)
                 val user = userPort.create(name, phoneNumber, identity)
+                if (!autoApproval.approveIfMatched(user.id, name, phoneNumber, now)) {
+                    autoApproval.recordPending(user.id, now)
+                }
                 RegistrationCompletion(user, sessionPort.issue(user.id, now))
             })
         } catch (exception: RegistrationTokenInvalidException) {

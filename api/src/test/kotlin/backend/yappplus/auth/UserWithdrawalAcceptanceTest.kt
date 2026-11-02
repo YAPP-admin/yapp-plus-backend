@@ -103,13 +103,13 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
         val user = users.create("HTTP 탈퇴 검증", "+821099990079", OidcIdentity(OidcProvider.KAKAO, "withdrawal-http-subject", null))
         ids += user.id
         val memberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, user.id)!!
-        jdbc.update("INSERT INTO member_review_histories (member_id, event_type, rejection_reason) VALUES (?, 'REJECTED', 'Staff 보존 사유')", memberId)
         val staffLoginId = "withdrawal-staff-${user.id}"
         val staffId = jdbc.queryForObject(
             "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
             Long::class.java, staffLoginId,
         )!!
         staffIds += staffId
+        jdbc.update("INSERT INTO member_review_histories (member_id, event_type, review_source, reviewed_by_staff_id, rejection_reason) VALUES (?, 'REJECTED', 'STAFF', ?, 'Staff 보존 사유')", memberId, staffId)
         val staffToken = staffAuthentication.login(StaffLoginCommand(staffLoginId, "test-password")).accessToken
         val first = sessions.issue(user.id, Instant.now())
         val second = sessions.issue(user.id, Instant.now())

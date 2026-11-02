@@ -17,6 +17,7 @@ class MemberTest : BehaviorSpec({
             then("승인 상태와 역할을 저장한다") {
                 member.reviewStatus shouldBe MemberReviewStatus.APPROVED
                 member.role shouldBe MemberRole.PLAYER
+                member.reviewSource shouldBe MemberReviewSource.STAFF
             }
         }
 
@@ -26,6 +27,19 @@ class MemberTest : BehaviorSpec({
                     Member(userId = UserId(1)).reject(" ", StaffId(9), reviewedAt)
                 }
             }
+        }
+    }
+
+    given("명단으로 자동 승인되는 PENDING Member") {
+        val member = Member(userId = UserId(2))
+        member.approveAutomatically(MemberRole.OB, reviewedAt)
+
+        then("Staff 처리자 없이 자동 심사 출처와 승인 시각을 기록한다") {
+            member.reviewStatus shouldBe MemberReviewStatus.APPROVED
+            member.reviewSource shouldBe MemberReviewSource.AUTOMATIC
+            member.reviewedByStaffId shouldBe null
+            member.reviewedAt shouldBe reviewedAt
+            member.role shouldBe MemberRole.OB
         }
     }
 

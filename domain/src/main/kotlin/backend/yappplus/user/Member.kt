@@ -16,6 +16,11 @@ enum class MemberReviewStatus {
     REJECTED,
 }
 
+enum class MemberReviewSource {
+    STAFF,
+    AUTOMATIC,
+}
+
 enum class MemberRole {
     PLAYER,
     OB,
@@ -27,6 +32,7 @@ class Member(
     reviewStatus: MemberReviewStatus = MemberReviewStatus.PENDING,
     role: MemberRole? = null,
     reviewedByStaffId: StaffId? = null,
+    reviewSource: MemberReviewSource? = null,
     reviewedAt: Instant? = null,
     rejectionReason: String? = null,
 ) {
@@ -37,6 +43,9 @@ class Member(
         private set
 
     var reviewedByStaffId: StaffId? = reviewedByStaffId
+        private set
+
+    var reviewSource: MemberReviewSource? = reviewSource
         private set
 
     var reviewedAt: Instant? = reviewedAt
@@ -58,6 +67,18 @@ class Member(
         this.reviewStatus = MemberReviewStatus.APPROVED
         this.role = role
         this.reviewedByStaffId = reviewedByStaffId
+        this.reviewSource = MemberReviewSource.STAFF
+        this.reviewedAt = reviewedAt
+        this.rejectionReason = null
+        validateState()
+    }
+
+    fun approveAutomatically(role: MemberRole, reviewedAt: Instant) {
+        require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be approved." }
+        this.reviewStatus = MemberReviewStatus.APPROVED
+        this.role = role
+        this.reviewedByStaffId = null
+        this.reviewSource = MemberReviewSource.AUTOMATIC
         this.reviewedAt = reviewedAt
         this.rejectionReason = null
         validateState()
@@ -75,6 +96,7 @@ class Member(
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be rejected." }
         this.reviewStatus = MemberReviewStatus.REJECTED
         this.reviewedByStaffId = reviewedByStaffId
+        this.reviewSource = MemberReviewSource.STAFF
         this.reviewedAt = reviewedAt
         this.rejectionReason = reason
         validateState()
@@ -83,15 +105,18 @@ class Member(
     private fun validateState() {
         when (reviewStatus) {
             MemberReviewStatus.PENDING -> require(
-                role == null && reviewedByStaffId == null && reviewedAt == null && rejectionReason == null,
+                role == null && reviewedByStaffId == null && reviewSource == null && reviewedAt == null && rejectionReason == null,
             ) { "A pending member must not have review details." }
 
             MemberReviewStatus.APPROVED -> require(
-                role != null && reviewedByStaffId != null && reviewedAt != null && rejectionReason == null,
+                role != null && reviewedAt != null && rejectionReason == null &&
+                    ((reviewSource == MemberReviewSource.STAFF && reviewedByStaffId != null) ||
+                        (reviewSource == MemberReviewSource.AUTOMATIC && reviewedByStaffId == null)),
             ) { "An approved member must have approval details." }
 
             MemberReviewStatus.REJECTED -> require(
-                reviewedByStaffId != null && reviewedAt != null && !rejectionReason.isNullOrBlank(),
+                reviewSource == MemberReviewSource.STAFF && reviewedByStaffId != null && reviewedAt != null &&
+                    !rejectionReason.isNullOrBlank(),
             ) { "A rejected member must have rejection details." }
         }
     }
