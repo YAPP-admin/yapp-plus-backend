@@ -130,7 +130,7 @@ class ApiContractCustomizer {
             "POST /api/admin/generations/{generationId}/sessions" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "SESSION_DATE_CONFLICT", "503" to "SESSION_MANAGEMENT_DISABLED"),
             "PUT /api/admin/generations/{generationId}/sessions/{sessionId}" to mapOf("400" to "INVALID_SESSION_REQUEST", "404" to "SESSION_NOT_FOUND", "409" to "SESSION_UPDATE_CONFLICT|SESSION_DATE_CONFLICT", "503" to "SESSION_MANAGEMENT_DISABLED"),
             "DELETE /api/admin/generations/{generationId}/sessions/{sessionId}" to mapOf("404" to "SESSION_NOT_FOUND", "409" to "SESSION_DELETE_CONFLICT"),
-            "GET /api/admin/membership-approvals" to mapOf("400" to "INVALID_MEMBER_REQUEST"),
+            "GET /api/admin/membership-approvals" to mapOf("400" to "INVALID_MEMBER_REQUEST", "500" to "MEMBER_APPROVAL_UNAVAILABLE"),
             "GET /api/admin/membership-approvals/{memberId}" to mapOf("404" to "MEMBER_NOT_FOUND"),
             "GET /api/admin/users/{userId}/retained-history" to mapOf("400" to "INVALID_HISTORY_REQUEST", "404" to "USER_NOT_FOUND", "503" to "RETAINED_HISTORY_UNAVAILABLE"),
             "DELETE /api/users/me" to mapOf("503" to "USER_WITHDRAWAL_FAILED"),

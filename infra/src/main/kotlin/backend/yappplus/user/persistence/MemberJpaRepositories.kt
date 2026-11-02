@@ -20,14 +20,17 @@ internal interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
     ): List<MemberJpaEntity>
 
     @Query(
-        "select member from MemberJpaEntity member " +
-            "where member.reviewStatus = :status and member.user.deletedAt is null " +
-            "and (:cursor is null or member.id > :cursor) " +
+        "select member from MemberJpaEntity member join fetch member.user " +
+            "where member.reviewStatus in :statuses and member.user.deletedAt is null " +
+            "and (:hasCursor = false or member.createdAt > :cursorCreatedAt " +
+            "or (member.createdAt = :cursorCreatedAt and member.id > :cursorId)) " +
             "order by member.createdAt asc, member.id asc",
     )
     fun findPending(
-        @Param("status") status: MemberReviewStatus,
-        @Param("cursor") cursor: Long?,
+        @Param("statuses") statuses: Collection<MemberReviewStatus>,
+        @Param("hasCursor") hasCursor: Boolean,
+        @Param("cursorCreatedAt") cursorCreatedAt: java.time.Instant,
+        @Param("cursorId") cursorId: Long,
         pageable: org.springframework.data.domain.Pageable,
     ): List<MemberJpaEntity>
 

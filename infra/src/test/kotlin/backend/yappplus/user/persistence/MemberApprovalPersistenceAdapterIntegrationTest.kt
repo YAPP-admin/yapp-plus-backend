@@ -5,6 +5,8 @@ import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalType
+import backend.yappplus.member.application.MemberApprovalService
+import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberRole
@@ -17,6 +19,7 @@ import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
+import jakarta.persistence.EntityManager
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
@@ -30,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
+import java.time.Clock
 import java.time.LocalDate
 
 @SpringBootTest(
@@ -41,6 +45,7 @@ import java.time.LocalDate
 internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constructor(
     private val memberApprovalPort: MemberApprovalPort,
     private val jdbcTemplate: JdbcTemplate,
+    private val entityManager: EntityManager,
 ) : BehaviorSpec({
     val approvedAt = Instant.parse("2026-10-18T00:00:00Z")
 
@@ -250,7 +255,7 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
         )
 
         then("대기 목록에서 제외하되 비식별화된 심사 상세는 남긴다") {
-            memberApprovalPort.findPending(100, null).items.none { it.memberId == memberId } shouldBe true
+            memberApprovalPort.findPending(100, null, null).items.none { it.memberId == memberId } shouldBe true
             val detail = memberApprovalPort.findDetail(MemberId(memberId))!!
             detail.accountDeleted shouldBe true
             detail.name shouldBe null
@@ -266,6 +271,59 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
             shouldThrow<MemberConflictException> {
                 memberApprovalPort.reject(RejectMemberCommand(MemberId(memberId), "탈퇴 뒤 거절"), reviewerStaffId, approvedAt)
             }
+        }
+    }
+
+    given("가입 시각과 ID 순서가 다른 대기·거절 회원") {
+        val staffId = insertApprovalStaff(jdbcTemplate, "list-reviewer")
+        val first = insertApprovalPendingMember(jdbcTemplate, insertApprovalUser(jdbcTemplate, "+821010000091", "list-first"))
+        val second = insertApprovalPendingMember(jdbcTemplate, insertApprovalUser(jdbcTemplate, "+821010000092", "list-second"))
+        val third = insertApprovalPendingMember(jdbcTemplate, insertApprovalUser(jdbcTemplate, "+821010000093", "list-third"))
+        val approved = insertApprovalPendingMember(jdbcTemplate, insertApprovalUser(jdbcTemplate, "+821010000094", "list-approved"))
+        val deleted = insertApprovalPendingMember(jdbcTemplate, insertApprovalUser(jdbcTemplate, "+821010000095", "list-deleted"))
+        val base = Instant.parse("2026-10-01T00:00:00.123456Z")
+        jdbcTemplate.update("UPDATE members SET created_at = ? WHERE id = ?", java.sql.Timestamp.from(base.plusSeconds(2)), first)
+        jdbcTemplate.update("UPDATE members SET created_at = ?, review_status = 'REJECTED', review_source = 'STAFF', reviewed_at = ?, reviewed_by_staff_id = ?, rejection_reason = '검토 거절' WHERE id = ?", java.sql.Timestamp.from(base), java.sql.Timestamp.from(base), staffId, second)
+        jdbcTemplate.update("UPDATE members SET created_at = ? WHERE id = ?", java.sql.Timestamp.from(base), third)
+        jdbcTemplate.update("UPDATE members SET created_at = ?, review_status = 'APPROVED', review_source = 'STAFF', role = 'OB', reviewed_at = ?, reviewed_by_staff_id = ? WHERE id = ?", java.sql.Timestamp.from(base), java.sql.Timestamp.from(base), staffId, approved)
+        jdbcTemplate.update("UPDATE members SET created_at = ? WHERE id = ?", java.sql.Timestamp.from(base), deleted)
+        jdbcTemplate.update("UPDATE users SET name = NULL, phone_number = NULL, oidc_subject = NULL, deleted_at = ? WHERE id = (SELECT user_id FROM members WHERE id = ?)", java.sql.Timestamp.from(base), deleted)
+        val service = MemberApprovalService(memberApprovalPort, Clock.systemUTC())
+
+        then("합산 목록과 상태별 목록은 현재 자격을 기준으로 정렬하고 탈퇴자를 제외한다") {
+            val page1 = service.findPending(1, null)
+            page1.items.map { it.memberId } shouldBe listOf(second)
+            page1.items.single().reviewStatus shouldBe MemberReviewStatus.REJECTED
+            val page2 = service.findPending(1, page1.nextCursor)
+            page2.items.map { it.memberId } shouldBe listOf(third)
+            val page3 = service.findPending(1, page2.nextCursor)
+            page3.items.map { it.memberId } shouldBe listOf(first)
+            service.findPending(100, null, "PENDING").items.map { it.memberId }.filter { it in setOf(first, second, third, approved, deleted) } shouldBe listOf(third, first)
+            service.findPending(100, null, "REJECTED").items.map { it.memberId }.filter { it in setOf(first, second, third, approved, deleted) } shouldBe listOf(second)
+            service.findPending(100, second.toString()).items.map { it.memberId }.take(2) shouldBe listOf(third, first)
+            service.findPending(100, approved.toString()).items.first().memberId shouldBe first
+            service.findPending(100, deleted.toString()).items.first().memberId shouldBe first
+        }
+        then("신규 커서는 anchor가 삭제되어도 다음 페이지를 조회한다") {
+            val cursor = service.findPending(1, null).nextCursor
+            jdbcTemplate.update("DELETE FROM members WHERE id = ?", second)
+            entityManager.clear()
+            service.findPending(100, cursor).items.map { it.memberId }.take(2) shouldBe listOf(third, first)
+            shouldThrow<InvalidMemberApprovalException> { service.findPending(100, second.toString()) }
+            jdbcTemplate.update(
+                "UPDATE members SET review_status = 'REJECTED', review_source = 'STAFF', reviewed_at = ?, reviewed_by_staff_id = ?, rejection_reason = '검토 거절' WHERE id = ?",
+                java.sql.Timestamp.from(base), staffId, third,
+            )
+            entityManager.clear()
+            shouldThrow<InvalidMemberApprovalException> { service.findPending(100, cursor, "PENDING") }
+            service.findPending(100, cursor).items.map { it.memberId }.take(2) shouldBe listOf(third, first)
+            service.findPending(100, null, "PENDING").items.map { it.memberId }.filter { it in setOf(first, third) } shouldBe listOf(first)
+            jdbcTemplate.update(
+                "UPDATE members SET review_status = 'APPROVED', review_source = 'STAFF', role = 'OB', reviewed_at = ?, reviewed_by_staff_id = ? WHERE id = ?",
+                java.sql.Timestamp.from(base), staffId, first,
+            )
+            entityManager.clear()
+            service.findPending(100, cursor).items.map { it.memberId }.filter { it in setOf(first, third) } shouldBe listOf(third)
         }
     }
 }) {
