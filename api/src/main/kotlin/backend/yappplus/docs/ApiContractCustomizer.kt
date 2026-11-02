@@ -116,6 +116,9 @@ class ApiContractCustomizer {
                 "400" to "INVALID_REQUEST", "404" to "GENERATION_NOT_FOUND", "409" to "ROSTER_CONFLICT",
                 "500" to "ROSTER_PERSISTENCE_FAILED",
             ),
+            "GET /api/admin/generations/{generationId}/roster-entries" to mapOf(
+                "400" to "INVALID_ROSTER_LIST_REQUEST", "404" to "GENERATION_NOT_FOUND", "500" to "ROSTER_QUERY_FAILED",
+            ),
             "GET /api/attendance-history" to mapOf("400" to "INVALID_ATTENDANCE_HISTORY_CURSOR", "409" to "ACTIVE_GENERATION_CONFLICT"),
             "GET /api/attendance-scores/me" to mapOf("403" to "ATTENDANCE_SCORE_NOT_ELIGIBLE", "404" to "CURRENT_GENERATION_NOT_FOUND", "409" to "ACTIVE_GENERATION_CONFLICT", "500" to "ATTENDANCE_SCORE_INCONSISTENT"),
             "GET /api/admin/generations/{generationId}/attendance-statistics" to mapOf(

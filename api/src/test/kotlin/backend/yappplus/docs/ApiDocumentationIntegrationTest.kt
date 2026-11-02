@@ -70,6 +70,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
             "/api/admin/generations/{generationId}/roster-registrations",
+            "/api/admin/generations/{generationId}/roster-entries",
             "/api/admin/generations/{generationId}/members",
             "/api/admin/generations/{generationId}/members/{memberId}",
             "/api/admin/generations/{generationId}/member-team-options",
@@ -395,6 +396,27 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
         val approvalValues = document.at("/components/schemas/ApproveMemberRequest/properties/role/enum").map { it.asText() }
         check(approvalValues == roleValues)
+    }
+
+    test("사용 가능한 명단 조회 OpenAPI는 Staff 인증과 모든 오류를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations/{generationId}/roster-entries").path("get")
+        check(!operation.isMissingNode)
+        check(operation.at("/security/0/staffBearerAuth").isMissingNode.not())
+        mapOf(
+            "400" to "INVALID_ROSTER_LIST_REQUEST",
+            "401" to "STAFF_AUTHENTICATION_FAILED",
+            "404" to "GENERATION_NOT_FOUND",
+            "500" to "ROSTER_QUERY_FAILED",
+        ).forEach { (status, code) ->
+            check(operation.path("responses").path(status).path("description").asText() == code)
+            check(operation.at("/responses/$status/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+        }
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/GenerationRosterListResponse")
+        val entry = document.at("/components/schemas/GenerationRosterListEntryResponse/properties")
+        check(entry.path("phoneNumber").path("description").asText() == "E.164 형식")
+        check(entry.path("role").toString().contains("COMPLETED_MEMBER"))
+        check(entry.path("status").toString().contains("AVAILABLE"))
     }
 
     test("필수 필드와 nullable enum이 생성 타입에서 모순되지 않는다") {
