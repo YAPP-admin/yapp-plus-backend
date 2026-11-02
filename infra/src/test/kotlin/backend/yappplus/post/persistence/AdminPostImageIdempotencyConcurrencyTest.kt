@@ -3,6 +3,12 @@ package backend.yappplus.post.persistence
 import backend.yappplus.post.AudienceGroup
 import backend.yappplus.post.GroupAudience
 import backend.yappplus.post.PostCategoryCode
+import backend.yappplus.post.Post
+import backend.yappplus.post.application.PersistAdminPostCommand
+import backend.yappplus.user.GenerationId
+import backend.yappplus.staff.StaffId
+import io.kotest.assertions.throwables.shouldThrow
+import org.springframework.dao.DataIntegrityViolationException
 import backend.yappplus.post.application.AdminPostPort
 import backend.yappplus.post.application.AdminPostService
 import backend.yappplus.post.application.CreateAdminPostCommand
@@ -79,6 +85,7 @@ internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
                 val ids = results.map { it.get(15, TimeUnit.SECONDS) }
                 ids.distinct().size shouldBe 1
                 jdbc.queryForObject("SELECT COUNT(*) FROM post_push_jobs WHERE post_id=?", Long::class.java, ids.first()) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=? AND user_id=?", Long::class.java, ids.first(), user) shouldBe 1
                 jdbc.queryForObject("SELECT COUNT(*) FROM post_images WHERE post_id=?", Long::class.java, ids.first()) shouldBe 1
             }
             jdbc.update("DELETE FROM post_image_uploads WHERE storage_key=?", key)
@@ -87,11 +94,49 @@ internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
             jdbc.update("DELETE FROM post_push_jobs WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
             jdbc.update("DELETE FROM post_creation_requests WHERE generation_id=?", generation)
             jdbc.update("DELETE FROM post_recipients WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
+            jdbc.update("DELETE FROM notification_recipients WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", generation)
             jdbc.update("DELETE FROM posts WHERE generation_id=?", generation)
             jdbc.update("DELETE FROM members WHERE user_id=?", user)
             jdbc.update("DELETE FROM users WHERE id=?", user)
             jdbc.update("DELETE FROM staff WHERE id=?", staff)
             jdbc.update("DELETE FROM generations WHERE id=?", generation)
+        }
+    }
+
+    given("공지 알림 수신 기록 저장이 실패하면") {
+        then("공지와 푸시 작업 및 멱등 요청을 함께 롤백한다") {
+            val seed = UUID.randomUUID().toString().replace("-", "").take(12)
+            val now = Instant.parse("2026-11-02T12:00:00Z")
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+                Long::class.java, "rollback-$seed")!!
+            val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
+                VALUES (?,?,?,?) RETURNING id""".trimIndent(), Long::class.java, 40000 + staff.toInt(), "롤백 $seed",
+                LocalDate.of(2301, 1, 1), LocalDate.of(2301, 6, 30))!!
+            val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
+                VALUES ('롤백 독자',?,'APPLE',?) RETURNING id""".trimIndent(), Long::class.java,
+                "+8210" + (30000000 + staff).toString(), "rollback-$seed")!!
+            jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','STAFF','PLAYER',?,?)",
+                user, staff, Timestamp.from(now))
+            val constraint = "ck_notification_recipients_rollback_$staff"
+            try {
+                jdbc.execute("ALTER TABLE notification_recipients ADD CONSTRAINT $constraint CHECK (content_at_create IS NULL OR user_id <> $user)")
+                val post = Post(generationId = GenerationId(generation), authorStaffId = StaffId(staff),
+                    categoryCode = PostCategoryCode.SESSION, audience = GroupAudience(AudienceGroup.ALL_USERS),
+                    title = "롤백 공지", contentMarkdown = "본문", createdAt = now, publishedAt = now)
+                shouldThrow<DataIntegrityViolationException> {
+                    port.create(PersistAdminPostCommand(post, "rollback-$seed", "a".repeat(64)))
+                }
+                jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id=?", Long::class.java, generation) shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_creation_requests WHERE generation_id=?", Long::class.java, generation) shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM post_push_jobs WHERE post_id IN (SELECT id FROM posts WHERE generation_id=?)", Long::class.java, generation) shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE user_id=?", Long::class.java, user) shouldBe 0
+            } finally {
+                jdbc.execute("ALTER TABLE notification_recipients DROP CONSTRAINT IF EXISTS $constraint")
+                jdbc.update("DELETE FROM members WHERE user_id=?", user)
+                jdbc.update("DELETE FROM users WHERE id=?", user)
+                jdbc.update("DELETE FROM staff WHERE id=?", staff)
+                jdbc.update("DELETE FROM generations WHERE id=?", generation)
+            }
         }
     }
 })

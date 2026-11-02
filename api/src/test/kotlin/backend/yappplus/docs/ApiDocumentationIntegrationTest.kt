@@ -501,8 +501,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("ErrorResponse").path("properties").path("code").path("enum")
             .map { it.asText() }.contains("INVALID_USER_NOTIFICATION_CURSOR"))
         val item = schemas.path("UserNotificationListItemResponse")
-        check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate")))
+        check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate", "type", "postId")))
         check(item.at("/properties/sentDate/format").asText() == "date")
+        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST"))
+        val postIdSchema = item.at("/properties/postId")
+        check(postIdSchema.toString().contains("\"integer\""))
+        check(postIdSchema.path("nullable").asBoolean() || postIdSchema.toString().contains("\"null\""))
         val page = schemas.path("UserNotificationListResponse")
         check(page.path("required").map { it.asText() }.containsAll(listOf("items", "nextCursor")))
     }

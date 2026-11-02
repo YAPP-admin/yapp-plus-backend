@@ -11,10 +11,24 @@ import java.time.ZoneOffset
 import java.util.Base64
 
 class InvalidUserNotificationCursorException : RuntimeException("User notification cursor is invalid.")
+const val POST_NOTIFICATION_CONTENT = "새 공지가 올라왔어요. 게시판을 확인해 주세요."
 
 data class UserNotificationAnchor(val createdAt: Instant, val recipientId: Long)
-data class UserNotificationRow(val id: Long, val content: String, val createdAt: Instant)
-data class UserNotificationItem(val id: Long, val content: String, val sentDate: LocalDate)
+enum class UserNotificationType { GENERAL, POST }
+data class UserNotificationRow(
+    val id: Long,
+    val content: String,
+    val createdAt: Instant,
+    val type: UserNotificationType = UserNotificationType.GENERAL,
+    val postId: Long? = null,
+)
+data class UserNotificationItem(
+    val id: Long,
+    val content: String,
+    val sentDate: LocalDate,
+    val type: UserNotificationType = UserNotificationType.GENERAL,
+    val postId: Long? = null,
+)
 data class UserNotificationPage(val items: List<UserNotificationItem>, val nextCursor: String?)
 
 fun interface UserNotificationListPort {
@@ -28,7 +42,7 @@ class UserNotificationListService(private val port: UserNotificationListPort) {
         val rows = port.find(userId, anchor, PAGE_SIZE + 1)
         val page = rows.take(PAGE_SIZE)
         return UserNotificationPage(
-            page.map { UserNotificationItem(it.id, it.content, LocalDate.ofInstant(it.createdAt, SEOUL)) },
+            page.map { UserNotificationItem(it.id, it.content, LocalDate.ofInstant(it.createdAt, SEOUL), it.type, it.postId) },
             if (rows.size > PAGE_SIZE) page.lastOrNull()?.let { encode(userId, it) } else null,
         )
     }

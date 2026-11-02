@@ -105,6 +105,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 jdbc.queryForObject("""SELECT COUNT(*) FROM post_push_recipients r JOIN post_push_jobs j ON j.id=r.job_id
                     WHERE j.post_id=?""".trimIndent(), Long::class.java, first) shouldBe 1
                 jdbc.queryForObject("SELECT COUNT(*) FROM notification_jobs", Long::class.java) shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=? AND user_id=?", Long::class.java, first, playerId) shouldBe 1
             }
 
             then("같은 키에 다른 payload fingerprint는 충돌한다") {
@@ -128,6 +129,8 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
             jdbc.update("UPDATE memberships SET status = 'WITHDRAWN', withdrawn_at = CURRENT_TIMESTAMP WHERE user_id = ?", playerId)
 
             then("신규 승인자의 과거 공지 열람·읽음과 현재 수신자 집계가 일치한다") {
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=?", Long::class.java, postId) shouldBe 2
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=? AND user_id=?", Long::class.java, postId, laterId) shouldBe 0
                 userPostPort.canRead(laterId, postId) shouldBe true
                 userPostPort.canRead(playerId, postId) shouldBe false
                 val detail = userPostPort.findVisibleDetail(laterId, postId) ?: error("승인된 사용자의 상세가 누락됨")
@@ -191,6 +194,7 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 userPostPort.findVisibleDetail(recipientId, postId) shouldBe null
                 userPostPort.findVisiblePage(recipientId, null, null, 21).totalPostCount shouldBe 0
                 jdbc.queryForObject("SELECT COUNT(*) FROM post_recipients WHERE post_id = ?", Long::class.java, postId) shouldBe 1
+                jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=?", Long::class.java, postId) shouldBe 1
                 port.findPostDetail(generationId, postId)?.recipientCount shouldBe 0
                 port.findPostDetail(generationId, postId)?.readCount shouldBe 0
                 port.findRecipients(generationId, postId, null, now.plusSeconds(1), 20) shouldBe emptyList()

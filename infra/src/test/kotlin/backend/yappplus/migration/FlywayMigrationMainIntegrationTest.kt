@@ -7,8 +7,11 @@ import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.MigrationVersion
 import org.flywaydb.core.api.FlywayException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.sql.Timestamp
+import java.time.Instant
 
 internal class FlywayMigrationMainIntegrationTest : FunSpec({
     val postgres = PostgreSQLContainer("postgres:17-alpine")
@@ -21,7 +24,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
         postgres.stop()
     }
 
-    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V38까지 적용하고 Google provider 제약을 검증한다") {
+    test("MIGRATE 작업은 V24 데이터베이스의 pending migration을 V39까지 적용하고 Google provider 제약을 검증한다") {
         Flyway.configure()
             .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
             .locations("classpath:db/migration")
@@ -36,7 +39,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
         executeFlywayOperation(flyway, FlywayOperation.MIGRATE)
 
-        flyway.info().current()?.version?.version shouldBe "38"
+        flyway.info().current()?.version?.version shouldBe "39"
         flyway.info().pending().size shouldBe 0
         val jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         listOf(
@@ -95,7 +98,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
 
             upgrade.migrate()
 
-            upgrade.info().current()?.version?.version shouldBe "38"
+            upgrade.info().current()?.version?.version shouldBe "39"
             jdbcTemplate.queryForObject(
                 "SELECT reviewed_by_staff_id FROM members WHERE user_id = ?",
                 Long::class.java,
@@ -155,6 +158,47 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
             upgrade.info().current()?.version?.version shouldBe "24"
         } finally {
             legacyPostgres.stop()
+        }
+    }
+
+    test("V39는 기존 일반 알림을 보존하고 공지 수신자의 출처·중복·참조 제약을 적용한다") {
+        val upgradePostgres = PostgreSQLContainer("postgres:17-alpine")
+        upgradePostgres.start()
+        try {
+            val flyway = Flyway.configure().dataSource(upgradePostgres.jdbcUrl, upgradePostgres.username, upgradePostgres.password)
+                .locations("classpath:db/migration").target(MigrationVersion.fromVersion("38")).load()
+            flyway.migrate()
+            val jdbc = JdbcTemplate(DriverManagerDataSource(upgradePostgres.jdbcUrl, upgradePostgres.username, upgradePostgres.password))
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('v39-staff',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('V39 회원','+821099991001','APPLE','v39-user') RETURNING id", Long::class.java)!!
+            val at = Timestamp.from(Instant.parse("2026-11-01T15:00:00Z"))
+            val job = jdbc.queryForObject("""INSERT INTO notification_jobs(staff_id,idempotency_key,request_fingerprint,content,target_role,status,created_at)
+                VALUES (?,'v39-general',?,'기존 내용','ALL_USERS','NO_DEVICES',?) RETURNING id""".trimIndent(), Long::class.java,
+                staff, "a".repeat(64), at)!!
+            val generalRecipient = jdbc.queryForObject("INSERT INTO notification_recipients(job_id,user_id,created_at) VALUES (?,?,?) RETURNING id",
+                Long::class.java, job, user, at)!!
+            val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
+                VALUES (99124,'V39 기수','2026-01-01','2026-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
+            val post = jdbc.queryForObject("""INSERT INTO posts(generation_id,author_staff_id,category_code,audience_kind,audience_group,title,content_markdown,published_at,created_at,updated_at)
+                VALUES (?,?,'SESSION','GROUP','ALL_USERS','과거 공지','본문',?,?,?) RETURNING id""".trimIndent(), Long::class.java,
+                generation, staff, at, at, at)!!
+            Flyway.configure().dataSource(upgradePostgres.jdbcUrl, upgradePostgres.username, upgradePostgres.password)
+                .locations("classpath:db/migration").load().migrate()
+            jdbc.queryForObject("SELECT job_id FROM notification_recipients WHERE id=?", Long::class.java, generalRecipient) shouldBe job
+            jdbc.queryForObject("SELECT post_id FROM notification_recipients WHERE id=?", Long::class.java, generalRecipient) shouldBe null
+            jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients WHERE post_id=?", Long::class.java, post) shouldBe 0
+            jdbc.update("INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create) VALUES (?,?,?,'새 공지가 올라왔어요. 게시판을 확인해 주세요.')", post, user, at)
+            shouldThrow<DataIntegrityViolationException> {
+                jdbc.update("INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create) VALUES (?,?,?,'중복')", post, user, at)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbc.update("INSERT INTO notification_recipients(job_id,post_id,user_id,created_at,content_at_create) VALUES (?,?,?,?,'잘못된 출처')", job, post, user, at)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbc.update("INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create) VALUES (?,?,?,'잘못된 참조')", Long.MAX_VALUE, user, at)
+            }
+        } finally {
+            upgradePostgres.stop()
         }
     }
 })

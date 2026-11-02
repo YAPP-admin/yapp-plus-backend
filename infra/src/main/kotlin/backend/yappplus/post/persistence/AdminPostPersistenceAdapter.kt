@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.notification.application.POST_NOTIFICATION_CONTENT
 import backend.yappplus.post.AssignmentAudience
 import backend.yappplus.post.AssignmentPostDetails
 import backend.yappplus.post.AudienceGroup
@@ -195,6 +196,8 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         )!!
         recipients.forEach { recipient ->
             jdbc.update("INSERT INTO post_push_recipients(job_id,user_id) VALUES (?,?)", pushJobId, recipient.userId)
+            jdbc.update("""INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create)
+                VALUES (?,?,?,?)""".trimIndent(), postId, recipient.userId, Timestamp.from(post.publishedAt), POST_NOTIFICATION_CONTENT)
         }
         jdbc.update(
             "INSERT INTO post_creation_requests (generation_id, actor_staff_id, idempotency_key, request_fingerprint, post_id) VALUES (?, ?, ?, ?, ?)",

@@ -47,6 +47,8 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
             val token = "notify-list-user-token"
             val otherToken = "notify-list-other-token"
             val at = Instant.parse("2026-11-01T15:00:00Z")
+            var createdPost: Long? = null
+            var createdGeneration: Long? = null
             try {
                 listOf(user to token, other to otherToken).forEach { (id, access) ->
                     jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
@@ -63,6 +65,15 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                     VALUES (?,?,?,'타인 알림','ALL_USERS','FAILED',?) RETURNING id""".trimIndent(), Long::class.java,
                     staff, "list-http-other", "e".repeat(64), Timestamp.from(at))!!
                 jdbc.update("INSERT INTO notification_recipients(job_id,user_id,created_at) VALUES (?,?,?)", otherJob, other, Timestamp.from(at))
+                val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
+                    VALUES (99125,'HTTP 알림 기수','2026-01-01','2026-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
+                createdGeneration = generation
+                val post = jdbc.queryForObject("""INSERT INTO posts(generation_id,author_staff_id,category_code,audience_kind,audience_group,title,content_markdown,published_at,created_at,updated_at)
+                    VALUES (?,?,'SESSION','GROUP','ALL_USERS','HTTP 공지','본문',?,?,?) RETURNING id""".trimIndent(), Long::class.java,
+                    generation, staff, Timestamp.from(at), Timestamp.from(at), Timestamp.from(at))!!
+                createdPost = post
+                jdbc.update("""INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create)
+                    VALUES (?,?,?,'새 공지가 올라왔어요. 게시판을 확인해 주세요.')""".trimIndent(), post, user, Timestamp.from(at))
 
                 val path = "/api/users/me/notifications"
                 mvc.perform(get(path)).andExpect(status().isUnauthorized)
@@ -78,9 +89,14 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                     .andReturn().response.contentAsString
                 val first = mapper.readTree(firstResponse)
                 firstResponse.contains("타인 알림") shouldBe false
+                first.at("/items/0/type").asText() shouldBe "POST"
+                first.at("/items/0/postId").asLong() shouldBe post
+                first.at("/items/0/content").asText() shouldBe "새 공지가 올라왔어요. 게시판을 확인해 주세요."
+                first.at("/items/1/type").asText() shouldBe "GENERAL"
+                first.at("/items/1/postId").isNull shouldBe true
                 val cursor = first.get("nextCursor").asText()
                 mvc.perform(get(path).param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(2))
                     .andExpect(jsonPath("$.nextCursor").value(null))
                 mvc.perform(get(path).param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, "Bearer $otherToken"))
                     .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_USER_NOTIFICATION_CURSOR"))
@@ -90,6 +106,9 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isUnauthorized)
             } finally {
+                createdPost?.let { jdbc.update("DELETE FROM notification_recipients WHERE post_id=?", it) }
+                createdPost?.let { jdbc.update("DELETE FROM posts WHERE id=?", it) }
+                createdGeneration?.let { jdbc.update("DELETE FROM generations WHERE id=?", it) }
                 jdbc.update("DELETE FROM notification_recipients WHERE job_id IN (SELECT id FROM notification_jobs WHERE staff_id=?)", staff)
                 jdbc.update("DELETE FROM notification_jobs WHERE staff_id=?", staff)
                 jdbc.update("DELETE FROM auth_sessions WHERE user_id IN (?,?)", user, other)

@@ -5,6 +5,7 @@ import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.notification.application.InvalidUserNotificationCursorException
 import backend.yappplus.notification.application.NotificationStorageException
 import backend.yappplus.notification.application.UserNotificationListService
+import backend.yappplus.notification.application.UserNotificationType
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
@@ -27,6 +28,10 @@ data class UserNotificationListItemResponse(
     val content: String,
     @field:Schema(description = "논리 발송 시각의 한국 날짜", example = "2026-11-02", format = "date")
     val sentDate: LocalDate,
+    @field:Schema(description = "알림 출처", allowableValues = ["GENERAL", "POST"])
+    val type: UserNotificationType,
+    @field:Schema(description = "공지 상세 이동용 ID. 일반 알림이면 null", nullable = true)
+    val postId: Long?,
 )
 data class UserNotificationListResponse(
     val items: List<UserNotificationListItemResponse>,
@@ -39,7 +44,7 @@ data class UserNotificationListResponse(
 @SecurityRequirement(name = "userBearerAuth")
 internal class UserNotificationController(private val service: UserNotificationListService) {
     @GetMapping("/api/users/me/notifications")
-    @Operation(summary = "본인 알림 목록 조회", description = "확정된 본인 수신 기록을 생성 시각과 ID 역순으로 20건 조회한다. 날짜는 Asia/Seoul 기준이다. 기기·푸시 결과와 무관하게 표시한다.")
+    @Operation(summary = "본인 알림 목록 조회", description = "일반 알림과 새 공지 발행 알림의 본인 수신 기록을 생성 시각·ID 역순으로 20건 조회한다. 날짜는 Asia/Seoul 기준이다. POST는 postId로 기존 공지 상세에 이동한다. 삭제한 공지 알림은 목록에 남고 상세는 404다. 기기·푸시 결과와 무관하게 표시한다.")
     @ApiResponses(value = [
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = UserNotificationListResponse::class))]),
         ApiResponse(responseCode = "400", description = "INVALID_USER_NOTIFICATION_CURSOR", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
@@ -51,7 +56,7 @@ internal class UserNotificationController(private val service: UserNotificationL
         @Parameter(description = "이전 응답의 nextCursor") @RequestParam(required = false) cursor: String?,
     ): UserNotificationListResponse {
         val result = service.find(userId, cursor)
-        return UserNotificationListResponse(result.items.map { UserNotificationListItemResponse(it.id, it.content, it.sentDate) }, result.nextCursor)
+        return UserNotificationListResponse(result.items.map { UserNotificationListItemResponse(it.id, it.content, it.sentDate, it.type, it.postId) }, result.nextCursor)
     }
 
     @ExceptionHandler(InvalidUserNotificationCursorException::class)
