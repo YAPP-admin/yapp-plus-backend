@@ -145,6 +145,17 @@ class AppleSigningKeySyncTest(unittest.TestCase):
                 module.AwsCli().call("describe-secret", "--secret-id", ARN)
         self.assertNotIn("private", str(error.exception))
 
+    def test_child_processes_do_not_inherit_source_key(self):
+        success = subprocess.CompletedProcess(args=["openssl"], returncode=0, stdout="ASN1 OID: prime256v1", stderr="")
+        with patch.dict(os.environ, {"APPLE_PRIVATE_KEY_P8": self.first}):
+            with patch.object(module.subprocess, "run", return_value=success) as run:
+                module._validate_private_key(Path("unused-test-key"))
+                self.assertNotIn("APPLE_PRIVATE_KEY_P8", run.call_args.kwargs["env"])
+            success.stdout = "{}"
+            with patch.object(module.subprocess, "run", return_value=success) as run:
+                module.AwsCli().call("describe-secret", "--secret-id", ARN)
+                self.assertNotIn("APPLE_PRIVATE_KEY_P8", run.call_args.kwargs["env"])
+
 
 if __name__ == "__main__":
     unittest.main()

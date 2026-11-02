@@ -22,6 +22,12 @@ class SyncError(Exception):
     """An intentionally sanitized operator-facing failure."""
 
 
+def _child_env():
+    child = os.environ.copy()
+    child.pop("APPLE_PRIVATE_KEY_P8", None)
+    return child
+
+
 class AwsCli:
     def call(self, *args):
         try:
@@ -31,6 +37,7 @@ class AwsCli:
                 text=True,
                 check=False,
                 timeout=30,
+                env=_child_env(),
             )
             if result.returncode:
                 raise SyncError("AWS_COMMAND_FAILED")
@@ -59,6 +66,7 @@ def _validate_private_key(path):
             text=True,
             check=False,
             timeout=10,
+            env=_child_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         raise SyncError("INVALID_SOURCE_KEY") from None

@@ -33,6 +33,17 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         for job in (dev, prod):
             self.assertRegex(job, re.compile(r'ArtifactCodeSha256="\$\{ARTIFACT_CODE_SHA256\}"'))
 
+    def test_dev_key_sync_runs_after_artifact_verification_before_deploy(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        dev = workflow.split("  deploy-dev:\n", 1)[1].split("\n  deploy-prod:", 1)[0]
+        verify = dev.index("- name: Reverify the exact artifact version")
+        sync = dev.index("- name: Sync dev Apple signing key to runtime Secret")
+        deploy = dev.index("- name: Deploy the dev stack")
+        self.assertLess(verify, sync)
+        self.assertLess(sync, deploy)
+        self.assertEqual(dev.count("APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}"), 1)
+        self.assertNotIn("APPLE_PRIVATE_KEY_P8:", workflow.split("  deploy-prod:\n", 1)[1])
+
 
 if __name__ == "__main__":
     unittest.main()
