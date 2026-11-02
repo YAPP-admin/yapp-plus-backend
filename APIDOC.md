@@ -188,6 +188,7 @@
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
+| `GET` | `/api/admin/generations/{generationId}/roster-entries` | 기수의 사용 가능한 사전 명단 20건 커서 조회 |
 | `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/users/{userId}/retained-history` | 탈퇴 사용자 보존 사유 이력 조회 |
@@ -581,6 +582,16 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 동일 기수·전화번호의 `AVAILABLE` 명단은 정정하거나 동일하면 `UNCHANGED`로 기록한다. `MATCHED` 또는 `CANCELLED`이면 전체 요청이 `409`로 실패한다. 성공 시 `201` 응답은 `registrationId`, `generationId`, `rows` 배열, `createdCount`, `updatedCount`, `unchangedCount`를 반환한다. 각 행에는 `clientRowId`, `rosterEntryId`, `action`(`CREATED`/`UPDATED`/`UNCHANGED`)이 있다. 배치와 모든 행의 before/after·처리자·시각이 이력에 남는다. 이력 조회·복구 API는 제공하지 않는다. 계정 탈퇴로 연결 명단이 비식별화되면 행 이력의 이름·전화번호도 같은 트랜잭션에서 비식별화된다.
 
 오류: 잘못된 JSON 구조·path는 `400 INVALID_REQUEST`, 행별 필수값·형식·enum·중복·기수 불일치는 `422 ROSTER_VALIDATION_FAILED`다. 422 본문에는 `fieldErrors[]`의 `rowIndex`, `clientRowId`, `field`, `errorCode`가 포함된다. 없는 기수는 `404 GENERATION_NOT_FOUND`, 사용 불가 명단 또는 동시 삽입 충돌은 `409 ROSTER_CONFLICT`, 분류할 수 없는 저장 실패는 `500 ROSTER_PERSISTENCE_FAILED`다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 백오피스 사용 가능한 기수 사전 명단 조회
+
+`GET /api/admin/generations/{generationId}/roster-entries?cursor={cursor}`는 `Authorization: Bearer <staff-access-token>`을 요구한다. 양의 정수 `generationId`는 필수 경로 값이고, `cursor`는 선택 query 값이다. 요청 body·cookie는 없다. 지정 기수의 `AVAILABLE` 항목만 반환하며 `MATCHED`·`CANCELLED` 항목이나 상태 필터는 제공하지 않는다. 승인 대기 회원 목록과 등록 배치 이력은 조회하지 않는다.
+
+`200 application/json` 응답은 `{ "items": [{ "rosterEntryId": 1, "name": "예시 회원", "phoneNumber": "+821012345678", "generationId": 29, "position": "SERVER", "role": "PLAYER", "status": "AVAILABLE" }], "nextCursor": null }` 형태다. 항목에는 명단 ID·이름·E.164 전화번호·기수 ID·직군·역할·상태가 들어간다. 등록 요청의 전화번호 입력 형식과 응답 형식은 다르다. 신규 명단 역할은 `PLAYER|OB|COMPLETED_MEMBER|DEFERRED`이고, 기존 레거시 명단의 `position`과 `role`은 각각 `null`일 수 있다. 이름 또는 전화번호가 비식별화된 항목은 반환하지 않는다. 목록이 비어 있으면 `items: []`, `nextCursor: null`이다.
+
+원래 등록 시각 `created_at` 내림차순, 같은 시각이면 명단 ID 내림차순으로 20개씩 반환한다. 21번째 항목이 있으면 `nextCursor`가 존재하며 그대로 다음 요청의 `cursor`로 전달한다. 커서는 버전·기수·등록 시각·명단 ID에 묶인 opaque 값으로, 다른 기수에 재사용할 수 없다. 정정은 원래 등록 시각을 바꾸지 않는다. 동일 데이터 집합에서는 페이지 간 중복·누락이 없다. 페이지 조회 사이에 명단이 매칭·취소되면 후속 조회에서 제외된다.
+
+오류는 잘못된 기수 ID·커서(공백, 형식·버전·시간·ID 오류, 200자 초과, 타 기수 커서)에 `400 INVALID_ROSTER_LIST_REQUEST`, 인증 실패에 `401 STAFF_AUTHENTICATION_FAILED`, 없는 기수에 `404 GENERATION_NOT_FOUND`, 조회 저장소 장애에 `500 ROSTER_QUERY_FAILED`를 반환한다. 오류 본문은 공통 `{ "code", "message" }` 형식이다.
 
 ## 백오피스 회원 정보 조회·정정
 
