@@ -506,4 +506,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val page = schemas.path("UserNotificationListResponse")
         check(page.path("required").map { it.asText() }.containsAll(listOf("items", "nextCursor")))
     }
+    test("가입 심사 목록 OpenAPI에 상태 필터와 상태별 응답이 공개된다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/membership-approvals").path("get")
+        check(operation.path("parameters").toString().contains("reviewStatus"))
+        check(operation.path("parameters").toString().contains("REJECTED"))
+        check(operation.path("security").toString().contains("staffBearerAuth"))
+        check(operation.at("/responses/400/description").asText() == "INVALID_MEMBER_REQUEST")
+        check(operation.at("/responses/500/description").asText() == "MEMBER_APPROVAL_UNAVAILABLE")
+        check(document.path("components").path("schemas").path("ErrorResponse").path("properties").path("code").path("enum")
+            .map { it.asText() }.contains("MEMBER_APPROVAL_UNAVAILABLE"))
+        check(document.path("components").path("schemas").path("PendingMemberView").path("properties").has("reviewStatus"))
+    }
 })

@@ -188,7 +188,7 @@
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
-| `GET` | `/api/admin/membership-approvals` | 가입 대기 회원 전체 조회 |
+| `GET` | `/api/admin/membership-approvals` | 가입 심사 대기·거절 회원 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/users/{userId}/retained-history` | 탈퇴 사용자 보존 사유 이력 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
@@ -641,9 +641,11 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 가입 완료 직후 현재 활동 기수의 `AVAILABLE` 명단과 이름·정규화 전화번호가 모두 일치하면 `Member`가 자동 승인된다. 그 외에는 `PENDING`으로 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 
-### 가입 대기 목록
+### 가입 심사 목록
 
-`GET /api/admin/membership-approvals?size=50&cursor={cursor}`
+`GET /api/admin/membership-approvals?size=50&cursor={cursor}&reviewStatus=PENDING|REJECTED`
+
+`reviewStatus`를 생략하면 자동 승인되지 않은 `PENDING`과 운영진이 거절한 `REJECTED`를 함께 조회한다. 선택 시 해당 상태만 조회한다. `APPROVED`와 탈퇴 계정은 항상 제외한다. 기본 `size`는 50이며 1~100을 허용한다. 가입 시각과 Member ID 오름차순이다. 목록 항목의 상태는 `reviewStatus`로 구분하며 거절 사유는 기존 상세 API에서 확인한다.
 
 ```json
 {
@@ -653,12 +655,15 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
       "userId": 100,
       "name": "홍길동",
       "phoneNumber": "+821012345678",
-      "signedUpAt": "2026-10-14T10:30:00Z"
+      "signedUpAt": "2026-10-14T10:30:00Z",
+      "reviewStatus": "PENDING"
     }
   ],
-  "nextCursor": "43"
+  "nextCursor": "<opaque cursor>"
 }
 ```
+
+`nextCursor`는 그대로 다음 요청의 `cursor`에 전달한다. 기존 양의 정수 Member ID cursor도 받지만 해당 행이 실제 삭제되어 없으면 `400 INVALID_MEMBER_REQUEST`다. 새 cursor는 행이 삭제되어도 계속 사용할 수 있으며, 다른 `reviewStatus` 필터에 재사용하거나 형식이 잘못된 경우에도 `400 INVALID_MEMBER_REQUEST`다. 페이지별로 현재 상태를 조회하므로 그 사이 승인·탈퇴로 조회 자격을 잃은 행은 다음 페이지에서 제외된다. 새로운 전체 결과가 필요하면 첫 페이지부터 다시 조회한다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 목록 저장소 조회 실패는 `500 MEMBER_APPROVAL_UNAVAILABLE`다.
 
 ### 상세 및 명단 후보
 

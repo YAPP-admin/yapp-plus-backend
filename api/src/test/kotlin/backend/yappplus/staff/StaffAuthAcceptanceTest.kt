@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -102,6 +103,49 @@ internal class StaffAuthAcceptanceTest @Autowired constructor(
             )
                 .andExpect(status().isUnauthorized)
                 .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+        }
+    }
+
+    given("대기와 거절 상태의 가입 심사 회원") {
+        val token = objectMapper.readTree(
+            login(mockMvc, "acceptance-staff", "correct-password").andReturn().response.contentAsString,
+        )["accessToken"].asText()
+        val staffId = jdbcTemplate.queryForObject("SELECT id FROM staff WHERE login_id = 'acceptance-staff'", Long::class.java)!!
+        val subject = "approval-list-${UUID.randomUUID()}"
+        val phoneSuffix = (UUID.randomUUID().mostSignificantBits ushr 1) % 100_000_000
+        val pendingUser = jdbcTemplate.queryForObject(
+            "INSERT INTO users (name, phone_number, oidc_provider, oidc_subject) VALUES ('대기회원', ?, 'APPLE', ?) RETURNING id",
+            Long::class.java, "+8210%08d".format(phoneSuffix), "$subject-pending",
+        )!!
+        val rejectedUser = jdbcTemplate.queryForObject(
+            "INSERT INTO users (name, phone_number, oidc_provider, oidc_subject) VALUES ('거절회원', ?, 'APPLE', ?) RETURNING id",
+            Long::class.java, "+8210%08d".format((phoneSuffix + 1) % 100_000_000), "$subject-rejected",
+        )!!
+        val pendingMember = jdbcTemplate.queryForObject("INSERT INTO members (user_id) VALUES (?) RETURNING id", Long::class.java, pendingUser)!!
+        val rejectedMember = jdbcTemplate.queryForObject(
+            "INSERT INTO members (user_id, review_status, review_source, reviewed_by_staff_id, reviewed_at, rejection_reason) VALUES (?, 'REJECTED', 'STAFF', ?, CURRENT_TIMESTAMP, '내부 사유') RETURNING id",
+            Long::class.java, rejectedUser, staffId,
+        )!!
+        then("Staff는 두 상태를 구분해 조회하고 거절 사유는 목록에서 받지 않는다") {
+            val body = mockMvc.perform(get("/api/admin/membership-approvals").staffBearer(token))
+                .andExpect(status().isOk).andReturn().response.contentAsString
+            val items = objectMapper.readTree(body)["items"]
+            items.any { it["memberId"].asLong() == pendingMember && it["reviewStatus"].asText() == "PENDING" } shouldBe true
+            items.any { it["memberId"].asLong() == rejectedMember && it["reviewStatus"].asText() == "REJECTED" } shouldBe true
+            body.contains("내부 사유") shouldBe false
+            val filtered = mockMvc.perform(get("/api/admin/membership-approvals").param("reviewStatus", "REJECTED").staffBearer(token))
+                .andExpect(status().isOk).andReturn().response.contentAsString
+            val filteredItems = objectMapper.readTree(filtered)["items"]
+            filteredItems.any { it["memberId"].asLong() == rejectedMember } shouldBe true
+            filteredItems.any { it["memberId"].asLong() == pendingMember } shouldBe false
+        }
+        then("잘못된 상태 필터와 cursor는 400이고 인증 없는 요청은 401이다") {
+            mockMvc.perform(get("/api/admin/membership-approvals").param("reviewStatus", "APPROVED").staffBearer(token))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_MEMBER_REQUEST"))
+            mockMvc.perform(get("/api/admin/membership-approvals").param("cursor", "invalid").staffBearer(token))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_MEMBER_REQUEST"))
+            mockMvc.perform(get("/api/admin/membership-approvals"))
+                .andExpect(status().isUnauthorized)
         }
     }
 

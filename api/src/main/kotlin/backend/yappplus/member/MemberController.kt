@@ -4,6 +4,7 @@ import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberApprovalService
+import backend.yappplus.member.application.MemberApprovalQueryUnavailableException
 import backend.yappplus.member.application.MemberApprovalType
 import backend.yappplus.member.application.MembershipApprovalSelection
 import backend.yappplus.member.application.MemberConflictException
@@ -86,11 +87,12 @@ data class MemberMembershipResponse(
 class MemberController(
     private val service: MemberApprovalService,
 ) {
-    @Operation(summary = "가입 대기 회원 목록 조회", description = "자동 승인되지 않은 PENDING 회원을 검색 없이 가입 시각 오름차순으로 조회한다.")
+    @Operation(summary = "가입 심사 회원 목록 조회", description = "삭제되지 않은 PENDING·REJECTED 회원을 가입 시각·회원 ID 오름차순으로 조회한다. 상태 필터를 생략하면 두 상태를 함께 조회한다.")
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공"),
             ApiResponse(responseCode = "401", description = "인증 실패"),
+            ApiResponse(responseCode = "500", description = "가입 심사 목록 저장소 조회 실패"),
         ],
     )
     @GetMapping
@@ -99,7 +101,9 @@ class MemberController(
         @RequestParam(defaultValue = "50") size: Int,
         @Parameter(description = "이전 응답의 nextCursor", `in` = ParameterIn.QUERY)
         @RequestParam(required = false) cursor: String?,
-    ): PendingMemberListResponse = service.findPending(size, cursor).let { PendingMemberListResponse(it.items, it.nextCursor) }
+        @Parameter(description = "심사 상태 필터. 생략 시 PENDING·REJECTED", `in` = ParameterIn.QUERY, schema = Schema(allowableValues = ["PENDING", "REJECTED"]))
+        @RequestParam(required = false) reviewStatus: String?,
+    ): PendingMemberListResponse = service.findPending(size, cursor, reviewStatus).let { PendingMemberListResponse(it.items, it.nextCursor) }
 
     @Operation(summary = "가입 대기 회원 상세 조회")
     @GetMapping("/{memberId}")
@@ -154,6 +158,10 @@ class MemberController(
     @ExceptionHandler(InvalidMemberApprovalException::class, IllegalArgumentException::class)
     fun invalid(exception: RuntimeException): ResponseEntity<ErrorResponse> =
         ResponseEntity.badRequest().body(ErrorResponse("INVALID_MEMBER_REQUEST", exception.message))
+
+    @ExceptionHandler(MemberApprovalQueryUnavailableException::class)
+    fun queryUnavailable(exception: MemberApprovalQueryUnavailableException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse("MEMBER_APPROVAL_UNAVAILABLE", exception.message))
 }
 
 private fun MemberDetailView.toResponse(): MemberDetailResponse = MemberDetailResponse(

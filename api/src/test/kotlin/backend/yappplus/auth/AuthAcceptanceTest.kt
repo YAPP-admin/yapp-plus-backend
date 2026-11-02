@@ -428,7 +428,8 @@ internal class StubAuthTestConfiguration {
     @Bean
     @Primary
     fun memberApprovalStub(): MemberApprovalPort = object : MemberApprovalPort {
-        override fun findPending(size: Int, cursor: Long?): PendingMemberPage = PendingMemberPage(emptyList(), null)
+        override fun findPending(pageSize: Int, status: backend.yappplus.user.MemberReviewStatus?, cursor: backend.yappplus.member.application.MemberListCursor?): PendingMemberPage = PendingMemberPage(emptyList(), null)
+        override fun findCursorAnchor(memberId: Long): backend.yappplus.member.application.MemberListCursor? = null
         override fun findDetail(memberId: MemberId): MemberDetailView = error("not used")
         override fun findRosterCandidates(memberId: MemberId, generationId: Long): List<RosterCandidateView> = emptyList()
         override fun approve(command: backend.yappplus.member.application.ApproveMemberCommand, reviewerStaffId: Long, now: Instant): MemberDetailView = error("not used")

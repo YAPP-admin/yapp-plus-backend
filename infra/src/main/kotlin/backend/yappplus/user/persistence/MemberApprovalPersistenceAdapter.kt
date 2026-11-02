@@ -7,6 +7,8 @@ import backend.yappplus.member.application.MemberApprovalType
 import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberDetailView
 import backend.yappplus.member.application.MemberMembershipView
+import backend.yappplus.member.application.MemberListCursor
+import backend.yappplus.member.application.MemberApprovalQueryUnavailableException
 import backend.yappplus.member.application.PendingMemberPage
 import backend.yappplus.member.application.PendingMemberView
 import backend.yappplus.member.application.RejectMemberCommand
@@ -26,6 +28,7 @@ import backend.yappplus.user.PhoneNumber
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import org.springframework.data.domain.PageRequest
+import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
@@ -41,11 +44,26 @@ internal class MemberApprovalPersistenceAdapter(
     private val membershipStatusHistoryRepository: MembershipStatusHistoryJpaRepository,
 ) : MemberApprovalPort {
     @Transactional(readOnly = true)
-    override fun findPending(pageSize: Int, cursor: Long?): PendingMemberPage {
-        val rows = memberRepository.findPending(MemberReviewStatus.PENDING, cursor, PageRequest.of(0, pageSize + 1))
+    override fun findPending(pageSize: Int, status: MemberReviewStatus?, cursor: MemberListCursor?): PendingMemberPage = try {
+        val statuses = status?.let(::listOf) ?: listOf(MemberReviewStatus.PENDING, MemberReviewStatus.REJECTED)
+        val rows = memberRepository.findPending(
+            statuses, cursor != null, cursor?.createdAt ?: Instant.EPOCH, cursor?.memberId ?: 0L,
+            PageRequest.of(0, pageSize + 1),
+        )
         val hasNext = rows.size > pageSize
         val items = rows.take(pageSize).map { it.toPendingView() }
-        return PendingMemberPage(items, items.lastOrNull()?.memberId?.toString().takeIf { hasNext })
+        val nextCursor = rows.getOrNull(pageSize - 1)?.takeIf { hasNext }
+            ?.let { MemberListCursor(it.createdAt, requireNotNull(it.id)).encode(status) }
+        PendingMemberPage(items, nextCursor)
+    } catch (exception: DataAccessException) {
+        throw MemberApprovalQueryUnavailableException()
+    }
+
+    @Transactional(readOnly = true)
+    override fun findCursorAnchor(memberId: Long): MemberListCursor? = try {
+        memberRepository.findById(memberId).orElse(null)?.let { MemberListCursor(it.createdAt, memberId) }
+    } catch (exception: DataAccessException) {
+        throw MemberApprovalQueryUnavailableException()
     }
 
     @Transactional(readOnly = true)
@@ -275,6 +293,7 @@ private fun MemberJpaEntity.toPendingView(): PendingMemberView = PendingMemberVi
     name = requireNotNull(user.name),
     phoneNumber = requireNotNull(user.phoneNumber),
     signedUpAt = createdAt,
+    reviewStatus = reviewStatus,
 )
 
 private fun MemberJpaEntity.toDetailView(membershipRepository: MembershipJpaRepository): MemberDetailView =
