@@ -49,7 +49,7 @@ internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('경합 독자',?,'APPLE',?) RETURNING id""".trimIndent(), Long::class.java,
                 "+8210" + (20000000 + staff).toString(), "concurrent-$seed")!!
-            jdbc.update("INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','PLAYER',?,?)",
+            jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','STAFF','PLAYER',?,?)",
                 user, staff, Timestamp.from(now))
             val key = "post/$seed/image.jpg"
             val checksum = "A".repeat(43) + "="

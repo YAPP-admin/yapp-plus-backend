@@ -51,7 +51,7 @@ internal class AdminPostPushAcceptanceTest @Autowired constructor(
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('푸시 독자',?,'APPLE',?) RETURNING id""".trimIndent(), Long::class.java,
                 "+8210" + (10000000 + (staff % 89999999)).toString(), "push-$marker")!!
-            jdbc.update("INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','PLAYER',?,CURRENT_TIMESTAMP)", user, staff)
+            jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','STAFF','PLAYER',?,CURRENT_TIMESTAMP)", user, staff)
             val token = staffAuth.login(StaffLoginCommand("post-push-$marker", "secret")).accessToken
             val priorGeneralRecipients = jdbc.queryForObject("SELECT COUNT(*) FROM notification_recipients", Long::class.java)!!
             val path = "/api/admin/generations/$generation/posts"

@@ -52,7 +52,7 @@ internal class PostPushPersistenceAdapterIntegrationTest : BehaviorSpec({
             LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))!!
         val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
             VALUES ('푸시회원',?,'APPLE',?) RETURNING id""".trimIndent(), Long::class.java, "+82109990000${seed.last()}", "push-$seed")!!
-        jdbc.update("INSERT INTO members(user_id,review_status,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','PLAYER',?,?)",
+        jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','STAFF','PLAYER',?,?)",
             user, staff, Timestamp.from(now))
         val post = jdbc.queryForObject("""INSERT INTO posts(generation_id,author_staff_id,category_code,audience_kind,audience_group,title,content_markdown,published_at,created_at,updated_at)
             VALUES (?,?,'SESSION','GROUP','ALL_USERS','공지 제목','본문',?,?,?) RETURNING id""".trimIndent(), Long::class.java,
