@@ -138,15 +138,24 @@ workflow artifacts, or logs.
 
 ## Browser CORS and deferred external authentication
 
-The deployment workflow supplies one environment-specific exact-origin CSV to
-the application stack. The stack uses that single parameter for both the Lambda
+Set `CORS_ALLOWED_ORIGINS` as a GitHub Environment variable in both `dev` and
+`prod`. The deployment job reads it in its validation step, verifies the exact
+environment-specific CSV below, and exports it through `GITHUB_ENV` for the
+application stack. A missing or different value fails validation. The stack uses that single parameter for both the Lambda
 `CORS_ALLOWED_ORIGINS` environment variable and the private image bucket CORS
 rule.
 
 | Environment | Allowed browser origins |
 | --- | --- |
-| `dev` | `http://localhost:3000` through `http://localhost:3004` |
-| `prod` | `https://yapp-plus-web.vercel.app` |
+| `dev` | `http://localhost:3000` through `http://localhost:3004`, `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
+| `prod` | `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
+
+Origins omit the trailing slash and do not allow wildcard or preview domains.
+The workflow checks and CloudFormation parameter constraint use the same exact
+CSV values; adding origins requires updating those guards as well as the Environment
+variable. Environment edits take effect in API/S3 CORS only after a deployment
+with this workflow/template. Production first requires normal `dev` to `main`
+promotion; editing an Environment variable does not promote or deploy code.
 
 The S3 rule allows browser `PUT` and `GET` operations and only the request
 headers required by the presigned upload contract: `Content-Type`,

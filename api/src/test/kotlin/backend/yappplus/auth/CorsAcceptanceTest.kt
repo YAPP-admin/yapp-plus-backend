@@ -16,13 +16,13 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.optio
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
-private const val LOCAL_CORS_ORIGINS =
-    "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"
+private const val ALLOWED_CORS_ORIGINS =
+    "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web.vercel.app,https://yapp-plus-admin.vercel.app"
 
 @SpringBootTest(
     classes = [YappplusApplication::class],
     properties = [
-        "yappplus.client.cors-allowed-origins=$LOCAL_CORS_ORIGINS",
+        "yappplus.client.cors-allowed-origins=$ALLOWED_CORS_ORIGINS",
     ],
 )
 @AutoConfigureMockMvc
@@ -31,9 +31,9 @@ private const val LOCAL_CORS_ORIGINS =
 internal class CorsAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
 ) : FunSpec({
-    val allowedOrigins = (3000..3004).map { "http://localhost:$it" }
+    val allowedOrigins = ALLOWED_CORS_ORIGINS.split(',')
 
-    test("localhost 3000부터 3004까지의 API preflight를 허용한다") {
+    test("등록된 localhost와 웹·어드민 HTTPS origin의 API preflight를 허용한다") {
         allowedOrigins.forEach { origin ->
             mockMvc.perform(
                 options("/api/sessions/current-week")
@@ -49,8 +49,12 @@ internal class CorsAcceptanceTest @Autowired constructor(
         }
     }
 
-    test("등록되지 않은 port와 loopback IP origin의 API preflight를 거부한다") {
-        listOf("http://localhost:3005", "http://127.0.0.1:3000").forEach { origin ->
+    test("등록되지 않은 port·loopback·유사 도메인과 HTTP origin의 API preflight를 거부한다") {
+        listOf(
+            "http://localhost:3005", "http://127.0.0.1:3000",
+            "http://yapp-plus-web.vercel.app", "http://yapp-plus-admin.vercel.app",
+            "https://yapp-plus-web.vercel.app.evil.example", "https://yapp-plus-admin.vercel.app.evil.example",
+        ).forEach { origin ->
             mockMvc.perform(
                 options("/api/sessions/current-week")
                     .header(HttpHeaders.ORIGIN, origin)

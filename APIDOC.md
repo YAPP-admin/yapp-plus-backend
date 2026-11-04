@@ -38,6 +38,7 @@
 | OpenAPI YAML | `/v3/api-docs.yaml` |
 
 - API base path: `/api`
+- 브라우저 CORS는 환경별 `CORS_ALLOWED_ORIGINS`로 관리한다. dev는 `http://localhost:3000`–`http://localhost:3004`와 `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app`를, prod는 위 두 HTTPS origin을 허용한다. 끝의 `/` 없이 정확한 origin을 사용하며 API와 이미지 S3에 같은 목록을 적용한다. Environment 변수 변경만으로 실행 서버가 바뀌지 않으며 해당 환경 배포 후 반영된다.
 - Content-Type: 별도 표기가 없으면 `application/json`
 - 현재 API version 표기: `v1`
 - Springdoc은 `/api/**`만 공개 API 문서 대상으로 수집한다.

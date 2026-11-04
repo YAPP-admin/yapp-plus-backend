@@ -127,7 +127,7 @@ Parameters:
     Default: ""
   CorsAllowedOrigins:
     Type: String
-    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004|https://yapp-plus-web[.]vercel[.]app)$'
+    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app)$'
     Description: Exact comma-separated browser origins allowed by both the API and image bucket.
 
 Rules:
