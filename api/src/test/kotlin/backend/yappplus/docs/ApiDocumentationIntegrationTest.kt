@@ -144,6 +144,36 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("Apple 오류 코드와 모든 영향 응답은 공통 OpenAPI 스키마에 포함된다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val codes = document.at("/components/schemas/ErrorResponse/properties/code/enum").map { it.asText() }.toSet()
+        val appleCodes = setOf(
+            "APPLE_REVOKE_PENDING", "APPLE_UNAVAILABLE", "APPLE_NOTIFICATION_INVALID",
+            "APPLE_NOTIFICATION_UNAVAILABLE", "APPLE_NOTIFICATION_FAILED",
+        )
+        check(codes.containsAll(appleCodes)) { "ErrorResponse.code에서 Apple 코드 누락: ${appleCodes - codes}" }
+
+        listOf(
+            "/api/auth/oidc/apple/native-authentications" to "post",
+            "/api/auth/oidc/apple/authorization-requests" to "get",
+            "/api/auth/oidc/apple/callback" to "post",
+            "/api/auth/oidc/mobile-handoffs" to "post",
+            "/api/users" to "post",
+        ).forEach { (path, method) ->
+            val response = document.path("paths").path(path).path(method).at("/responses/503")
+            check(response.at("/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+            check("APPLE_UNAVAILABLE" in response.path("description").asText())
+            if (path != "/api/auth/oidc/apple/authorization-requests") {
+                check("APPLE_REVOKE_PENDING" in response.path("description").asText())
+                check(response.path("headers").has("Retry-After")) { "$method $path: Retry-After 명세 누락" }
+            }
+        }
+        listOf("400", "503", "500").forEach { status ->
+            val response = document.path("paths").path("/api/auth/oidc/apple/notifications").path("post").path("responses").path(status)
+            check(response.at("/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+        }
+    }
+
     test("팀 사진 사용자·운영진 경계는 각각 인증을 요구한다") {
         mockMvc.perform(post("/api/sessions/1/team-attendance-photos/presign"))
             .andExpect(status().isUnauthorized)

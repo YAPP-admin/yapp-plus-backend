@@ -5,6 +5,11 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 /** Public error codes returned by API exception handlers and authentication filters. */
 enum class ApiErrorCode {
+    APPLE_REVOKE_PENDING,
+    APPLE_UNAVAILABLE,
+    APPLE_NOTIFICATION_INVALID,
+    APPLE_NOTIFICATION_UNAVAILABLE,
+    APPLE_NOTIFICATION_FAILED,
     ACTIVE_GENERATION_CONFLICT,
     ATTENDANCE_CODE_CONFLICT,
     ATTENDANCE_CODE_NOT_ISSUED,

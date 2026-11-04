@@ -48,17 +48,17 @@ class AppleNotificationController(private val notifications: AppleNotificationPo
 
     @ExceptionHandler(AppleNotificationInvalidException::class)
     fun invalid(): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse("APPLE_NOTIFICATION_INVALID", "Apple 계정 알림이 유효하지 않습니다."))
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse(ApiErrorCode.APPLE_NOTIFICATION_INVALID.name, "Apple 계정 알림이 유효하지 않습니다."))
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun malformed(): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse("APPLE_NOTIFICATION_INVALID", "Apple 계정 알림이 유효하지 않습니다."))
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse(ApiErrorCode.APPLE_NOTIFICATION_INVALID.name, "Apple 계정 알림이 유효하지 않습니다."))
 
     @ExceptionHandler(AppleNotificationUnavailableException::class)
     fun unavailable(): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("APPLE_NOTIFICATION_UNAVAILABLE", "Apple 공개키를 확인할 수 없습니다."))
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse(ApiErrorCode.APPLE_NOTIFICATION_UNAVAILABLE.name, "Apple 공개키를 확인할 수 없습니다."))
 
     @ExceptionHandler(Exception::class)
     fun failed(): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse("APPLE_NOTIFICATION_FAILED", "Apple 계정 알림을 저장할 수 없습니다."))
+        ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse(ApiErrorCode.APPLE_NOTIFICATION_FAILED.name, "Apple 계정 알림을 저장할 수 없습니다."))
 }

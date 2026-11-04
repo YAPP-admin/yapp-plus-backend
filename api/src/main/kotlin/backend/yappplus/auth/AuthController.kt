@@ -668,12 +668,12 @@ class AuthController(
     fun appleRevokePending(exception: AppleRevokePendingException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
             .header(HttpHeaders.RETRY_AFTER, "300")
-            .body(ErrorResponse("APPLE_REVOKE_PENDING", exception.message))
+            .body(ErrorResponse(ApiErrorCode.APPLE_REVOKE_PENDING.name, exception.message))
 
     @ExceptionHandler(AppleLifecycleUnavailableException::class)
     fun appleUnavailable(exception: AppleLifecycleUnavailableException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(ErrorResponse("APPLE_UNAVAILABLE", exception.message))
+            .body(ErrorResponse(ApiErrorCode.APPLE_UNAVAILABLE.name, exception.message))
 
     @ExceptionHandler(
         OidcAuthorizationException::class,

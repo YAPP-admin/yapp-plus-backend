@@ -33,4 +33,18 @@ class AppleNotificationControllerTest : FunSpec({
             .andExpect(status().isServiceUnavailable)
             .andExpect(jsonPath("$.code").value("APPLE_NOTIFICATION_UNAVAILABLE"))
     }
+
+    test("잘못된 JSON 알림은 검증 오류 코드와 400을 반환한다") {
+        val mvc = MockMvcBuilders.standaloneSetup(AppleNotificationController(AppleNotificationPort { error("호출되면 안 됨") })).build()
+        mvc.perform(post("/api/auth/oidc/apple/notifications").contentType(MediaType.APPLICATION_JSON).content("{"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("APPLE_NOTIFICATION_INVALID"))
+    }
+
+    test("알림 저장 실패는 검증 오류와 구분되는 500을 반환한다") {
+        val mvc = MockMvcBuilders.standaloneSetup(AppleNotificationController(AppleNotificationPort { error("저장 실패") })).build()
+        mvc.perform(post("/api/auth/oidc/apple/notifications").contentType(MediaType.APPLICATION_JSON).content("{\"payload\":\"signed-jws\"}"))
+            .andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("APPLE_NOTIFICATION_FAILED"))
+    }
 })

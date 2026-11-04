@@ -3,6 +3,8 @@ package backend.yappplus.auth
 import backend.yappplus.auth.application.BrowserAuthentication
 import backend.yappplus.auth.application.AuthenticationDecisionPort
 import backend.yappplus.auth.application.AuthenticationResult
+import backend.yappplus.auth.application.AppleRevokePendingException
+import backend.yappplus.auth.application.AppleLifecycleUnavailableException
 import backend.yappplus.auth.application.BrowserAuthorization
 import backend.yappplus.auth.application.BrowserCallback
 import backend.yappplus.auth.application.ClientType
@@ -94,6 +96,52 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.result").value("SIGNED_IN"))
             .andExpect(jsonPath("$.user.id").value(1))
             .andExpect(jsonPath("$.session.accessToken").value("access-token-1"))
+    }
+
+    test("Apple 네이티브 인증의 철회 대기만 재시도 시간을 포함한 503을 반환한다") {
+        listOf(
+            AppleRevokePendingException() to "APPLE_REVOKE_PENDING",
+            AppleLifecycleUnavailableException() to "APPLE_UNAVAILABLE",
+        ).forEach { (failure, code) ->
+            oidcStub.nextFailure = failure
+            val response = mockMvc.perform(
+                post("/api/auth/oidc/apple/native-authentications")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"idToken":"apple-id-token","authorizationCode":"apple-code","nonce":"raw-nonce"}"""),
+            ).andExpect(status().isServiceUnavailable)
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+            if (code == "APPLE_REVOKE_PENDING") {
+                response.andExpect(header().string(HttpHeaders.RETRY_AFTER, "300"))
+            } else {
+                response.andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+            }
+        }
+    }
+
+    test("가입 중 Apple 오류는 공통 오류 코드와 철회 대기 재시도 시간을 보존한다") {
+        listOf(
+            AppleRevokePendingException() to "APPLE_REVOKE_PENDING",
+            AppleLifecycleUnavailableException() to "APPLE_UNAVAILABLE",
+        ).forEach { (failure, code) ->
+            val token = issueRegistrationToken("apple-error-$code")
+            registrationCompletionStub.nextFailure = failure
+            val response = mockMvc.perform(
+                post("/api/users").contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"registrationToken":"$token","name":"가입 오류","phoneNumber":"+821011118003"}"""),
+            ).andExpect(status().isServiceUnavailable)
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+            if (code == "APPLE_REVOKE_PENDING") {
+                response.andExpect(header().string(HttpHeaders.RETRY_AFTER, "300"))
+            } else {
+                response.andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+            }
+        }
     }
 
     test("Google 네이티브 OIDC 로그인은 기존 사용자에게 세션을 반환한다") {
@@ -439,8 +487,15 @@ internal class StubAuthTestConfiguration {
 
 internal class StubOidcPort : OidcPort {
     var identity = OidcIdentity(OidcProvider.KAKAO, "default-subject", null)
+    var nextFailure: RuntimeException? = null
 
-    override fun verifyNative(credential: NativeOidcCredential): OidcIdentity = identity
+    override fun verifyNative(credential: NativeOidcCredential): OidcIdentity {
+        nextFailure?.let { failure ->
+            nextFailure = null
+            throw failure
+        }
+        return identity
+    }
 
     override fun startBrowser(provider: OidcProvider, clientType: ClientType): BrowserAuthorization =
         BrowserAuthorization(URI.create("https://provider.example.test/authorize"), "stub-state")

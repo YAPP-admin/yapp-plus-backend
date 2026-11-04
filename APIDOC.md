@@ -100,6 +100,18 @@
 
 ### ErrorResponse
 
+`code`는 JSON 문자열이며, OpenAPI의 `ErrorResponse.code.enum`은 API 원본의 `ApiErrorCode` 목록으로 생성한다. Apple 인증·가입과 계정 변경 알림의 오류도 이 공통 enum에 포함된다.
+
+| code | HTTP 상태 | 적용 및 클라이언트 처리 |
+| --- | --- | --- |
+| `APPLE_REVOKE_PENDING` | 503 | Native 인증·callback·handoff·가입에서 이전 토큰 철회 대기. `Retry-After: 300` 이후 새 Apple 인증부터 시작 |
+| `APPLE_UNAVAILABLE` | 503 | Apple 인증·가입의 일시 장애 또는 Browser 로그인 비활성화. 이 오류 자체에는 `Retry-After`가 없으며, 활성 흐름의 일시 장애라면 새 인증으로 재시도 |
+| `APPLE_NOTIFICATION_INVALID` | 400 | 서버 간 계정 알림의 JSON 또는 JWS 검증 실패 |
+| `APPLE_NOTIFICATION_UNAVAILABLE` | 503 | 서버 간 계정 알림의 Apple 공개키 조회 일시 장애. 같은 payload로 재시도 |
+| `APPLE_NOTIFICATION_FAILED` | 500 | 서버 간 계정 알림 저장 실패 |
+
+마지막 세 코드는 Apple 서버 간 웹훅 응답용이다. iOS 앱에서 해당 웹훅을 호출하지 않는다.
+
 ```json
 {
   "code": "AUTHENTICATION_STATE_INVALID",
