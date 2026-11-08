@@ -73,7 +73,7 @@ class UserAuthenticationFilter(
         fun authenticatedMethods(path: String): Set<String> =
             when {
                 path == "/api/attendance-reports" || path == "/api/attendance-verifications" || TEAM_PHOTO_PATH.matches(path) -> READ_METHODS + HttpMethod.POST.name()
-                path == "/api/users/me" -> setOf(HttpMethod.DELETE.name())
+                path == "/api/users/me" -> READ_METHODS + HttpMethod.DELETE.name()
                 NOTIFICATION_DEVICE_PATH.matches(path) -> setOf(HttpMethod.PUT.name(), HttpMethod.DELETE.name())
                 POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
                 else -> READ_METHODS

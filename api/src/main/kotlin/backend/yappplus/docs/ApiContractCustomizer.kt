@@ -134,6 +134,7 @@ class ApiContractCustomizer {
             "GET /api/admin/membership-approvals/{memberId}" to mapOf("404" to "MEMBER_NOT_FOUND"),
             "GET /api/admin/users/{userId}/retained-history" to mapOf("400" to "INVALID_HISTORY_REQUEST", "404" to "USER_NOT_FOUND", "503" to "RETAINED_HISTORY_UNAVAILABLE"),
             "DELETE /api/users/me" to mapOf("503" to "USER_WITHDRAWAL_FAILED"),
+            "GET /api/users/me" to mapOf("409" to "ACTIVE_GENERATION_CONFLICT", "503" to "USER_PROFILE_UNAVAILABLE"),
             "GET /api/admin/membership-approvals/{memberId}/roster-candidates" to mapOf("400" to "INVALID_MEMBER_REQUEST", "404" to "MEMBER_NOT_FOUND"),
             "GET /api/admin/generations/{generationId}/members" to mapOf("400" to "INVALID_MEMBER_REQUEST|INVALID_MEMBER_CURSOR", "404" to "GENERATION_NOT_FOUND", "500" to "ATTENDANCE_SCORE_INCONSISTENT", "503" to "MEMBER_DATA_UNAVAILABLE"),
             "GET /api/admin/generations/{generationId}/members/{memberId}" to mapOf("404" to "GENERATION_NOT_FOUND|MEMBER_NOT_FOUND", "500" to "ATTENDANCE_SCORE_INCONSISTENT", "503" to "MEMBER_DATA_UNAVAILABLE"),

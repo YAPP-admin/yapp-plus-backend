@@ -39,6 +39,9 @@ import backend.yappplus.post.application.UserPostService
 import org.springframework.beans.factory.ObjectProvider
 import backend.yappplus.user.application.UserWithdrawalPort
 import backend.yappplus.user.application.UserWithdrawalService
+import backend.yappplus.user.application.UserProfileQueryPort
+import backend.yappplus.user.application.UserProfileService
+import backend.yappplus.user.application.FindUserProfileUseCase
 import backend.yappplus.user.application.RetainedHistoryPort
 import backend.yappplus.user.application.RetainedHistoryService
 import backend.yappplus.notification.application.NotificationPort
@@ -81,6 +84,11 @@ class ApiClientProperties {
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(ApiAuthProperties::class, ApiClientProperties::class)
 class AuthConfiguration {
+    @Bean
+    @ConditionalOnBean(UserProfileQueryPort::class)
+    fun findUserProfileUseCase(port: UserProfileQueryPort, clock: Clock): FindUserProfileUseCase =
+        UserProfileService(port, clock)
+
     @Bean
     @ConditionalOnBean(AdminMemberManagementPort::class)
     fun adminMemberManagementService(port: AdminMemberManagementPort): AdminMemberManagementService =

@@ -562,6 +562,32 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val page = schemas.path("UserNotificationListResponse")
         check(page.path("required").map { it.asText() }.containsAll(listOf("items", "nextCursor")))
     }
+    test("본인 프로필 OpenAPI는 인증·응답 필드·nullable 상태와 오류를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/users/me").path("get")
+        check(operation.path("security").toString().contains("userBearerAuth"))
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() ==
+            "#/components/schemas/UserProfileResponse")
+        check(operation.at("/responses/401/description").asText() == "AUTHENTICATION_FAILED")
+        check(operation.at("/responses/409/description").asText() == "ACTIVE_GENERATION_CONFLICT")
+        check(operation.at("/responses/503/description").asText() == "USER_PROFILE_UNAVAILABLE")
+        val schema = document.path("components").path("schemas").path("UserProfileResponse")
+        val fields = setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position")
+        check(schema.path("required").map { it.asText() }.toSet() == fields)
+        check(schema.path("properties").fieldNames().asSequence().toSet() == fields)
+        listOf("membershipStatus", "generationId", "generationNumber", "position").forEach { field ->
+            val property = schema.path("properties").path(field)
+            check(property.toString().contains("null")) { "$field is not nullable: $property" }
+        }
+        val membershipProperty = schema.at("/properties/membershipStatus")
+        val membershipValues = membershipProperty.path("oneOf").flatMap { it.path("enum").map { value -> value.asText() } }.toSet() +
+            membershipProperty.path("enum").map { it.asText() }
+        check(membershipValues == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED")) {
+            "프로필 회원 상태 enum이 공개 계약과 다릅니다: $membershipProperty"
+        }
+        check(document.at("/components/schemas/ErrorResponse/properties/code/enum")
+            .map { it.asText() }.contains("USER_PROFILE_UNAVAILABLE"))
+    }
     test("가입 심사 목록 OpenAPI에 상태 필터와 상태별 응답이 공개된다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val operation = document.path("paths").path("/api/admin/membership-approvals").path("get")

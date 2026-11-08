@@ -180,6 +180,7 @@
 | `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
+| `GET` | `/api/users/me` | 사용자 본인 프로필 조회 |
 | `DELETE` | `/api/users/me` | 계정·동아리 통합 탈퇴 |
 | `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
@@ -1231,7 +1232,32 @@ body 없이 HttpOnly refresh cookie를 전송한다.
 
 Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반환한다.
 
-## 11. 계정·동아리 통합 탈퇴
+## 11. 사용자 본인 프로필 조회
+
+`GET /api/users/me`
+
+`Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 여섯 키가 항상 존재하며 추가 응답 header·cookie는 없다.
+
+```json
+{
+  "userId": 1,
+  "name": "홍길동",
+  "membershipStatus": "PLAYER",
+  "generationId": 12,
+  "generationNumber": 26,
+  "position": "SERVER"
+}
+```
+
+`userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
+
+유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 네 키의 값은 명시적인 `null`이다.
+
+- `401 AUTHENTICATION_FAILED`: Bearer token 누락·무효·만료·폐기, 삭제된 계정 또는 모든 기수 소속이 `WITHDRAWN`인 사용자
+- `409 ACTIVE_GENERATION_CONFLICT`: 한 사용자에게 현재 활동 기간의 유효 소속이 둘 이상인 데이터 충돌
+- `503 USER_PROFILE_UNAVAILABLE`: 프로필 조회 저장소 장애
+
+## 12. 계정·동아리 통합 탈퇴
 
 `DELETE /api/users/me`
 
