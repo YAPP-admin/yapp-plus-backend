@@ -122,6 +122,10 @@ Parameters:
   NotificationDevAllowlistSecretArn:
     Type: String
     Default: ""
+  NotificationDevAllowAllRecipients:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
   NotificationExpectedFirebaseProjectId:
     Type: String
     Default: ""
@@ -165,6 +169,33 @@ Rules:
         AssertDescription: Apple worker requires the Apple Team ID.
       - Assert: !Not [!Equals [!Ref AppleKeyId, ""]]
         AssertDescription: Apple worker requires the Apple signing key ID.
+  NotificationSendNeedsCryptoAndProject:
+    RuleCondition: !Equals [!Ref EnableNotificationSend, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref NotificationKmsKeyArn, ""]]
+        AssertDescription: Notification sending requires a KMS key ARN.
+      - Assert: !Not [!Equals [!Ref NotificationHmacSecretArn, ""]]
+        AssertDescription: Notification sending requires a HMAC Secret ARN.
+      - Assert: !Not [!Equals [!Ref NotificationFirebaseSecretArn, ""]]
+        AssertDescription: Notification sending requires a Firebase Secret ARN.
+      - Assert: !Not [!Equals [!Ref NotificationExpectedFirebaseProjectId, ""]]
+        AssertDescription: Notification sending requires an expected Firebase project ID.
+  NotificationDevRecipientGate:
+    RuleCondition: !And [!Equals [!Ref Environment, dev], !Equals [!Ref EnableNotificationSend, "true"]]
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
+          - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "false"], !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]]
+        AssertDescription: Dev sending requires either an explicit all-recipient mode or an allowlist Secret ARN.
+  NotificationProdSendDisabled:
+    RuleCondition: !Equals [!Ref Environment, prod]
+    Assertions:
+      - Assert: !Equals [!Ref EnableNotificationSend, "false"]
+        AssertDescription: Production notification sending is not approved.
+      - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
+        AssertDescription: Dev all-recipient mode is forbidden in production.
+      - Assert: !Equals [!Ref NotificationDevAllowlistSecretArn, ""]
+        AssertDescription: A dev allowlist must not be passed to production.
 
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
@@ -417,6 +448,7 @@ Resources:
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
           NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
           NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
           NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
           ENVIRONMENT: !Ref Environment
       Tags:
@@ -726,6 +758,7 @@ Resources:
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
           NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
           NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
           NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
 
   NotificationDispatchScheduleRole:

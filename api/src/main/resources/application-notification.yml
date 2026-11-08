@@ -7,4 +7,5 @@ yappplus:
     firebase-secret-arn: ${NOTIFICATION_FIREBASE_SECRET_ARN:}
     environment: ${ENVIRONMENT:local}
     dev-allowlist-secret-arn: ${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN:}
+    dev-allow-all-recipients: ${NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS:false}
     expected-firebase-project-id: ${NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID:}

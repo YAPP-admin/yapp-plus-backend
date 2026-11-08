@@ -38,7 +38,7 @@ class FcmSenderAdapter(
             .secretString().toByteArray(Charsets.UTF_8)
         val credentials = ByteArrayInputStream(json).use(ServiceAccountCredentials::fromStream)
         json.fill(0)
-        check(environment == "prod" || (expectedProjectId.isNotBlank() && credentials.projectId == expectedProjectId)) {
+        check(isApprovedFirebaseProject(environment, credentials.projectId, expectedProjectId)) {
             "Firebase project does not match the approved environment."
         }
         val app = FirebaseApp.initializeApp(FirebaseOptions.builder().setCredentials(credentials).build(), "yappplus-notification")
@@ -89,6 +89,9 @@ class FcmSenderAdapter(
         }
     }
 }
+
+internal fun isApprovedFirebaseProject(environment: String, actualProjectId: String?, expectedProjectId: String): Boolean =
+    environment in setOf("dev", "prod") && expectedProjectId.isNotBlank() && actualProjectId == expectedProjectId
 
 internal fun buildNotificationMessage(message: PushMessage): Message = Message.builder()
     .setToken(message.registrationToken)
