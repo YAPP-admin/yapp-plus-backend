@@ -16,8 +16,3 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
   paths-to-match: /api/**
-
-yappplus:
-  admin:
-    session:
-      write-enabled: false

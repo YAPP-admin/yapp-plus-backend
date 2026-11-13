@@ -27,7 +27,6 @@ import java.util.UUID
 @SpringBootTest(
     classes = [YappplusApplication::class],
     properties = [
-        "yappplus.admin.session.write-enabled=true",
         "yappplus.client.web-app-origin=https://web.example.test",
         "yappplus.client.cors-allowed-origins=https://web.example.test",
         "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
@@ -44,7 +43,7 @@ internal class SessionLocationAcceptanceTest @Autowired constructor(
     given("인증된 운영진과 세션을 등록할 기수") {
         val generationId = jdbcTemplate.queryForObject(
             """INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
-               VALUES (8765, '테스트 기수', DATE '2090-01-01', DATE '2090-12-31') RETURNING id""",
+               VALUES (8765, '테스트 기수', DATE '2090-07-01', DATE '2090-12-31') RETURNING id""",
             Long::class.java,
         )!!
         val staffId = jdbcTemplate.queryForObject(
@@ -57,6 +56,16 @@ internal class SessionLocationAcceptanceTest @Autowired constructor(
         jdbcTemplate.update("INSERT INTO staff_sessions(session_id, staff_id, access_token_hash, created_at) VALUES (?, ?, ?, now())",
             UUID.randomUUID(), staffId, hash)
         val base = "/api/admin/generations/$generationId/sessions"
+
+        then("STAFF 인증이 없는 생성과 수정은 401로 거절한다") {
+            val body = """{"name":"인증 없는 요청","date":"2090-10-18","startTime":"14:00","endTime":"18:00","type":"TEAM"}"""
+            mockMvc.perform(post(base).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+            mockMvc.perform(put("$base/1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+        }
 
         `when`("REGULAR 세션을 등록하고 장소만 수정하면") {
             val body = """{"name":"정기 세션","location":"장소명","roadAddress":"도로명주소","latitude":37.123456789,"longitude":127.123456789,"date":"2090-10-18","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""

@@ -1,7 +1,6 @@
 package backend.yappplus.session
 
 import backend.yappplus.session.application.CreateSessionCommand
-import backend.yappplus.config.AdminSessionProperties
 import backend.yappplus.session.application.CreateSessionUseCase
 import backend.yappplus.session.application.UpdateSessionCommand
 import backend.yappplus.session.application.UpdateSessionUseCase
@@ -38,7 +37,6 @@ import java.math.BigDecimal
 
 @WebMvcTest(
     controllers = [SessionController::class],
-    properties = ["yappplus.admin.session.write-enabled=true"],
 )
 @Import(SessionControllerTestConfiguration::class)
 @ApplyExtension(SpringExtension::class)
@@ -139,9 +137,6 @@ internal class SessionControllerTest @Autowired constructor(
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class SessionControllerTestConfiguration {
-    @Bean
-    fun adminSessionProperties(): AdminSessionProperties = AdminSessionProperties().apply { writeEnabled = true }
-
     @Bean
     fun createSession(): CreateSessionUseCase = SessionUseCaseStub()
 

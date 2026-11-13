@@ -14,7 +14,6 @@ import backend.yappplus.session.application.SessionListView
 import backend.yappplus.session.application.SessionNotFoundException
 import backend.yappplus.session.application.SessionDeleteConflictException
 import backend.yappplus.session.application.SessionDateConflictException
-import backend.yappplus.config.AdminSessionProperties
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
 import io.swagger.v3.oas.annotations.Operation
@@ -105,8 +104,6 @@ data class AttendanceSummaryResponse(
     val undecidedCount: Int,
 )
 
-class SessionManagementDisabledException : RuntimeException("Session registration is temporarily disabled.")
-
 enum class AttendanceSummaryStatus {
     NOT_STARTED,
     STARTED,
@@ -121,7 +118,6 @@ class SessionController(
     private val updateSession: UpdateSessionUseCase,
     private val findSessions: FindSessionsUseCase,
     private val deleteSession: DeleteSessionUseCase,
-    private val properties: AdminSessionProperties,
 ) {
     @Operation(summary = "기수 세션 등록", description = "한 기수에 세션 한 건을 등록한다.")
     @ApiResponses(
@@ -131,7 +127,6 @@ class SessionController(
             ApiResponse(responseCode = "401", description = "인증 실패"),
             ApiResponse(responseCode = "404", description = "기수 없음"),
             ApiResponse(responseCode = "409", description = "SESSION_DATE_CONFLICT"),
-            ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
         ],
     )
     @PostMapping
@@ -139,7 +134,6 @@ class SessionController(
         @PathVariable generationId: Long,
         @RequestBody request: CreateSessionRequest,
     ): ResponseEntity<CreateSessionResponse> {
-        if (!properties.writeEnabled) throw SessionManagementDisabledException()
         val sessionId = createSession.create(
             CreateSessionCommand(
                 generationId = GenerationId(generationId),
@@ -166,7 +160,6 @@ class SessionController(
             ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED"),
             ApiResponse(responseCode = "404", description = "SESSION_NOT_FOUND"),
             ApiResponse(responseCode = "409", description = "SESSION_UPDATE_CONFLICT 또는 SESSION_DATE_CONFLICT"),
-            ApiResponse(responseCode = "503", description = "SESSION_MANAGEMENT_DISABLED"),
         ],
     )
     @PutMapping("/{sessionId}")
@@ -176,7 +169,6 @@ class SessionController(
         @PathVariable sessionId: Long,
         @RequestBody request: CreateSessionRequest,
     ) {
-        if (!properties.writeEnabled) throw SessionManagementDisabledException()
         updateSession.update(
             UpdateSessionCommand(
                 generationId = GenerationId(generationId),
@@ -252,11 +244,6 @@ class SessionController(
     @ExceptionHandler(SessionDateConflictException::class)
     fun dateConflict(exception: SessionDateConflictException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("SESSION_DATE_CONFLICT", exception.message))
-
-    @ExceptionHandler(SessionManagementDisabledException::class)
-    fun disabled(exception: SessionManagementDisabledException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(ErrorResponse("SESSION_MANAGEMENT_DISABLED", exception.message))
 
     @ExceptionHandler(
         IllegalArgumentException::class,

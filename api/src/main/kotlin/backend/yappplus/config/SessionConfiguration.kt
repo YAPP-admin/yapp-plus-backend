@@ -9,12 +9,9 @@ import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
 import backend.yappplus.session.application.CurrentGenerationSessionsService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(AdminSessionProperties::class)
 class SessionConfiguration {
     @Bean
     fun sessionManagementService(
@@ -33,9 +30,4 @@ class SessionConfiguration {
         currentGenerationSessionsQueryPort: CurrentGenerationSessionsQueryPort,
         clock: Clock,
     ): CurrentGenerationSessionsService = CurrentGenerationSessionsService(currentGenerationSessionsQueryPort, clock)
-}
-
-@ConfigurationProperties(prefix = "yappplus.admin.session")
-class AdminSessionProperties {
-    var writeEnabled: Boolean = false
 }

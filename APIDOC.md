@@ -850,7 +850,6 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
-- `503 SESSION_MANAGEMENT_DISABLED`: nullable 호환 버전 배포 전 등록 API가 비활성화됨
 
 ### 세션 수정
 
@@ -864,7 +863,6 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 - `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
 - `409 SESSION_UPDATE_CONFLICT`: 출결 자료나 마감 상태로 인해 요청한 시각·유형 변경 불가
 - `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
-- `503 SESSION_MANAGEMENT_DISABLED`: 세션 쓰기 API가 비활성화됨
 
 ### 세션 목록
 

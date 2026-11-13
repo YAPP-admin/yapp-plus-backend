@@ -480,6 +480,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
+    test("세션 생성과 수정의 전역 비활성 503 및 오류 코드를 OpenAPI에서 제거한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        listOf(
+            "/api/admin/generations/{generationId}/sessions" to "post",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}" to "put",
+        ).forEach { (path, method) ->
+            check(!document.path("paths").path(path).path(method).path("responses").has("503"))
+        }
+        val codes = document.path("components").path("schemas").path("ErrorResponse")
+            .path("properties").path("code").path("enum").map { it.asText() }
+        check(codes.isNotEmpty())
+        check("SESSION_MANAGEMENT_DISABLED" !in codes)
+    }
+
     test("세션 장소 신규 필드의 요청 선택성과 응답 필수 nullable 계약을 OpenAPI에 반영한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schemas = document.path("components").path("schemas")
