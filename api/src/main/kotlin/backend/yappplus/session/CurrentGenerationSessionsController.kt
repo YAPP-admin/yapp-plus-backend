@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.math.BigDecimal
 
 data class CurrentGenerationSessionsResponse(
     val generationId: Long,
@@ -40,6 +41,14 @@ data class CurrentGenerationSessionItemResponse(
     val endTime: LocalTime,
     @field:Schema(allowableValues = ["REGULAR", "TEAM"])
     val type: SessionType,
+    @field:Schema(description = "도로명주소. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val roadAddress: String?,
+    @field:Schema(description = "위도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val latitude: BigDecimal?,
+    @field:Schema(description = "경도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val longitude: BigDecimal?,
+    @field:Schema(description = "상세주소. 미입력/legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val detailAddress: String?,
 )
 
 @RestController
@@ -108,6 +117,10 @@ private fun CurrentGenerationSessionItemView.toResponse() = CurrentGenerationSes
     date = date,
     dayOfWeek = dayOfWeek,
     location = location,
+    roadAddress = roadAddress,
+    latitude = latitude,
+    longitude = longitude,
+    detailAddress = detailAddress,
     startTime = startTime,
     endTime = endTime,
     type = type,

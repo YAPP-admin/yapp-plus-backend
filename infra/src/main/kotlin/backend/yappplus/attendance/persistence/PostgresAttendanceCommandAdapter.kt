@@ -170,6 +170,7 @@ internal class PostgresAttendanceCommandAdapter(
         jdbcTemplate.query(
             """
             SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                   location_road_address, location_latitude, location_longitude, location_detail_address,
                    attendance_closed_at
             FROM sessions
             WHERE id = ?
@@ -208,7 +209,9 @@ internal class PostgresAttendanceCommandAdapter(
                 startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                 endsAt = resultSet.getTimestamp("ends_at").toInstant(),
                 location = resultSet.getString("location_name")?.let {
-                    SessionLocation(it, resultSet.getString("location_url"))
+                    SessionLocation(it, resultSet.getString("location_url"),
+                        resultSet.getString("location_road_address"), resultSet.getBigDecimal("location_latitude"),
+                        resultSet.getBigDecimal("location_longitude"), resultSet.getString("location_detail_address"))
                 },
                 attendanceClosedAt = resultSet.getTimestamp("attendance_closed_at")?.toInstant(),
             )

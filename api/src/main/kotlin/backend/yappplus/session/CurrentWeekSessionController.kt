@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import java.time.LocalDate
 import java.time.LocalTime
+import java.math.BigDecimal
 
 data class CurrentWeekSessionResponse(
     @field:Schema(description = "이번 주 시작일(일요일)", example = "2026-10-18")
@@ -51,6 +52,14 @@ data class CurrentWeekSessionDetailResponse(
         allowableValues = ["NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE"],
     )
     val attendanceStatus: CurrentWeekAttendanceStatusResponse,
+    @field:Schema(description = "도로명주소. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val roadAddress: String?,
+    @field:Schema(description = "위도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val latitude: BigDecimal?,
+    @field:Schema(description = "경도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val longitude: BigDecimal?,
+    @field:Schema(description = "상세주소. 미입력/legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val detailAddress: String?,
 )
 
 enum class CurrentWeekAttendanceStatusResponse {
@@ -128,5 +137,9 @@ private fun CurrentWeekSessionDetailView.toResponse(): CurrentWeekSessionDetailR
         date = date,
         startTime = startTime,
         location = location,
+        roadAddress = roadAddress,
+        latitude = latitude,
+        longitude = longitude,
+        detailAddress = detailAddress,
         attendanceStatus = CurrentWeekAttendanceStatusResponse.valueOf(attendanceStatus.name),
     )

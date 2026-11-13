@@ -43,6 +43,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.LocalDate
 import java.time.LocalTime
+import java.math.BigDecimal
 
 data class CreateSessionRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "정기 세션")
@@ -57,6 +58,14 @@ data class CreateSessionRequest(
     val endTime: LocalTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["REGULAR", "TEAM"])
     val type: SessionType,
+    @field:Schema(description = "REGULAR 필수 도로명주소, TEAM은 null. 최대 255자", nullable = true)
+    val roadAddress: String? = null,
+    @field:Schema(description = "REGULAR 필수 위도(-90~90). 저장 시 소수점 7자리 HALF_UP 반올림, TEAM은 null", nullable = true)
+    val latitude: BigDecimal? = null,
+    @field:Schema(description = "REGULAR 필수 경도(-180~180). 저장 시 소수점 7자리 HALF_UP 반올림, TEAM은 null", nullable = true)
+    val longitude: BigDecimal? = null,
+    @field:Schema(description = "REGULAR 선택 상세주소, TEAM은 null. 최대 255자", nullable = true)
+    val detailAddress: String? = null,
 )
 
 data class CreateSessionResponse(val sessionId: Long)
@@ -78,6 +87,14 @@ data class AdminSessionResponse(
     val endTime: LocalTime,
     val type: SessionType,
     val attendanceSummary: AttendanceSummaryResponse,
+    @field:Schema(description = "도로명주소. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val roadAddress: String?,
+    @field:Schema(description = "위도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val latitude: BigDecimal?,
+    @field:Schema(description = "경도. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val longitude: BigDecimal?,
+    @field:Schema(description = "상세주소. 미입력/legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val detailAddress: String?,
 )
 
 data class AttendanceSummaryResponse(
@@ -132,6 +149,10 @@ class SessionController(
                 startTime = request.startTime,
                 endTime = request.endTime,
                 type = request.type,
+                roadAddress = request.roadAddress,
+                latitude = request.latitude,
+                longitude = request.longitude,
+                detailAddress = request.detailAddress,
             ),
         )
         return ResponseEntity.status(HttpStatus.CREATED).body(CreateSessionResponse(sessionId.value))
@@ -166,6 +187,10 @@ class SessionController(
                 startTime = request.startTime,
                 endTime = request.endTime,
                 type = request.type,
+                roadAddress = request.roadAddress,
+                latitude = request.latitude,
+                longitude = request.longitude,
+                detailAddress = request.detailAddress,
             ),
         )
     }
@@ -266,6 +291,10 @@ private fun SessionListView.toResponse(): SessionListResponse = SessionListRespo
             sessionId = it.sessionId.value,
             name = it.name,
             location = it.location,
+            roadAddress = it.roadAddress,
+            latitude = it.latitude,
+            longitude = it.longitude,
+            detailAddress = it.detailAddress,
             date = it.date,
             startTime = it.startTime,
             endTime = it.endTime,

@@ -480,6 +480,30 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
+    test("세션 장소 신규 필드의 요청 선택성과 응답 필수 nullable 계약을 OpenAPI에 반영한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        val fields = listOf("roadAddress", "latitude", "longitude", "detailAddress")
+        val request = schemas.path("CreateSessionRequest")
+        fields.forEach { field ->
+            check(request.path("properties").has(field)) { "세션 요청에 $field 누락" }
+            check(field !in request.path("required").map { it.asText() }) { "$field 는 REGULAR 조건부 필수" }
+            check(request.path("properties").path(field).toString().contains("null")) { "$field 요청 nullable 누락" }
+        }
+        listOf("AdminSessionResponse", "CurrentGenerationSessionItemResponse", "CurrentWeekSessionDetailResponse")
+            .forEach { schemaName ->
+                val schema = schemas.path(schemaName)
+                fields.forEach { field ->
+                    check(field in schema.path("required").map { it.asText() }) { "$schemaName.$field required 누락" }
+                    check(schema.path("properties").path(field).toString().contains("null")) {
+                        "$schemaName.$field nullable 누락"
+                    }
+                }
+            }
+        check(schemas.path("CreateSessionRequest").at("/properties/type/enum").map { it.asText() } ==
+            listOf("REGULAR", "TEAM"))
+    }
+
     test("회원가입 복구와 웹 콜백 쿠키 계약이 OpenAPI에 표시된다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val register = document.path("paths").path("/api/users").path("post")

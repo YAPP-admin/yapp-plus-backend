@@ -27,6 +27,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
+import java.math.BigDecimal
 import javax.sql.DataSource
 
 @SpringBootTest(
@@ -57,6 +58,11 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
             Instant.parse("2026-10-24T05:00:00Z"),
             Instant.parse("2026-10-24T09:00:00Z"),
         )
+        jdbcTemplate.update(
+            """UPDATE sessions SET location_road_address = ?, location_latitude = ?,
+               location_longitude = ?, location_detail_address = ? WHERE id = ?""",
+            "도로명주소", BigDecimal("37.1234568"), BigDecimal("127.1234568"), "2층", targetSessionId,
+        )
         insertSession(
             jdbcTemplate,
             generationId,
@@ -86,12 +92,16 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
                 Instant.parse("2026-10-24T15:00:00Z"),
             )
             sessions.map { it.id?.value } shouldContainExactly listOf(targetSessionId)
+            sessions.single().location?.roadAddress shouldBe "도로명주소"
+            sessions.single().location?.latitude shouldBe BigDecimal("37.1234568")
         }
 
         then("현재 기수의 active 전체 세션을 시작 시각 순서로 조회한다") {
             currentGenerationPort.findActiveGenerations(LocalDate.of(2026, 10, 18)).single().number shouldBe 331
             currentGenerationPort.findActiveSessions(GenerationId(generationId)).map { it.name } shouldContainExactly
                 listOf("이번 주 세션", "다른 날짜 세션")
+            currentGenerationPort.findActiveSessions(GenerationId(generationId)).first().location?.detailAddress shouldBe "2층"
+            currentGenerationPort.findActiveSessions(GenerationId(generationId)).last().location?.roadAddress shouldBe null
         }
 
         then("현재 Generation의 Membership 상태를 조회한다") {

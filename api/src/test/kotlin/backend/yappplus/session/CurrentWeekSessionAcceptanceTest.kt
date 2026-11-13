@@ -47,6 +47,12 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
     beforeSpec {
         currentGenerationId = insertGeneration(jdbcTemplate, 3301, "2026-10-01", "2027-03-31")
         currentSessionId = insertSaturdaySession(jdbcTemplate, currentGenerationId)
+        jdbcTemplate.update(
+            """UPDATE sessions SET location_road_address = ?, location_latitude = ?,
+               location_longitude = ?, location_detail_address = ? WHERE id = ?""",
+            "도로명주소", java.math.BigDecimal("37.1234568"), java.math.BigDecimal("127.1234568"), "2층",
+            currentSessionId,
+        )
         insertTeamSession(jdbcTemplate, currentGenerationId)
     }
 
@@ -66,6 +72,9 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.weekStartDate").value("2026-10-18"))
                     .andExpect(jsonPath("$.weekEndDate").value("2026-10-24"))
                     .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                    .andExpect(jsonPath("$.session.roadAddress").value("도로명주소"))
+                    .andExpect(jsonPath("$.session.latitude").value(37.1234568))
+                    .andExpect(jsonPath("$.session.detailAddress").value("2층"))
                     .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_ELIGIBLE"))
             }
         }
@@ -80,9 +89,13 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.generationNumber").value(3301))
                     .andExpect(jsonPath("$.sessions.length()").value(2))
                     .andExpect(jsonPath("$.sessions[0].type").value("REGULAR"))
+                    .andExpect(jsonPath("$.sessions[0].roadAddress").value("도로명주소"))
+                    .andExpect(jsonPath("$.sessions[0].longitude").value(127.1234568))
                     .andExpect(jsonPath("$.sessions[0].dayOfWeek").value("SATURDAY"))
                     .andExpect(jsonPath("$.sessions[1].type").value("TEAM"))
                     .andExpect(jsonPath("$.sessions[1].location").value(null as String?))
+                    .andExpect(jsonPath("$.sessions[1].roadAddress").value(null as String?))
+                    .andExpect(jsonPath("$.sessions[1].latitude").value(null as Number?))
             }
         }
     }

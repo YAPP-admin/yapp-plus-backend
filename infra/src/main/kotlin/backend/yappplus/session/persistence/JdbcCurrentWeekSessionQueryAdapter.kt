@@ -42,7 +42,8 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
     ): List<GenerationSession> = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                   location_road_address, location_latitude, location_longitude, location_detail_address
             FROM sessions
             WHERE generation_id = ?
               AND starts_at >= ?
@@ -59,7 +60,9 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
                     location = resultSet.getString("location_name")?.let {
-                        SessionLocation(it, resultSet.getString("location_url"))
+                        SessionLocation(it, resultSet.getString("location_url"),
+                            resultSet.getString("location_road_address"), resultSet.getBigDecimal("location_latitude"),
+                            resultSet.getBigDecimal("location_longitude"), resultSet.getString("location_detail_address"))
                     },
                 )
             },
@@ -109,7 +112,8 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         translatePersistenceFailure {
             jdbcTemplate.query(
                 """
-                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url
+                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                       location_road_address, location_latitude, location_longitude, location_detail_address
                 FROM sessions
                 WHERE generation_id = ? AND deleted_at IS NULL
                 ORDER BY starts_at, id
@@ -123,7 +127,9 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                         startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                         endsAt = resultSet.getTimestamp("ends_at").toInstant(),
                         location = resultSet.getString("location_name")?.let {
-                            SessionLocation(it, resultSet.getString("location_url"))
+                            SessionLocation(it, resultSet.getString("location_url"),
+                                resultSet.getString("location_road_address"), resultSet.getBigDecimal("location_latitude"),
+                                resultSet.getBigDecimal("location_longitude"), resultSet.getString("location_detail_address"))
                         },
                     )
                 },

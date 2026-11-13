@@ -103,6 +103,22 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
+    given("새 주소와 좌표가 저장된 정규 세션") {
+        val fixture = createFixture(jdbcTemplate, generationNumber = 106, subjectPrefix = "address-location")
+        jdbcTemplate.update(
+            """UPDATE sessions SET location_road_address = '도로명주소', location_latitude = 37.1234568,
+               location_longitude = 127.1234568, location_detail_address = '2층' WHERE id = ?""",
+            fixture.sessionId,
+        )
+        insertMember(jdbcTemplate, fixture.generationId, "address-location-player", "PLAYER")
+        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_679), clock)
+
+        then("출석 잠금 조회가 새 장소 필드를 포함한 세션을 복원한다") {
+            service.startAttendance(StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)))
+                .targetPlayerCount shouldBe 1
+        }
+    }
+
     given("시작 전에 일부 출석 행이 존재하는 세션") {
         val fixture = createFixture(jdbcTemplate, generationNumber = 102, subjectPrefix = "rollback")
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "rollback-player", "PLAYER")

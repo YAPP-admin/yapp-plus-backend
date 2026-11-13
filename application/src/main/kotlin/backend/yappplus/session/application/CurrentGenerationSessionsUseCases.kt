@@ -9,6 +9,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.math.BigDecimal
 
 data class CurrentGenerationSessionsView(
     val generationId: Long,
@@ -25,6 +26,10 @@ data class CurrentGenerationSessionItemView(
     val startTime: LocalTime,
     val endTime: LocalTime,
     val type: SessionType,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 )
 
 fun interface FindCurrentGenerationSessionsUseCase {
@@ -58,6 +63,10 @@ class CurrentGenerationSessionsService(
                     date = startsAt.toLocalDate(),
                     dayOfWeek = startsAt.dayOfWeek,
                     location = session.location?.name,
+                    roadAddress = session.location?.roadAddress,
+                    latitude = session.location?.latitude,
+                    longitude = session.location?.longitude,
+                    detailAddress = session.location?.detailAddress,
                     startTime = startsAt.toLocalTime(),
                     endTime = session.endsAt.atZone(SESSION_ZONE).toLocalTime(),
                     type = session.type,

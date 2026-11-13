@@ -30,6 +30,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
+import java.math.BigDecimal
 
 @WebMvcTest(controllers = [CurrentGenerationSessionsController::class])
 @Import(CurrentGenerationSessionsControllerTestConfiguration::class)
@@ -55,8 +56,11 @@ internal class CurrentGenerationSessionsControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.generationNumber").value(29))
             .andExpect(jsonPath("$.sessions[0].dayOfWeek").value("SATURDAY"))
             .andExpect(jsonPath("$.sessions[0].type").value("REGULAR"))
+            .andExpect(jsonPath("$.sessions[0].roadAddress").value("도로명주소"))
+            .andExpect(jsonPath("$.sessions[0].latitude").value(37.1234568))
             .andExpect(jsonPath("$.sessions[1].type").value("TEAM"))
             .andExpect(jsonPath("$.sessions[1].location").value(null as String?))
+            .andExpect(jsonPath("$.sessions[1].roadAddress").value(null as String?))
     }
 
     test("전체 일정 경로도 인증 토큰이 없으면 401을 반환한다") {
@@ -157,4 +161,8 @@ private fun item(id: Long, type: SessionType, location: String?) = CurrentGenera
     startTime = LocalTime.of(14, 0),
     endTime = LocalTime.of(18, 0),
     type = type,
+    roadAddress = if (type == SessionType.REGULAR) "도로명주소" else null,
+    latitude = if (type == SessionType.REGULAR) BigDecimal("37.1234568") else null,
+    longitude = if (type == SessionType.REGULAR) BigDecimal("127.1234568") else null,
+    detailAddress = if (type == SessionType.REGULAR) "2층" else null,
 )

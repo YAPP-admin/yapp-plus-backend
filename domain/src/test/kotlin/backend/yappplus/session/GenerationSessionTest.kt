@@ -3,7 +3,9 @@ package backend.yappplus.session
 import backend.yappplus.user.GenerationId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import java.time.Instant
+import java.math.BigDecimal
 
 class GenerationSessionTest : FunSpec({
     val startsAt = Instant.parse("2026-10-17T05:00:00Z")
@@ -45,5 +47,31 @@ class GenerationSessionTest : FunSpec({
                 location = null,
             )
         }
+    }
+
+    test("기존 REGULAR 장소는 새 주소와 좌표가 모두 null이어도 복원한다") {
+        val location = SessionLocation("기존 장소", "https://example.com/location")
+        location.roadAddress shouldBe null
+        location.latitude shouldBe null
+        location.longitude shouldBe null
+        location.detailAddress shouldBe null
+    }
+
+    test("도로명주소와 좌표가 일부만 있거나 상세주소만 있으면 거절한다") {
+        shouldThrow<IllegalArgumentException> { SessionLocation("장소", roadAddress = "주소") }
+        shouldThrow<IllegalArgumentException> { SessionLocation("장소", detailAddress = "2층") }
+        shouldThrow<IllegalArgumentException> {
+            SessionLocation("장소", roadAddress = " ", latitude = BigDecimal.ZERO, longitude = BigDecimal.ZERO)
+        }
+    }
+
+    test("위도와 경도 원값이 유효 범위를 벗어나면 거절한다") {
+        shouldThrow<IllegalArgumentException> {
+            SessionLocation("장소", roadAddress = "주소", latitude = BigDecimal("90.000000001"), longitude = BigDecimal.ZERO)
+        }
+        shouldThrow<IllegalArgumentException> {
+            SessionLocation("장소", roadAddress = "주소", latitude = BigDecimal.ZERO, longitude = BigDecimal("180.000000001"))
+        }
+        SessionLocation("장소", roadAddress = "주소", latitude = BigDecimal("-90"), longitude = BigDecimal("180"))
     }
 })

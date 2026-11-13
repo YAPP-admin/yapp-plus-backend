@@ -40,8 +40,9 @@ internal class JdbcSessionManagementAdapter(
                 jdbcTemplate.queryForObject(
                 """
                 INSERT INTO sessions (
-                    generation_id, name, session_type, starts_at, ends_at, location_name, location_url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                    location_road_address, location_latitude, location_longitude, location_detail_address
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
@@ -52,6 +53,10 @@ internal class JdbcSessionManagementAdapter(
                 Timestamp.from(session.endsAt),
                 session.location?.name,
                 session.location?.url,
+                session.location?.roadAddress,
+                session.location?.latitude,
+                session.location?.longitude,
+                session.location?.detailAddress,
                 )!!,
             )
         } catch (exception: DataIntegrityViolationException) {
@@ -69,7 +74,9 @@ internal class JdbcSessionManagementAdapter(
         val id = requireNotNull(session.id).value
         val stored = jdbcTemplate.query(
             """
-            SELECT name, session_type, starts_at, ends_at, location_name, location_url, attendance_closed_at
+            SELECT name, session_type, starts_at, ends_at, location_name, location_url,
+                   location_road_address, location_latitude, location_longitude, location_detail_address,
+                   attendance_closed_at
             FROM sessions
             WHERE id = ? AND generation_id = ? AND deleted_at IS NULL
             FOR UPDATE
@@ -82,6 +89,10 @@ internal class JdbcSessionManagementAdapter(
                     endsAt = rs.getTimestamp("ends_at").toInstant(),
                     locationName = rs.getString("location_name"),
                     locationUrl = rs.getString("location_url"),
+                    locationRoadAddress = rs.getString("location_road_address"),
+                    locationLatitude = rs.getBigDecimal("location_latitude"),
+                    locationLongitude = rs.getBigDecimal("location_longitude"),
+                    locationDetailAddress = rs.getString("location_detail_address"),
                     attendanceClosed = rs.getTimestamp("attendance_closed_at") != null,
                 )
             },
@@ -92,7 +103,11 @@ internal class JdbcSessionManagementAdapter(
         val timeChanged = stored.startsAt != session.startsAt || stored.endsAt != session.endsAt
         val typeChanged = stored.type != session.type
         val nameChanged = stored.name != session.name
-        val locationChanged = stored.locationName != session.location?.name
+        val locationChanged = stored.locationName != session.location?.name ||
+            stored.locationRoadAddress != session.location?.roadAddress ||
+            stored.locationLatitude != session.location?.latitude ||
+            stored.locationLongitude != session.location?.longitude ||
+            stored.locationDetailAddress != session.location?.detailAddress
         if (!timeChanged && !typeChanged && !nameChanged && !locationChanged) {
             return@translatePersistenceFailure UpdateSessionResult.UPDATED
         }
@@ -108,7 +123,9 @@ internal class JdbcSessionManagementAdapter(
                 """
                 UPDATE sessions
                 SET name = ?, session_type = ?, starts_at = ?, ends_at = ?,
-                    location_name = ?, location_url = ?, updated_at = CURRENT_TIMESTAMP
+                    location_name = ?, location_url = ?, location_road_address = ?,
+                    location_latitude = ?, location_longitude = ?, location_detail_address = ?,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND generation_id = ? AND deleted_at IS NULL
                 """.trimIndent(),
                 session.name,
@@ -116,7 +133,11 @@ internal class JdbcSessionManagementAdapter(
                 Timestamp.from(session.startsAt),
                 Timestamp.from(session.endsAt),
                 session.location?.name,
-                stored.locationUrl.takeIf { !locationChanged && !typeChanged },
+                stored.locationUrl.takeIf { stored.locationName == session.location?.name && !typeChanged },
+                session.location?.roadAddress,
+                session.location?.latitude,
+                session.location?.longitude,
+                session.location?.detailAddress,
                 id,
                 session.generationId.value,
             )
@@ -196,6 +217,10 @@ internal class JdbcSessionManagementAdapter(
                    s.ends_at,
                    s.location_name,
                    s.location_url,
+                   s.location_road_address,
+                   s.location_latitude,
+                   s.location_longitude,
+                   s.location_detail_address,
                    (code_state.session_id IS NOT NULL) AS attendance_started,
                    COUNT(attendance.id)::int AS total_count,
                    COUNT(attendance.id) FILTER (WHERE attendance.presence_status = 'PRESENT')::int AS present_count,
@@ -211,7 +236,9 @@ internal class JdbcSessionManagementAdapter(
             WHERE s.generation_id = ?
               AND s.deleted_at IS NULL
             GROUP BY s.id, s.generation_id, s.name, s.session_type, s.starts_at, s.ends_at,
-                     s.location_name, s.location_url, code_state.session_id
+                     s.location_name, s.location_url, s.location_road_address,
+                     s.location_latitude, s.location_longitude, s.location_detail_address,
+                     code_state.session_id
             ORDER BY s.starts_at, s.id
             """.trimIndent(),
             sessionRowMapper,
@@ -273,7 +300,14 @@ internal class JdbcSessionManagementAdapter(
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
                     location = resultSet.getString("location_name")?.let {
-                        SessionLocation(it, resultSet.getString("location_url"))
+                        SessionLocation(
+                            name = it,
+                            url = resultSet.getString("location_url"),
+                            roadAddress = resultSet.getString("location_road_address"),
+                            latitude = resultSet.getBigDecimal("location_latitude"),
+                            longitude = resultSet.getBigDecimal("location_longitude"),
+                            detailAddress = resultSet.getString("location_detail_address"),
+                        )
                     },
                 ),
                 attendanceStarted = resultSet.getBoolean("attendance_started"),
@@ -292,6 +326,10 @@ internal class JdbcSessionManagementAdapter(
         val endsAt: java.time.Instant,
         val locationName: String?,
         val locationUrl: String?,
+        val locationRoadAddress: String?,
+        val locationLatitude: java.math.BigDecimal?,
+        val locationLongitude: java.math.BigDecimal?,
+        val locationDetailAddress: String?,
         val attendanceClosed: Boolean,
     )
 }

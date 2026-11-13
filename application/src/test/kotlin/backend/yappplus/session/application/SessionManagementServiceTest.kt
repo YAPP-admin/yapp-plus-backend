@@ -10,6 +10,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import java.time.LocalDate
 import java.time.LocalTime
+import java.math.BigDecimal
 
 class SessionManagementServiceTest : FunSpec({
     test("기수의 전체 세션을 유형별로 필터링하고 출결 요약을 반환한다") {
@@ -94,11 +95,15 @@ class SessionManagementServiceTest : FunSpec({
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
         service.update(UpdateSessionCommand(GenerationId(1), SessionId(9), "  변경 세션  ", "  새 장소  ",
-            LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR))
+            LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR,
+            "  서울특별시 강남구 테헤란로 123  ", BigDecimal("37.50123456"), BigDecimal("127.03924574")))
 
         port.updatedSession?.id shouldBe SessionId(9)
         port.updatedSession?.name shouldBe "변경 세션"
         port.updatedSession?.location?.name shouldBe "새 장소"
+        port.updatedSession?.location?.roadAddress shouldBe "서울특별시 강남구 테헤란로 123"
+        port.updatedSession?.location?.latitude shouldBe BigDecimal("37.5012346")
+        port.updatedSession?.location?.longitude shouldBe BigDecimal("127.0392457")
         port.updatedSession?.startsAt shouldBe LocalDate.of(2026, 10, 17).atTime(14, 0)
             .atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant()
     }
@@ -109,8 +114,45 @@ class SessionManagementServiceTest : FunSpec({
 
         shouldThrow<SessionUpdateConflictException> {
             service.update(UpdateSessionCommand(GenerationId(1), SessionId(9), "세션", "장소",
-                LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR))
+                LocalDate.of(2026, 10, 17), LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR,
+                "주소", BigDecimal.ZERO, BigDecimal.ZERO))
         }
+    }
+
+    test("REGULAR 생성과 기존 세션 수정에 새 도로명주소와 좌표를 요구한다") {
+        val service = SessionManagementService(FakeSessionPort(), ImmediateSessionTransactionRunner())
+        val valid = CreateSessionCommand(GenerationId(1), "세션", "장소", LocalDate.of(2026, 10, 17),
+            LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR)
+        shouldThrow<IllegalArgumentException> { service.create(valid) }
+        shouldThrow<IllegalArgumentException> {
+            service.update(UpdateSessionCommand(GenerationId(1), SessionId(1), "세션", "장소",
+                valid.date, valid.startTime, valid.endTime, SessionType.REGULAR))
+        }
+        shouldThrow<IllegalArgumentException> {
+            service.create(valid.copy(roadAddress = "주소", latitude = BigDecimal.ZERO))
+        }
+    }
+
+    test("좌표 범위는 반올림 전에 검사하고 유효한 긴 소수는 7자리로 저장한다") {
+        val port = FakeSessionPort()
+        val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
+        val valid = CreateSessionCommand(GenerationId(1), "세션", "장소", LocalDate.of(2026, 10, 17),
+            LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.REGULAR,
+            "주소", BigDecimal("37.123456789"), BigDecimal("127.123456789"))
+        service.create(valid)
+        port.insertedSession?.location?.latitude shouldBe BigDecimal("37.1234568")
+        port.insertedSession?.location?.longitude shouldBe BigDecimal("127.1234568")
+        shouldThrow<IllegalArgumentException> { service.create(valid.copy(latitude = BigDecimal("90.000000001"))) }
+        shouldThrow<IllegalArgumentException> { service.create(valid.copy(longitude = BigDecimal("180.000000001"))) }
+    }
+
+    test("TEAM은 모든 장소 속성을 거절한다") {
+        val service = SessionManagementService(FakeSessionPort(), ImmediateSessionTransactionRunner())
+        val team = CreateSessionCommand(GenerationId(1), "팀 세션", null, LocalDate.of(2026, 10, 18),
+            LocalTime.of(14, 0), LocalTime.of(18, 0), SessionType.TEAM)
+        service.create(team)
+        shouldThrow<IllegalArgumentException> { service.create(team.copy(roadAddress = "주소")) }
+        shouldThrow<IllegalArgumentException> { service.create(team.copy(detailAddress = "2층")) }
     }
 })
 
@@ -125,9 +167,13 @@ private class FakeSessionPort(
     private val updateResult: UpdateSessionResult = UpdateSessionResult.UPDATED,
 ) : SessionManagementPort {
     var updatedSession: GenerationSession? = null
+    var insertedSession: GenerationSession? = null
     override fun generationExists(generationId: GenerationId): Boolean = true
 
-    override fun insert(session: GenerationSession): SessionId = SessionId(1)
+    override fun insert(session: GenerationSession): SessionId {
+        insertedSession = session
+        return SessionId(1)
+    }
 
     override fun update(session: GenerationSession): UpdateSessionResult {
         updatedSession = session

@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.LocalDate
 import java.time.LocalTime
+import java.math.BigDecimal
 
 @WebMvcTest(
     controllers = [SessionController::class],
@@ -57,11 +58,13 @@ internal class SessionControllerTest @Autowired constructor(
             post("/api/admin/generations/33/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    """{"name":"정기 세션","location":"강남 모임 공간","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}""",
+                    """{"name":"정기 세션","location":"강남 모임 공간","roadAddress":"도로명주소","latitude":37.123456789,"longitude":127.123456789,"detailAddress":"2층","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}""",
                 ),
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.sessionId").value(42))
+        (createSessionUseCase as SessionUseCaseStub).lastCreate?.roadAddress shouldBe "도로명주소"
+        (createSessionUseCase as SessionUseCaseStub).lastCreate?.latitude shouldBe BigDecimal("37.123456789")
     }
 
     test("TEAM 세션은 location 없이 등록 요청할 수 있다") {
@@ -83,6 +86,8 @@ internal class SessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.totalCount").value(1))
             .andExpect(jsonPath("$.allCount").value(1))
             .andExpect(jsonPath("$.sessions[0].attendanceSummary.status").value("NOT_STARTED"))
+            .andExpect(jsonPath("$.sessions[0].roadAddress").value("도로명주소"))
+            .andExpect(jsonPath("$.sessions[0].latitude").value(37.1234568))
     }
 
     test("세션 삭제는 204를 반환한다") {
@@ -94,10 +99,11 @@ internal class SessionControllerTest @Autowired constructor(
         mockMvc.perform(
             put("/api/admin/generations/33/sessions/42")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"name":"변경 세션","location":"새 장소","date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""),
+                .content("""{"name":"변경 세션","location":"새 장소","roadAddress":"새 도로명주소","latitude":37.5,"longitude":127.0,"date":"2026-10-17","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""),
         ).andExpect(status().isNoContent)
         (updateSessionUseCase as SessionUseCaseStub).lastUpdate?.sessionId shouldBe SessionId(42)
         (updateSessionUseCase as SessionUseCaseStub).lastUpdate?.name shouldBe "변경 세션"
+        (updateSessionUseCase as SessionUseCaseStub).lastUpdate?.roadAddress shouldBe "새 도로명주소"
     }
 
     test("출결 자료와 충돌하는 세션 수정은 409와 수정 충돌 코드를 반환한다") {
@@ -153,8 +159,10 @@ internal class SessionUseCaseStub : CreateSessionUseCase, UpdateSessionUseCase, 
     var createFailure: RuntimeException? = null
     var updateFailure: RuntimeException? = null
     var lastUpdate: UpdateSessionCommand? = null
+    var lastCreate: CreateSessionCommand? = null
 
     override fun create(command: CreateSessionCommand): SessionId {
+        lastCreate = command
         createFailure?.let { throw it }
         return SessionId(42)
     }
@@ -185,6 +193,10 @@ internal class SessionUseCaseStub : CreateSessionUseCase, UpdateSessionUseCase, 
                     absentCount = 0,
                     undecidedCount = 0,
                 ),
+                roadAddress = "도로명주소",
+                latitude = BigDecimal("37.1234568"),
+                longitude = BigDecimal("127.1234568"),
+                detailAddress = "2층",
             ),
         ),
     )

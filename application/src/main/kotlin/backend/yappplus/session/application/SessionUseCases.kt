@@ -9,6 +9,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.DayOfWeek
 import java.time.ZoneId
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 data class CreateSessionCommand(
     val generationId: GenerationId,
@@ -18,6 +20,10 @@ data class CreateSessionCommand(
     val startTime: LocalTime,
     val endTime: LocalTime,
     val type: SessionType,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 )
 
 data class UpdateSessionCommand(
@@ -29,6 +35,10 @@ data class UpdateSessionCommand(
     val startTime: LocalTime,
     val endTime: LocalTime,
     val type: SessionType,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 )
 
 data class SessionListQuery(
@@ -58,6 +68,10 @@ data class SessionView(
     val endTime: LocalTime,
     val type: SessionType,
     val attendanceSummary: SessionAttendanceSummary,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 )
 
 data class SessionListView(
@@ -104,7 +118,8 @@ class SessionManagementService(
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
             endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
-            location = command.location?.trim()?.takeIf(String::isNotBlank)?.let(::SessionLocation),
+            location = toLocation(command.type, command.location, command.roadAddress, command.latitude,
+                command.longitude, command.detailAddress),
         )
         return transactionRunner.required { port.insert(session) }
     }
@@ -133,7 +148,8 @@ class SessionManagementService(
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
             endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
-            location = command.location?.trim()?.takeIf(String::isNotBlank)?.let(::SessionLocation),
+            location = toLocation(command.type, command.location, command.roadAddress, command.latitude,
+                command.longitude, command.detailAddress),
         )
         when (transactionRunner.required { port.update(session) }) {
             UpdateSessionResult.UPDATED -> Unit
@@ -165,6 +181,10 @@ class SessionManagementService(
             sessionId = requireNotNull(session.id),
             name = session.name,
             location = session.location?.name,
+            roadAddress = session.location?.roadAddress,
+            latitude = session.location?.latitude,
+            longitude = session.location?.longitude,
+            detailAddress = session.location?.detailAddress,
             date = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalDate(),
             startTime = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             endTime = session.endsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
@@ -176,6 +196,35 @@ class SessionManagementService(
                 absentCount = counts.second[1],
                 undecidedCount = counts.second[2],
             ),
+        )
+    }
+
+    private fun toLocation(
+        type: SessionType,
+        name: String?,
+        roadAddress: String?,
+        latitude: BigDecimal?,
+        longitude: BigDecimal?,
+        detailAddress: String?,
+    ): SessionLocation? {
+        if (type == SessionType.TEAM) {
+            require(name == null && roadAddress == null && latitude == null && longitude == null && detailAddress == null) {
+                "Team sessions must not have a location."
+            }
+            return null
+        }
+        require(roadAddress != null && latitude != null && longitude != null) {
+            "Regular sessions require a road address and coordinates."
+        }
+        require(latitude.abs() <= BigDecimal("90") && longitude.abs() <= BigDecimal("180")) {
+            "Session coordinates are outside the valid range."
+        }
+        return SessionLocation(
+            name = requireNotNull(name).trim(),
+            roadAddress = roadAddress.trim(),
+            latitude = latitude.setScale(7, RoundingMode.HALF_UP),
+            longitude = longitude.setScale(7, RoundingMode.HALF_UP),
+            detailAddress = detailAddress?.trim(),
         )
     }
 

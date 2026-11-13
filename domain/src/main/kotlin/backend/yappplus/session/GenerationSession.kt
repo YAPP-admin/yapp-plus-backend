@@ -2,6 +2,7 @@ package backend.yappplus.session
 
 import backend.yappplus.user.GenerationId
 import java.net.URI
+import java.math.BigDecimal
 import java.time.Instant
 
 @JvmInline
@@ -19,6 +20,10 @@ enum class SessionType {
 data class SessionLocation(
     val name: String,
     val url: String? = null,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 ) {
     init {
         require(name.isNotBlank()) { "Session location name must not be blank." }
@@ -29,11 +34,34 @@ data class SessionLocation(
             require(url.length <= MAX_URL_LENGTH) { "Session location URL must be $MAX_URL_LENGTH characters or fewer." }
             requireUrl(url)
         }
+        require(
+            (roadAddress == null && latitude == null && longitude == null && detailAddress == null) ||
+                (roadAddress != null && latitude != null && longitude != null)
+        ) { "Session location address and coordinates must be provided together." }
+        if (roadAddress != null) {
+            require(roadAddress.isNotBlank() && roadAddress.length <= MAX_ADDRESS_LENGTH) {
+                "Session road address must be non-blank and $MAX_ADDRESS_LENGTH characters or fewer."
+            }
+        }
+        if (detailAddress != null) {
+            require(detailAddress.isNotBlank() && detailAddress.length <= MAX_ADDRESS_LENGTH) {
+                "Session detail address must be non-blank and $MAX_ADDRESS_LENGTH characters or fewer."
+            }
+        }
+        if (latitude != null) requireCoordinate(latitude, "latitude", "90")
+        if (longitude != null) requireCoordinate(longitude, "longitude", "180")
     }
 
     private companion object {
         const val MAX_NAME_LENGTH = 200
         const val MAX_URL_LENGTH = 2_048
+        const val MAX_ADDRESS_LENGTH = 255
+
+        fun requireCoordinate(value: BigDecimal, label: String, maximum: String) {
+            require(value.abs() <= BigDecimal(maximum)) {
+                "Session $label must be within ±$maximum."
+            }
+        }
 
         fun requireUrl(value: String) {
             val uri = runCatching { URI(value) }.getOrNull()

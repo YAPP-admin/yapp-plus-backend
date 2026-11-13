@@ -287,12 +287,18 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
     "date": "2026-10-24",
     "startTime": "14:00:00",
     "location": "DMC 첨단산업센터",
+    "roadAddress": "서울특별시 마포구 월드컵북로 396",
+    "latitude": 37.5823741,
+    "longitude": 126.8864512,
+    "detailAddress": "2층",
     "attendanceStatus": "NOT_OPEN"
   }
 }
 ```
 
 돌아오는 토요일에 세션이 없으면 다음처럼 `session: null`을 반환한다.
+
+세션 객체의 `location`은 기존 장소명 문자열이다. `roadAddress`, `latitude`, `longitude`, `detailAddress`는 항상 응답에 존재하며 기존 REGULAR의 미등록 값과 TEAM 세션에서는 null이다. 좌표는 저장된 소수점 7자리 값이다.
 
 ```json
 {
@@ -333,6 +339,10 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
       "date": "2026-10-24",
       "dayOfWeek": "SATURDAY",
       "location": "DMC 첨단산업센터",
+      "roadAddress": "서울특별시 마포구 월드컵북로 396",
+      "latitude": 37.5823741,
+      "longitude": 126.8864512,
+      "detailAddress": "2층",
       "startTime": "14:00:00",
       "endTime": "18:00:00",
       "type": "REGULAR"
@@ -343,6 +353,10 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
       "date": "2026-10-31",
       "dayOfWeek": "SATURDAY",
       "location": null,
+      "roadAddress": null,
+      "latitude": null,
+      "longitude": null,
+      "detailAddress": null,
       "startTime": "13:00:00",
       "endTime": "18:00:00",
       "type": "TEAM"
@@ -350,6 +364,8 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
   ]
 }
 ```
+
+각 세션의 `location`은 기존 장소명 문자열이다. 새 네 필드는 항상 포함되며 기존 REGULAR의 미등록 값과 TEAM 세션에서는 null이다.
 
 - `200 OK`: 현재 기수와 전체 세션 목록. 세션이 없으면 `sessions: []`
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
@@ -816,6 +832,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 {
   "name": "정기 세션",
   "location": "강남 모임 공간",
+  "roadAddress": "서울특별시 강남구 테헤란로 123",
+  "latitude": 37.5012346,
+  "longitude": 127.0392457,
+  "detailAddress": "3층",
   "date": "2026-10-17",
   "startTime": "14:00",
   "endTime": "18:00",
@@ -823,10 +843,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 }
 ```
 
-날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `REGULAR` 또는 `TEAM`이다. `REGULAR`은 text 장소가 필수이고 `TEAM`은 `location: null`이어야 한다.
+날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `REGULAR` 또는 `TEAM`이다. `REGULAR`은 기존 장소명 문자열 `location`과 `roadAddress`(도로명주소, 최대 255자), `latitude`(-90~90), `longitude`(-180~180)가 필수이고 `detailAddress`(최대 255자)는 선택이다. `TEAM`은 이 다섯 필드가 모두 null이거나 생략되어야 한다. 유효한 좌표 원값의 범위를 먼저 검사한 뒤 소수점 7자리로 HALF_UP 반올림하여 저장·응답한다. 서버는 주소·좌표의 실제 일치 여부나 사용자 현재 위치를 판정하지 않는다.
 
 - `201 Created`: `{ "sessionId": 1 }`
-- `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
+- `400 INVALID_SESSION_REQUEST`: 이름·장소명·도로명주소·좌표 누락/범위·TEAM 장소 입력·기간·enum·날짜·시간 오류
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
@@ -836,10 +856,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 
 `PUT /api/admin/generations/{generationId}/sessions/{sessionId}`
 
-세션 등록과 동일한 JSON 본문 (`name`, `location`, `date`, `startTime`, `endTime`, `type`)을 모두 보내 전체 덮어쓴다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소는 출결 진행 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
+세션 등록과 동일한 JSON 본문 (`name`, `location`, `roadAddress`, `latitude`, `longitude`, `detailAddress`, `date`, `startTime`, `endTime`, `type`)으로 전체 덮어쓴다. 기존 REGULAR 세션도 수정할 때 도로명주소·좌표가 필수이며 서버가 기존 값을 추정하지 않는다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소의 모든 속성은 출결 진행·마감 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
 
 - `204 No Content`: 수정 성공. 응답 body 없음
-- `400 INVALID_SESSION_REQUEST`: 이름·장소·기간·enum·날짜·시간 오류
+- `400 INVALID_SESSION_REQUEST`: 생성과 동일한 입력 오류
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
 - `409 SESSION_UPDATE_CONFLICT`: 출결 자료나 마감 상태로 인해 요청한 시각·유형 변경 불가
@@ -863,6 +883,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
       "sessionId": 1,
       "name": "정기 세션",
       "location": "강남 모임 공간",
+      "roadAddress": "서울특별시 강남구 테헤란로 123",
+      "latitude": 37.5012346,
+      "longitude": 127.0392457,
+      "detailAddress": "3층",
       "date": "2026-10-17",
       "startTime": "14:00:00",
       "endTime": "18:00:00",
@@ -879,7 +903,7 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 }
 ```
 
-`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 출석 코드가 없는 `NOT_STARTED`, 출석 코드가 발급된 `STARTED` 중 하나다. `TEAM`의 `location`은 null이다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
+`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 출석 코드가 없는 `NOT_STARTED`, 출석 코드가 발급된 `STARTED` 중 하나다. `TEAM`의 장소 필드 다섯 개는 모두 null이다. 기존 REGULAR 세션은 `location`을 유지하고 미등록된 신규 네 필드는 null이다. 신규 네 응답 필드는 항상 존재하지만 null일 수 있다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
 
 - `200 OK`: 목록 응답
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효

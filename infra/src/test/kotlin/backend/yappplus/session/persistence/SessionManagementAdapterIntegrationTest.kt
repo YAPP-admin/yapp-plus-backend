@@ -42,6 +42,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.sql.Timestamp
+import java.math.BigDecimal
+import org.springframework.dao.DataIntegrityViolationException
 
 @SpringBootTest(
     classes = [SessionManagementAdapterIntegrationTestApplication::class],
@@ -60,6 +62,86 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     private val reports: AttendanceReportCommandPort,
     private val photos: TeamPhotoPort,
 ) : BehaviorSpec({
+    given("도로명주소와 좌표가 있는 REGULAR 세션") {
+        val generationId = insertGeneration(jdbcTemplate, 250)
+        val original = GenerationSession(
+            generationId = GenerationId(generationId), name = "장소 정보 세션", type = SessionType.REGULAR,
+            startsAt = Instant.parse("2026-11-14T05:00:00Z"), endsAt = Instant.parse("2026-11-14T09:00:00Z"),
+            location = SessionLocation("장소명", "https://example.com/location", "도로명주소",
+                BigDecimal("37.1234568"), BigDecimal("127.1234568"), "2층"),
+        )
+        val sessionId = transactionRunner.required { port.insert(original) }
+
+        then("네 속성과 기존 URL을 정밀도 손실 없이 저장하고 복원한다") {
+            val found = port.findActive(GenerationId(generationId)).single().session.location!!
+            found.name shouldBe "장소명"
+            found.url shouldBe "https://example.com/location"
+            found.roadAddress shouldBe "도로명주소"
+            found.latitude shouldBe BigDecimal("37.1234568")
+            found.longitude shouldBe BigDecimal("127.1234568")
+            found.detailAddress shouldBe "2층"
+        }
+
+        then("출석 마감 뒤 장소명은 그대로 두고 좌표와 상세주소만 바꾸어도 수정한다") {
+            jdbcTemplate.update("UPDATE sessions SET attendance_closed_at = now() WHERE id = ?", sessionId.value)
+            val changed = original.copy(id = sessionId, location = original.location!!.copy(
+                latitude = BigDecimal("37.7654321"), detailAddress = "3층"))
+            transactionRunner.required { port.update(changed) } shouldBe UpdateSessionResult.UPDATED
+            val found = port.findActive(GenerationId(generationId)).single().session.location!!
+            found.latitude shouldBe BigDecimal("37.7654321")
+            found.detailAddress shouldBe "3층"
+            found.url shouldBe "https://example.com/location"
+        }
+
+        then("장소명은 그대로 두고 도로명주소만 바꾸어도 저장하고 URL을 유지한다") {
+            val stored = port.findActive(GenerationId(generationId)).single().session
+            val changed = stored.copy(location = stored.location!!.copy(roadAddress = "새 도로명주소"))
+            transactionRunner.required { port.update(changed) } shouldBe UpdateSessionResult.UPDATED
+            val found = port.findActive(GenerationId(generationId)).single().session.location!!
+            found.roadAddress shouldBe "새 도로명주소"
+            found.url shouldBe "https://example.com/location"
+        }
+
+        then("DB는 TEAM 장소와 불완전한 REGULAR 주소 묶음을 거절한다") {
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update("UPDATE sessions SET session_type = 'TEAM' WHERE id = ?", sessionId.value)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update("UPDATE sessions SET location_longitude = NULL WHERE id = ?", sessionId.value)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update("UPDATE sessions SET location_latitude = 91 WHERE id = ?", sessionId.value)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update("UPDATE sessions SET location_detail_address = ' ' WHERE id = ?", sessionId.value)
+            }
+        }
+    }
+
+    given("새 주소 값이 없는 기존 REGULAR 세션") {
+        val generationId = insertGeneration(jdbcTemplate, 251)
+        val sessionId = jdbcTemplate.queryForObject(
+            """INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at, location_name, location_url)
+               VALUES (?, '기존 세션', 'REGULAR', ?, ?, '기존 장소', 'https://example.com/old') RETURNING id""",
+            Long::class.java, generationId, Timestamp.from(Instant.parse("2026-11-21T05:00:00Z")),
+            Timestamp.from(Instant.parse("2026-11-21T09:00:00Z")),
+        )!!
+        then("기존 장소명과 URL을 보존하고 신규 네 값은 null로 복원한다") {
+            val location = port.findActive(GenerationId(generationId)).single().session.location!!
+            location.name shouldBe "기존 장소"
+            location.url shouldBe "https://example.com/old"
+            location.roadAddress shouldBe null
+            location.latitude shouldBe null
+            location.longitude shouldBe null
+            location.detailAddress shouldBe null
+        }
+        then("레거시 행에 상세주소만 채우는 DB 쓰기는 거절한다") {
+            shouldThrow<DataIntegrityViolationException> {
+                jdbcTemplate.update("UPDATE sessions SET location_detail_address = '2층' WHERE id = ?", sessionId)
+            }
+        }
+    }
+
     given("기수에 등록된 세션") {
         val generationId = insertGeneration(jdbcTemplate, 201)
         val sessionId = transactionRunner.required {

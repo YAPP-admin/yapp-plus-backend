@@ -11,6 +11,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import java.math.BigDecimal
 
 enum class CurrentWeekAttendanceStatus {
     NOT_ELIGIBLE,
@@ -31,6 +32,10 @@ data class CurrentWeekSessionDetailView(
     val startTime: LocalTime,
     val location: String?,
     val attendanceStatus: CurrentWeekAttendanceStatus,
+    val roadAddress: String? = null,
+    val latitude: BigDecimal? = null,
+    val longitude: BigDecimal? = null,
+    val detailAddress: String? = null,
 )
 
 fun interface FindCurrentWeekSessionUseCase {
@@ -83,6 +88,10 @@ class CurrentWeekSessionService(
                 date = startsAt.toLocalDate(),
                 startTime = startsAt.toLocalTime(),
                 location = session.location?.name,
+                roadAddress = session.location?.roadAddress,
+                latitude = session.location?.latitude,
+                longitude = session.location?.longitude,
+                detailAddress = session.location?.detailAddress,
                 attendanceStatus = attendanceStatus,
             ),
         )

@@ -34,6 +34,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
+import java.math.BigDecimal
 
 @WebMvcTest(controllers = [CurrentWeekSessionController::class])
 @Import(CurrentWeekSessionControllerTestConfiguration::class)
@@ -60,6 +61,8 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.session.date").value("2026-10-24"))
             .andExpect(jsonPath("$.session.startTime").value("14:00:00"))
             .andExpect(jsonPath("$.session.location").value("DMC 첨단산업센터"))
+            .andExpect(jsonPath("$.session.roadAddress").value("도로명주소"))
+            .andExpect(jsonPath("$.session.latitude").value(37.1234568))
             .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
     }
 
@@ -196,5 +199,9 @@ private fun weeklySessionView(status: CurrentWeekAttendanceStatus): CurrentWeekS
         startTime = LocalTime.of(14, 0),
         location = "DMC 첨단산업센터",
         attendanceStatus = status,
+        roadAddress = "도로명주소",
+        latitude = BigDecimal("37.1234568"),
+        longitude = BigDecimal("127.1234568"),
+        detailAddress = "2층",
     ),
 )
