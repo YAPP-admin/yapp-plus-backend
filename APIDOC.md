@@ -184,6 +184,7 @@
 | `DELETE` | `/api/users/me` | 계정·동아리 통합 탈퇴 |
 | `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
+| `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
@@ -819,6 +820,27 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 성공하면 현재 토큰만 폐기하고 `204 No Content`를 반환한다.
 
 Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하지 않으며 DBA가 [Staff 계정 DB 운영 절차](docs/runbooks/staff-account-management.md)에 따라 수행한다.
+
+## 어드민 전체 기수 선택 목록
+
+`GET /api/admin/generations`
+
+`Authorization: Bearer <staff-access-token>`이 필요하다. STAFF는 기수 소속 제한 없이 **과거·현재·미래 전체 기수**를 조회한다. 기수 번호(`generationNumber`)·ID 내림차순으로 정렬하며, 생성일이나 활동 기간으로 필터링하지 않는다. 요청 body·query·cookie와 페이지네이션은 없다. 클라이언트는 첫 항목을 기본 기수로 선택하고 `generationId`를 세션·회원 등 다른 어드민 API에 전달한다.
+
+```json
+{
+  "generations": [
+    { "generationId": 42, "generationNumber": 29, "generationName": "29기" },
+    { "generationId": 31, "generationNumber": 28, "generationName": "28기" }
+  ]
+}
+```
+
+`generations` 및 각 항목의 `generationId`·`generationNumber`·`generationName`은 모두 필수이며 null이 아니다. 등록된 기수가 없으면 `200`과 `{ "generations": [] }`를 반환한다. 별도 response header/cookie는 없다.
+
+- `200 OK`: 전체 기수 목록
+- `401 STAFF_AUTHENTICATION_FAILED`: STAFF 토큰 없음·무효 또는 일반 User 토큰 사용
+- `500 GENERATION_QUERY_FAILED`: 기수 목록 저장소 조회 실패. 내부 원인은 응답에 포함하지 않는다.
 
 ## 어드민 세션 관리
 

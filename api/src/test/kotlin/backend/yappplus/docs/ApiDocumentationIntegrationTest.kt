@@ -69,6 +69,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/roster-candidates",
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
+            "/api/admin/generations",
             "/api/admin/generations/{generationId}/roster-registrations",
             "/api/admin/generations/{generationId}/roster-entries",
             "/api/admin/generations/{generationId}/members",
@@ -118,6 +119,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         paths.forEach { path ->
             check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
         }
+    }
+
+    test("관리자 전체 기수 목록의 STAFF 인증과 필수 응답 오류 계약을 OpenAPI에 반영한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations").path("get")
+        check(operation.path("security").any { it.has("staffBearerAuth") })
+        check(operation.at("/responses/200/content/application~1json/schema/${'$'}ref").asText() ==
+            "#/components/schemas/AdminGenerationListResponse")
+        check(operation.at("/responses/401/description").asText() == "STAFF_AUTHENTICATION_FAILED")
+        check(operation.at("/responses/500/description").asText() == "GENERATION_QUERY_FAILED")
+        check("기수 번호" in operation.path("description").asText())
+        val schemas = document.path("components").path("schemas")
+        check("generations" in schemas.path("AdminGenerationListResponse").path("required").map { it.asText() })
+        val item = schemas.path("AdminGenerationListItemResponse")
+        listOf("generationId", "generationNumber", "generationName").forEach { field ->
+            check(field in item.path("required").map { it.asText() })
+            check(!item.path("properties").path(field).toString().contains("\"null\""))
+        }
+        check("GENERATION_QUERY_FAILED" in schemas.path("ErrorResponse").at("/properties/code/enum").map { it.asText() })
     }
 
     test("Apple native만 활성화하면 browser 시작과 callback은 503이며 redirect와 cookie가 없다") {
