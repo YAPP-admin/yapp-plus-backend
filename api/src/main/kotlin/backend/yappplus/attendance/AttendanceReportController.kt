@@ -38,7 +38,13 @@ internal class AttendanceReportController(
     private val submit: SubmitAttendanceReportUseCase,
 ) {
     @PostMapping
-    @Operation(summary = "이번 주 세션 사전 출결 보고")
+    @Operation(
+        summary = "이번 주 세션 사전 출결 보고",
+        description = "지각·조퇴·결석 보고는 서버 DB 시각이 세션 시작 시각보다 이전이고 출석 미마감일 때만 접수한다. " +
+            "시작 정각부터 또는 조기 마감 후에는 409 ATTENDANCE_REPORT_UNAVAILABLE이다. " +
+            "토요일 종료 시각까지는 당일 세션을 대상으로 하므로 시작 이후 요청을 다음 주로 넘기지 않는다. 종료 후에만 다음 토요일로 연결한다. " +
+            "결석 보고 접수 기한과 감점 인정은 별개이며, 일반 결석 감점은 시작 48시간 전까지 제출한 보고만 인정한다.",
+    )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "보고 제출 성공"),

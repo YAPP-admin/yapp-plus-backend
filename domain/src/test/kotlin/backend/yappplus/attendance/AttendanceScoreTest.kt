@@ -38,6 +38,15 @@ class AttendanceScoreTest : FunSpec({
         AttendanceScore.delta(input(arrivedAt = arrived, leftAt = left, reports = AttendanceReportTimes(arrived, left))) shouldBe -20
     }
 
+    test("결석 접수 기한과 별개로 일반 감점은 시작 48시간 전까지 보고한 경우만 적용한다") {
+        val deadline = start.minusSeconds(48 * 3600)
+        fun absent(at: Instant) = input(arrivedAt = null, status = AttendancePresenceStatus.ABSENT,
+            reports = AttendanceReportTimes(absent = at), closed = true)
+        AttendanceScore.delta(absent(deadline)) shouldBe -12
+        AttendanceScore.delta(absent(deadline.plusNanos(1))) shouldBe -20
+        AttendanceScore.delta(absent(start.minusNanos(1))) shouldBe -20
+    }
+
     test("삼 시간을 초과한 사건은 결석 감점 한 번만 적용한다") {
         val reports = AttendanceReportTimes(absent = start.minusSeconds(48 * 3600))
         AttendanceScore.delta(input(arrivedAt = start.plusSeconds(10801), leftAt = end.minusSeconds(60), reports = reports)) shouldBe -12

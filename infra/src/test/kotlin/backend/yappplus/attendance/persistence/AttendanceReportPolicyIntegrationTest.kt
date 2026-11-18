@@ -3,6 +3,7 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
+import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
@@ -17,62 +18,200 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
+import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @SpringBootTest(classes = [AttendanceReportPolicyTestApp::class], properties = [
     "spring.config.import=classpath:application-db.yml",
     "spring.autoconfigure.exclude=org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
 ])
-@Transactional
 @ApplyExtension(SpringExtension::class)
 internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
     private val reports: AttendanceReportCommandPort,
     private val jdbc: JdbcTemplate,
+    private val time: MutableAttendanceReportTimeSource,
+    private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
-    given("이번 토요일 세션의 PLAYER가 있으면") {
-        val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
-        val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+    val start = Instant.parse("2026-11-21T05:00:00Z")
+    val end = start.plusSeconds(14400)
+    val types = listOf(AttendanceReportType.LATE, AttendanceReportType.EARLY_LEAVE, AttendanceReportType.ABSENT)
+    val tx = TransactionTemplate(transactionManager)
+
+    fun seed(): ReportFixture {
         val generation = jdbc.queryForObject(
-            "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (978, '보고테스트', ?, ?) RETURNING id",
-            Long::class.java, saturday.minusDays(1), saturday.plusDays(1))!!
+            "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (978, '보고테스트', '2026-11-01', '2026-12-31') RETURNING id",
+            Long::class.java)!!
         val session = jdbc.queryForObject(
             "INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at, location_name) VALUES (?, '보고 세션', 'REGULAR', ?, ?, '장소') RETURNING id",
-            Long::class.java, generation, Timestamp.from(saturday.atTime(14, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()), Timestamp.from(saturday.atTime(18, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()))!!
+            Long::class.java, generation, Timestamp.from(start), Timestamp.from(end))!!
         val user = jdbc.queryForObject(
-            "INSERT INTO users(name, phone_number, oidc_provider, oidc_subject) VALUES ('보고자', ?, 'APPLE', ?) RETURNING id",
-            Long::class.java, "+82105555${UUID.randomUUID().hashCode().toUInt().toString().takeLast(4).padStart(4, '0')}", UUID.randomUUID().toString())!!
+            "INSERT INTO users(name, phone_number, oidc_provider, oidc_subject) VALUES ('보고자', '+821055551234', 'APPLE', ?) RETURNING id",
+            Long::class.java, UUID.randomUUID().toString())!!
         val membership = jdbc.queryForObject(
             "INSERT INTO memberships(user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'PLAYER', 'PLAYER', now(), now()) RETURNING id",
             Long::class.java, user, generation)!!
+        return ReportFixture(generation, session, user, membership)
+    }
 
-        `when`("같은 종류의 지각 보고를 다시 제출하면") {
-            reports.submit(UserId(user), AttendanceReportType.LATE, "첫 보고")
-            val newest = reports.submit(UserId(user), AttendanceReportType.LATE, "수정 보고")
-            then("두 이력을 보존하고 최신 보고를 같은 세션에 연결한다") {
-                newest.sessionId.value shouldBe session
-                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id = ? AND membership_id = ? AND report_type = 'LATE'", Long::class.java, session, membership) shouldBe 2L
+    fun isolated(action: (ReportFixture) -> Unit) {
+        tx.executeWithoutResult { status ->
+            try { action(seed()) } finally { status.setRollbackOnly() }
+        }
+    }
+
+    fun count(f: ReportFixture): Long = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM attendance_report_submissions WHERE membership_id = ?", Long::class.java, f.membership)!!
+
+    given("세 종류의 보고와 토요일 세션") {
+        then("시작 직전에는 세 종류 모두 접수하고 최신 보고 이력을 보존한다") {
+            isolated { f ->
+                time.at.set(start.minusNanos(2000))
+                types.forEach { type -> reports.submit(UserId(f.user), type, "첫 보고").sessionId.value shouldBe f.session }
+                time.at.set(start.minusNanos(1000))
+                reports.submit(UserId(f.user), AttendanceReportType.LATE, "수정 보고").submittedAt shouldBe time.at.get()
+                count(f) shouldBe 4L
             }
         }
-        `when`("출석 후 조퇴를 보고하면") {
-            jdbc.update("INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, 'PRESENT', now(), 'CODE')", generation, session, membership)
-            then("조퇴 보고는 접수하고 지각 보고는 거절한다") {
-                reports.submit(UserId(user), AttendanceReportType.EARLY_LEAVE, "조퇴 예정").sessionId.value shouldBe session
-                shouldThrow<AttendanceReportBlockedByCodeAuthenticationException> { reports.submit(UserId(user), AttendanceReportType.LATE, null) }
+
+        listOf("시작 정각" to start, "시작 직후" to start.plusNanos(1000), "진행 중" to start.plusSeconds(3600), "종료 정각" to end)
+            .forEach { (label, at) ->
+                then("$label 에는 다음 주 세션이 있어도 당일 보고를 거절하고 저장하지 않는다") {
+                    isolated { f ->
+                        jdbc.update("INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '다음 주', 'TEAM', ?, ?)",
+                            f.generation, Timestamp.from(start.plusSeconds(604800)), Timestamp.from(end.plusSeconds(604800)))
+                        time.at.set(at)
+                        types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), type, null) } }
+                        count(f) shouldBe 0L
+                    }
+                }
+            }
+
+        then("시작 전 조기 마감이면 세 종류 모두 거절한다") {
+            isolated { f ->
+                time.at.set(start.minusSeconds(60))
+                jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(start.minusSeconds(120)), f.session)
+                types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), type, null) } }
+                count(f) shouldBe 0L
+            }
+        }
+
+        then("당일 종료 이후에만 다음 토요일 세션으로 연결한다") {
+            isolated { f ->
+                val next = jdbc.queryForObject(
+                    "INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '다음 주', 'TEAM', ?, ?) RETURNING id",
+                    Long::class.java, f.generation, Timestamp.from(start.plusSeconds(604800)), Timestamp.from(end.plusSeconds(604800)))!!
+                time.at.set(end.plusNanos(1000))
+                types.forEach { type -> reports.submit(UserId(f.user), type, null).sessionId.value shouldBe next }
+            }
+        }
+
+        then("출석 인증 뒤에도 시작 전이면 조퇴 보고만 허용한다") {
+            isolated { f ->
+                time.at.set(start.minusSeconds(60))
+                jdbc.update("INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, 'PRESENT', ?, 'CODE')",
+                    f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(120)))
+                reports.submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, "조퇴 예정").sessionId.value shouldBe f.session
+                listOf(AttendanceReportType.LATE, AttendanceReportType.ABSENT).forEach { type ->
+                    shouldThrow<AttendanceReportBlockedByCodeAuthenticationException> { reports.submit(UserId(f.user), type, null) }
+                }
+                time.at.set(start)
+                shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, null) }
+            }
+        }
+
+        then("마감을 취소해도 세션이 시작했으면 보고를 허용하지 않는다") {
+            isolated { f ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(start.minusSeconds(120)), f.session)
+                jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ?", f.session)
+                time.at.set(start)
+                shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), AttendanceReportType.ABSENT, null) }
+                count(f) shouldBe 0L
+            }
+        }
+
+        then("운영 DB 시각 구현은 실제 clock_timestamp 범위의 시각을 반환한다") {
+            val before = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+            val actual = PostgresAttendanceReportTimeSource(jdbc).now()
+            val after = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+            check(actual >= before && actual <= after)
+        }
+    }
+
+    given("다른 트랜잭션이 보고에 필요한 행 잠금을 먼저 보유하면") {
+        listOf("세션 시작 경과", "세션 마감", "소속 잠금 중 시작 경과", "출결 잠금 중 시작 경과").forEach { scenario ->
+            then("$scenario 시 대기 종료 후 다시 판단해 보고를 저장하지 않는다") {
+                val fixture = tx.execute { seed() }!!
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    if (scenario.startsWith("출결")) tx.executeWithoutResult {
+                        jdbc.update("INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, 'PRESENT', ?, 'CODE')",
+                            fixture.generation, fixture.session, fixture.membership, Timestamp.from(start.minusSeconds(120)))
+                    }
+                    time.at.set(start.minusSeconds(60))
+                    val pid = CompletableFuture<Int>()
+                    lateinit var pending: java.util.concurrent.Future<Throwable?>
+                    tx.executeWithoutResult {
+                        when {
+                            scenario.startsWith("소속") -> jdbc.queryForObject("SELECT id FROM memberships WHERE id = ? FOR UPDATE", Long::class.java, fixture.membership)
+                            scenario.startsWith("출결") -> jdbc.queryForObject("SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE", Long::class.java, fixture.session, fixture.membership)
+                            else -> jdbc.queryForObject("SELECT id FROM sessions WHERE id = ? FOR UPDATE", Long::class.java, fixture.session)
+                        }
+                        pending = executor.submit<Throwable?> {
+                            runCatching {
+                                tx.executeWithoutResult {
+                                    pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!)
+                                    reports.submit(UserId(fixture.user), AttendanceReportType.EARLY_LEAVE, null)
+                                }
+                            }.exceptionOrNull()
+                        }
+                        val waiter = pid.get(5, TimeUnit.SECONDS)
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (jdbc.queryForObject("SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean::class.java, waiter) != true) {
+                            check(System.nanoTime() < deadline) { "보고 트랜잭션이 행 잠금을 기다리지 않았습니다." }
+                            Thread.sleep(10)
+                        }
+                        if (scenario == "세션 마감") {
+                            jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(time.at.get()), fixture.session)
+                        } else time.at.set(start)
+                    }
+                    check(pending.get(10, TimeUnit.SECONDS) is AttendanceReportWindowClosedException)
+                    count(fixture) shouldBe 0L
+                } finally {
+                    executor.shutdownNow()
+                    check(executor.awaitTermination(10, TimeUnit.SECONDS))
+                    tx.executeWithoutResult {
+                        jdbc.update("DELETE FROM attendance_report_submissions WHERE membership_id = ?", fixture.membership)
+                        jdbc.update("DELETE FROM attendance_records WHERE membership_id = ?", fixture.membership)
+                        jdbc.update("DELETE FROM memberships WHERE id = ?", fixture.membership)
+                        jdbc.update("DELETE FROM users WHERE id = ?", fixture.user)
+                        jdbc.update("DELETE FROM sessions WHERE generation_id = ?", fixture.generation)
+                        jdbc.update("DELETE FROM generations WHERE id = ?", fixture.generation)
+                    }
+                }
             }
         }
     }
 })
+
+private data class ReportFixture(val generation: Long, val session: Long, val user: Long, val membership: Long)
+
+internal class MutableAttendanceReportTimeSource : AttendanceReportTimeSource {
+    val at = AtomicReference(Instant.parse("2026-11-20T04:00:00Z"))
+    override fun now(): Instant = at.get()
+}
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
 @Import(PostgresAttendanceReportCommandAdapter::class)
 internal class AttendanceReportPolicyTestApp {
     @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
+    @Bean fun timeSource() = MutableAttendanceReportTimeSource()
 }

@@ -416,6 +416,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     JdbcSessionManagementAdapter::class,
     SpringSessionTransactionRunner::class,
     backend.yappplus.attendance.persistence.PostgresAttendanceReportCommandAdapter::class,
+    backend.yappplus.attendance.persistence.PostgresAttendanceReportTimeSource::class,
     backend.yappplus.attendance.persistence.PostgresTeamAttendancePhotoAdapter::class,
 )
 internal class SessionManagementAdapterIntegrationTestApplication {

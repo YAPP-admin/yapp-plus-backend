@@ -480,6 +480,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
+    test("사전 보고의 시작 전 접수와 마감 거절 및 결석 48시간 기준을 OpenAPI에 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val report = document.path("paths").path("/api/attendance-reports").path("post")
+        val description = report.path("description").asText()
+        listOf("세션 시작 시각보다 이전", "출석 미마감", "시작 정각", "48시간", "종료 후에만").forEach { check(it in description) }
+        check("ATTENDANCE_REPORT_UNAVAILABLE" in report.path("responses").path("409").path("description").asText())
+    }
+
     test("세션 생성과 수정의 전역 비활성 503 및 오류 코드를 OpenAPI에서 제거한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         listOf(
