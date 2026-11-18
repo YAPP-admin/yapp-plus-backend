@@ -48,8 +48,8 @@ data class CurrentWeekSessionDetailResponse(
     @field:Schema(description = "세션 장소. 팀 세션이면 null", example = "DMC 첨단산업센터", nullable = true)
     val location: String?,
     @field:Schema(
-        description = "출석 UI 상태. 현재 기수 PLAYER 아님, 시간 전/종료 후, 출석 가능",
-        allowableValues = ["NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE"],
+        description = "출석 UI 상태. PLAYER 아님(NOT_ELIGIBLE)을 먼저 판정하고, 현재 체크인 기록이 있으면 시간과 관계없이 CHECKED_IN, 미인증이면 NOT_OPEN 또는 AVAILABLE이다. 인증 완료이며 정상 출석·점수 판정과는 다르다.",
+        allowableValues = ["NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN"],
     )
     val attendanceStatus: CurrentWeekAttendanceStatusResponse,
     @field:Schema(description = "도로명주소. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
@@ -66,6 +66,7 @@ enum class CurrentWeekAttendanceStatusResponse {
     NOT_ELIGIBLE,
     NOT_OPEN,
     AVAILABLE,
+    CHECKED_IN,
 }
 
 @RestController
@@ -77,7 +78,7 @@ class CurrentWeekSessionController(
 ) {
     @Operation(
         summary = "이번 주 세션 조회",
-        description = "현재 활동 중인 기수의 돌아오는 토요일 세션과 로그인 사용자의 출석 UI 상태를 조회한다.",
+        description = "현재 활동 중인 기수의 돌아오는 토요일 세션과 로그인 사용자의 출석 UI 상태를 조회한다. 현재 기수 PLAYER가 아니면 NOT_ELIGIBLE, 본인의 현재 체크인 기록이 있으면 CHECKED_IN을 우선 반환하며 세션 종료 후에도 유지한다. TEAM 사진 제출만으로는 완료가 아니며 운영진 승인 등으로 체크인 기록이 생성되어야 한다.",
     )
     @ApiResponses(
         value = [

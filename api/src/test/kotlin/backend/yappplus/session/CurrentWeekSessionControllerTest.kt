@@ -66,6 +66,14 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
     }
 
+    test("기존 세 상태와 CHECKED_IN을 이름 그대로 직렬화한다") {
+        CurrentWeekAttendanceStatus.entries.forEach { state ->
+            useCase.result = weeklySessionView(state)
+            mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value(state.name))
+        }
+    }
+
     test("이번 주 세션이 없으면 session을 null로 반환한다") {
         useCase.result = CurrentWeekSessionView(
             LocalDate.of(2026, 10, 18),

@@ -15,6 +15,9 @@ import org.springframework.context.annotation.Primary
 import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -40,7 +43,11 @@ import java.util.UUID
 internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val jdbcTemplate: JdbcTemplate,
+    private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
+    fun rollback(action: () -> Unit) = TransactionTemplate(transactionManager).executeWithoutResult { status ->
+        try { action() } finally { status.setRollbackOnly() }
+    }
     var currentGenerationId = 0L
     var currentSessionId = 0L
 
@@ -112,6 +119,52 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             )
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+        }
+    }
+
+    given("현재 PLAYER의 세션별 체크인 기록") {
+        fun membership(): Long = jdbcTemplate.queryForObject(
+            "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE u.oidc_subject = 'current-player' AND m.generation_id = ?",
+            Long::class.java, currentGenerationId,
+        )!!
+
+        then("본인 인증 완료는 CHECKED_IN이고 다른 PLAYER는 AVAILABLE을 유지한다") {
+            rollback {
+                jdbcTemplate.update(
+                    "INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, 'PRESENT', ?, 'CODE')",
+                    currentGenerationId, currentSessionId, membership(), Timestamp.from(FIXED_NOW.minusSeconds(60)),
+                )
+                val otherUser = insertUser(jdbcTemplate, "other-current-player", "+821022220004")
+                insertMembership(jdbcTemplate, otherUser, currentGenerationId, "PLAYER", "PLAYER")
+                insertAuthSession(jdbcTemplate, otherUser, "other-player-access-token", FIXED_NOW.plusSeconds(3600))
+                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("CHECKED_IN"))
+                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer other-player-access-token"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+            }
+        }
+
+        then("운영진의 현재 출석 정정과 결석 정정을 즉시 반영한다") {
+            rollback {
+                val staffId = jdbcTemplate.queryForObject(
+                    "INSERT INTO staff(login_id, password_hash) VALUES ('checked-in-staff', crypt('test-only', gen_salt('bf', 12))) RETURNING id", Long::class.java,
+                )!!
+                jdbcTemplate.update("INSERT INTO staff_sessions(session_id, staff_id, access_token_hash, created_at) VALUES (?, ?, ?, now())",
+                    UUID.randomUUID(), staffId, sha256ForTest("checked-in-staff-token"))
+                val path = "/api/admin/generations/$currentGenerationId/sessions/$currentSessionId/attendance/${membership()}"
+                mockMvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, "Bearer checked-in-staff-token")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("""{"status":"PRESENT","checkedInAt":"2026-10-24T04:45:00Z","reason":"현장 정정"}"""))
+                    .andExpect(status().isOk)
+                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("CHECKED_IN"))
+                mockMvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, "Bearer checked-in-staff-token")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("""{"status":"ABSENT","reason":"현장 재정정"}"""))
+                    .andExpect(status().isOk)
+                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+            }
         }
     }
 

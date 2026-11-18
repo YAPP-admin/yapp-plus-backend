@@ -4,6 +4,7 @@ import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
+import backend.yappplus.session.application.CurrentWeekAttendanceSnapshot
 import backend.yappplus.session.application.CurrentWeekSessionQueryPort
 import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
 import backend.yappplus.user.Generation
@@ -72,19 +73,25 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         )
     }
 
-    override fun findMembershipStatus(userId: UserId, generationId: GenerationId): MembershipStatus? =
-        translatePersistenceFailure {
-            jdbcTemplate.query(
-                """
-                SELECT status
-                FROM memberships
-                WHERE user_id = ? AND generation_id = ?
-                """.trimIndent(),
-                { resultSet, _ -> MembershipStatus.valueOf(resultSet.getString("status")) },
-                userId.value,
-                generationId.value,
-            ).singleOrNull()
-        }
+    override fun findAttendance(
+        userId: UserId,
+        generationId: GenerationId,
+        sessionId: SessionId,
+    ): CurrentWeekAttendanceSnapshot = translatePersistenceFailure {
+        jdbcTemplate.query(
+            """
+            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in
+            FROM memberships m
+            LEFT JOIN attendance_records ar
+              ON ar.membership_id = m.id AND ar.generation_id = m.generation_id AND ar.session_id = ?
+            WHERE m.user_id = ? AND m.generation_id = ?
+            """.trimIndent(),
+            { resultSet, _ -> CurrentWeekAttendanceSnapshot(
+                MembershipStatus.valueOf(resultSet.getString("status")), resultSet.getBoolean("checked_in"),
+            ) },
+            sessionId.value, userId.value, generationId.value,
+        ).singleOrNull() ?: CurrentWeekAttendanceSnapshot(null, false)
+    }
 
     override fun findActiveGenerations(onDate: LocalDate): List<Generation> = translatePersistenceFailure {
         jdbcTemplate.query(

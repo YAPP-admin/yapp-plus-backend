@@ -62,7 +62,7 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
     }
 
     given("현재 기수 PLAYER가 아닌 인증 사용자") {
-        listOf(null, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER).forEach { status ->
+        listOf(null, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER, MembershipStatus.DEFERRED, MembershipStatus.WITHDRAWN).forEach { status ->
             then("Membership 상태가 $status 이면 세션은 보되 출석 자격 없음으로 반환한다") {
                 val result = serviceAt(
                     "2026-10-24T04:50:00Z",
@@ -70,6 +70,7 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
                         generationIds = listOf(GenerationId(33)),
                         sessions = listOf(sessionOn("2026-10-24T05:00:00Z")),
                         membershipStatus = status,
+                        checkedIn = true,
                     ),
                 ).find(userId)
 
@@ -94,6 +95,30 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
             then("서버 시각 $now 에 $expected 상태를 반환한다") {
                 serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe expected
             }
+        }
+    }
+
+    given("현재 PLAYER에게 본인 세션의 체크인 기록이 있으면") {
+        listOf("2026-10-24T04:00:00Z", "2026-10-24T04:40:00Z", "2026-10-24T06:00:00Z",
+            "2026-10-24T09:00:00Z", "2026-10-24T12:00:00Z").forEach { now ->
+            then("$now 에도 시간창보다 CHECKED_IN을 우선한다") {
+                val port = FakeCurrentWeekSessionPort(
+                    generationIds = listOf(GenerationId(33)), sessions = listOf(sessionOn("2026-10-24T05:00:00Z")),
+                    membershipStatus = MembershipStatus.PLAYER, checkedIn = true,
+                )
+                serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.CHECKED_IN
+                port.lastAttendanceQuery shouldBe Triple(userId, GenerationId(33), SessionId(1))
+            }
+        }
+    }
+
+    given("TEAM의 현재 체크인 기록이 운영진 승인 등으로 생성되면") {
+        then("팀 사진 자체가 아닌 현재 체크인 여부로 완료 상태를 반환한다") {
+            val port = FakeCurrentWeekSessionPort(
+                generationIds = listOf(GenerationId(33)), sessions = listOf(sessionOn("2026-10-24T05:00:00Z", type = SessionType.TEAM)),
+                membershipStatus = MembershipStatus.PLAYER, checkedIn = true,
+            )
+            serviceAt("2026-10-24T06:00:00Z", port).find(userId).session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.CHECKED_IN
         }
     }
 
@@ -133,8 +158,10 @@ private class FakeCurrentWeekSessionPort(
     private val generationIds: List<GenerationId> = emptyList(),
     private val sessions: List<GenerationSession> = emptyList(),
     private val membershipStatus: MembershipStatus? = null,
+    private val checkedIn: Boolean = false,
 ) : CurrentWeekSessionQueryPort {
     var lastRange: Pair<Instant, Instant>? = null
+    var lastAttendanceQuery: Triple<UserId, GenerationId, SessionId>? = null
 
     override fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId> = generationIds
 
@@ -147,7 +174,10 @@ private class FakeCurrentWeekSessionPort(
         return sessions
     }
 
-    override fun findMembershipStatus(userId: UserId, generationId: GenerationId): MembershipStatus? = membershipStatus
+    override fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId): CurrentWeekAttendanceSnapshot {
+        lastAttendanceQuery = Triple(userId, generationId, sessionId)
+        return CurrentWeekAttendanceSnapshot(membershipStatus, checkedIn)
+    }
 }
 
 private fun serviceAt(now: String, port: CurrentWeekSessionQueryPort): CurrentWeekSessionService =

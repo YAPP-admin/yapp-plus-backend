@@ -309,13 +309,16 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 }
 ```
 
-`attendanceStatus`는 로그인 사용자와 현재 활동 기수의 관계 및 서버 시각으로 판정한다.
+`attendanceStatus`는 현재 기수 자격 → 해당 세션의 본인 현재 체크인 기록 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
 
 | 값 | 의미 |
 | --- | --- |
 | `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
-| `NOT_OPEN` | 현재 기수 `PLAYER`이지만 세션 시작 20분 전보다 이르거나 세션 종료 시각 이후 |
-| `AVAILABLE` | 현재 기수 `PLAYER`이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
+| `NOT_OPEN` | 현재 기수 `PLAYER`이며 미인증이고, 세션 시작 20분 전보다 이르거나 세션 종료 시각 이후 |
+| `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
+| `CHECKED_IN` | 현재 기수 `PLAYER`의 해당 세션·소속에 현재 `checked_in_at`이 있음. 시간창보다 우선하며 종료 후에도 유지 |
+
+TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 승인 등으로 현재 체크인 기록이 생성된 뒤 반영된다. STAFF 정정의 현재 기록을 따르고, 시각이 제거된 경우 과거 감사 이력으로 완료를 복원하지 않는다. 자동 지각·결석 판정이어도 인증 시각이 남아 있으면 `CHECKED_IN`이다. 현재 PLAYER가 아니면 인증 이력보다 `NOT_ELIGIBLE`이 우선한다. OpenAPI로 코드를 생성하는 클라이언트는 enum에 `CHECKED_IN`을 반영해야 한다.
 
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token

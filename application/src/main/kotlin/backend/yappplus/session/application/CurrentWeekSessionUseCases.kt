@@ -1,6 +1,7 @@
 package backend.yappplus.session.application
 
 import backend.yappplus.session.GenerationSession
+import backend.yappplus.session.SessionId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
@@ -17,6 +18,7 @@ enum class CurrentWeekAttendanceStatus {
     NOT_ELIGIBLE,
     NOT_OPEN,
     AVAILABLE,
+    CHECKED_IN,
 }
 
 data class CurrentWeekSessionView(
@@ -42,6 +44,11 @@ fun interface FindCurrentWeekSessionUseCase {
     fun find(userId: UserId): CurrentWeekSessionView
 }
 
+data class CurrentWeekAttendanceSnapshot(
+    val membershipStatus: MembershipStatus?,
+    val checkedIn: Boolean,
+)
+
 interface CurrentWeekSessionQueryPort {
     fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId>
 
@@ -51,7 +58,7 @@ interface CurrentWeekSessionQueryPort {
         startsAtExclusive: Instant,
     ): List<GenerationSession>
 
-    fun findMembershipStatus(userId: UserId, generationId: GenerationId): MembershipStatus?
+    fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId): CurrentWeekAttendanceSnapshot
 }
 
 class CurrentWeekSessionService(
@@ -73,8 +80,10 @@ class CurrentWeekSessionService(
         if (sessions.size > 1) throw CurrentWeekSessionConflictException()
         val session = sessions.singleOrNull()
             ?: return CurrentWeekSessionView(weekStartDate, weekEndDate, null)
+        val attendance = port.findAttendance(userId, generationId, requireNotNull(session.id))
         val attendanceStatus = attendanceStatus(
-            eligible = port.findMembershipStatus(userId, generationId) == MembershipStatus.PLAYER,
+            eligible = attendance.membershipStatus == MembershipStatus.PLAYER,
+            checkedIn = attendance.checkedIn,
             session = session,
             now = now,
         )
@@ -99,10 +108,12 @@ class CurrentWeekSessionService(
 
     private fun attendanceStatus(
         eligible: Boolean,
+        checkedIn: Boolean,
         session: GenerationSession,
         now: Instant,
     ): CurrentWeekAttendanceStatus = when {
         !eligible -> CurrentWeekAttendanceStatus.NOT_ELIGIBLE
+        checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
         now >= session.startsAt.minusSeconds(ATTENDANCE_OPEN_BEFORE_SECONDS) && now < session.endsAt ->
             CurrentWeekAttendanceStatus.AVAILABLE
         else -> CurrentWeekAttendanceStatus.NOT_OPEN

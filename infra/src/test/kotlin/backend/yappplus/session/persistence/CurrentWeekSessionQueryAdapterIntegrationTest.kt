@@ -1,5 +1,7 @@
 package backend.yappplus.session.persistence
 
+import backend.yappplus.session.SessionId
+import backend.yappplus.session.application.CurrentWeekAttendanceSnapshot
 import backend.yappplus.session.application.CurrentWeekSessionQueryPort
 import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
 import backend.yappplus.user.GenerationId
@@ -28,6 +30,8 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 import java.math.BigDecimal
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import javax.sql.DataSource
 
 @SpringBootTest(
@@ -45,7 +49,11 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
     private val currentGenerationPort: CurrentGenerationSessionsQueryPort,
     private val jdbcTemplate: JdbcTemplate,
     private val dataSource: DataSource,
+    private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
+    fun rollback(action: () -> Unit) = TransactionTemplate(transactionManager).executeWithoutResult { status ->
+        try { action() } finally { status.setRollbackOnly() }
+    }
     given("KST 기준 현재 활동 기수와 이번 주 토요일 세션") {
         val userId = insertUser(jdbcTemplate, "current-week-user")
         val generationId = insertGeneration(jdbcTemplate, 331, LocalDate.of(2026, 10, 18), LocalDate.of(2026, 10, 24))
@@ -63,7 +71,7 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
                location_longitude = ?, location_detail_address = ? WHERE id = ?""",
             "도로명주소", BigDecimal("37.1234568"), BigDecimal("127.1234568"), "2층", targetSessionId,
         )
-        insertSession(
+        val otherSessionId = insertSession(
             jdbcTemplate,
             generationId,
             "다른 날짜 세션",
@@ -105,8 +113,68 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
         }
 
         then("현재 Generation의 Membership 상태를 조회한다") {
-            port.findMembershipStatus(UserId(userId), GenerationId(generationId)) shouldBe MembershipStatus.PLAYER
-            port.findMembershipStatus(UserId(userId), GenerationId(otherGenerationId)) shouldBe null
+            port.findAttendance(UserId(userId), GenerationId(generationId), SessionId(targetSessionId)) shouldBe
+                CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, false)
+            port.findAttendance(UserId(userId), GenerationId(otherGenerationId), SessionId(targetSessionId)) shouldBe
+                CurrentWeekAttendanceSnapshot(null, false)
+        }
+
+        fun memberId(user: Long = userId, generation: Long = generationId): Long = jdbcTemplate.queryForObject(
+            "SELECT id FROM memberships WHERE user_id = ? AND generation_id = ?", Long::class.java, user, generation,
+        )!!
+        fun insertRecord(member: Long = memberId(), generation: Long = generationId, session: Long = targetSessionId,
+                         status: String = "PRESENT", method: String = "CODE") {
+            jdbcTemplate.update(
+                "INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, ?, ?, ?)",
+                generation, session, member, status, Timestamp.from(Instant.parse("2026-10-24T05:01:00Z")), method,
+            )
+        }
+        fun current() = port.findAttendance(UserId(userId), GenerationId(generationId), SessionId(targetSessionId))
+
+        listOf("PRESENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR", "EARLY_LEAVE", "ABSENT").forEach { status ->
+            then("현재 인증 시각이 있으면 $status 판정과 관계없이 체크인 완료를 조회한다") {
+                rollback {
+                    insertRecord(status = status)
+                    current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+                }
+            }
+        }
+
+        then("다른 사용자 기수 세션의 인증 기록을 본인의 해당 세션 기록으로 혼동하지 않는다") {
+            rollback {
+                val otherUser = insertUser(jdbcTemplate, "checked-in-other-user")
+                insertMembership(jdbcTemplate, otherUser, generationId, MembershipStatus.PLAYER)
+                insertRecord(member = memberId(otherUser))
+                insertRecord(session = otherSessionId)
+                insertMembership(jdbcTemplate, userId, otherGenerationId, MembershipStatus.PLAYER)
+                val otherGenerationSession = insertSession(jdbcTemplate, otherGenerationId, "다른 기수 인증",
+                    Instant.parse("2027-01-09T05:00:00Z"), Instant.parse("2027-01-09T09:00:00Z"))
+                insertRecord(member = memberId(userId, otherGenerationId), generation = otherGenerationId, session = otherGenerationSession)
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, false)
+                insertRecord()
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+            }
+        }
+
+        then("TEAM도 현재 체크인이 없으면 미완료이고 승인된 TEAM 체크인은 완료로 조회한다") {
+            rollback {
+                jdbcTemplate.update("""UPDATE sessions SET session_type = 'TEAM', location_name = NULL, location_url = NULL,
+                    location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""", targetSessionId)
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, false)
+                insertRecord(method = "TEAM")
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+            }
+        }
+
+        then("현재 회원 상태와 운영진이 제거한 현재 체크인 시각을 함께 반영한다") {
+            rollback {
+                insertRecord(method = "STAFF")
+                jdbcTemplate.update("UPDATE memberships SET status = 'OB' WHERE id = ?", memberId())
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, true)
+                jdbcTemplate.update("UPDATE attendance_records SET presence_status = 'ABSENT', checked_in_at = NULL, verification_method = NULL WHERE membership_id = ? AND session_id = ?",
+                    memberId(), targetSessionId)
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, false)
+            }
         }
     }
 
