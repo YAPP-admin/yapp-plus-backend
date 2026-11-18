@@ -500,14 +500,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
-    test("이번 주 세션 출석 UI의 네 상태와 CHECKED_IN 계약을 OpenAPI에 제공한다") {
+    test("이번 주 세션 출석 UI의 다섯 상태와 TEAM 심사 조건을 OpenAPI에 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
         check(schema.path("properties").path("attendanceStatus").path("enum").map { it.asText() }.toSet() ==
-            setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN"))
+            setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL"))
         check("attendanceStatus" in schema.path("required").map { it.asText() })
         check("checkedInAt" !in schema.path("properties").fieldNames().asSequence().toList())
         check("CHECKED_IN" in document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText())
+        val description = document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText()
+        check("PENDING_APPROVAL" in description && "TEAM" in description && "선택" in description)
     }
 
     test("사전 보고의 시작 전 접수와 마감 거절 및 결석 48시간 기준을 OpenAPI에 명시한다") {

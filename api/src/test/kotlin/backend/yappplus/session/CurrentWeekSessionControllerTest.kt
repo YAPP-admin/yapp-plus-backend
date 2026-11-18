@@ -66,7 +66,7 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
     }
 
-    test("기존 세 상태와 CHECKED_IN을 이름 그대로 직렬화한다") {
+    test("CHECKED_IN과 PENDING_APPROVAL을 포함한 다섯 상태를 이름 그대로 직렬화한다") {
         CurrentWeekAttendanceStatus.entries.forEach { state ->
             useCase.result = weeklySessionView(state)
             mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))

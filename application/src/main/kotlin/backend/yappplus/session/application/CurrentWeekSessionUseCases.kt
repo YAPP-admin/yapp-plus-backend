@@ -2,6 +2,7 @@ package backend.yappplus.session.application
 
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
+import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
@@ -19,6 +20,7 @@ enum class CurrentWeekAttendanceStatus {
     NOT_OPEN,
     AVAILABLE,
     CHECKED_IN,
+    PENDING_APPROVAL,
 }
 
 data class CurrentWeekSessionView(
@@ -47,6 +49,7 @@ fun interface FindCurrentWeekSessionUseCase {
 data class CurrentWeekAttendanceSnapshot(
     val membershipStatus: MembershipStatus?,
     val checkedIn: Boolean,
+    val pendingTeamApproval: Boolean = false,
 )
 
 interface CurrentWeekSessionQueryPort {
@@ -84,6 +87,7 @@ class CurrentWeekSessionService(
         val attendanceStatus = attendanceStatus(
             eligible = attendance.membershipStatus == MembershipStatus.PLAYER,
             checkedIn = attendance.checkedIn,
+            pendingTeamApproval = attendance.pendingTeamApproval,
             session = session,
             now = now,
         )
@@ -109,11 +113,13 @@ class CurrentWeekSessionService(
     private fun attendanceStatus(
         eligible: Boolean,
         checkedIn: Boolean,
+        pendingTeamApproval: Boolean,
         session: GenerationSession,
         now: Instant,
     ): CurrentWeekAttendanceStatus = when {
         !eligible -> CurrentWeekAttendanceStatus.NOT_ELIGIBLE
         checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
+        session.type == SessionType.TEAM && pendingTeamApproval -> CurrentWeekAttendanceStatus.PENDING_APPROVAL
         now >= session.startsAt.minusSeconds(ATTENDANCE_OPEN_BEFORE_SECONDS) && now < session.endsAt ->
             CurrentWeekAttendanceStatus.AVAILABLE
         else -> CurrentWeekAttendanceStatus.NOT_OPEN

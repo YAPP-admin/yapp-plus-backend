@@ -17,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -164,6 +165,101 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(status().isOk)
                 mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
                     .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+            }
+        }
+    }
+
+    given("TEAM 세션의 최종 제출 사진과 참석자 명단") {
+        fun submittedPhoto(): Long {
+            jdbcTemplate.update("""UPDATE sessions SET session_type = 'TEAM', starts_at = ?, location_name = NULL, location_url = NULL,
+                location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""",
+                Timestamp.from(FIXED_NOW.minusSeconds(3000)), currentSessionId)
+            val member = jdbcTemplate.queryForObject("SELECT id FROM memberships WHERE generation_id = ? AND user_id = (SELECT id FROM users WHERE oidc_subject = 'current-player')",
+                Long::class.java, currentGenerationId)!!
+            val team = jdbcTemplate.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '심사 테스트팀') RETURNING id", Long::class.java, currentGenerationId)!!
+            jdbcTemplate.update("UPDATE memberships SET team_id = ? WHERE id = ?", team, member)
+            val other = insertUser(jdbcTemplate, "pending-other-player", "+821022220005")
+            insertMembership(jdbcTemplate, other, currentGenerationId, "PLAYER", "PLAYER")
+            insertAuthSession(jdbcTemplate, other, "pending-other-token", FIXED_NOW.plusSeconds(3600))
+            jdbcTemplate.update("UPDATE memberships SET team_id = ? WHERE user_id = ? AND generation_id = ?", team, other, currentGenerationId)
+            val key = "test-photo-${UUID.randomUUID()}"
+            val upload = jdbcTemplate.queryForObject("""INSERT INTO team_attendance_photo_uploads(generation_id, session_id, team_id,
+                uploader_membership_id, image_key, content_type, size_bytes, checksum_sha256, expires_at, submitted_at)
+                VALUES (?, ?, ?, ?, ?, 'image/png', 1, ?, ?, ?) RETURNING id""", Long::class.java,
+                currentGenerationId, currentSessionId, team, member, key, "a".repeat(64),
+                Timestamp.from(FIXED_NOW.plusSeconds(300)), Timestamp.from(FIXED_NOW.minusSeconds(60)))!!
+            val photo = jdbcTemplate.queryForObject("""INSERT INTO team_attendance_photos(upload_id, generation_id, session_id, team_id,
+                uploader_membership_id, image_key, object_version_id, content_type, size_bytes, checksum_sha256, uploaded_at, submitted_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'test-version', 'image/png', 1, ?, ?, ?) RETURNING id""", Long::class.java,
+                upload, currentGenerationId, currentSessionId, team, member, key, "a".repeat(64),
+                Timestamp.from(FIXED_NOW.minusSeconds(120)), Timestamp.from(FIXED_NOW.minusSeconds(60)))!!
+            jdbcTemplate.update("""INSERT INTO team_attendance_photo_members(photo_id, membership_id, user_name, selected)
+                SELECT ?, m.id, '테스트 팀원', m.id = ? FROM memberships m WHERE m.generation_id = ? AND m.team_id = ?""",
+                photo, member, currentGenerationId, team)
+            return photo
+        }
+        fun staff() {
+            val actor = jdbcTemplate.queryForObject("INSERT INTO staff(login_id, password_hash) VALUES ('pending-review-staff', crypt('test-only', gen_salt('bf', 12))) RETURNING id", Long::class.java)!!
+            jdbcTemplate.update("INSERT INTO staff_sessions(session_id, staff_id, access_token_hash, created_at) VALUES (?, ?, ?, ?)",
+                UUID.randomUUID(), actor, sha256ForTest("pending-staff-token"), Timestamp.from(FIXED_NOW))
+        }
+        fun expectState(expected: String, token: String = "player-access-token") {
+            mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value(expected))
+        }
+        fun decide(photo: Long, decision: String) {
+            mockMvc.perform(post("/api/admin/generations/$currentGenerationId/sessions/$currentSessionId/team-attendance-photos/$photo/decision")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer pending-staff-token").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("""{"decision":"$decision"}"""))
+                .andExpect(status().isOk)
+        }
+
+        then("PENDING 사진의 선택자만 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
+            rollback {
+                submittedPhoto()
+                expectState("PENDING_APPROVAL")
+                expectState("AVAILABLE", "pending-other-token")
+                jdbcTemplate.update("UPDATE sessions SET session_type = 'REGULAR', location_name = '테스트 장소' WHERE id = ?", currentSessionId)
+                expectState("AVAILABLE")
+            }
+        }
+
+        then("운영진이 사진을 승인하면 확인 중에서 CHECKED_IN으로 전환한다") {
+            rollback {
+                val photo = submittedPhoto()
+                staff()
+                expectState("PENDING_APPROVAL")
+                decide(photo, "APPROVED")
+                expectState("CHECKED_IN")
+                expectState("AVAILABLE", "pending-other-token")
+            }
+        }
+
+        then("거절 교체 삭제된 사진은 확인 중으로 표시하지 않는다") {
+            rollback {
+                val photo = submittedPhoto()
+                staff()
+                decide(photo, "REJECTED")
+                expectState("AVAILABLE")
+                jdbcTemplate.update("UPDATE team_attendance_photos SET status = 'REPLACED' WHERE id = ?", photo)
+                expectState("AVAILABLE")
+                jdbcTemplate.update("UPDATE team_attendance_photos SET status = 'PENDING', deleted_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), photo)
+                expectState("AVAILABLE")
+            }
+        }
+
+        then("개인 수동 결석 정정은 대기 사진과 이후 승인보다 우선한다") {
+            rollback {
+                val photo = submittedPhoto()
+                staff()
+                val member = jdbcTemplate.queryForObject("SELECT id FROM memberships WHERE generation_id = ? AND user_id = (SELECT id FROM users WHERE oidc_subject = 'current-player')", Long::class.java, currentGenerationId)!!
+                mockMvc.perform(patch("/api/admin/generations/$currentGenerationId/sessions/$currentSessionId/attendance/$member")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer pending-staff-token").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("""{"status":"ABSENT","reason":"현장 수동 정정"}"""))
+                    .andExpect(status().isOk)
+                expectState("AVAILABLE")
+                decide(photo, "APPROVED")
+                expectState("AVAILABLE")
             }
         }
     }

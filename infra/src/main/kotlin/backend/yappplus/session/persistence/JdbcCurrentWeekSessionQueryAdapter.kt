@@ -80,7 +80,14 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
     ): CurrentWeekAttendanceSnapshot = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in
+            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in,
+                   ar.staff_override_status IS NULL AND EXISTS (
+                       SELECT 1 FROM team_attendance_photos p
+                       JOIN team_attendance_photo_members pm ON pm.photo_id = p.id
+                       WHERE p.session_id = ? AND p.generation_id = m.generation_id
+                         AND pm.membership_id = m.id AND pm.selected = TRUE
+                         AND p.status = 'PENDING' AND p.deleted_at IS NULL
+                   ) AS pending_team_approval
             FROM memberships m
             LEFT JOIN attendance_records ar
               ON ar.membership_id = m.id AND ar.generation_id = m.generation_id AND ar.session_id = ?
@@ -88,8 +95,9 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
             """.trimIndent(),
             { resultSet, _ -> CurrentWeekAttendanceSnapshot(
                 MembershipStatus.valueOf(resultSet.getString("status")), resultSet.getBoolean("checked_in"),
+                resultSet.getBoolean("pending_team_approval"),
             ) },
-            sessionId.value, userId.value, generationId.value,
+            sessionId.value, sessionId.value, userId.value, generationId.value,
         ).singleOrNull() ?: CurrentWeekAttendanceSnapshot(null, false)
     }
 

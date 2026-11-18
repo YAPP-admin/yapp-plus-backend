@@ -176,6 +176,115 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
                 current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, false)
             }
         }
+
+        fun photo(member: Long = memberId(), generation: Long = generationId, session: Long = targetSessionId,
+                  selected: Boolean = true, finalSubmitted: Boolean = true, state: String = "PENDING"): Long? {
+            jdbcTemplate.update("""UPDATE sessions SET session_type = 'TEAM', location_name = NULL, location_url = NULL,
+                location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""", session)
+            val team = jdbcTemplate.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, ?) RETURNING id", Long::class.java,
+                generation, "조회 사진팀-${java.util.UUID.randomUUID()}")!!
+            jdbcTemplate.update("UPDATE memberships SET team_id = ? WHERE id = ?", team, member)
+            val submitted = jdbcTemplate.queryForObject("SELECT starts_at FROM sessions WHERE id = ?", Timestamp::class.java, session)!!.toInstant().plusSeconds(60)
+            val key = "query-test-${java.util.UUID.randomUUID()}"
+            val upload = jdbcTemplate.queryForObject("""INSERT INTO team_attendance_photo_uploads(generation_id, session_id, team_id,
+                uploader_membership_id, image_key, content_type, size_bytes, checksum_sha256, presigned_at, expires_at, submitted_at)
+                VALUES (?, ?, ?, ?, ?, 'image/png', 1, ?, ?, ?, ?) RETURNING id""", Long::class.java,
+                generation, session, team, member, key, "b".repeat(64), Timestamp.from(submitted.minusSeconds(60)),
+                Timestamp.from(submitted.plusSeconds(300)), Timestamp.from(submitted).takeIf { finalSubmitted })!!
+            if (!finalSubmitted) return null
+            val id = jdbcTemplate.queryForObject("""INSERT INTO team_attendance_photos(upload_id, generation_id, session_id, team_id,
+                uploader_membership_id, image_key, object_version_id, content_type, size_bytes, checksum_sha256, uploaded_at, submitted_at, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'test-version', 'image/png', 1, ?, ?, ?, ?) RETURNING id""", Long::class.java,
+                upload, generation, session, team, member, key, "b".repeat(64), Timestamp.from(submitted.minusSeconds(1)), Timestamp.from(submitted), state)!!
+            jdbcTemplate.update("INSERT INTO team_attendance_photo_members(photo_id, membership_id, user_name, selected) VALUES (?, ?, '조회 팀원', ?)", id, member, selected)
+            return id
+        }
+
+        then("업로드 예약만으로는 심사 대기가 아니며 최종 제출 후에만 대기를 조회한다") {
+            rollback {
+                photo(finalSubmitted = false)
+                current().pendingTeamApproval shouldBe false
+                photo()
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        then("본인이 미선택이면 대기가 아니며 선택되었을 때만 대기를 조회한다") {
+            rollback {
+                val id = photo(selected = false)!!
+                current().pendingTeamApproval shouldBe false
+                jdbcTemplate.update("UPDATE team_attendance_photo_members SET selected = TRUE WHERE photo_id = ?", id)
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        listOf("REJECTED", "REPLACED", "APPROVED").forEach { state ->
+            then("$state 사진은 현재 심사 대기 근거가 아니다") {
+                rollback {
+                    photo(state = state)
+                    current().pendingTeamApproval shouldBe false
+                }
+            }
+        }
+
+        then("삭제된 PENDING 사진은 대기로 조회하지 않는다") {
+            rollback {
+                val id = photo()!!
+                jdbcTemplate.update("UPDATE team_attendance_photos SET deleted_at = now() WHERE id = ?", id)
+                current().pendingTeamApproval shouldBe false
+            }
+        }
+
+        then("다른 사용자의 선택된 PENDING 사진은 본인 대기로 혼동하지 않는다") {
+            rollback {
+                val other = insertUser(jdbcTemplate, "pending-query-other")
+                insertMembership(jdbcTemplate, other, generationId, MembershipStatus.PLAYER)
+                photo(member = memberId(other))
+                current().pendingTeamApproval shouldBe false
+                photo()
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        then("본인이 선택되어도 다른 세션의 사진이면 현재 세션 대기가 아니다") {
+            rollback {
+                photo(session = otherSessionId)
+                current().pendingTeamApproval shouldBe false
+                photo()
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        then("본인이 선택되어도 다른 기수 소속의 사진이면 현재 기수 대기가 아니다") {
+            rollback {
+                insertMembership(jdbcTemplate, userId, otherGenerationId, MembershipStatus.PLAYER)
+                val otherSession = insertSession(jdbcTemplate, otherGenerationId, "다른 기수 사진",
+                    Instant.parse("2027-01-09T05:00:00Z"), Instant.parse("2027-01-09T09:00:00Z"))
+                photo(member = memberId(userId, otherGenerationId), generation = otherGenerationId, session = otherSession)
+                current().pendingTeamApproval shouldBe false
+                photo()
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        then("제출 뒤 팀이 바뀌어도 아직 심사 중인 제출 명단의 선택 여부를 유지한다") {
+            rollback {
+                photo()
+                val otherTeam = jdbcTemplate.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '이동 팀') RETURNING id", Long::class.java, generationId)!!
+                jdbcTemplate.update("UPDATE memberships SET team_id = ? WHERE id = ?", otherTeam, memberId())
+                current().pendingTeamApproval shouldBe true
+            }
+        }
+
+        then("현재 개인 STAFF 정정이 있으면 사진 PENDING보다 우선해 대기 flag를 제거한다") {
+            rollback {
+                photo()
+                current().pendingTeamApproval shouldBe true
+                jdbcTemplate.update("""INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, staff_override_status)
+                    VALUES (?, ?, ?, 'ABSENT', 'ABSENT')""", generationId, targetSessionId, memberId())
+                current().pendingTeamApproval shouldBe false
+            }
+        }
     }
 
     given("토요일 세션 단일성 제약") {

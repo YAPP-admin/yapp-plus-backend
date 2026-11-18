@@ -122,6 +122,42 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
+    given("TEAM의 본인 선택 사진이 심사 중이면") {
+        listOf("2026-10-24T04:00:00Z", "2026-10-24T06:00:00Z", "2026-10-24T09:00:00Z", "2026-10-24T12:00:00Z")
+            .forEach { now ->
+                then("$now 에 시간창보다 PENDING_APPROVAL을 우선한다") {
+                    val port = FakeCurrentWeekSessionPort(
+                        generationIds = listOf(GenerationId(33)), sessions = listOf(sessionOn("2026-10-24T05:00:00Z", type = SessionType.TEAM)),
+                        membershipStatus = MembershipStatus.PLAYER, pendingTeamApproval = true,
+                    )
+                    serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.PENDING_APPROVAL
+                }
+            }
+        listOf(null to CurrentWeekAttendanceStatus.NOT_ELIGIBLE, MembershipStatus.PLAYER to CurrentWeekAttendanceStatus.CHECKED_IN)
+            .forEach { (membership, expected) ->
+                then("자격 $membership 과 완료 기록이 있으면 $expected 를 심사 대기보다 우선한다") {
+                    val port = FakeCurrentWeekSessionPort(
+                        generationIds = listOf(GenerationId(33)), sessions = listOf(sessionOn("2026-10-24T05:00:00Z", type = SessionType.TEAM)),
+                        membershipStatus = membership, checkedIn = true, pendingTeamApproval = true,
+                    )
+                    serviceAt("2026-10-24T06:00:00Z", port).find(userId).session?.attendanceStatus shouldBe expected
+                }
+            }
+    }
+
+    given("REGULAR에 대기 flag가 전달되더라도") {
+        mapOf("2026-10-24T04:00:00Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+            "2026-10-24T06:00:00Z" to CurrentWeekAttendanceStatus.AVAILABLE).forEach { (now, expected) ->
+            then("$now 에 TEAM 심사 상태를 반환하지 않고 $expected 를 반환한다") {
+                val port = FakeCurrentWeekSessionPort(
+                    generationIds = listOf(GenerationId(33)), sessions = listOf(sessionOn("2026-10-24T05:00:00Z")),
+                    membershipStatus = MembershipStatus.PLAYER, pendingTeamApproval = true,
+                )
+                serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe expected
+            }
+        }
+    }
+
     given("현재 기수 PLAYER의 TEAM 세션") {
         val port = FakeCurrentWeekSessionPort(
             generationIds = listOf(GenerationId(33)),
@@ -159,6 +195,7 @@ private class FakeCurrentWeekSessionPort(
     private val sessions: List<GenerationSession> = emptyList(),
     private val membershipStatus: MembershipStatus? = null,
     private val checkedIn: Boolean = false,
+    private val pendingTeamApproval: Boolean = false,
 ) : CurrentWeekSessionQueryPort {
     var lastRange: Pair<Instant, Instant>? = null
     var lastAttendanceQuery: Triple<UserId, GenerationId, SessionId>? = null
@@ -176,7 +213,7 @@ private class FakeCurrentWeekSessionPort(
 
     override fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId): CurrentWeekAttendanceSnapshot {
         lastAttendanceQuery = Triple(userId, generationId, sessionId)
-        return CurrentWeekAttendanceSnapshot(membershipStatus, checkedIn)
+        return CurrentWeekAttendanceSnapshot(membershipStatus, checkedIn, pendingTeamApproval)
     }
 }
 
