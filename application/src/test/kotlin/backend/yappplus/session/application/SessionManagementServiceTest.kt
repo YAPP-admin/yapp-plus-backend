@@ -16,8 +16,8 @@ class SessionManagementServiceTest : FunSpec({
     test("기수의 전체 세션을 유형별로 필터링하고 출결 요약을 반환한다") {
         val port = FakeSessionPort(
             sessions = listOf(
-                record(SessionType.REGULAR, attendanceStarted = false),
-                record(SessionType.TEAM, attendanceStarted = false),
+                record(SessionType.REGULAR, attendanceCodeIssued = false),
+                record(SessionType.TEAM, attendanceCodeIssued = false),
             ),
         )
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
@@ -33,13 +33,45 @@ class SessionManagementServiceTest : FunSpec({
     }
 
     test("대상 플레이어가 없어도 출석 코드 상태가 있으면 시작 상태로 반환한다") {
-        val port = FakeSessionPort(sessions = listOf(record(SessionType.REGULAR, attendanceStarted = true, totalCount = 0)))
+        val port = FakeSessionPort(sessions = listOf(record(SessionType.REGULAR, attendanceCodeIssued = true, totalCount = 0)))
         val service = SessionManagementService(port, ImmediateSessionTransactionRunner())
 
         val result = service.find(SessionListQuery(GenerationId(1)))
 
         result.sessions.single().attendanceSummary.status shouldBe SessionAttendanceStatus.STARTED
         result.sessions.single().attendanceSummary.totalCount shouldBe 0
+    }
+
+    test("코드 없는 REGULAR의 실제 출결 인원과 보고 인원은 미시작 상태에서도 유지한다") {
+        val port = FakeSessionPort(sessions = listOf(record(SessionType.REGULAR, false, totalCount = 3,
+            hasProcessedAttendance = true, presentCount = 1, undecidedCount = 1, lateCount = 1, reportCount = 2)))
+        val summary = SessionManagementService(port, ImmediateSessionTransactionRunner()).find(SessionListQuery(GenerationId(1)))
+            .sessions.single().attendanceSummary
+        summary shouldBe SessionAttendanceSummary(SessionAttendanceStatus.NOT_STARTED, 3, 1, 0, 1, 1, 2)
+    }
+
+    test("TEAM의 시작은 코드가 아닌 실제 판정 여부로 정하고 미정 인원도 숨기지 않는다") {
+        listOf(false, true).forEach { processed ->
+            val port = FakeSessionPort(sessions = listOf(record(SessionType.TEAM, true, totalCount = 2,
+                hasProcessedAttendance = processed, presentCount = if (processed) 1 else 0,
+                undecidedCount = if (processed) 1 else 2, reportCount = 1)))
+            val summary = SessionManagementService(port, ImmediateSessionTransactionRunner()).find(SessionListQuery(GenerationId(1)))
+                .sessions.single().attendanceSummary
+            summary.status shouldBe if (processed) SessionAttendanceStatus.STARTED else SessionAttendanceStatus.NOT_STARTED
+            summary.totalCount shouldBe 2
+            summary.undecidedCount shouldBe if (processed) 1 else 2
+            summary.reportCount shouldBe 1
+        }
+    }
+
+    test("출결이 아직 생성되지 않아도 사전보고 인원은 반환한다") {
+        val port = FakeSessionPort(sessions = listOf(record(SessionType.REGULAR, false, totalCount = 0, reportCount = 2)))
+        val summary = SessionManagementService(port, ImmediateSessionTransactionRunner()).find(SessionListQuery(GenerationId(1)))
+            .sessions.single().attendanceSummary
+        summary.status shouldBe SessionAttendanceStatus.NOT_STARTED
+        summary.totalCount shouldBe 0
+        summary.reportCount shouldBe 2
+        summary.lateCount shouldBe 0
     }
 
     test("종료 시간이 시작 시간보다 빠르면 등록을 거절한다") {
@@ -189,8 +221,14 @@ private class FakeSessionPort(
 
 private fun record(
     type: SessionType,
-    attendanceStarted: Boolean,
+    attendanceCodeIssued: Boolean,
     totalCount: Int = 1,
+    hasProcessedAttendance: Boolean = false,
+    presentCount: Int = 0,
+    absentCount: Int = 0,
+    undecidedCount: Int = totalCount,
+    lateCount: Int = 0,
+    reportCount: Int = 0,
 ): SessionRecord = SessionRecord(
     session = GenerationSession(
         id = SessionId(1),
@@ -201,9 +239,12 @@ private fun record(
         endsAt = LocalDate.of(2026, 10, 17).atTime(18, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(),
         location = if (type == SessionType.REGULAR) backend.yappplus.session.SessionLocation("장소") else null,
     ),
-    attendanceStarted = attendanceStarted,
+    attendanceCodeIssued = attendanceCodeIssued,
+    hasProcessedAttendance = hasProcessedAttendance,
     totalCount = totalCount,
-    presentCount = 0,
-    absentCount = 0,
-    undecidedCount = totalCount,
+    presentCount = presentCount,
+    absentCount = absentCount,
+    undecidedCount = undecidedCount,
+    lateCount = lateCount,
+    reportCount = reportCount,
 )

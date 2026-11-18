@@ -84,6 +84,8 @@ internal class SessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.totalCount").value(1))
             .andExpect(jsonPath("$.allCount").value(1))
             .andExpect(jsonPath("$.sessions[0].attendanceSummary.status").value("NOT_STARTED"))
+            .andExpect(jsonPath("$.sessions[0].attendanceSummary.lateCount").value(1))
+            .andExpect(jsonPath("$.sessions[0].attendanceSummary.reportCount").value(2))
             .andExpect(jsonPath("$.sessions[0].roadAddress").value("도로명주소"))
             .andExpect(jsonPath("$.sessions[0].latitude").value(37.1234568))
     }
@@ -183,10 +185,12 @@ internal class SessionUseCaseStub : CreateSessionUseCase, UpdateSessionUseCase, 
                 type = SessionType.REGULAR,
                 attendanceSummary = SessionAttendanceSummary(
                     status = SessionAttendanceStatus.NOT_STARTED,
-                    totalCount = 0,
+                    totalCount = 1,
                     presentCount = 0,
                     absentCount = 0,
                     undecidedCount = 0,
+                    lateCount = 1,
+                    reportCount = 2,
                 ),
                 roadAddress = "도로명주소",
                 latitude = BigDecimal("37.1234568"),

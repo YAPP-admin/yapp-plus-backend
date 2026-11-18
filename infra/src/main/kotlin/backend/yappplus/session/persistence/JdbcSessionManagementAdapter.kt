@@ -221,11 +221,16 @@ internal class JdbcSessionManagementAdapter(
                    s.location_latitude,
                    s.location_longitude,
                    s.location_detail_address,
-                   (code_state.session_id IS NOT NULL) AS attendance_started,
+                   (code_state.session_id IS NOT NULL) AS attendance_code_issued,
+                   (COUNT(attendance.id) FILTER (WHERE attendance.presence_status <> 'UNDECIDED') > 0) AS has_processed_attendance,
                    COUNT(attendance.id)::int AS total_count,
                    COUNT(attendance.id) FILTER (WHERE attendance.presence_status = 'PRESENT')::int AS present_count,
                    COUNT(attendance.id) FILTER (WHERE attendance.presence_status = 'ABSENT')::int AS absent_count,
-                   COUNT(attendance.id) FILTER (WHERE attendance.presence_status = 'UNDECIDED')::int AS undecided_count
+                   COUNT(attendance.id) FILTER (WHERE attendance.presence_status = 'UNDECIDED')::int AS undecided_count,
+                   COUNT(attendance.id) FILTER (WHERE attendance.presence_status IN ('LATE_ONE_HOUR', 'LATE_THREE_HOUR'))::int AS late_count,
+                   (SELECT COUNT(DISTINCT report.membership_id)::int
+                    FROM attendance_report_submissions report
+                    WHERE report.session_id = s.id AND report.generation_id = s.generation_id) AS report_count
             FROM sessions s
             LEFT JOIN session_attendance_code_states code_state
               ON code_state.session_id = s.id
@@ -310,11 +315,14 @@ internal class JdbcSessionManagementAdapter(
                         )
                     },
                 ),
-                attendanceStarted = resultSet.getBoolean("attendance_started"),
+                attendanceCodeIssued = resultSet.getBoolean("attendance_code_issued"),
+                hasProcessedAttendance = resultSet.getBoolean("has_processed_attendance"),
                 totalCount = resultSet.getInt("total_count"),
                 presentCount = resultSet.getInt("present_count"),
                 absentCount = resultSet.getInt("absent_count"),
                 undecidedCount = resultSet.getInt("undecided_count"),
+                lateCount = resultSet.getInt("late_count"),
+                reportCount = resultSet.getInt("report_count"),
             )
         }
     }

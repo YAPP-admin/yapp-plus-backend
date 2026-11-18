@@ -97,11 +97,20 @@ data class AdminSessionResponse(
 )
 
 data class AttendanceSummaryResponse(
+    @field:Schema(description = "REGULAR은 출석 코드 발급, TEAM은 미정이 아닌 출결 판정이 있으면 STARTED. 인원 집계와 독립적이다.")
     val status: AttendanceSummaryStatus,
+    @field:Schema(description = "저장된 전체 출결 기록 수. NOT_STARTED여도 실제 값을 반환한다.", minimum = "0")
     val totalCount: Int,
+    @field:Schema(description = "현재 저장 상태가 PRESENT인 인원", minimum = "0")
     val presentCount: Int,
+    @field:Schema(description = "현재 저장 상태가 ABSENT인 인원", minimum = "0")
     val absentCount: Int,
+    @field:Schema(description = "현재 저장 상태가 UNDECIDED인 인원", minimum = "0")
     val undecidedCount: Int,
+    @field:Schema(description = "현재 저장 상태가 LATE_ONE_HOUR 또는 LATE_THREE_HOUR인 인원 합계", requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0")
+    val lateCount: Int,
+    @field:Schema(description = "해당 기수·세션의 보고 제출 인원. 반복·여러 종류는 1명, 감점 기한과 무관하며 출석 시작 전에도 집계한다.", requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0")
+    val reportCount: Int,
 )
 
 enum class AttendanceSummaryStatus {
@@ -292,6 +301,8 @@ private fun SessionListView.toResponse(): SessionListResponse = SessionListRespo
                 presentCount = it.attendanceSummary.presentCount,
                 absentCount = it.attendanceSummary.absentCount,
                 undecidedCount = it.attendanceSummary.undecidedCount,
+                lateCount = it.attendanceSummary.lateCount,
+                reportCount = it.attendanceSummary.reportCount,
             ),
         )
     },

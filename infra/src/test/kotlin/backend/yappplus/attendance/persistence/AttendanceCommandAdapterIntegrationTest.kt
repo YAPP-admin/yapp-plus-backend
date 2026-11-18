@@ -3,7 +3,6 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.application.AttendanceAlreadyStartedException
 import backend.yappplus.attendance.application.AttendanceCommandService
-import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.AttendanceUnavailableException
 import backend.yappplus.attendance.application.InvalidAttendanceCodeException
 import backend.yappplus.attendance.application.ReissueAttendanceCodeCommand
@@ -119,25 +118,35 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         }
     }
 
-    given("시작 전에 일부 출석 행이 존재하는 세션") {
-        val fixture = createFixture(jdbcTemplate, generationNumber = 102, subjectPrefix = "rollback")
-        val playerId = insertMember(jdbcTemplate, fixture.generationId, "rollback-player", "PLAYER")
+    given("코드 발급 전에 운영진이 수동 판정한 PLAYER가 있는 세션") {
+        val fixture = createFixture(jdbcTemplate, generationNumber = 102, subjectPrefix = "manual-before-code")
+        val playerId = insertMember(jdbcTemplate, fixture.generationId, "manual-existing-player", "PLAYER")
+        val additionalPlayerId = insertMember(jdbcTemplate, fixture.generationId, "manual-new-player", "PLAYER")
+        val checkedInAt = Instant.parse("2026-10-17T04:00:30Z")
         jdbcTemplate.update(
-            "INSERT INTO attendance_records (generation_id, session_id, membership_id) VALUES (?, ?, ?)",
-            fixture.generationId,
-            fixture.sessionId,
-            playerId,
+            """INSERT INTO attendance_records (generation_id, session_id, membership_id, presence_status,
+                checked_in_at, verification_method, staff_override_status)
+                VALUES (?, ?, ?, 'PRESENT', ?, 'STAFF', 'PRESENT')""",
+            fixture.generationId, fixture.sessionId, playerId, java.sql.Timestamp.from(checkedInAt),
         )
         val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(2_345), clock)
 
-        then("부분 스냅샷을 허용하지 않고 출석 코드 상태까지 롤백한다") {
-            shouldThrow<AttendancePersistenceException> {
-                service.startAttendance(
-                    StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
-                )
-            }
-            countRows(jdbcTemplate, "session_attendance_code_states", "session_id", fixture.sessionId) shouldBe 0
-            countRows(jdbcTemplate, "attendance_records", "session_id", fixture.sessionId) shouldBe 1
+        then("기존 수동 판정을 보존하고 없는 행만 생성하며 전체 PLAYER 수를 반환한다") {
+            val started = service.startAttendance(
+                StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
+            )
+            started.targetPlayerCount shouldBe 2
+            countRows(jdbcTemplate, "session_attendance_code_states", "session_id", fixture.sessionId) shouldBe 1
+            countRows(jdbcTemplate, "attendance_records", "session_id", fixture.sessionId) shouldBe 2
+            attendanceStatus(jdbcTemplate, fixture.sessionId, additionalPlayerId) shouldBe "UNDECIDED"
+            val preserved = jdbcTemplate.queryForMap(
+                "SELECT presence_status, checked_in_at, verification_method, staff_override_status FROM attendance_records WHERE session_id = ? AND membership_id = ?",
+                fixture.sessionId, playerId,
+            )
+            preserved["presence_status"] shouldBe "PRESENT"
+            (preserved["checked_in_at"] as java.sql.Timestamp).toInstant() shouldBe checkedInAt
+            preserved["verification_method"] shouldBe "STAFF"
+            preserved["staff_override_status"] shouldBe "PRESENT"
         }
     }
 

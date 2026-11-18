@@ -500,6 +500,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("TeamMemberResponse").path("properties").path("position").path("oneOf").any { it.path("type").asText() == "null" })
     }
 
+    test("세션 요약의 지각과 사전보고 인원을 필수 정수로 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schema = document.path("components").path("schemas").path("AttendanceSummaryResponse")
+        listOf("lateCount", "reportCount").forEach { field ->
+            check(field in schema.path("required").map { it.asText() })
+            check(schema.path("properties").path(field).path("type").asText() == "integer")
+            check(schema.path("properties").path(field).has("minimum"))
+            check(schema.path("properties").path(field).path("minimum").asInt() == 0)
+        }
+        val statusDescription = schema.path("properties").path("status").path("description").asText()
+        check("REGULAR" in statusDescription && "TEAM" in statusDescription)
+    }
+
     test("이번 주 세션 출석 UI의 다섯 상태와 TEAM 심사 조건을 OpenAPI에 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")

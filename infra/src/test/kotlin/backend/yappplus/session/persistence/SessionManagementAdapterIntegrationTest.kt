@@ -31,6 +31,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
 import java.time.LocalDate
@@ -61,6 +63,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     private val jdbcTemplate: JdbcTemplate,
     private val reports: AttendanceReportCommandPort,
     private val photos: TeamPhotoPort,
+    private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
     given("도로명주소와 좌표가 있는 REGULAR 세션") {
         val generationId = insertGeneration(jdbcTemplate, 250)
@@ -162,7 +165,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
 
             then("URL 없이 저장된 장소와 빈 출결 요약을 반환한다") {
                 sessions.single().session.location?.url shouldBe null
-                sessions.single().attendanceStarted shouldBe false
+                sessions.single().attendanceCodeIssued shouldBe false
                 sessions.single().totalCount shouldBe 0
             }
         }
@@ -408,6 +411,77 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
             }
         }
     }
+
+    given("지각과 보고 인원을 함께 조회하는 세션 요약") {
+        val start = Instant.parse("2008-10-18T05:00:00Z")
+        fun isolated(action: (SummaryStorageFixture) -> Unit) = TransactionTemplate(transactionManager).executeWithoutResult { tx ->
+            try {
+                val generation = insertGeneration(jdbcTemplate, 208)
+                val otherGeneration = insertGeneration(jdbcTemplate, 209)
+                fun session(gen: Long, type: SessionType, at: Instant): SessionId = port.insert(GenerationSession(
+                    generationId = GenerationId(gen), name = "집계 테스트", type = type, startsAt = at,
+                    endsAt = at.plusSeconds(14400), location = if (type == SessionType.TEAM) null else SessionLocation("집계 장소")))
+                val team = session(generation, SessionType.TEAM, start)
+                val regular = session(generation, SessionType.REGULAR, start.plusSeconds(604800))
+                val otherSession = session(otherGeneration, SessionType.REGULAR, Instant.parse("2009-10-17T05:00:00Z"))
+                val members = (1..6).map { insertTestMembership(jdbcTemplate, insertTestUser(jdbcTemplate), generation) }
+                val otherMember = insertTestMembership(jdbcTemplate, insertTestUser(jdbcTemplate), otherGeneration)
+                action(SummaryStorageFixture(generation, team, regular, members, otherGeneration, otherSession, otherMember))
+            } finally { tx.setRollbackOnly() }
+        }
+        fun report(generation: Long, session: SessionId, member: Long, type: String) {
+            jdbcTemplate.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,submitted_at) VALUES (?,?,?,?,?)",
+                generation, session.value, member, type, Timestamp.from(start.minusSeconds(3600)))
+        }
+
+        then("여러 종류와 반복 보고를 인원으로 중복 제거하고 출결 집계는 증폭하지 않는다") {
+            isolated { f ->
+                listOf("PRESENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR", "ABSENT", "UNDECIDED", "UNDECIDED").forEachIndexed { index, state ->
+                    val checked = if (index < 3) Timestamp.from(start.plusSeconds(listOf(30L, 1800L, 7200L)[index])) else null
+                    jdbcTemplate.update("INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status,checked_in_at,verification_method) VALUES (?,?,?,?,?,?)",
+                        f.generation, f.team.value, f.members[index], state, checked, if (checked == null) null else "STAFF")
+                }
+                repeat(3) { report(f.generation, f.team, f.members[0], "LATE") }
+                report(f.generation, f.team, f.members[0], "EARLY_LEAVE")
+                report(f.generation, f.team, f.members[1], "ABSENT")
+                report(f.generation, f.regular, f.members[2], "ABSENT")
+                report(f.otherGeneration, f.otherSession, f.otherMember, "LATE")
+                // Even a mismatched legacy row must not enter this generation's report count.
+                report(f.otherGeneration, f.team, f.otherMember, "LATE")
+                val rows = port.findActive(GenerationId(f.generation))
+                val summary = rows.single { it.session.id == f.team }
+                summary.attendanceCodeIssued shouldBe false
+                summary.hasProcessedAttendance shouldBe true
+                summary.totalCount shouldBe 6
+                summary.presentCount shouldBe 1
+                summary.lateCount shouldBe 2
+                summary.absentCount shouldBe 1
+                summary.undecidedCount shouldBe 2
+                summary.reportCount shouldBe 2
+                rows.single { it.session.id == f.regular }.reportCount shouldBe 1
+                port.findActive(GenerationId(f.otherGeneration)).single().reportCount shouldBe 1
+                jdbcTemplate.update("UPDATE sessions SET deleted_at = now() WHERE id = ?", f.regular.value)
+                port.findActive(GenerationId(f.generation)).size shouldBe 1
+            }
+        }
+
+        then("출결이 없거나 미정뿐이면 처리 flag는 false이고 보고 수와 실제 미정 수는 반환한다") {
+            isolated { f ->
+                var row = port.findActive(GenerationId(f.generation)).single { it.session.id == f.team }
+                row.hasProcessedAttendance shouldBe false
+                row.totalCount shouldBe 0
+                row.lateCount shouldBe 0
+                row.reportCount shouldBe 0
+                report(f.generation, f.team, f.members[0], "ABSENT")
+                f.members.forEach { member -> jdbcTemplate.update("INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status) VALUES (?,?,?,'UNDECIDED')", f.generation, f.team.value, member) }
+                row = port.findActive(GenerationId(f.generation)).single { it.session.id == f.team }
+                row.hasProcessedAttendance shouldBe false
+                row.undecidedCount shouldBe 6
+                row.reportCount shouldBe 1
+            }
+        }
+    }
+
 })
 
 @SpringBootConfiguration
@@ -451,3 +525,13 @@ private fun insertTestMembership(jdbcTemplate: JdbcTemplate, userId: Long, gener
            VALUES (?, ?, 'PLAYER', 'PLAYER', ?, now(), now()) RETURNING id""",
         Long::class.java, userId, generationId, teamId,
     )!!
+
+private data class SummaryStorageFixture(
+    val generation: Long,
+    val team: SessionId,
+    val regular: SessionId,
+    val members: List<Long>,
+    val otherGeneration: Long,
+    val otherSession: SessionId,
+    val otherMember: Long,
+)

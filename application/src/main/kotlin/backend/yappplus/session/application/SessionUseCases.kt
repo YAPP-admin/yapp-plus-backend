@@ -52,6 +52,8 @@ data class SessionAttendanceSummary(
     val presentCount: Int,
     val absentCount: Int,
     val undecidedCount: Int,
+    val lateCount: Int,
+    val reportCount: Int,
 )
 
 enum class SessionAttendanceStatus {
@@ -168,15 +170,11 @@ class SessionManagementService(
 
     private fun toView(record: SessionRecord): SessionView {
         val session = record.session
-        val status = when {
-            !record.attendanceStarted -> SessionAttendanceStatus.NOT_STARTED
-            else -> SessionAttendanceStatus.STARTED
+        val started = when (session.type) {
+            SessionType.REGULAR -> record.attendanceCodeIssued
+            SessionType.TEAM -> record.hasProcessedAttendance
         }
-        val counts = if (status == SessionAttendanceStatus.STARTED) {
-            record.totalCount to listOf(record.presentCount, record.absentCount, record.undecidedCount)
-        } else {
-            0 to listOf(0, 0, 0)
-        }
+        val status = if (started) SessionAttendanceStatus.STARTED else SessionAttendanceStatus.NOT_STARTED
         return SessionView(
             sessionId = requireNotNull(session.id),
             name = session.name,
@@ -191,10 +189,12 @@ class SessionManagementService(
             type = session.type,
             attendanceSummary = SessionAttendanceSummary(
                 status = status,
-                totalCount = counts.first,
-                presentCount = counts.second[0],
-                absentCount = counts.second[1],
-                undecidedCount = counts.second[2],
+                totalCount = record.totalCount,
+                presentCount = record.presentCount,
+                absentCount = record.absentCount,
+                undecidedCount = record.undecidedCount,
+                lateCount = record.lateCount,
+                reportCount = record.reportCount,
             ),
         )
     }
@@ -235,11 +235,14 @@ class SessionManagementService(
 
 data class SessionRecord(
     val session: GenerationSession,
-    val attendanceStarted: Boolean,
+    val attendanceCodeIssued: Boolean,
+    val hasProcessedAttendance: Boolean,
     val totalCount: Int,
     val presentCount: Int,
     val absentCount: Int,
     val undecidedCount: Int,
+    val lateCount: Int,
+    val reportCount: Int,
 )
 
 enum class DeleteSessionResult {

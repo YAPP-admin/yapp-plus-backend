@@ -90,7 +90,7 @@ internal class PostgresAttendanceCommandAdapter(
     }
 
     override fun createPlayerAttendanceSnapshot(session: GenerationSession): Int = translatePersistenceFailure {
-        jdbcTemplate.update(
+        requireNotNull(jdbcTemplate.queryForObject(
             """
             WITH target_memberships AS MATERIALIZED (
                 SELECT id, generation_id
@@ -98,14 +98,19 @@ internal class PostgresAttendanceCommandAdapter(
                 WHERE generation_id = ?
                   AND status = 'PLAYER'
                 FOR SHARE
+            ), inserted AS (
+                INSERT INTO attendance_records (generation_id, session_id, membership_id)
+                SELECT generation_id, ?, id
+                FROM target_memberships
+                ON CONFLICT (session_id, membership_id) DO NOTHING
+                RETURNING id
             )
-            INSERT INTO attendance_records (generation_id, session_id, membership_id)
-            SELECT generation_id, ?, id
-            FROM target_memberships
+            SELECT COUNT(*)::int FROM target_memberships
             """.trimIndent(),
+            Int::class.java,
             session.generationId.value,
             requireNotNull(session.id).value,
-        )
+        ))
     }
 
     override fun checkInIfUndecided(

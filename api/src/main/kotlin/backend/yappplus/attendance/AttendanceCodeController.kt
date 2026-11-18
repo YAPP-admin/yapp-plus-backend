@@ -51,7 +51,10 @@ internal class AttendanceCodeController(
     private val reissueAttendanceCode: ReissueAttendanceCodeUseCase,
 ) {
     @PostMapping
-    @Operation(summary = "세션 출석 코드 발급 및 출석 대상 생성")
+    @Operation(
+        summary = "세션 출석 코드 발급 및 출석 대상 생성",
+        description = "발급 당시 PLAYER의 출결 행을 생성합니다. 기존 출결 행과 운영진 수동 판정은 보존하고 없는 행만 추가합니다.",
+    )
     fun start(
         @PathVariable generationId: Long,
         @PathVariable sessionId: Long,
