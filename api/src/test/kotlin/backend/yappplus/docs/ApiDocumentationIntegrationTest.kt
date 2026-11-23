@@ -513,6 +513,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("REGULAR" in statusDescription && "TEAM" in statusDescription)
     }
 
+    test("사용자 팀 사진 조회의 권한 오류와 필수 사진 메타데이터를 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/sessions/{sessionId}/team-attendance-photos").path("get")
+        check(operation.path("security").any { it.has("userBearerAuth") })
+        listOf("200", "401", "403", "404", "409", "503").forEach { check(operation.path("responses").has(it)) }
+        val schemas = document.path("components").path("schemas")
+        check("photo" in schemas.path("UserTeamPhotoResponse").path("required").map { it.asText() })
+        val photo = schemas.path("UserTeamPhotoDetailResponse")
+        val required = photo.path("required").map { it.asText() }
+        listOf("photoId", "teamId", "teamName", "status", "imageUrl", "imageUrlExpiresAt", "uploadedAt", "uploadedTime", "submittedAt", "uploader", "selectedMemberCount").forEach { check(it in required) }
+        check(photo.path("properties").path("status").path("enum").map { it.asText() }.toSet() == setOf("PENDING", "APPROVED", "REJECTED"))
+        check(photo.path("properties").path("uploadedTime").path("example").asText() == "14:05")
+    }
+
     test("이번 주 세션 종료 시각을 시작 시각과 같은 필수 문자열 형식으로 문서화한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")

@@ -200,6 +200,7 @@
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 확인 토글 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
+| `GET` | `/api/sessions/{sessionId}/team-attendance-photos` | 사용자 본인 팀의 최신 제출 사진·업로드 정보 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
@@ -268,7 +269,40 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 
 현재 활성 기수가 없거나 해당 기수의 요청자 Membership이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
-TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 제출 당시 명단 권한자에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 사용자 팀 출석 사진 조회
+
+`GET /api/sessions/{sessionId}/team-attendance-photos` — 사용자 Bearer 인증, `sessionId` 필수, 요청 본문 없음. 응답은 `Cache-Control: no-store`다.
+
+```json
+{
+  "photo": {
+    "photoId": 10,
+    "teamId": 7,
+    "teamName": "팀 이름",
+    "status": "PENDING",
+    "imageUrl": "<private-presigned-url>",
+    "imageUrlExpiresAt": "2026-11-23T02:05:00Z",
+    "uploadedAt": "2026-11-23T01:59:00Z",
+    "uploadedTime": "10:59",
+    "submittedAt": "2026-11-23T02:00:00Z",
+    "uploader": { "userId": 1, "name": "제출자" },
+    "selectedMemberCount": 4
+  }
+}
+```
+
+해당 세션 기수의 현재 PLAYER이며 사진 제출 당시 전체 팀원 스냅샷에 포함된 사용자만 조회한다. 참석 미선택자도 허용하며 팀 이동 후에도 스냅샷 권한을 유지한다. 신규 합류자에게 과거 사진 권한을 부여하지 않는다. 팀별 최신 제출을 먼저 선정한 뒤 권한을 확인하므로, 최신 명단에 없으면 이전 사진으로 돌아가지 않는다. 여러 과거 팀의 사진에 권한이 있으면 그중 가장 최근 제출 한 건을 반환한다. `REPLACED`는 제외하며 `PENDING`, `APPROVED`, `REJECTED`는 조회 가능하다. UI는 `PENDING`일 때 확인 중 화면을 표시한다. 업로드 URL 발급·S3 PUT만으로는 사진이 제출된 것이 아니다.
+
+`uploadedAt`은 실제 S3 업로드 시각, `uploadedTime`은 이를 한국 시간 `HH:mm`으로 표시한 값이다. `submittedAt`은 최종 제출 시각으로 선택된 팀원의 공통 출석 시각이며 실제 업로드 시각과 다를 수 있다. `selectedMemberCount`는 제출 당시 선택 인원이고 현재 팀원 수가 아니다. `uploader.userId`와 `name`은 업로드 주체이며 탈퇴 비식별화된 이름은 null이다. 모든 예시 필드는 항상 존재하며 `imageUrl`·`imageUrlExpiresAt`은 nullable이다. 버전 고정 URL은 최대 5분이며 업로드 후 6개월을 넘지 않는다. 기한 경과·객체 삭제 후에는 메타데이터를 보존하고 두 URL 필드는 null이다. 기존 발급 URL은 만료까지 접근될 수 있으며 만료 후 재조회하여 새 URL을 받는다.
+
+- `200`: 조회 성공 또는 본인 팀 미제출 `{ "photo": null }`. 현재 팀이 미제출이면 다른 팀의 제출 여부와 무관하다.
+- `401 AUTHENTICATION_FAILED`: 미인증·만료·탈퇴로 폐기된 세션.
+- `403 TEAM_PHOTO_NOT_ELIGIBLE`: 해당 기수 PLAYER 아님, 팀 없음, 최신 제출 명단에 없음.
+- `404 TEAM_PHOTO_NOT_FOUND`: 없거나 삭제된 세션.
+- `409 TEAM_PHOTO_UNAVAILABLE`: TEAM이 아닌 세션.
+- `503 TEAM_PHOTO_STORAGE_FAILED`: DB 조회 또는 URL 발급 실패. 내부 예외는 노출하지 않는다.
 
 ## 사용자 앱 이번 주 세션
 
