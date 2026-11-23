@@ -200,6 +200,7 @@
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 확인 토글 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
+| `GET` | `/api/sessions/{sessionId}/team-members` | TEAM 사진 참석자 선택용 현재 본인 팀원 조회 |
 | `GET` | `/api/sessions/{sessionId}/team-attendance-photos` | 사용자 본인 팀의 최신 제출 사진·업로드 정보 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
@@ -270,6 +271,32 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 현재 활성 기수가 없거나 해당 기수의 요청자 Membership이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
 TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 제출 당시 명단 권한자에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 사용자 TEAM 사진 참석자 선택 명단
+
+`GET /api/sessions/{sessionId}/team-members` — 사용자 Bearer 인증, `sessionId` 필수, 요청 본문 없음. 응답은 `Cache-Control: no-store`다.
+
+```json
+{
+  "teamId": 7,
+  "teamName": "팀 이름",
+  "members": [
+    { "membershipId": 10, "name": "본인", "position": "SERVER", "isMe": true },
+    { "membershipId": 11, "name": "팀원", "position": null, "isMe": false }
+  ]
+}
+```
+
+모든 필드는 필수이고 `position`만 nullable이다. 세션의 기수에 속한 현재 PLAYER이며 삭제되지 않은 팀에 소속된 사용자만 호출할 수 있다. 현재 같은 팀의 활성 PLAYER를 `membershipId ASC`로 반환한다. 다른 역할과 탈퇴·soft delete 팀원은 사진 선택 대상에서 제외하지만 기존 팀 소속 이력은 변경하지 않는다. `isMe`는 요청 사용자와 일치하는 본인 한 명만 true다. `membershipId`는 User ID가 아닌 기수 소속 ID이며, 사진 제출의 `selectedMembershipIds`에 사용하고 본인도 포함해야 한다.
+
+명단 조회에는 사진 제출 시간 제한을 적용하지 않는다. 팀 이동 후에는 새 팀 명단을 반환하며, 과거 사진의 제출 당시 스냅샷 조회와 다르다. 최종 사진 제출 시 서버가 현재 팀 소속과 선택 가능 명단을 다시 확인하므로 조회 후 팀이 바뀌면 기존 명단으로 제출이 거절될 수 있다.
+
+- `200`: 팀 이름과 현재 선택 가능 명단.
+- `401 AUTHENTICATION_FAILED`: 미인증·만료·폐기된 세션.
+- `403 TEAM_PHOTO_NOT_ELIGIBLE`: 해당 기수 PLAYER 아님, 팀 없음 또는 삭제된 팀.
+- `404 TEAM_PHOTO_NOT_FOUND`: 없거나 삭제된 세션.
+- `409 TEAM_PHOTO_UNAVAILABLE`: TEAM이 아닌 세션.
+- `503 TEAM_PHOTO_STORAGE_FAILED`: 조회 실패. 내부 DB 정보는 노출하지 않는다.
 
 ## 사용자 팀 출석 사진 조회
 

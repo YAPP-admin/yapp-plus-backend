@@ -2,12 +2,13 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.application.*
 import backend.yappplus.user.UserId
+import backend.yappplus.user.Position
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 
 @Repository
-internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTeamPhotoQueryPort {
+internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTeamPhotoQueryPort, UserTeamMembersQueryPort {
     override fun find(sessionId: Long, userId: UserId): UserTeamPhotoRecord? = try {
         val result = jdbc.query(
             """
@@ -60,4 +61,35 @@ internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTe
     } catch (failure: DataAccessException) {
         throw TeamPhotoStorageException(failure)
     }
+
+    override fun findMembers(sessionId: Long, userId: UserId): UserTeamMembersView = try {
+        val rows = jdbc.query(
+            """
+            SELECT s.session_type, self.status AS self_status, t.id AS team_id, t.name AS team_name,
+                   member.id AS membership_id, account.id AS user_id, account.name, member.position
+            FROM sessions s
+            LEFT JOIN users viewer ON viewer.id = ? AND viewer.deleted_at IS NULL
+            LEFT JOIN memberships self ON self.user_id = viewer.id AND self.generation_id = s.generation_id
+            LEFT JOIN teams t ON t.id = self.team_id AND t.generation_id = s.generation_id AND t.deleted_at IS NULL
+            LEFT JOIN memberships member ON member.team_id = t.id AND member.generation_id = s.generation_id AND member.status = 'PLAYER'
+            LEFT JOIN users account ON account.id = member.user_id AND account.deleted_at IS NULL
+            WHERE s.id = ? AND s.deleted_at IS NULL
+            ORDER BY member.id
+            """.trimIndent(),
+            { rs, _ ->
+                if (rs.getString("session_type") != "TEAM") throw TeamPhotoUnavailableException("A TEAM session is required.")
+                if (rs.getString("self_status") != "PLAYER" || rs.getObject("team_id") == null) throw TeamPhotoNotEligibleException()
+                val member = if (rs.getObject("user_id") == null) null else UserTeamMemberView(
+                    rs.getLong("membership_id"), rs.getLong("user_id"), rs.getString("name"),
+                    rs.getString("position")?.let(Position::valueOf),
+                )
+                Triple(rs.getLong("team_id"), rs.getString("team_name"), member)
+            }, userId.value, sessionId,
+        )
+        if (rows.isEmpty()) throw TeamPhotoNotFoundException()
+        UserTeamMembersView(rows.first().first, rows.first().second, rows.mapNotNull { it.third })
+    } catch (failure: DataAccessException) {
+        throw TeamPhotoStorageException(failure)
+    }
+
 }

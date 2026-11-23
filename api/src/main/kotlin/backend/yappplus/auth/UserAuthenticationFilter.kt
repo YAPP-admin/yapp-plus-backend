@@ -22,7 +22,8 @@ class UserAuthenticationFilter(
             request.requestPath() != "/api/users/me" &&
             request.requestPath() != "/api/users/me/notifications" &&
             !NOTIFICATION_DEVICE_PATH.matches(request.requestPath()) &&
-            !TEAM_PHOTO_PATH.matches(request.requestPath())) ||
+            !TEAM_PHOTO_PATH.matches(request.requestPath()) &&
+            !TEAM_MEMBERS_PATH.matches(request.requestPath())) ||
             request.method == HttpMethod.OPTIONS.name() ||
             request.method !in authenticatedMethods(request.requestPath())
 
@@ -66,6 +67,7 @@ class UserAuthenticationFilter(
             "/api/posts",
         )
         val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
+        val TEAM_MEMBERS_PATH = Regex("^/api/sessions/[0-9]+/team-members$")
         val TEAM_PHOTO_PATH = Regex("^/api/sessions/[0-9]+/team-attendance-photos(?:/presign)?$")
         val NOTIFICATION_DEVICE_PATH = Regex("^/api/users/me/notification-devices/[^/]+$")
         val POST_READ_PATH = Regex("^/api/posts/[^/]+/read$")

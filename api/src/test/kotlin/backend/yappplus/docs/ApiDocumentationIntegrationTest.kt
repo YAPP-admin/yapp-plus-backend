@@ -93,6 +93,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
+            "/api/sessions/{sessionId}/team-members",
             "/api/generations/current/sessions",
             "/api/attendance-history",
             "/api/attendance-reports",
@@ -511,6 +512,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
         val statusDescription = schema.path("properties").path("status").path("description").asText()
         check("REGULAR" in statusDescription && "TEAM" in statusDescription)
+    }
+
+    test("본인 팀원 조회의 필수 isMe와 nullable 직군을 OpenAPI에 반영한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/sessions/{sessionId}/team-members").path("get")
+        check(operation.path("security").any { it.has("userBearerAuth") })
+        listOf("200", "401", "403", "404", "409", "503").forEach { check(operation.path("responses").has(it)) }
+        val schemas = document.path("components").path("schemas")
+        check(schemas.path("UserTeamMembersResponse").path("required").map { it.asText() }.containsAll(listOf("teamId", "teamName", "members")))
+        val member = schemas.path("UserTeamMemberResponse")
+        check(member.path("required").map { it.asText() }.containsAll(listOf("membershipId", "name", "position", "isMe")))
+        check(member.path("properties").path("isMe").path("type").asText() == "boolean")
+        check(!member.path("properties").has("me"))
     }
 
     test("사용자 팀 사진 조회의 권한 오류와 필수 사진 메타데이터를 문서화한다") {

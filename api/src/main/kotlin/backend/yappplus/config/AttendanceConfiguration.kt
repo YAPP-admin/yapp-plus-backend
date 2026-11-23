@@ -21,6 +21,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import backend.yappplus.attendance.application.UserTeamPhotoQueryPort
 import backend.yappplus.attendance.application.UserTeamPhotoQueryService
+import backend.yappplus.attendance.application.UserTeamMembersQueryPort
+import backend.yappplus.attendance.application.UserTeamMembersQueryService
 import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
@@ -45,6 +47,10 @@ class AttendanceConfiguration {
 
     @Bean
     fun adminAttendanceService(port: AdminAttendancePort): AdminAttendanceService = AdminAttendanceService(port)
+
+    @Bean
+    fun userTeamMembersQueryService(port: UserTeamMembersQueryPort): UserTeamMembersQueryService =
+        UserTeamMembersQueryService(port)
 
     @Bean
     fun userTeamPhotoQueryService(port: UserTeamPhotoQueryPort, storage: TeamPhotoStoragePort, clock: Clock): UserTeamPhotoQueryService =
