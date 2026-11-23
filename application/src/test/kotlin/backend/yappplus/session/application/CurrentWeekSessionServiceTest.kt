@@ -19,6 +19,18 @@ import java.time.ZoneOffset
 class CurrentWeekSessionServiceTest : BehaviorSpec({
     val userId = UserId(7)
 
+    given("정규 또는 팀 유형으로 저장된 현재 세션") {
+        SessionType.entries.forEach { type ->
+            then("저장된 $type 유형을 그대로 반환한다") {
+                val port = FakeCurrentWeekSessionPort(
+                    generationIds = listOf(GenerationId(33)),
+                    sessions = listOf(sessionOn("2026-10-24T05:00:00Z", type = type)),
+                )
+                serviceAt("2026-10-24T04:50:00Z", port).find(userId).session?.type shouldBe type
+            }
+        }
+    }
+
     given("현재 활동 기수가 없는 일요일") {
         val service = serviceAt("2026-10-18T00:00:00Z", FakeCurrentWeekSessionPort())
 

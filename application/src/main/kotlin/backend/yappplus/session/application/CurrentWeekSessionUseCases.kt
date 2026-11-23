@@ -31,6 +31,7 @@ data class CurrentWeekSessionView(
 
 data class CurrentWeekSessionDetailView(
     val sessionId: Long,
+    val type: SessionType,
     val name: String,
     val date: LocalDate,
     val startTime: LocalTime,
@@ -97,6 +98,7 @@ class CurrentWeekSessionService(
             weekEndDate = weekEndDate,
             session = CurrentWeekSessionDetailView(
                 sessionId = requireNotNull(session.id).value,
+                type = session.type,
                 name = session.name,
                 date = startsAt.toLocalDate(),
                 startTime = startsAt.toLocalTime(),

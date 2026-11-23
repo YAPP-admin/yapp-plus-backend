@@ -513,6 +513,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("REGULAR" in statusDescription && "TEAM" in statusDescription)
     }
 
+    test("이번 주 세션 유형을 필수 REGULAR TEAM enum으로 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
+        check("type" in schema.path("required").map { it.asText() })
+        val type = schema.path("properties").path("type")
+        check(type.path("type").asText() == "string")
+        check(type.path("enum").map { it.asText() }.toSet() == setOf("REGULAR", "TEAM"))
+    }
+
     test("이번 주 세션 출석 UI의 다섯 상태와 TEAM 심사 조건을 OpenAPI에 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")

@@ -48,6 +48,14 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
         useCase.failure = null
     }
 
+    test("팀 세션 유형을 TEAM으로 응답한다") {
+        val view = weeklySessionView(CurrentWeekAttendanceStatus.AVAILABLE)
+        useCase.result = view.copy(session = requireNotNull(view.session).copy(type = SessionType.TEAM))
+        mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.session.type").value("TEAM"))
+    }
+
     test("유효한 access token으로 이번 주 세션 전체 정보를 조회한다") {
         mockMvc.perform(
             get("/api/sessions/current-week")
@@ -57,6 +65,7 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.weekStartDate").value("2026-10-18"))
             .andExpect(jsonPath("$.weekEndDate").value("2026-10-24"))
             .andExpect(jsonPath("$.session.sessionId").value(42))
+            .andExpect(jsonPath("$.session.type").value("REGULAR"))
             .andExpect(jsonPath("$.session.name").value("유저 플로우 리뷰"))
             .andExpect(jsonPath("$.session.date").value("2026-10-24"))
             .andExpect(jsonPath("$.session.startTime").value("14:00:00"))
@@ -202,6 +211,7 @@ private fun weeklySessionView(status: CurrentWeekAttendanceStatus): CurrentWeekS
     weekEndDate = LocalDate.of(2026, 10, 24),
     session = CurrentWeekSessionDetailView(
         sessionId = 42,
+        type = SessionType.REGULAR,
         name = "유저 플로우 리뷰",
         date = LocalDate.of(2026, 10, 24),
         startTime = LocalTime.of(14, 0),

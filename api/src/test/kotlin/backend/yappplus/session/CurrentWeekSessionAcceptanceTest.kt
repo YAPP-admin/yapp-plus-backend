@@ -80,6 +80,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.weekStartDate").value("2026-10-18"))
                     .andExpect(jsonPath("$.weekEndDate").value("2026-10-24"))
                     .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                    .andExpect(jsonPath("$.session.type").value("REGULAR"))
                     .andExpect(jsonPath("$.session.roadAddress").value("도로명주소"))
                     .andExpect(jsonPath("$.session.latitude").value(37.1234568))
                     .andExpect(jsonPath("$.session.detailAddress").value("2층"))
@@ -217,6 +218,10 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
         then("PENDING 사진의 선택자만 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
             rollback {
                 submittedPhoto()
+                mockMvc.perform(get("/api/sessions/current-week")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.session.type").value("TEAM"))
                 expectState("PENDING_APPROVAL")
                 expectState("AVAILABLE", "pending-other-token")
                 jdbcTemplate.update("UPDATE sessions SET session_type = 'REGULAR', location_name = '테스트 장소' WHERE id = ?", currentSessionId)

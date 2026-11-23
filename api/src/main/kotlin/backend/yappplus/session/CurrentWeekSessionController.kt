@@ -39,6 +39,8 @@ data class CurrentWeekSessionResponse(
 data class CurrentWeekSessionDetailResponse(
     @field:Schema(description = "세션 식별자", example = "42")
     val sessionId: Long,
+    @field:Schema(description = "세션 유형: REGULAR은 정규 세션, TEAM은 팀 세션", requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["REGULAR", "TEAM"])
+    val type: SessionType,
     @field:Schema(description = "세션 이름", example = "유저 플로우 리뷰")
     val name: String,
     @field:Schema(description = "세션 날짜", example = "2026-10-24")
@@ -135,6 +137,7 @@ private fun CurrentWeekSessionView.toResponse(): CurrentWeekSessionResponse = Cu
 private fun CurrentWeekSessionDetailView.toResponse(): CurrentWeekSessionDetailResponse =
     CurrentWeekSessionDetailResponse(
         sessionId = sessionId,
+        type = type,
         name = name,
         date = date,
         startTime = startTime,
