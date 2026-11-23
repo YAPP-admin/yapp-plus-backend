@@ -54,6 +54,7 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
         mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.session.type").value("TEAM"))
+            .andExpect(jsonPath("$.session.endTime").value("18:45:30"))
     }
 
     test("유효한 access token으로 이번 주 세션 전체 정보를 조회한다") {
@@ -69,6 +70,7 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.session.name").value("유저 플로우 리뷰"))
             .andExpect(jsonPath("$.session.date").value("2026-10-24"))
             .andExpect(jsonPath("$.session.startTime").value("14:00:00"))
+            .andExpect(jsonPath("$.session.endTime").value("18:45:30"))
             .andExpect(jsonPath("$.session.location").value("DMC 첨단산업센터"))
             .andExpect(jsonPath("$.session.roadAddress").value("도로명주소"))
             .andExpect(jsonPath("$.session.latitude").value(37.1234568))
@@ -215,6 +217,7 @@ private fun weeklySessionView(status: CurrentWeekAttendanceStatus): CurrentWeekS
         name = "유저 플로우 리뷰",
         date = LocalDate.of(2026, 10, 24),
         startTime = LocalTime.of(14, 0),
+        endTime = LocalTime.of(18, 45, 30),
         location = "DMC 첨단산업센터",
         attendanceStatus = status,
         roadAddress = "도로명주소",

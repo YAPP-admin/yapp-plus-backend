@@ -47,6 +47,8 @@ data class CurrentWeekSessionDetailResponse(
     val date: LocalDate,
     @field:Schema(description = "세션 시작 시간", example = "14:00:00")
     val startTime: LocalTime,
+    @field:Schema(description = "세션 종료 시간. 한국 시간 기준이며 startTime과 동일한 형식", example = "18:00:00", requiredMode = Schema.RequiredMode.REQUIRED)
+    val endTime: LocalTime,
     @field:Schema(description = "세션 장소. 팀 세션이면 null", example = "DMC 첨단산업센터", nullable = true)
     val location: String?,
     @field:Schema(
@@ -141,6 +143,7 @@ private fun CurrentWeekSessionDetailView.toResponse(): CurrentWeekSessionDetailR
         name = name,
         date = date,
         startTime = startTime,
+        endTime = endTime,
         location = location,
         roadAddress = roadAddress,
         latitude = latitude,

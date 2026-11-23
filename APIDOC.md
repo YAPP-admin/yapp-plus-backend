@@ -288,6 +288,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
     "name": "유저 플로우 리뷰",
     "date": "2026-10-24",
     "startTime": "14:00:00",
+    "endTime": "18:00:00",
     "location": "DMC 첨단산업센터",
     "roadAddress": "서울특별시 마포구 월드컵북로 396",
     "latitude": 37.5823741,
@@ -301,6 +302,8 @@ TEAM 사진은 비공개 S3 객체다. 운영진에게만 짧은 만료 URL을 �
 돌아오는 토요일에 세션이 없으면 다음처럼 `session: null`을 반환한다.
 
 세션이 있으면 `session.type`은 필수이며 null이 아닌 `REGULAR`(정규) 또는 `TEAM`(팀)을 반환한다. 저장된 세션 유형을 그대로 전달하므로 클라이언트는 이 값으로 화면을 구분한다. 세션이 없으면 `session: null`을 유지한다.
+
+`session.endTime`은 필수 종료 시각이며 REGULAR·TEAM 모두 저장된 종료 시각을 한국 시간(`Asia/Seoul`)으로 변환한다. `startTime`과 같은 시간 문자열 형식(예: `18:00:00`)을 사용한다.
 
 세션 객체의 `location`은 기존 장소명 문자열이다. `roadAddress`, `latitude`, `longitude`, `detailAddress`는 항상 응답에 존재하며 기존 REGULAR의 미등록 값과 TEAM 세션에서는 null이다. 좌표는 저장된 소수점 7자리 값이다.
 

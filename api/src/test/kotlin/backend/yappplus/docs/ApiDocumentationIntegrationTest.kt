@@ -513,6 +513,18 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("REGULAR" in statusDescription && "TEAM" in statusDescription)
     }
 
+    test("이번 주 세션 종료 시각을 시작 시각과 같은 필수 문자열 형식으로 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
+        check("endTime" in schema.path("required").map { it.asText() })
+        val start = schema.path("properties").path("startTime")
+        val end = schema.path("properties").path("endTime")
+        check(end.path("type").asText() == "string")
+        check(end.path("format") == start.path("format"))
+        check(end.path("pattern") == start.path("pattern"))
+        check(end.path("example").asText() == "18:00:00")
+    }
+
     test("이번 주 세션 유형을 필수 REGULAR TEAM enum으로 문서화한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")

@@ -31,6 +31,19 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
+    given("종료 시각에 초가 포함된 정규 또는 팀 세션") {
+        SessionType.entries.forEach { type ->
+            then("$type 종료 시각을 한국 시간으로 변환하고 초를 보존한다") {
+                val port = FakeCurrentWeekSessionPort(
+                    generationIds = listOf(GenerationId(33)),
+                    sessions = listOf(sessionOn("2026-10-24T05:00:00Z", "2026-10-24T09:45:30Z", type)),
+                )
+                serviceAt("2026-10-24T04:50:00Z", port).find(userId).session?.endTime shouldBe
+                    java.time.LocalTime.of(18, 45, 30)
+            }
+        }
+    }
+
     given("현재 활동 기수가 없는 일요일") {
         val service = serviceAt("2026-10-18T00:00:00Z", FakeCurrentWeekSessionPort())
 
