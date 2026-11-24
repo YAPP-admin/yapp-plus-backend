@@ -68,6 +68,9 @@ tasks.register("verifyLambdaZip") {
 			check(entries.any { it.startsWith("lib/infra-") }) {
 				"The infra runtime module is missing from lib/."
 			}
+			check(entries.any { it.startsWith("lib/crac-") }) {
+				"CRaC runtime support is missing from the Lambda ZIP."
+			}
 			check(entries.none { it.startsWith("BOOT-INF/") }) {
 				"Lambda ZIP must not rely on the Spring Boot fat-JAR BOOT-INF layout."
 			}

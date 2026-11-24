@@ -53,6 +53,9 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
+      - name: Verify deployment safety contracts
+        run: python3 -m unittest discover -s scripts/aws -p 'test_*.py'
+
       - name: Test and package once
         run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip
 
@@ -268,6 +271,7 @@ jobs:
       id-token: write
 
     env:
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       STACK_NAME: ${{ vars.STACK_NAME }}
       ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
@@ -341,6 +345,7 @@ jobs:
           test -n "${GOOGLE_WEB_CLIENT_SECRET}"
           test -n "${GOOGLE_REDIRECT_URI}"
           test -n "${WEB_APP_ORIGIN}"
+          [[ "${ENABLE_API_SNAPSTART}" =~ ^(true|false)$ ]] || exit 1
           for flag in ENABLE_APPLE_LOGIN ENABLE_APPLE_BROWSER_LOGIN ENABLE_APPLE_NOTIFICATIONS ENABLE_APPLE_REVOKE_WORKER; do
             case "${!flag}" in true|false) ;; *) exit 1 ;; esac
           done
@@ -425,6 +430,7 @@ jobs:
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
               DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              EnableApiSnapStart="${ENABLE_API_SNAPSTART}" \
               LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
@@ -454,6 +460,9 @@ jobs:
               WebAppOrigin="${WEB_APP_ORIGIN}" \
               EnablePublicApi="${ENABLE_PUBLIC_API}" \
               CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
+
+      - name: Verify dev API SnapStart and database restore
+        run: python3 scripts/aws/verify_dev_snapstart.py
 
       - name: Verify the public dev API and browser CORS
         run: ./scripts/aws/verify_browser_cors.sh

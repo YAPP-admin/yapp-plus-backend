@@ -318,3 +318,26 @@ never be edited. Stack deletion is not a rollback mechanism.
 
 dev 발송을 켠 배포 job은 artifact 버전 재검증 후 GitHub dev Environment의 `NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON`과 `yappplus-dev-notification-firebase` AWS Secret의 현재 값을 읽기 전용으로 비교한다. Secret 이름·ARN·리전·`Project`/`Environment` 태그·서비스 계정 프로젝트·RSA 키를 확인하며 없거나 다르면 배포를 중단한다. 이 단계는 Secret을 쓰거나 회전하지 않는다. dev deploy role에는 해당 Firebase Secret 하나의 `DescribeSecret`·`GetSecretValue`만 필요하다. HMAC Secret은 Base64로 인코딩한 32바이트 키이고, 실제 JSON/키 값은 CloudFormation 매개변수나 Lambda 환경 변수에 넣지 않는다. 알림 관련 Secret 이름은 `yappplus-<environment>-notification-` 접두사를 사용해야 permissions boundary가 허용한다. KMS key policy와 Lambda 실행 역할도 API·dispatch 경로의 데이터 키 생성·복호화 및 지정 Secret 읽기를 허용해야 한다.
 활성화된 dev에는 1분 주기 Scheduler, 별도 dispatch Lambda, 실패 호출용 SQS DLQ 및 지연·DLQ 경보가 생성된다. 활성화 직전 기존 `notification_jobs`·`post_push_jobs` 대기 건수를 다시 확인한다. 기존 미발송 작업이 있으면 사용자 결정에 맞게 이력·수신 기록을 보존하며 안전하게 종결한 뒤 배포한다. 없으면 DB를 수정하지 않는다. Lambda 역할·permissions boundary·KMS key policy·CloudFormation 변화와 경보를 확인한 뒤 클라이언트 QA에서 기기 등록과 실제 수신을 검증한다. FCM 응답 수락은 단말 표시 확인이 아니다.
+
+## dev API SnapStart
+
+- `dev` GitHub Environment의 `ENABLE_API_SNAPSTART=true`를 설정하고 `Deploy`를
+  `dev`에서 수동 실행한다. 기본값은 `false`다. `EnableApiSnapStart` 매개변수는
+  `Environment=dev`와 함께 참일 때만 API 함수의 `PublishedVersions`에 적용된다.
+  prod 및 cleanup/notification/Apple worker에는 적용하지 않는다.
+- 각 버전을 게시할 때 초기화 상태 스냅샷을 만들고 `live`가 그 게시 버전을 사용한다.
+  새 실행 환경은 스냅샷을 복원한다. 실행 환경을 계속 상주시키는 기능은 아니다.
+- CRaC API는 infra의 runtime 의존성이다. Spring Boot 기본
+  `HikariCheckpointRestoreLifecycle`을 사용하며 커스텀 훅을 중복 등록하지 않는다.
+  dev API만 `allow-pool-suspension=true`, 기존 `minimum-idle=0`을 유지한다.
+  checkpoint에서는 연결을 비우고 restore에서는 빈 풀을 재개한다. 다음 DB 요청에서
+  새 연결을 만든다. prod 공통 아티팩트에 기본 lifecycle 빈이 있을 수 있지만
+  SnapStart가 비활성인 prod에서는 checkpoint/restore 이벤트가 실행되지 않는다.
+- 실제 로그인, 알림 전송, 사용자별 UUID/토큰 생성은 checkpoint priming으로 호출하지 않는다.
+  요청 시점의 시각·난수 및 기존 AWS SDK credential provider를 유지한다.
+- 배포 검증은 `live`의 숫자 버전을 조회해 `Active`, `PublishedVersions`,
+  `OptimizationStatus=On`과 풀 설정을 확인한다. 무작위 미존재 계정의 관리자 로그인
+  401은 DB 복원 읽기 경계만 검증하며 계정·세션을 생성하지 않는다. 측정된 HTTP 시간은
+  네트워크·DB를 포함하므로 cold restore 시간이나 개선율로 단정하지 않는다.
+- 원복은 dev 변수만 `false`로 바꾸고 동일 수동 배포를 다시 실행한다. 버전/별칭과
+  불변 ZIP 검증 절차는 유지하며, prod 환경변수·권한·스택은 변경하지 않는다.

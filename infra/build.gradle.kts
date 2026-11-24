@@ -26,6 +26,7 @@ dependencies {
 	implementation("com.google.firebase:firebase-admin:9.11.0")
 	runtimeOnly("org.flywaydb:flyway-database-postgresql")
 	runtimeOnly("org.postgresql:postgresql")
+	runtimeOnly("org.crac:crac")
 	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
 	testImplementation("org.springframework.boot:spring-boot-testcontainers")
 	testImplementation("org.postgresql:postgresql")
