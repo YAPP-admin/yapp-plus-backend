@@ -1,5 +1,6 @@
 package backend.yappplus.notification.application
 
+import backend.yappplus.notification.SessionReminderKind
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -39,6 +40,19 @@ class UserNotificationListServiceTest : BehaviorSpec({
             listOf("", "not-base64!", "a".repeat(257), "v1|7|bad|1", "v1|7|$at|0", "v1|7|$at|1|extra", "v1|7|+1000000000-12-31T23:59:59Z|1")
                 .map { if ('|' in it) Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray()) else it }
                 .forEach { shouldThrow<InvalidUserNotificationCursorException> { service.find(7, it) } }
+        }
+    }
+
+    given("세션 자동 알림 수신 기록") {
+        then("기존 날짜와 커서 형식을 유지하며 세션 이동 식별자와 종류를 전달한다") {
+            val row = UserNotificationRow(25, "세션 안내", at, UserNotificationType.SESSION_REMINDER,
+                sessionId = 42, reminderKind = SessionReminderKind.AFTER_REGULAR_START)
+            val item = UserNotificationListService(UserNotificationListPort { _, _, _ -> listOf(row) }).find(7, null).items.single()
+            item.type shouldBe UserNotificationType.SESSION_REMINDER
+            item.sessionId shouldBe 42
+            item.reminderKind shouldBe SessionReminderKind.AFTER_REGULAR_START
+            item.postId shouldBe null
+            item.sentDate.toString() shouldBe "2026-11-02"
         }
     }
 

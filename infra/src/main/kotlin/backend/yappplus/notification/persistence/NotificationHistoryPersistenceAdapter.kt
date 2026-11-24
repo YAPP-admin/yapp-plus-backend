@@ -63,6 +63,7 @@ internal fun notificationHistoryPageSql(hasCursor: Boolean): String {
                 JOIN notification_delivery_attempts a ON a.delivery_id = d.id
                 WHERE d.job_id = j.id
             ) attempts ON TRUE
+            WHERE j.source='GENERAL'
         )
         SELECT id, content, target_role, target_position, status, reference_at
         FROM current_rows

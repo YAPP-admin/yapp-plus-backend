@@ -1,5 +1,6 @@
 package backend.yappplus.notification.persistence
 
+import backend.yappplus.notification.SessionReminderKind
 import backend.yappplus.notification.application.NotificationStorageException
 import backend.yappplus.notification.application.UserNotificationAnchor
 import backend.yappplus.notification.application.UserNotificationListPort
@@ -18,14 +19,18 @@ class UserNotificationListAdapter(private val jdbc: JdbcTemplate) : UserNotifica
         anchor?.let { args.add(Timestamp.from(it.createdAt)); args.add(it.recipientId) }
         args.add(limit)
         jdbc.query("""SELECT r.id,CASE WHEN r.post_id IS NULL THEN j.content ELSE r.content_at_create END AS content,
-            r.created_at,r.post_id FROM notification_recipients r
+            r.created_at,r.post_id,j.source,j.session_id,j.reminder_kind FROM notification_recipients r
             LEFT JOIN notification_jobs j ON j.id=r.job_id
             WHERE r.user_id=? $cursorPredicate
             ORDER BY r.created_at DESC,r.id DESC LIMIT ?""".trimIndent(),
             { rs, _ ->
                 val postId = (rs.getObject("post_id") as? Number)?.toLong()
                 UserNotificationRow(rs.getLong("id"), rs.getString("content"), rs.getTimestamp("created_at").toInstant(),
-                    if (postId == null) UserNotificationType.GENERAL else UserNotificationType.POST, postId)
+                    when {
+                        postId != null -> UserNotificationType.POST
+                        rs.getString("source") == "SESSION_REMINDER" -> UserNotificationType.SESSION_REMINDER
+                        else -> UserNotificationType.GENERAL
+                    }, postId, (rs.getObject("session_id") as? Number)?.toLong(), rs.getString("reminder_kind")?.let(SessionReminderKind::valueOf))
             },
             *args.toTypedArray())
     } catch (error: DataAccessException) { throw NotificationStorageException(error) }

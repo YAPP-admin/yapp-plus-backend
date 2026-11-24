@@ -2,6 +2,9 @@ package backend.yappplus.notification.fcm
 
 import backend.yappplus.notification.application.PushMessage
 import backend.yappplus.post.application.PostPushMessage
+import backend.yappplus.notification.SessionReminderKind
+import java.time.Instant
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 
@@ -12,6 +15,20 @@ class FcmPayloadTest : FunSpec({
         payload.field("notification")!!.field("body") shouldBe null
         payload.field("data") shouldBe mapOf("source" to "POST", "postId" to "42", "postPushDeliveryId" to "93")
         payload.field("token") shouldBe "fcm-token"
+    }
+
+    test("세션 알림은 일정 이동 정보와 Android 및 APNs 만료를 포함한다") {
+        val now = Instant.parse("2026-11-21T05:10:00Z")
+        val expiry = now.plusSeconds(600)
+        val payload = buildNotificationMessage(PushMessage(13, "세션 내용", "fcm-token", 42,
+            SessionReminderKind.AFTER_REGULAR_START, expiry), now)
+        payload.field("data") shouldBe mapOf("notificationId" to "13", "source" to "SESSION_REMINDER",
+            "sessionId" to "42", "reminderKind" to "AFTER_REGULAR_START", "navigationTarget" to "SESSION_SCHEDULE")
+        payload.field("androidConfig")!!.field("ttl") shouldBe "600s"
+        payload.field("apnsConfig")!!.field("headers") shouldBe mapOf("apns-expiration" to expiry.epochSecond.toString())
+        shouldThrow<IllegalArgumentException> {
+            buildNotificationMessage(PushMessage(13, "만료", "fcm-token", 42, SessionReminderKind.AFTER_REGULAR_START, now), now)
+        }
     }
 
     test("일반 알림은 기존 본문과 notificationId 형식을 유지한다") {

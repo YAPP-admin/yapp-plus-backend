@@ -49,6 +49,8 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
             val at = Instant.parse("2026-11-01T15:00:00Z")
             var createdPost: Long? = null
             var createdGeneration: Long? = null
+            var createdReminder: Long? = null
+            var createdSession: Long? = null
             try {
                 listOf(user to token, other to otherToken).forEach { (id, access) ->
                     jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
@@ -75,6 +77,14 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 jdbc.update("""INSERT INTO notification_recipients(post_id,user_id,created_at,content_at_create)
                     VALUES (?,?,?,'새 공지가 올라왔어요. 게시판을 확인해 주세요.')""".trimIndent(), post, user, Timestamp.from(at))
 
+                val reminderSession = jdbc.queryForObject("""INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name)
+                    VALUES (?,'자동 알림 세션','REGULAR','2026-11-21T05:00:00Z','2026-11-21T09:00:00Z','장소') RETURNING id""", Long::class.java, generation)!!
+                createdSession = reminderSession
+                val reminder = jdbc.queryForObject("""INSERT INTO notification_jobs(source,session_id,reminder_kind,staff_id,idempotency_key,request_fingerprint,content,target_role,status,scheduled_at,valid_until,session_starts_at,session_ends_at,created_at)
+                    VALUES ('SESSION_REMINDER',?,'AFTER_REGULAR_START',NULL,'http-reminder',?,'오늘 세션 출석이 아직 확인되지 않았어요.','PLAYER','NO_DEVICES','2026-11-21T05:10:00Z','2026-11-21T09:00:00Z','2026-11-21T05:00:00Z','2026-11-21T09:00:00Z',?) RETURNING id""", Long::class.java, reminderSession, "f".repeat(64), Timestamp.from(at.minusSeconds(1)))!!
+                createdReminder = reminder
+                jdbc.update("INSERT INTO notification_recipients(job_id,user_id,created_at) VALUES (?,?,?)", reminder, user, Timestamp.from(at.minusSeconds(1)))
+
                 val path = "/api/users/me/notifications"
                 mvc.perform(get(path)).andExpect(status().isUnauthorized)
                 mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
@@ -96,7 +106,13 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 first.at("/items/1/postId").isNull shouldBe true
                 val cursor = first.get("nextCursor").asText()
                 mvc.perform(get(path).param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(2))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(3))
+                    .andExpect(jsonPath("$.items[2].type").value("SESSION_REMINDER"))
+                    .andExpect(jsonPath("$.items[2].sessionId").value(reminderSession))
+                    .andExpect(jsonPath("$.items[2].reminderKind").value("AFTER_REGULAR_START"))
+                    .andExpect(jsonPath("$.items[2].navigationTarget").value("SESSION_SCHEDULE"))
+                    .andExpect(jsonPath("$.items[2].postId").value(null))
+                    .andExpect(jsonPath("$.items[2].sentDate").value("2026-11-01"))
                     .andExpect(jsonPath("$.nextCursor").value(null))
                 mvc.perform(get(path).param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, "Bearer $otherToken"))
                     .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_USER_NOTIFICATION_CURSOR"))
@@ -106,6 +122,9 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isUnauthorized)
             } finally {
+                createdReminder?.let { jdbc.update("DELETE FROM notification_recipients WHERE job_id=?", it) }
+                createdReminder?.let { jdbc.update("DELETE FROM notification_jobs WHERE id=?", it) }
+                createdSession?.let { jdbc.update("DELETE FROM sessions WHERE id=?", it) }
                 createdPost?.let { jdbc.update("DELETE FROM notification_recipients WHERE post_id=?", it) }
                 createdPost?.let { jdbc.update("DELETE FROM posts WHERE id=?", it) }
                 createdGeneration?.let { jdbc.update("DELETE FROM generations WHERE id=?", it) }

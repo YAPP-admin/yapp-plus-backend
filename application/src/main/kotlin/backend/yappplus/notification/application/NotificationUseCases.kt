@@ -3,6 +3,7 @@ package backend.yappplus.notification.application
 import backend.yappplus.notification.NotificationAudience
 import backend.yappplus.notification.NotificationContent
 import backend.yappplus.notification.NotificationDraft
+import backend.yappplus.notification.SessionReminderKind
 import backend.yappplus.notification.NotificationStatus
 import java.time.Clock
 import java.time.Instant
@@ -46,7 +47,14 @@ data class DispatchSummary(
     val safetyBlocked: Int = 0,
 )
 
-data class PushMessage(val notificationId: Long, val content: String, val registrationToken: String)
+data class PushMessage(
+    val notificationId: Long,
+    val content: String,
+    val registrationToken: String,
+    val sessionId: Long? = null,
+    val reminderKind: SessionReminderKind? = null,
+    val expiresAt: Instant? = null,
+)
 enum class PushResult { ACCEPTED, INVALID_REGISTRATION, RETRYABLE_FAILURE, PERMANENT_FAILURE }
 data class PushSendOutcome(val result: PushResult, val retryAfterSeconds: Long? = null)
 fun interface PushSenderPort {
