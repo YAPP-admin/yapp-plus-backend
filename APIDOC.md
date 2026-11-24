@@ -748,7 +748,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 활성 Team을 ID 오름차순으로 반환한다. 각 항목은 `teamId`, `name`, `playerMemberCount`를 포함한다. `playerMemberCount`는 현재 PLAYER 수이며 0명 Team도 포함한다. Team 상세의 `totalMemberCount`는 탈퇴자의 보존된 연결을 포함할 수 있어 이 수와 다를 수 있다.
 
-### 현재 정보 정정
+### 현재 정보 정정·새 기수 활동 추가
 
 `PUT /api/admin/generations/{generationId}/members/{memberId}`
 
@@ -756,7 +756,20 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 { "position": null, "status": "OB", "expectedRevision": 0 }
 ```
 
-세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나다. `WITHDRAWN` 정정·복원, 이름·기수 변경은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다.
+세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나다. `WITHDRAWN` 정정·복원은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다. 상세 응답에는 대상 `generationId`가 항상 포함된다.
+
+선택 입력을 포함한 요청 예:
+
+```json
+{ "position": "SERVER", "status": "STAFF", "expectedRevision": 0, "targetGenerationId": 29, "name": "변경할 이름" }
+```
+
+- `targetGenerationId`: 생략·null·경로와 같은 ID이면 기존 소속 정정이다. 다른 양의 Long 정수면 기존 소속을 이동하지 않고 새 기수 소속을 추가한다. 소수·문자열·boolean·범위 초과는 400이며 없는 기수는 404다. 과거·현재·미래 기수 모두 지정할 수 있다.
+- 순수 기수 추가는 원래 소속·팀·출결·점수·최초 승인·감사·revision을 바꾸지 않는다. 새 소속은 현재 시각에 등록되고 팀 미배정·revision 0이며 선택한 직군·상태를 갖는다. 이전 마감 세션을 소급 감점하지 않으며 새 PLAYER 점수는 100에서 시작한다. Member 최초 승인 역할도 바꾸지 않고 별도 대상 기수 승인 이력을 남긴다. AVAILABLE 명단을 자동 소비하지 않는다.
+- 이미 대상 소속이 있으면 WITHDRAWN도 포함해 `409 MEMBER_UPDATE_CONFLICT`다. 동일 요청 재전송도 409이며 덮어쓰기·복원은 없다. 추가 이력은 `GENERATION_ADDED`(이전 값 null, 이후 값 대상 기수 ID)로 기록된다. 응답 `memberId`는 동일하지만 `generationId`와 `membershipId`는 새 대상이며 revision은 0이다.
+- `name`: 선택적 원문 문자열이다. 생략하면 유지하고 명시 null·비문자열·빈값·공백만·Kotlin length 100 초과는 `400 INVALID_MEMBER_REQUEST`다. 가입과 같은 UserName 검증을 사용하며 trim/별도 정규식을 추가하지 않는다. PostgreSQL UTF-8 text로 저장할 수 없는 NUL(U+0000)·단독 surrogate는 400이며 유효한 surrogate 쌍은 허용한다. User 공통 이름이므로 모든 기수 목록·상세와 앱 프로필에 반영한다. 과거 발행/사진의 이름 snapshot은 재작성하지 않는다.
+- 이름이 실제로 바뀌면 사용자 공통 감사 `NAME`을 한 번 저장하고 모든 기존 소속 revision을 각 1회 올린다. 같은 요청에서 position/status도 정정해도 해당 소속 revision은 합계 1회만 증가한다. 이름과 새 기수 추가를 함께 요청하면 원래 소속의 구조·역할·이력은 보존하되 공통 이름과 기존 소속 revision은 갱신되며 새 소속 revision은 0이다. 같은 이름만 다시 보내면 감사·revision을 추가하지 않는다.
+- 다른 기수 화면에서 읽은 오래된 revision도 409로 거절한다. 이름/기수/승인/감사 변경은 한 트랜잭션이며 하나라도 실패하면 전체 롤백한다. 이름 감사는 모든 기수 상세의 `changes`에 함께 보이고, 실제 탈퇴 시 이전/이후 이름을 같은 트랜잭션에서 null로 비식별화하며 처리자·변경 시각 등 운영 메타데이터만 보존한다.
 
 | HTTP status | code | 의미 |
 | --- | --- | --- |
@@ -765,7 +778,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 | `401` | `STAFF_AUTHENTICATION_FAILED` | Staff 토큰 누락·무효 |
 | `404` | `GENERATION_NOT_FOUND` | 기수 없음 |
 | `404` | `MEMBER_NOT_FOUND` | 선택 기수에 조회 가능한 회원 없음 |
-| `409` | `MEMBER_UPDATE_CONFLICT` | 오래된 revision |
+| `409` | `MEMBER_UPDATE_CONFLICT` | 오래된 revision 또는 대상 기수 소속 중복(WITHDRAWN 포함) |
 | `409` | `MEMBER_UPDATE_INELIGIBLE` | 탈퇴한 계정·Membership |
 | `500` | `ATTENDANCE_SCORE_INCONSISTENT` | 확정 출석 기록과 점수 불일치 |
 | `503` | `MEMBER_DATA_UNAVAILABLE` | 회원 또는 출석 저장소 일시 오류 |

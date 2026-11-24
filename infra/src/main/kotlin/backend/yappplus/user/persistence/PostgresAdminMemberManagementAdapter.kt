@@ -1,6 +1,7 @@
 package backend.yappplus.user.persistence
 
 import backend.yappplus.attendance.persistence.PostgresAttendanceScoreQueryAdapter
+import backend.yappplus.member.application.MembershipApprovalSelection
 import backend.yappplus.member.application.AdminMemberAnchor
 import backend.yappplus.member.application.AdminMemberChange
 import backend.yappplus.member.application.AdminMemberConflictException
@@ -97,13 +98,18 @@ internal class PostgresAdminMemberManagementAdapter(
                 rs.getLong("admin_revision"), rs.getString("team_name")) }, generationId, memberId,
         ).singleOrNull() ?: throw AdminMemberNotFoundException()
         val changes = jdbc.query(
-            """SELECT field_name, before_value, after_value, changed_by_staff_id, changed_at
-               FROM membership_admin_changes WHERE membership_id = ? ORDER BY changed_at DESC, id DESC""".trimIndent(),
-            { rs, _ -> AdminMemberChange(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant()) }, row.membershipId,
+            """SELECT field_name, before_value, after_value, changed_by_staff_id, changed_at FROM (
+                 SELECT field_name, before_value, after_value, changed_by_staff_id, changed_at, id, 0 AS kind
+                 FROM membership_admin_changes WHERE membership_id = ?
+                 UNION ALL
+                 SELECT 'NAME', before_name, after_name, changed_by_staff_id, changed_at, id, 1 AS kind
+                 FROM user_admin_name_changes WHERE user_id = (SELECT user_id FROM members WHERE id = ?)
+               ) changes ORDER BY changed_at DESC, kind DESC, id DESC""".trimIndent(),
+            { rs, _ -> AdminMemberChange(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant()) }, row.membershipId, memberId,
         )
         val previous = loadPrevious(listOf(row.memberId), generationNumber(generationId))
         return AdminMemberDetail(row.toItem(previous[row.memberId].orEmpty(), scores.adminScore(row.membershipId, generationId)),
-            row.phoneNumber, row.revision, changes)
+            row.phoneNumber, row.revision, changes, generationId)
       } catch (e: DataAccessException) { throw AdminMemberPersistenceException(e) }
     }
 
@@ -131,11 +137,16 @@ internal class PostgresAdminMemberManagementAdapter(
                JOIN users u ON u.id = ms.user_id WHERE ms.generation_id = ? AND m.id = ?""".trimIndent(),
             { rs, _ -> rs.getLong(1) }, command.generationId, command.memberId,
         ).singleOrNull() ?: throw AdminMemberNotFoundException()
-        val userAlive = jdbc.query(
-            "SELECT deleted_at IS NULL FROM users WHERE id = ? FOR UPDATE",
-            { rs, _ -> rs.getBoolean(1) }, userId,
+        val user = jdbc.query(
+            "SELECT deleted_at IS NULL, name FROM users WHERE id = ? FOR UPDATE",
+            { rs, _ -> rs.getBoolean(1) to rs.getString(2) }, userId,
         ).singleOrNull() ?: throw AdminMemberNotFoundException()
-        if (!userAlive) throw AdminMemberIneligibleException()
+        if (!user.first) throw AdminMemberIneligibleException()
+        val nameChanged = command.name != null && command.name != user.second
+        if (nameChanged) {
+            // Global name edits invalidate every generation's stale editor, with deterministic lock order.
+            jdbc.queryForList("SELECT id FROM memberships WHERE user_id = ? ORDER BY id FOR UPDATE", Long::class.java, userId)
+        }
         val row = jdbc.query(
             """SELECT ms.id, ms.position, ms.status, ms.status_changed_at, ms.admin_revision,
                       ms.joined_as, ms.joined_at
@@ -147,15 +158,36 @@ internal class PostgresAdminMemberManagementAdapter(
         ).singleOrNull() ?: throw AdminMemberNotFoundException()
         if (row.status == "WITHDRAWN") throw AdminMemberIneligibleException()
         if (row.revision != command.expectedRevision) throw AdminMemberConflictException()
+        val targetGenerationId = command.targetGenerationId ?: command.generationId
+        if (targetGenerationId != command.generationId) {
+            requireGeneration(targetGenerationId)
+            if (jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM memberships WHERE user_id = ? AND generation_id = ?)",
+                    Boolean::class.java, userId, targetGenerationId) == true) {
+                throw AdminMemberConflictException("Membership already exists for the target generation.")
+            }
+        }
         val newPosition = command.position?.name
         val newStatus = command.status.name
-        if (row.position == newPosition && row.status == newStatus) return detail(command.generationId, command.memberId)
         val now = maxOf(Instant.now(), row.statusChangedAt.plusMillis(1))
+        val at = Timestamp.from(now)
+        if (nameChanged) {
+            jdbc.update("UPDATE users SET name = ?, updated_at = ? WHERE id = ?", command.name, at, userId)
+            jdbc.update("""INSERT INTO user_admin_name_changes(user_id, before_name, after_name, changed_by_staff_id, changed_at)
+                VALUES (?, ?, ?, ?, ?)""".trimIndent(), userId, user.second, command.name, command.actorStaffId, at)
+            val sourceExclusion = if (targetGenerationId == command.generationId) " AND id <> ?" else ""
+            val args = mutableListOf<Any>(at, userId)
+            if (sourceExclusion.isNotEmpty()) args.add(row.membershipId)
+            jdbc.update("UPDATE memberships SET admin_revision = admin_revision + 1, updated_at = ? WHERE user_id = ?$sourceExclusion", *args.toTypedArray())
+        }
+        if (targetGenerationId != command.generationId) {
+            addGeneration(command, userId, targetGenerationId, now)
+            return detail(targetGenerationId, command.memberId)
+        }
+        if (row.position == newPosition && row.status == newStatus && !nameChanged) return detail(command.generationId, command.memberId)
         val membership = Membership(MembershipId(row.membershipId), UserId(userId), GenerationId(command.generationId),
             MembershipEntryRole.valueOf(row.joinedAs), MembershipStatus.valueOf(row.status),
             row.position?.let(Position::valueOf), row.joinedAt, row.statusChangedAt)
         membership.correct(command.position, command.status, now)
-        val at = Timestamp.from(now)
         jdbc.update(
             """UPDATE memberships SET position = ?, status = ?, status_changed_at = ?,
                admin_revision = admin_revision + 1, updated_at = ? WHERE id = ?""".trimIndent(),
@@ -169,6 +201,28 @@ internal class PostgresAdminMemberManagementAdapter(
         if (row.status != newStatus) audit(row.membershipId, "STATUS", row.status, newStatus, command.actorStaffId, at)
         return detail(command.generationId, command.memberId)
       } catch (e: DataAccessException) { throw AdminMemberPersistenceException(e) }
+    }
+
+    private fun addGeneration(command: CorrectAdminMemberCommand, userId: Long, generationId: Long, now: Instant) {
+        val selection = MembershipApprovalSelection.entries.single { it.finalStatus == command.status }
+        val initialStatus = MembershipStatus.valueOf(selection.joinedAs.name)
+        val changedAt = if (initialStatus == command.status) now else now.plusMillis(1)
+        val id = requireNotNull(jdbc.queryForObject(
+            """INSERT INTO memberships(user_id, member_id, generation_id, joined_as, status, position, joined_at, status_changed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""".trimIndent(), Long::class.java,
+            userId, command.memberId, generationId, selection.joinedAs.name, command.status.name,
+            command.position?.name, Timestamp.from(now), Timestamp.from(changedAt),
+        ))
+        if (initialStatus != command.status) {
+            jdbc.update("INSERT INTO membership_status_histories(membership_id, previous_status, changed_status, changed_at) VALUES (?, ?, ?, ?)",
+                id, initialStatus.name, command.status.name, Timestamp.from(changedAt))
+        }
+        jdbc.update("""INSERT INTO member_review_histories(member_id, event_type, reviewed_by_staff_id, review_source,
+            role, position, generation_id, selected_membership_status, created_at)
+            VALUES (?, 'APPROVED_MANUALLY', ?, 'STAFF', ?, ?, ?, ?, ?)""".trimIndent(),
+            command.memberId, command.actorStaffId, selection.memberRole.name, command.position?.name,
+            generationId, command.status.name, Timestamp.from(changedAt))
+        audit(id, "GENERATION_ADDED", null, generationId.toString(), command.actorStaffId, Timestamp.from(now))
     }
 
     private fun audit(membershipId: Long, field: String, before: String?, after: String?, staffId: Long, at: Timestamp) {
