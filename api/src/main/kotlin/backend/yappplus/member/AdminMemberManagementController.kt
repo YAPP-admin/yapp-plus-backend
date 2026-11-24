@@ -60,6 +60,8 @@ data class AdminMemberDetailResponse(
     val status: MembershipStatus, val previousActivities: List<AdminPreviousActivityResponse>,
     val attendanceScore: Int?, val signedUpDate: String, val teamName: String?,
     val phoneNumber: String?, val revision: Long, val changes: List<AdminMemberChangeResponse>,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val generationId: Long,
 )
 data class AdminMemberTeamOptionResponse(val teamId: Long, val name: String, val playerMemberCount: Int)
 data class AdminMemberUpdateRequest(
@@ -69,13 +71,19 @@ data class AdminMemberUpdateRequest(
     val status: MembershipStatus,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
     val expectedRevision: Long,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, minimum = "1",
+        description = "다른 기수이면 기존 소속을 보존하고 새 소속을 추가한다. 생략/null/동일 값이면 기존 소속을 정정한다.")
+    val targetGenerationId: Long? = null,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, minLength = 1, maxLength = 100,
+        description = "생략하면 유지, 입력하면 모든 기수와 앱 프로필의 공통 이름을 변경한다. null/공백은 허용하지 않는다.")
+    val name: String = "",
 )
 
 class InvalidAdminMemberCursorException : RuntimeException("Invalid member cursor.")
 
 @RestController
 @RequestMapping("/api/admin/generations/{generationId}")
-@Tag(name = "Admin Members", description = "기수별 회원 정보 조회와 현재 상태·Position 정정")
+@Tag(name = "Admin Members", description = "기수별 회원 조회·상태/Position 정정·새 기수 소속 추가·전역 이름 수정")
 @SecurityRequirement(name = "staffBearerAuth")
 class AdminMemberManagementController(private val service: AdminMemberManagementService) {
     @GetMapping("/members")
@@ -104,7 +112,7 @@ class AdminMemberManagementController(private val service: AdminMemberManagement
         service.teamOptions(generationId).map(AdminMemberTeamOption::toResponse)
 
     @PutMapping("/members/{memberId}")
-    @Operation(summary = "회원 상태·Position 정정", description = "두 필드를 전체 대체한다. position은 null을 명시할 수 있다. WITHDRAWN은 정정할 수 없고, 변경된 필드만 감사 이력에 기록한다. no-op은 revision을 올리지 않는다.")
+    @Operation(summary = "회원 정보 정정과 새 기수 활동 추가", description = "position/status/expectedRevision은 필수다. targetGenerationId가 다르면 기존 소속을 보존하고 팀 미배정·revision 0인 새 소속을 추가하며 대상 기수 상세를 반환한다. 이미 대상 소속이 있으면 WITHDRAWN을 포함해 409다. 선택적 name은 모든 기수의 공통 이름을 변경하고 모든 기존 소속 revision을 각 1회 올린다. 이름은 생략 시 유지하며 null/공백/100자 초과는 400이다. 이름이 같으면 no-op이다. WITHDRAWN 정정/복원은 지원하지 않는다.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = [Content(schema = Schema(implementation = AdminMemberUpdateRequest::class))])
     @ApiResponses(value = [ApiResponse(responseCode = "200", description = "수정 성공"), ApiResponse(responseCode = "400", description = "필수 필드 또는 값 오류"), ApiResponse(responseCode = "401", description = "Staff 인증 실패"), ApiResponse(responseCode = "404", description = "기수 또는 회원 없음"), ApiResponse(responseCode = "409", description = "stale revision 또는 수정 불가 상태")])
     fun correct(@PathVariable generationId: Long, @PathVariable memberId: Long,
@@ -116,7 +124,23 @@ class AdminMemberManagementController(private val service: AdminMemberManagement
         val status = MembershipStatus.valueOf(body["status"].asText())
         val revision = body["expectedRevision"].takeIf { it.isIntegralNumber }?.longValue()
             ?: throw IllegalArgumentException("expectedRevision must be an integer.")
-        return service.correct(CorrectAdminMemberCommand(generationId, memberId, position, status, revision, actorStaffId)).toResponse()
+        val target = body["targetGenerationId"]?.let { node ->
+            if (node.isNull) null else {
+                require(node.isIntegralNumber) { "targetGenerationId must be an integer." }
+                node.asText().toLongOrNull() ?: throw IllegalArgumentException("targetGenerationId is out of range.")
+            }
+        }
+        val name = if (body.has("name")) {
+            val node = body["name"]
+            require(node != null && node.isString) { "name must be a non-null string." }
+            node.stringValue().also { value ->
+                require('\u0000' !in value && StandardCharsets.UTF_8.newEncoder().canEncode(value)) {
+                    "name must be representable as PostgreSQL UTF-8 text."
+                }
+            }
+        } else null
+        return service.correct(CorrectAdminMemberCommand(generationId, memberId, position, status, revision,
+            actorStaffId, target, name)).toResponse()
     }
 
     @ExceptionHandler(AdminMemberGenerationNotFoundException::class, AdminMemberNotFoundException::class)
@@ -152,7 +176,7 @@ private fun AdminPreviousActivity.toResponse() = AdminPreviousActivityResponse(g
 private fun AdminMemberDetail.toResponse(): AdminMemberDetailResponse = item.toResponse().let {
     AdminMemberDetailResponse(it.memberId, it.membershipId, it.name, it.position, it.status, it.previousActivities,
         it.attendanceScore, it.signedUpDate, it.teamName, phoneNumber, revision,
-        changes.map(AdminMemberChange::toResponse))
+        changes.map(AdminMemberChange::toResponse), generationId)
 }
 private fun AdminMemberChange.toResponse() = AdminMemberChangeResponse(field, before, after, changedByStaffId, changedAt)
 private fun AdminMemberTeamOption.toResponse() = AdminMemberTeamOptionResponse(teamId, name, playerMemberCount)

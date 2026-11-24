@@ -2,6 +2,7 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.attendance.persistence.PostgresAttendanceScoreQueryAdapter
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
+import backend.yappplus.member.application.AdminMemberGenerationNotFoundException
 import backend.yappplus.member.application.AdminMemberConflictException
 import backend.yappplus.member.application.AdminMemberPersistenceException
 import backend.yappplus.member.application.AdminMemberFilter
@@ -21,6 +22,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.jdbc.core.JdbcTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
@@ -38,6 +41,7 @@ import java.util.concurrent.TimeUnit
 internal class AdminMemberManagementAdapterIntegrationTest @Autowired constructor(
     private val port: AdminMemberManagementPort,
     private val jdbc: JdbcTemplate,
+    private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
     given("선택 기수의 승인된 OB 회원과 기존 PLAYER 회원") {
         `when`("현재 상태와 Position을 정정하면") {
@@ -183,6 +187,93 @@ internal class AdminMemberManagementAdapterIntegrationTest @Autowired constructo
             }
         }
     }
+    given("동일 회원의 새 활동 기수 소속") {
+        then("다섯 상태를 원본 변경 없이 부여하고 최초 승인 원본과 명단을 보존한다") {
+            val f = memberFixture(jdbc)
+            val user = jdbc.queryForObject("SELECT user_id FROM members WHERE id=?", Long::class.java, f.obMemberId)!!
+            val before = jdbc.queryForObject("SELECT row_to_json(ms)::text FROM memberships ms WHERE member_id=?", String::class.java, f.obMemberId)
+            listOf(MembershipStatus.PLAYER, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER,
+                MembershipStatus.DEFERRED, MembershipStatus.STAFF).forEach { selected ->
+                val target = additionalGeneration(jdbc)
+                jdbc.update("INSERT INTO generation_roster_entries(generation_id,name,phone_number,position,roster_role,registered_by_staff_id) SELECT ?,u.name,u.phone_number,'SERVER',?,? FROM users u WHERE u.id=?", target, selected.name, f.staffId, user)
+                val result = port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId,
+                    Position.SERVER, selected, 0, f.staffId, target))
+                result.generationId shouldBe target
+                result.item.status shouldBe selected
+                result.revision shouldBe 0
+                result.item.teamName shouldBe null
+                jdbc.queryForObject("SELECT joined_as FROM memberships WHERE id=?", String::class.java, result.item.membershipId) shouldBe if (selected == MembershipStatus.STAFF) "STAFF"
+                    else if (selected == MembershipStatus.OB) "OB" else "PLAYER"
+                jdbc.queryForObject("SELECT selected_membership_status FROM member_review_histories WHERE member_id=? AND generation_id=?", String::class.java, f.obMemberId, target) shouldBe selected.name
+                jdbc.queryForObject("SELECT status FROM generation_roster_entries WHERE generation_id=?", String::class.java, target) shouldBe "AVAILABLE"
+            }
+            jdbc.queryForObject("SELECT row_to_json(ms)::text FROM memberships ms WHERE member_id=? AND generation_id=?", String::class.java, f.obMemberId, f.generationId) shouldBe before
+            jdbc.queryForObject("SELECT role FROM members WHERE id=?", String::class.java, f.obMemberId) shouldBe "OB"
+        }
+        then("동일 대상 기수의 동시 요청 중 하나만 생성되고 WITHDRAWN도 덮어쓰지 않는다") {
+            val f = memberFixture(jdbc)
+            val target = additionalGeneration(jdbc)
+            val start = CountDownLatch(1)
+            val executor = Executors.newFixedThreadPool(2)
+            try {
+                val jobs = (1..2).map {
+                    executor.submit(java.util.concurrent.Callable {
+                        start.await()
+                        runCatching { port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId,
+                            Position.SERVER, MembershipStatus.STAFF, 0, f.staffId, target)) }
+                    })
+                }
+                start.countDown()
+                val results = jobs.map { it.get(30, TimeUnit.SECONDS) }
+                results.count { it.isSuccess } shouldBe 1
+                results.count { it.exceptionOrNull() is AdminMemberConflictException } shouldBe 1
+            } finally { executor.shutdownNow() }
+            jdbc.update("UPDATE memberships SET status='WITHDRAWN',withdrawn_at=CURRENT_TIMESTAMP WHERE generation_id=? AND member_id=?", target, f.obMemberId)
+            shouldThrow<AdminMemberConflictException> { port.correct(CorrectAdminMemberCommand(f.generationId,
+                f.obMemberId, Position.SERVER, MembershipStatus.STAFF, 0, f.staffId, target)) }
+            shouldThrow<AdminMemberGenerationNotFoundException> { port.correct(CorrectAdminMemberCommand(f.generationId,
+                f.obMemberId, Position.SERVER, MembershipStatus.OB, 0, f.staffId, Long.MAX_VALUE)) }
+        }
+    }
+    given("여러 기수에 속한 회원의 전역 이름 정정") {
+        then("소속마다 revision을 한 번만 증가시키고 다른 기수의 stale 정정과 중복 대상에서 원자적으로 보호한다") {
+            val f = memberFixture(jdbc)
+            val target = additionalGeneration(jdbc)
+            port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId, Position.SERVER,
+                MembershipStatus.STAFF, 0, f.staffId, target))
+            val name = "가".repeat(100)
+            val changed = port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId, Position.SERVER,
+                MembershipStatus.OB, 0, f.staffId, name = name))
+            changed.revision shouldBe 1
+            val other = port.detail(target, f.obMemberId)
+            other.item.name shouldBe name
+            other.revision shouldBe 1
+            other.changes.count { it.field == "NAME" && it.after == name } shouldBe 1
+            shouldThrow<AdminMemberConflictException> { port.correct(CorrectAdminMemberCommand(target, f.obMemberId,
+                Position.SERVER, MembershipStatus.STAFF, 0, f.staffId)) }
+            shouldThrow<AdminMemberConflictException> { port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId,
+                Position.SERVER, MembershipStatus.STAFF, 1, f.staffId, target, "실패할 이름")) }
+            port.detail(f.generationId, f.obMemberId).item.name shouldBe name
+            port.detail(f.generationId, f.obMemberId).revision shouldBe 1
+            port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId, Position.SERVER,
+                MembershipStatus.OB, 1, f.staffId, name = name)).revision shouldBe 1
+        }
+        then("탈퇴 트랜잭션의 이름 감사 비식별화도 함께 롤백된다") {
+            val f = memberFixture(jdbc)
+            val result = port.correct(CorrectAdminMemberCommand(f.generationId, f.obMemberId, Position.SERVER,
+                MembershipStatus.OB, 0, f.staffId, name = "전역 이름"))
+            val user = jdbc.queryForObject("SELECT user_id FROM members WHERE id=?", Long::class.java, f.obMemberId)!!
+            TransactionTemplate(transactionManager).executeWithoutResult { tx ->
+                jdbc.update("UPDATE users SET name=NULL,phone_number=NULL,oidc_subject=NULL,oidc_email=NULL,deleted_at=CURRENT_TIMESTAMP WHERE id=?", user)
+                jdbc.queryForObject("SELECT count(*) FROM user_admin_name_changes WHERE user_id=? AND before_name IS NULL AND after_name IS NULL AND anonymized_at IS NOT NULL", Int::class.java, user) shouldBe 1
+                tx.setRollbackOnly()
+            }
+            jdbc.queryForObject("SELECT name FROM users WHERE id=?", String::class.java, user) shouldBe "전역 이름"
+            jdbc.queryForObject("SELECT after_name FROM user_admin_name_changes WHERE user_id=?", String::class.java, user) shouldBe "전역 이름"
+            port.detail(f.generationId, f.obMemberId).revision shouldBe result.revision
+        }
+    }
+
 })
 
 @SpringBootConfiguration
@@ -231,4 +322,11 @@ private fun closedSession(jdbc: JdbcTemplate, generationId: Long): Long {
         'https://example.com', ?) RETURNING id""".trimIndent(), Long::class.java, generationId,
         java.sql.Timestamp.from(startsAt), java.sql.Timestamp.from(startsAt.plusSeconds(3600)),
         java.sql.Timestamp.from(startsAt.plusSeconds(7200)))!!
+}
+
+private fun additionalGeneration(jdbc: JdbcTemplate): Long {
+    val suffix = fixtureSequence.incrementAndGet()
+    val date = LocalDate.of(2100, 1, 1).plusDays((suffix - 5000L) * 4)
+    return jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES(?,'추가 기수',?,?) RETURNING id",
+        Long::class.java, suffix, date, date.plusDays(3))!!
 }

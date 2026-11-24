@@ -1,12 +1,13 @@
 package backend.yappplus.member.application
 
 import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.UserName
 import backend.yappplus.user.Position
 import java.time.Instant
 
 class AdminMemberGenerationNotFoundException : RuntimeException("Generation was not found.")
 class AdminMemberNotFoundException : RuntimeException("Member was not found in the selected generation.")
-class AdminMemberConflictException : RuntimeException("Member revision is stale.")
+class AdminMemberConflictException(message: String = "Member revision is stale.") : RuntimeException(message)
 class AdminMemberIneligibleException : RuntimeException("Withdrawn or deleted membership cannot be corrected.")
 class AdminMemberPersistenceException(cause: Throwable) : RuntimeException("Member data is temporarily unavailable.", cause)
 
@@ -36,6 +37,7 @@ data class AdminMemberDetail(
     val phoneNumber: String?,
     val revision: Long,
     val changes: List<AdminMemberChange>,
+    val generationId: Long,
 )
 data class AdminMemberPage(val items: List<AdminMemberItem>, val nextAnchor: AdminMemberAnchor?)
 data class AdminMemberTeamOption(val teamId: Long, val name: String, val playerMemberCount: Int)
@@ -46,9 +48,13 @@ data class CorrectAdminMemberCommand(
     val status: MembershipStatus,
     val expectedRevision: Long,
     val actorStaffId: Long,
+    val targetGenerationId: Long? = null,
+    val name: String? = null,
 ) {
     init {
         require(generationId > 0 && memberId > 0 && actorStaffId > 0) { "Identifiers must be positive." }
+        require(targetGenerationId == null || targetGenerationId > 0) { "Target generation id must be positive." }
+        name?.let { UserName(it) }
         require(expectedRevision >= 0) { "Revision must be non-negative." }
         require(status != MembershipStatus.WITHDRAWN) { "WITHDRAWN is not editable." }
     }

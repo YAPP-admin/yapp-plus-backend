@@ -741,4 +741,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .map { it.asText() }.contains("MEMBER_APPROVAL_UNAVAILABLE"))
         check(document.path("components").path("schemas").path("PendingMemberView").path("properties").has("reviewStatus"))
     }
+    test("회원 수정 OpenAPI는 선택적 기수·이름 입력과 응답 대상 기수를 명시한다") {
+        val raw = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString
+        val schemas = objectMapper.readTree(raw).path("components").path("schemas")
+        val request = schemas.path("AdminMemberUpdateRequest")
+        val required = request.path("required").map { it.asText() }.toSet()
+        check(required == setOf("position", "status", "expectedRevision")) { request.toString() }
+        val properties = request.path("properties")
+        val target = properties.path("targetGenerationId")
+        check(target.findValues("format").any { it.asText() == "int64" }) { target.toString() }
+        check(target.toString().contains("integer"))
+        val name = properties.path("name")
+        check(name.path("type").asText() == "string") { name.toString() }
+        check(name.path("maxLength").asInt() == 100)
+        check(!name.has("default")) { "문서 전용 DTO 기본값이 클라이언트 계약에 유출되었습니다: $name" }
+        check(schemas.path("AdminMemberDetailResponse").path("required").map { it.asText() }.contains("generationId"))
+    }
+
 })

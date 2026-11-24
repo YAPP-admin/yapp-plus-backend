@@ -204,7 +204,8 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             ('attendance_records', 'staff_override_by_staff_id'),
                             ('attendance_records', 'badge_verified_by_staff_id'),
                             ('members', 'reviewed_by_staff_id'),
-                            ('member_review_histories', 'reviewed_by_staff_id')
+                            ('member_review_histories', 'reviewed_by_staff_id'),
+                            ('user_admin_name_changes', 'changed_by_staff_id')
                     ) expected(table_name, column_name)
                       ON expected.table_name = c.table_name
                      AND expected.column_name = c.column_name
@@ -246,10 +247,15 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 )
 
                 legacyColumnCount shouldBe 0
-                staffActorColumnCount shouldBe 17
+                staffActorColumnCount shouldBe 18
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 23
+                staffForeignKeyCount shouldBe 24
+                jdbcTemplate.queryForObject(
+                    """SELECT count(*) FROM pg_constraint
+                       WHERE contype='f' AND conrelid='user_admin_name_changes'::regclass
+                         AND confrelid='staff'::regclass""".trimIndent(), Int::class.java,
+                ) shouldBe 1
             }
         }
 
