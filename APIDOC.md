@@ -1551,3 +1551,56 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | 503 | `AFTERPARTY_UNAVAILABLE` | 저장소 처리 실패. SQL·벤더 예외를 응답에 노출하지 않음. |
 
 글 수정·삭제·푸시/앱 알림 생성은 이번 범위에 포함하지 않는다.
+
+## 사용자 Afterparty 정산
+
+모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 생성은 현재 `ATTENDING` 초대 대상자에게 허용하며 뒤풀이 시작 전후 제한은 없다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
+
+| Method | Path | 정상 응답 | 내용 |
+|---|---|---|---|
+| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. `cursor` 선택, 20건·후보 ID 오름차순 |
+| POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
+| POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
+| GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit` | 200 | 정산자 전용 전체 수정 원본 및 revision |
+| PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 정산자 전용 전체 덮어쓰기 |
+| PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment` | 200 | 대상자 본인만 `paymentStatus=PAID/UNPAID` 표시 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary` | 200 | 정산자 전용 수금 요약 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients` | 200 | 정산자 전용 `paymentStatus` 필수 PAID/UNPAID 명단, cursor 선택·20건·대상 ID 오름차순 |
+
+생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `recipientIds`, `imageIds` 모두 필수다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새로 추가하는 대상만 현재 ATTENDING을 검사한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
+
+계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.
+
+`HANA`, `KB_KOOKMIN`, `IBK`, `NH`, `KYONGNAM`, `KWANGJU`, `BUSAN`, `KDB`, `SUHYUP`, `SHINHAN`, `WOORI`, `JEONBUK`, `JEJU`, `KAKAO`, `K_BANK`, `TOSS`, `IM_BANK`, `SC_FIRST`, `CITI`, `MG`, `FORESTRY`, `CREDIT_UNION`, `POST_OFFICE`, `SAVINGS`.
+
+목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
+
+상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientIds`(정산자만 제공, 대상자에게 빈 배열), `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
+
+현재 PAID인 유효 대상자가 한 명이라도 있으면 실제 금액·대상·은행·계좌·예금주 변경은 409다. 사진만 변경할 수 있다. 전원이 UNPAID로 돌아오면 다시 금융 수정이 가능하다. 완전히 동일한 PUT은 revision/수정 시각을 유지한다. 변경된 PUT은 revision을 증가시킨다. 본인 납부 PUT의 동일 값 재요청은 기존 표시 시각을 유지한다. 대상 제거/재추가 시 내부 대상 ID와 감사 기록은 보존하고 UNPAID와 24시간 리마인드 기한을 새로 시작한다. 표시 시각은 UTC ISO-8601, 화면 날짜는 클라이언트에서 KST로 변환한다. 원본 테이블 커서 조회이므로 페이지 이동 중 변경에 따른 중복·누락은 허용된다.
+
+사진은 JPEG/PNG·파일당 최대 10MB이며 Base64 SHA-256 체크섬과 실제 헤더/크기/시그니처를 검증한다. presign 응답은 `imageId`, `uploadUrl`, `signedHeaders`, `expiresAt`이다. 클라이언트는 모든 signedHeaders를 유지해 PUT해야 한다. URL은 최대 5분이며 예약이 만료되면 첨부할 수 없다. 상세의 photo는 `imageId`, nullable `readUrl`, nullable `expiresAt`(서명 URL 만료), nullable `retentionExpiresAt`(원본 보관 만료)이다. 최초 첨부 등록부터 UTC 달력상 6개월 보관하며 만료 직전 남은 유효 시간이 1초 미만이면 URL은 null이다. 제거/만료 시 새 조회를 즉시 막고 S3의 모든 버전·삭제 마커를 재시도 정리한다. 이미 발급된 GET은 최대 5분 유효할 수 있다. 사진 삭제 이후에도 정산 금액 기록은 유지된다. 수정 중 사진이 정리되어 404가 발생하면 edit을 새로 조회해 현재 imageIds로 다시 요청한다.
+
+생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
+
+공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부·생성 자격 부족), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
+
+
+| 정산 은행 enum | 표시명 | 정산 은행 enum | 표시명 |
+|---|---|---|---|
+| HANA | 하나 | KB_KOOKMIN | KB국민 |
+| IBK | 기업 | NH | 농협 |
+| KYONGNAM | 경남 | KWANGJU | 광주 |
+| BUSAN | 부산 | KDB | 산업 |
+| SUHYUP | 수협 | SHINHAN | 신한 |
+| WOORI | 우리 | JEONBUK | 전북 |
+| JEJU | 제주 | KAKAO | 카카오뱅크 |
+| K_BANK | 케이뱅크 | TOSS | 토스뱅크 |
+| IM_BANK | 아이엠뱅크(구 대구) | SC_FIRST | SC제일 |
+| CITI | 한국씨티 | MG | 새마을 |
+| FORESTRY | 산림조합 | CREDIT_UNION | 신협 |
+| POST_OFFICE | 우체국 | SAVINGS | 저축 |
+
+정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.

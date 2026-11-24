@@ -228,6 +228,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
 
     @Transactional
     override fun deletePost(generationId: Long, postId: Long, actorStaffId: Long, deletedAt: Instant): List<PostImageDeletionJob> {
+        backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
         val active = jdbc.query(
             "SELECT deleted_at FROM posts WHERE generation_id = ? AND id = ? FOR UPDATE",
             { rs, _ -> rs.getTimestamp(1) == null }, generationId, postId,

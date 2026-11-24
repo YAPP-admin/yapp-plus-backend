@@ -19,8 +19,9 @@ class UserNotificationListAdapter(private val jdbc: JdbcTemplate) : UserNotifica
         anchor?.let { args.add(Timestamp.from(it.createdAt)); args.add(it.recipientId) }
         args.add(limit)
         jdbc.query("""SELECT r.id,CASE WHEN r.post_id IS NULL THEN j.content ELSE r.content_at_create END AS content,
-            r.created_at,r.post_id,j.source,j.session_id,j.reminder_kind FROM notification_recipients r
+            r.created_at,r.post_id,j.source,j.session_id,j.reminder_kind,j.settlement_id,settlement.afterparty_id,j.title,j.settlement_kind FROM notification_recipients r
             LEFT JOIN notification_jobs j ON j.id=r.job_id
+            LEFT JOIN afterparty_settlements settlement ON settlement.id=j.settlement_id
             WHERE r.user_id=? $cursorPredicate
             ORDER BY r.created_at DESC,r.id DESC LIMIT ?""".trimIndent(),
             { rs, _ ->
@@ -29,8 +30,10 @@ class UserNotificationListAdapter(private val jdbc: JdbcTemplate) : UserNotifica
                     when {
                         postId != null -> UserNotificationType.POST
                         rs.getString("source") == "SESSION_REMINDER" -> UserNotificationType.SESSION_REMINDER
+                        rs.getString("source") == "SETTLEMENT" -> UserNotificationType.SETTLEMENT
                         else -> UserNotificationType.GENERAL
-                    }, postId, (rs.getObject("session_id") as? Number)?.toLong(), rs.getString("reminder_kind")?.let(SessionReminderKind::valueOf))
+                    }, postId, (rs.getObject("session_id") as? Number)?.toLong(), rs.getString("reminder_kind")?.let(SessionReminderKind::valueOf),
+                    (rs.getObject("settlement_id") as? Number)?.toLong(),(rs.getObject("afterparty_id") as? Number)?.toLong(),rs.getString("title"),rs.getString("settlement_kind"))
             },
             *args.toTypedArray())
     } catch (error: DataAccessException) { throw NotificationStorageException(error) }

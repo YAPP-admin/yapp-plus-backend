@@ -31,6 +31,13 @@ class FcmPayloadTest : FunSpec({
         }
     }
 
+    test("정산푸시는제목과정산상세이동식별자를제공하고본문한도를검사한다") {
+        val payload=buildNotificationMessage(PushMessage(13,"정산 본문","token",title="정산 제목",settlementId=7,afterpartyId=8,settlementKind="CREATED"))
+        payload.field("notification")!!.field("title") shouldBe "정산 제목"
+        payload.field("data") shouldBe mapOf("notificationId" to "13","source" to "SETTLEMENT","settlementId" to "7","afterpartyId" to "8","settlementKind" to "CREATED","navigationTarget" to "SETTLEMENT")
+        shouldThrow<IllegalArgumentException>{buildNotificationMessage(PushMessage(13,"가".repeat(257),"token",title="제목",settlementId=7,afterpartyId=8,settlementKind="CREATED"))}
+    }
+
     test("일반 알림은 기존 본문과 notificationId 형식을 유지한다") {
         val payload = buildNotificationMessage(PushMessage(13, "알림 본문", "fcm-token"))
         payload.field("notification")!!.field("title") shouldBe null

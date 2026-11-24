@@ -1,0 +1,202 @@
+package backend.yappplus.afterparty
+
+import backend.yappplus.ApiTestContainerConfiguration
+import backend.yappplus.YappplusApplication
+import backend.yappplus.afterparty.application.*
+import backend.yappplus.auth.application.*
+import backend.yappplus.user.OidcProvider
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.json.JsonMapper
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.Duration
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+@SpringBootTest(classes=[YappplusApplication::class],properties=["yappplus.auth.token.access-ttl-seconds=86400"])
+@AutoConfigureMockMvc
+@Import(ApiTestContainerConfiguration::class,SettlementHttpConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class SettlementAcceptanceTest @Autowired constructor(
+    mvc:MockMvc,jdbc:JdbcTemplate,users:UserPort,sessions:SessionPort,clock:SettlementHttpClock,
+):BehaviorSpec({
+    val mapper=JsonMapper.builder().build();val seq=AtomicInteger(82000)
+    fun json(raw:String):JsonNode=mapper.readTree(raw)
+    fun fixture():HttpSettlementFixture{
+        clock.time.set(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
+        val n=seq.incrementAndGet();val date=LocalDate.of(3000,1,1).plusDays((n-82000L)*2)
+        val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산HTTP기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
+        val login="settlement-http-$n"
+        jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))",login)
+        val staffToken=json(mvc.perform(post("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON).content("""{"loginId":"$login","password":"test-password"}"""))
+            .andExpect(status().isOk).andReturn().response.contentAsString)["accessToken"].asText()
+        val people=(1..4).map{index->val x=seq.incrementAndGet();val user=users.create("정산HTTP회원$index","+8210${x}000",OidcIdentity(OidcProvider.GOOGLE,"settlement-http-$x",null))
+            jdbc.update("UPDATE members SET review_status='APPROVED',review_source='AUTOMATIC',role='PLAYER',reviewed_at=now() WHERE user_id=?",user.id)
+            val member=jdbc.queryForObject("SELECT id FROM members WHERE user_id=?",Long::class.java,user.id)!!
+            jdbc.update("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at) VALUES (?,?,?,'PLAYER','PLAYER','SERVER',now(),now())",user.id,member,generation)
+            user.id to sessions.issue(user.id,clock.instant()).accessToken
+        }
+        val start=clock.instant().plusSeconds(7200);val deadline=clock.instant().plusSeconds(3600)
+        val afterparty=json(mvc.perform(post("/api/admin/generations/$generation/afterparties").header(HttpHeaders.AUTHORIZATION,"Bearer $staffToken")
+            .contentType(MediaType.APPLICATION_JSON).content("""{"title":"정산할 뒤풀이","content":"내용","startsAt":"$start","deadline":"$deadline","invitationRoles":["PLAYER"]}"""))
+            .andExpect(status().isCreated).andReturn().response.contentAsString)["afterpartyId"].asLong()
+        people.forEach{(_,token)->mvc.perform(put("/api/afterparties/$afterparty/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token").contentType(MediaType.APPLICATION_JSON)
+            .content("""{"response":"ATTENDING"}""" )).andExpect(status().isOk)}
+        val recipients=people.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,afterparty,it.first)!!}
+        return HttpSettlementFixture(afterparty,people,recipients,staffToken)
+    }
+    fun create(f:HttpSettlementFixture):JsonNode=json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+        .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isCreated).andExpect(header().exists("Location"))
+        .andReturn().response.contentAsString)
+    given("실제정산HTTP와가짜금융암호화·S3"){
+        then("독립금액저장·본인목록·계좌조회·정산자권한·본인납부를구분한다"){
+            val f=fixture();val created=create(f);val id=created["settlementId"].asLong();val path="${f.base}/settlements/$id"
+            created["totalAmount"].asLong() shouldBe 1L
+            created["perPersonAmount"].asLong() shouldBe 100L
+            created["isMe"].asBoolean() shouldBe true
+            mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].isMe").value(false))
+                .andExpect(jsonPath("$.items[0].recipientId").value(f.recipients[1]))
+            mvc.perform(get("$path/recipients").param("paymentStatus","UNPAID").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].isMe").value(false))
+                .andExpect(jsonPath("$.items[0].paymentStatus").value("UNPAID"))
+
+            mvc.perform(get("$path/summary").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.expectedReceivableAmount").value(200))
+                .andExpect(jsonPath("$.debtorCount").value(2))
+            mvc.perform(get("$path").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.accountNumber").value("001-234"))
+                .andExpect(jsonPath("$.myAmount").value(100)).andExpect(jsonPath("$.isMe").value(false))
+            mvc.perform(get("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[3].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(0))
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[3].second}"))
+                .andExpect(status().isNotFound)
+            mvc.perform(get("$path/summary").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("SETTLEMENT_FORBIDDEN"))
+            mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                .andExpect(status().isForbidden)
+            val payment=json(mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            payment["paymentStatus"].asText() shouldBe "PAID"
+            mvc.perform(get("$path/recipients").param("paymentStatus","PAID").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
+            mvc.perform(get("/api/users/me/notifications").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].type").value("SETTLEMENT"))
+                .andExpect(jsonPath("$.items[0].settlementId").value(id))
+                .andExpect(jsonPath("$.items[0].afterpartyId").value(f.afterparty))
+                .andExpect(jsonPath("$.items[0].navigationTarget").value("SETTLEMENT"))
+        }
+        then("납부자가있어도동일PUT와사진변경은가능하고금융변경만409다"){
+            val f=fixture();val id=create(f)["settlementId"].asLong();val path="${f.base}/settlements/$id"
+            mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}""" )).andExpect(status().isOk)
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}").contentType(MediaType.APPLICATION_JSON)
+                .content(f.body(revision=0))).andExpect(status().isOk).andExpect(jsonPath("$.revision").value(0))
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}").contentType(MediaType.APPLICATION_JSON)
+                .content(f.body(revision=0,perPerson=200))).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("SETTLEMENT_FINANCIAL_EDIT_LOCKED"))
+            val checksum=Base64.getEncoder().encodeToString(ByteArray(32))
+            val image=json(mvc.perform(post("${f.base}/settlement-images/presign").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"filename":"bill.png","contentType":"image/png","sizeBytes":8,"checksumSha256":"$checksum","settlementId":$id}"""))
+                .andExpect(status().isOk).andReturn().response.contentAsString)["imageId"].asLong()
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}").contentType(MediaType.APPLICATION_JSON)
+                .content(f.body(revision=0,images=listOf(image)))).andExpect(status().isOk)
+                .andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.photos[0].readUrl").isString)
+            mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isForbidden)
+        }
+        then("한대상탈퇴후나머지가PAID여도현재명단사진PUT를금융변경으로오판하지않는다"){
+            val f=fixture();val id=create(f)["settlementId"].asLong();val path="${f.base}/settlements/$id"
+            mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[2].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}""" )).andExpect(status().isOk)
+            mvc.perform(delete("/api/users/me").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isNoContent)
+            val current=json(mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.debtorCount").value(1)).andReturn().response.contentAsString)
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}").contentType(MediaType.APPLICATION_JSON)
+                .content(f.body(revision=current["revision"].asLong(),ids=listOf(f.recipients[2]))))
+                .andExpect(status().isOk).andExpect(jsonPath("$.debtorCount").value(1))
+            mvc.perform(delete("/api/users/me").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isNoContent)
+            jdbc.queryForObject("SELECT encrypted_account_payload FROM afterparty_settlements WHERE id=?",ByteArray::class.java,id) shouldBe null
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[2].second}"))
+                .andExpect(status().isNotFound)
+            jdbc.queryForList("SELECT content FROM notification_jobs WHERE settlement_id=?",String::class.java,id).all{it=="탈퇴한 사용자의 정산입니다."} shouldBe true
+        }
+        then("이후불참정산자는기존사진후보조회와수정권한을유지하지만새생성은차단한다"){
+            val f=fixture();val id=create(f)["settlementId"].asLong();val path="${f.base}/settlements/$id"
+            mvc.perform(put("${f.base}/response").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"response":"NOT_ATTENDING"}""" )).andExpect(status().isOk)
+            mvc.perform(get("${f.base}/settlement-participants").param("settlementId",id.toString())
+                .header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(3))
+            mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk)
+            mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+                .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isForbidden)
+        }
+        then("정수범위·계좌문자열·enum·부모ID·인증오류를정해진코드로처리한다"){
+            val f=fixture();val original=f.body()
+            listOf(original.replace("\"001-234\"","1234"),original.replace("\"HANA\"","\"UNKNOWN\""),
+                original.replace("\"totalAmount\":1","\"totalAmount\":0"),original.replace("\"totalAmount\":1","\"totalAmount\":9223372036854775808"),
+                original.replace("\"perPersonAmount\":100","\"perPersonAmount\":9223372036854775807"),"{}","[]").forEach{body->
+                mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_SETTLEMENT_REQUEST"))
+            }
+            mvc.perform(get("${f.base}/settlements")).andExpect(status().isUnauthorized)
+            mvc.perform(get("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.staffToken}"))
+                .andExpect(status().isUnauthorized)
+            mvc.perform(get("/api/afterparties/abc/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isBadRequest)
+            val id=create(f)["settlementId"].asLong()
+            mvc.perform(get("/api/afterparties/999999999/settlements/$id").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isNotFound)
+        }
+    }
+})
+private data class HttpSettlementFixture(val afterparty:Long,val people:List<Pair<Long,String>>,val recipients:List<Long>,val staffToken:String){
+    val base get()="/api/afterparties/$afterparty"
+    fun body(revision:Long?=null,perPerson:Long=100,ids:List<Long> = recipients.drop(1).take(2),images:List<Long> = emptyList())=
+        """{"bank":"HANA","accountNumber":"001-234","accountHolder":"테스트예금주","totalAmount":1,"perPersonAmount":$perPerson,"recipientIds":[${ids.joinToString(",")}],"imageIds":[${images.joinToString(",")}]${revision?.let{",\"expectedRevision\":$it"}?:""}}"""
+}
+internal class SettlementHttpClock:Clock(){val time=AtomicReference(Instant.now());override fun instant()=time.get();override fun getZone():ZoneId=ZoneOffset.UTC;override fun withZone(zone:ZoneId):Clock=this}
+@TestConfiguration(proxyBeanMethods=false)
+internal class SettlementHttpConfiguration{
+    @Bean @Primary fun clock()=SettlementHttpClock()
+    @Bean @Primary fun accountCipher():SettlementAccountCipherPort=object:SettlementAccountCipherPort{
+        override fun encrypt(account:SettlementAccount,scope:SettlementAccountScope)= "${scope.ownerUserId}|${scope.afterpartyId}|${account.number}|${account.holder}".toByteArray().map{(it.toInt() xor 0x5a).toByte()}.toByteArray()
+        override fun decrypt(encrypted:ByteArray,scope:SettlementAccountScope):SettlementAccount{val p=String(encrypted.map{(it.toInt() xor 0x5a).toByte()}.toByteArray()).split('|');check(p[0]==scope.ownerUserId.toString()&&p[1]==scope.afterpartyId.toString());return SettlementAccount(p[2],p[3])}
+    }
+    @Bean @Primary fun storage():SettlementImageStoragePort=object:SettlementImageStoragePort{
+        private val metadata=mutableMapOf<String,SettlementImageMetadata>()
+        override fun presignPut(key:String,contentType:String,checksum:String,ttl:Duration):Pair<String,Map<String,String>>{metadata[key]=SettlementImageMetadata(contentType,8,checksum,"v1");return "https://upload.example.test/$key" to emptyMap()}
+        override fun inspect(key:String)=metadata.getValue(key)
+        override fun prefix(key:String,versionId:String)=listOf(0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a).map(Int::toByte).toByteArray()
+        override fun presignGet(key:String,versionId:String,ttl:Duration)="https://read.example.test/$key?version=$versionId"
+        override fun deleteVersions(key:String){metadata.remove(key)}
+    }
+}

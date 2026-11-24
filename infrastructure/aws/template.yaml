@@ -208,6 +208,7 @@ Conditions:
   IsProd: !Equals [!Ref Environment, prod]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
   NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
+  HasSettlementAccountKey: !Not [!Equals [!Ref NotificationKmsKeyArn, ""]]
   AppleLoginEnabled: !Equals [!Ref EnableAppleLogin, "true"]
   AppleWorkerEnabled: !Equals [!Ref EnableAppleRevokeWorker, "true"]
   HasPreviousNotificationHmacSecret: !Not [!Equals [!Ref NotificationPreviousHmacSecretArn, ""]]
@@ -345,6 +346,26 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub "${ImageBucket.Arn}/*"
+        - PolicyName: read-settlement-photo-version
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/afterparty/settlements/*"
+        - !If
+          - HasSettlementAccountKey
+          - PolicyName: settlement-account-encryption
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref NotificationKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:EncryptionContext:purpose": "afterparty-settlement-account/v1"
+          - !Ref "AWS::NoValue"
         - PolicyName: read-team-photo-version
           PolicyDocument:
             Version: "2012-10-17"
@@ -515,6 +536,20 @@ Resources:
               - Effect: Allow
                 Action: ["s3:DeleteObjectVersion"]
                 Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
+
+        - PolicyName: delete-settlement-photo-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "afterparty/settlements/*"
+              - Effect: Allow
+                Action: s3:DeleteObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/afterparty/settlements/*"
 
   TeamPhotoCleanupFunction:
     Type: AWS::Serverless::Function

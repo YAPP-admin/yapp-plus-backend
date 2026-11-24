@@ -63,6 +63,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/afterparties/{afterpartyId}",
             "/api/afterparties/{afterpartyId}/attendees",
             "/api/afterparties/{afterpartyId}/response",
+            "/api/afterparties/{afterpartyId}/settlement-participants",
+            "/api/afterparties/{afterpartyId}/settlement-images/presign",
+            "/api/afterparties/{afterpartyId}/settlements",
+            "/api/afterparties/{afterpartyId}/settlements/{settlementId}",
+            "/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit",
+            "/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment",
+            "/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary",
+            "/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients",
+
             "/api/users",
             "/api/users/me",
             "/api/users/me/notification-devices/{installationId}",
@@ -725,8 +734,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val item = schemas.path("UserNotificationListItemResponse")
         check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate", "type", "postId")))
         check(item.at("/properties/sentDate/format").asText() == "date")
-        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST", "SESSION_REMINDER"))
-        listOf("sessionId", "reminderKind", "navigationTarget").forEach { field ->
+        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST", "SESSION_REMINDER", "SETTLEMENT"))
+        listOf("sessionId", "reminderKind", "navigationTarget", "settlementId", "afterpartyId", "settlementKind").forEach { field ->
             check(field in item.path("required").map { it.asText() })
             val property = item.path("properties").path(field)
             check(property.path("nullable").asBoolean() || property.toString().contains("\"null\""))
@@ -857,6 +866,43 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(paths.path("$app/response").path("put").path("responses").has("409"))
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
         check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_UNAVAILABLE")))
+    }
+
+    test("정산 OpenAPI는10개동작의인증·오류·원문금액·revision및nullable계약을명시한다") {
+        val doc=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val base="/api/afterparties/{afterpartyId}"
+        val root="$base/settlements"
+        val detail="$root/{settlementId}"
+        val schemas=doc.path("components").path("schemas")
+        listOf("$base/settlement-participants" to "get", "$base/settlement-images/presign" to "post",root to "post",root to "get",detail to "get",detail to "put",
+            "$detail/edit" to "get","$detail/payment" to "put","$detail/summary" to "get","$detail/recipients" to "get").forEach{(path,method)->
+            val op=doc.path("paths").path(path).path(method)
+            check(op.path("security").toString().contains("userBearerAuth"))
+            listOf("400","401","403","404","409","503").forEach{code->
+                check(op.path("responses").path(code).at("/content/application~1json/schema/\$ref").asText()=="#/components/schemas/ErrorResponse"){"$path $code"}
+            }
+        }
+        val create=schemas.path("SettlementWriteRequest")
+        check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","recipientIds","imageIds")))
+        check(!create.path("properties").has("expectedRevision"))
+        check(schemas.path("SettlementUpdateRequest").path("required").map{it.asText()}.contains("expectedRevision"))
+        check(create.at("/properties/accountNumber/type").asText()=="string")
+        check(create.at("/properties/totalAmount/format").asText()=="int64")
+        check(create.at("/properties/imageIds/maxItems").asInt()==5)
+        listOf("SettlementListItemResponse","SettlementDetailResponse","SettlementPersonResponse").forEach{name->
+            val dto=schemas.path(name)
+            check(dto.at("/properties/isMe/type").asText()=="boolean")
+            check("isMe" in dto.path("required").map{it.asText()})
+            check(!dto.path("properties").has("me"))
+        }
+        mapOf("SettlementPhotoResponse" to listOf("readUrl","expiresAt","retentionExpiresAt"),
+            "SettlementPersonResponse" to listOf("teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
+            val dto=schemas.path(name)
+            fields.forEach{field->check(field in dto.path("required").map{it.asText()})
+                val p=dto.path("properties").path(field);check(p.path("nullable").asBoolean() || p.toString().contains("\"null\"")) { "$name $field" }}
+        }
+        val errors=schemas.at("/ErrorResponse/properties/code/enum").map{it.asText()}
+        check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_UNAVAILABLE")))
     }
 
 })

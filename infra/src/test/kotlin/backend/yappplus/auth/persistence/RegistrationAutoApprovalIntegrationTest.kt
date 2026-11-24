@@ -152,7 +152,7 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
                     return sessions.issue(userId, now)
                 }
             }
-            val pausedCompletion = JpaRegistrationCompletionPort(tokens, users, pausedSessions,
+            val pausedCompletion = JpaRegistrationCompletionPort(jdbc, tokens, users, pausedSessions,
                 tokenRepository, identityLock, transactionManager, autoApproval)
             val executor = Executors.newSingleThreadExecutor()
             try {
@@ -259,7 +259,7 @@ internal class RegistrationAutoApprovalIntegrationTest @Autowired constructor(
                 error("세션 저장 뒤 실패")
             }
         }
-        val failingCompletion = JpaRegistrationCompletionPort(tokens, users, failingSessions, tokenRepository,
+        val failingCompletion = JpaRegistrationCompletionPort(jdbc, tokens, users, failingSessions, tokenRepository,
             identityLock, transactionManager, autoApproval)
         then("User·Member·Membership·명단 소비·감사·세션이 모두 롤백되고 토큰으로 재시도된다") {
             shouldThrow<UserRegistrationPersistenceException> {

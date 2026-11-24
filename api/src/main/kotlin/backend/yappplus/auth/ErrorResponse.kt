@@ -5,6 +5,12 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 /** Public error codes returned by API exception handlers and authentication filters. */
 enum class ApiErrorCode {
+    INVALID_SETTLEMENT_REQUEST,
+    SETTLEMENT_NOT_FOUND,
+    SETTLEMENT_FORBIDDEN,
+    SETTLEMENT_REVISION_CONFLICT,
+    SETTLEMENT_FINANCIAL_EDIT_LOCKED,
+    SETTLEMENT_UNAVAILABLE,
     INVALID_AFTERPARTY_REQUEST,
     AFTERPARTY_NOT_FOUND,
     AFTERPARTY_RESPONSE_REQUIRED,

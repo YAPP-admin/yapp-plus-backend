@@ -99,8 +99,17 @@ internal fun isApprovedFirebaseProject(environment: String, actualProjectId: Str
 
 internal fun buildNotificationMessage(message: PushMessage, now: Instant = Instant.now()): Message {
     val builder = Message.builder().setToken(message.registrationToken)
-        .setNotification(Notification.builder().setBody(message.content).build())
+        .setNotification(Notification.builder().setTitle(message.title).setBody(message.content).build())
         .putData("notificationId", message.notificationId.toString())
+    if (message.settlementId != null) {
+        val title = requireNotNull(message.title)
+        require(title.codePointCount(0,title.length)<=100 && message.content.codePointCount(0,message.content.length)<=256)
+        val size = title.toByteArray(Charsets.UTF_8).size + message.content.toByteArray(Charsets.UTF_8).size + 1024
+        require(size<=4096)
+        builder.putData("source","SETTLEMENT").putData("settlementId",message.settlementId.toString())
+            .putData("afterpartyId",requireNotNull(message.afterpartyId).toString()).putData("settlementKind",requireNotNull(message.settlementKind))
+            .putData("navigationTarget","SETTLEMENT")
+    }
     val reminderKind = message.reminderKind
     if (reminderKind != null) {
         val expiresAt = requireNotNull(message.expiresAt)

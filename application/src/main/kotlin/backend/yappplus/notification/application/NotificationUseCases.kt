@@ -54,6 +54,10 @@ data class PushMessage(
     val sessionId: Long? = null,
     val reminderKind: SessionReminderKind? = null,
     val expiresAt: Instant? = null,
+    val title: String? = null,
+    val settlementId: Long? = null,
+    val afterpartyId: Long? = null,
+    val settlementKind: String? = null,
 )
 enum class PushResult { ACCEPTED, INVALID_REGISTRATION, RETRYABLE_FAILURE, PERMANENT_FAILURE }
 data class PushSendOutcome(val result: PushResult, val retryAfterSeconds: Long? = null)
@@ -63,7 +67,11 @@ fun interface PushSenderPort {
 }
 
 enum class NotificationSafetyDecision { ALLOWED, BLOCKED }
-fun interface NotificationSendSafetyPort { fun inspectRecipients(userIds: Set<Long>): NotificationSafetyDecision }
+fun interface NotificationSendSafetyPort {
+    fun inspectRecipients(userIds: Set<Long>): NotificationSafetyDecision
+    /** Load external configuration before a worker opens a database transaction/gate. */
+    fun prepare(): NotificationSendSafetyPort = this
+}
 
 class NotificationService(
     private val port: NotificationPort,

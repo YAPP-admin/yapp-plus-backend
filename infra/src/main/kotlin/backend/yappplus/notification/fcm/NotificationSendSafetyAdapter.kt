@@ -20,24 +20,18 @@ class NotificationSendSafetyAdapter(
 ) : NotificationSendSafetyPort {
     private val secrets by lazy { SecretsManagerClient.builder().region(Region.AP_NORTHEAST_2).build() }
 
-    override fun inspectRecipients(userIds: Set<Long>): NotificationSafetyDecision {
-        if (environment == "prod") return if (devAllowAllRecipients) NotificationSafetyDecision.BLOCKED else NotificationSafetyDecision.ALLOWED
-        if (environment != "dev") return NotificationSafetyDecision.BLOCKED
-        if (firebaseSecretArn.isBlank() || expectedProjectId.isBlank() ||
-            (devAllowAllRecipients && allowlistSecretArn.isNotBlank()) ||
-            (!devAllowAllRecipients && allowlistSecretArn.isBlank())) {
-            return NotificationSafetyDecision.BLOCKED
-        }
-        val allowed = if (devAllowAllRecipients) emptySet() else parseAllowlist(
-            secrets.getSecretValue(GetSecretValueRequest.builder().secretId(allowlistSecretArn).build()).secretString())
-        val firebaseJson = secrets.getSecretValue(GetSecretValueRequest.builder().secretId(firebaseSecretArn).build())
-            .secretString().toByteArray(Charsets.UTF_8)
-        val actualProjectId = try {
-            ByteArrayInputStream(firebaseJson).use { ServiceAccountCredentials.fromStream(it).projectId }
-        } finally {
-            firebaseJson.fill(0)
-        }
-        return evaluateDevSendSafety(actualProjectId, expectedProjectId, allowed, userIds, devAllowAllRecipients)
+    override fun inspectRecipients(userIds: Set<Long>): NotificationSafetyDecision = prepare().inspectRecipients(userIds)
+
+    override fun prepare(): NotificationSendSafetyPort {
+        if (environment == "prod") return NotificationSendSafetyPort { if(devAllowAllRecipients) NotificationSafetyDecision.BLOCKED else NotificationSafetyDecision.ALLOWED }
+        if (environment != "dev" || firebaseSecretArn.isBlank() || expectedProjectId.isBlank() ||
+            (devAllowAllRecipients && allowlistSecretArn.isNotBlank()) || (!devAllowAllRecipients && allowlistSecretArn.isBlank()))
+            return NotificationSendSafetyPort { NotificationSafetyDecision.BLOCKED }
+        val allowed = if(devAllowAllRecipients) emptySet() else parseAllowlist(secrets.getSecretValue(GetSecretValueRequest.builder().secretId(allowlistSecretArn).build()).secretString())
+        val firebaseJson = secrets.getSecretValue(GetSecretValueRequest.builder().secretId(firebaseSecretArn).build()).secretString().toByteArray(Charsets.UTF_8)
+        val actualProjectId = try { ByteArrayInputStream(firebaseJson).use { ServiceAccountCredentials.fromStream(it).projectId } }
+            finally { firebaseJson.fill(0) }
+        return NotificationSendSafetyPort { userIds -> evaluateDevSendSafety(actualProjectId, expectedProjectId, allowed, userIds, devAllowAllRecipients) }
     }
 }
 

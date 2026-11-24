@@ -91,6 +91,7 @@ internal class JpaUserPort(
 
 @Repository
 internal class JpaRegistrationCompletionPort(
+    private val jdbc: JdbcTemplate,
     private val registrationTokenPort: RegistrationTokenPort,
     private val userPort: UserPort,
     private val sessionPort: SessionPort,
@@ -109,6 +110,7 @@ internal class JpaRegistrationCompletionPort(
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw UserRegistrationPersistenceException()
         return try {
             requireNotNull(transactionTemplate.execute {
+                backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
                 val candidate = tokenRepository.findIdentity(sha256(token))
                     ?: throw RegistrationTokenInvalidException()
                 identityLock.acquire(candidate.provider, candidate.subject)
@@ -211,12 +213,14 @@ internal class JpaSessionPort(
 ) : SessionPort {
     @Transactional
     override fun issue(userId: Long, now: Instant): SessionTokens {
+        backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
         requireActiveUser(userId)
         return issueNew(userId, now).first
     }
 
     @Transactional
     override fun renew(refreshToken: String, now: Instant): SessionTokens {
+        backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
         val userId = repository.findUserIdByRefreshTokenHash(sha256(refreshToken)) ?: throw SessionInvalidException()
         requireActiveUser(userId)
         val entity = repository.findByRefreshTokenHashForUpdate(sha256(refreshToken)) ?: throw SessionInvalidException()
@@ -229,6 +233,7 @@ internal class JpaSessionPort(
 
     @Transactional
     override fun revoke(refreshToken: String, now: Instant) {
+        backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
         val userId = repository.findUserIdByRefreshTokenHash(sha256(refreshToken)) ?: return
         acquireIdentityLock(userId)
         users.findForUpdate(userId) ?: return

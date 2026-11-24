@@ -19,12 +19,14 @@ internal class JdbcUserWithdrawalAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
     private val appleCredentials: AppleCredentialPersistence? = null,
+    private val settlementCleanup: backend.yappplus.afterparty.persistence.PostgresSettlementAdapter? = null,
 ) : UserWithdrawalPort {
     private val transactions = TransactionTemplate(transactionManager)
 
     override fun withdraw(userId: UserId, now: Instant) {
         try {
             requireNotNull(transactions.execute {
+                backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
                 val identity = jdbc.query(
                     "SELECT oidc_provider, oidc_subject FROM users WHERE id = ?",
                     { rs, _ -> rs.getString("oidc_provider") to rs.getString("oidc_subject") },
@@ -85,6 +87,8 @@ internal class JdbcUserWithdrawalAdapter(
                     )
                 }
                 jdbc.update("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", completedTimestamp, userId.value)
+                // Settlement jobs must be locked before deleting device rows (delivery FK key-share order).
+                settlementCleanup?.withdraw(userId.value, completedAt)
                 jdbc.update("DELETE FROM notification_device_registrations WHERE user_id = ?", userId.value)
 
                 jdbc.update("UPDATE membership_applications SET applied_name = NULL, applied_phone_number = NULL WHERE user_id = ?", userId.value)

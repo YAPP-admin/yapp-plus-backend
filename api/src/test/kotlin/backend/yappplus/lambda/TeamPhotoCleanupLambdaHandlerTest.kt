@@ -22,11 +22,49 @@ internal class TeamPhotoCleanupLambdaHandlerTest : FunSpec({
             object : TransactionRunner { override fun <T : Any> required(block: () -> T): T = block() },
             Clock.fixed(Instant.parse("2026-10-26T00:00:00Z"), ZoneOffset.UTC))
         val output = ByteArrayOutputStream()
-        TeamPhotoCleanupLambdaHandler(service).handleRequest(ByteArrayInputStream(byteArrayOf()), output, mock(Context::class.java))
+        TeamPhotoCleanupLambdaHandler(service).handleRequest(ByteArrayInputStream(byteArrayOf()), output, budgetContext())
         output.toString(Charsets.UTF_8) shouldBe "{\"deletedCount\":1,\"overdueCount\":2}"
         storage.deleted shouldBe listOf("attendance/team/expired")
         port.marked shouldBe listOf("attendance/team/expired")
     }
+    test("기존팀사진과정산사진의정리를한번의예약호출에서수행한다") {
+        val service=TeamAttendancePhotoService(CleanupPort(),CleanupStorage(),object:TransactionRunner{override fun<T:Any>required(block:()->T):T=block()},Clock.systemUTC())
+        val settlements=mock(backend.yappplus.afterparty.application.SettlementPhotoService::class.java)
+        org.mockito.Mockito.`when`(settlements.cleanup(10)).thenReturn(3)
+        val output=ByteArrayOutputStream()
+        TeamPhotoCleanupLambdaHandler(service,settlements).handleRequest(ByteArrayInputStream(byteArrayOf()),output,budgetContext())
+        output.toString(Charsets.UTF_8) shouldBe "{\"deletedCount\":4,\"overdueCount\":2}"
+        org.mockito.Mockito.verify(settlements).cleanup(10)
+    }
+
+    test("남은시간이60초이하이면새삭제를시작하지않는다") {
+        val teams=mock(TeamAttendancePhotoService::class.java)
+        val settlements=mock(backend.yappplus.afterparty.application.SettlementPhotoService::class.java)
+        TeamPhotoCleanupLambdaHandler(teams,settlements).handleRequest(ByteArrayInputStream(byteArrayOf()),ByteArrayOutputStream(),budgetContext(60_000))
+        org.mockito.Mockito.verify(teams,org.mockito.Mockito.never()).cleanup(org.mockito.ArgumentMatchers.anyInt())
+        org.mockito.Mockito.verify(settlements,org.mockito.Mockito.never()).cleanup(org.mockito.ArgumentMatchers.anyInt())
+    }
+    test("팀사진적체가있어도작은페이지를교대로처리해정산사진이먼저진행기회를얻는다") {
+        val teams=mock(TeamAttendancePhotoService::class.java)
+        val settlements=mock(backend.yappplus.afterparty.application.SettlementPhotoService::class.java)
+        org.mockito.Mockito.`when`(teams.cleanup(10)).thenReturn(10,10,0)
+        org.mockito.Mockito.`when`(settlements.cleanup(10)).thenReturn(2)
+        TeamPhotoCleanupLambdaHandler(teams,settlements).handleRequest(ByteArrayInputStream(byteArrayOf()),ByteArrayOutputStream(),budgetContext())
+        org.mockito.Mockito.verify(teams,org.mockito.Mockito.times(3)).cleanup(10)
+        org.mockito.Mockito.verify(settlements).cleanup(10)
+    }
+    test("페이지처리도중시간이부족해지면후속삭제페이지를중단한다") {
+        val teams=mock(TeamAttendancePhotoService::class.java)
+        val settlements=mock(backend.yappplus.afterparty.application.SettlementPhotoService::class.java)
+        val remaining=java.util.concurrent.atomic.AtomicInteger(120_000)
+        org.mockito.Mockito.`when`(teams.cleanup(10)).thenAnswer{remaining.set(59_000);10}
+        org.mockito.Mockito.`when`(settlements.cleanup(10)).thenAnswer{remaining.set(59_000);10}
+        val ctx=mock(Context::class.java);org.mockito.Mockito.`when`(ctx.remainingTimeInMillis).thenAnswer{remaining.get()}
+        TeamPhotoCleanupLambdaHandler(teams,settlements).handleRequest(ByteArrayInputStream(byteArrayOf()),ByteArrayOutputStream(),ctx)
+        val calls=org.mockito.Mockito.mockingDetails(teams).invocations.count{it.method.name=="cleanup"}+org.mockito.Mockito.mockingDetails(settlements).invocations.count{it.method.name=="cleanup"}
+        calls shouldBe 1
+    }
+
 })
 
 private class CleanupPort : TeamPhotoPort {
@@ -51,3 +89,5 @@ private class CleanupStorage : TeamPhotoStoragePort {
     override fun presignGet(imageKey: String, versionId: String, ttl: Duration): String = error("unused")
     override fun deleteAllVersions(imageKey: String) { deleted += imageKey }
 }
+
+private fun budgetContext(millis:Int=120_000):Context=mock(Context::class.java).also { org.mockito.Mockito.`when`(it.remainingTimeInMillis).thenReturn(millis) }

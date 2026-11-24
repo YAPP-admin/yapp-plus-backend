@@ -80,6 +80,7 @@ class UserAuthenticationFilter(
                 path == "/api/users/me" -> READ_METHODS + HttpMethod.DELETE.name()
                 NOTIFICATION_DEVICE_PATH.matches(path) -> setOf(HttpMethod.PUT.name(), HttpMethod.DELETE.name())
                 POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
+                path.startsWith("/api/afterparties/") && path.contains("/settlement") -> READ_METHODS + setOf(HttpMethod.POST.name(), HttpMethod.PUT.name())
                 path.startsWith("/api/afterparties/") && path.endsWith("/response") -> READ_METHODS + HttpMethod.PUT.name()
                 else -> READ_METHODS
             }

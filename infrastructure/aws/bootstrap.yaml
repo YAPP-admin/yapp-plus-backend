@@ -109,6 +109,7 @@ Resources:
             Resource:
               - !Sub "arn:${AWS::Partition}:s3:::yappplus-dev-images-${AWS::AccountId}-${AWS::Region}/*"
               - !Sub "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}/*"
+          # Existing boundary covers settlement objects too; execution-role policies restrict their prefix.
           - Sid: ListTeamPhotoVersions
             Effect: Allow
             Action: s3:ListBucketVersions

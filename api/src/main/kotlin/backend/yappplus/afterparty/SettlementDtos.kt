@@ -1,0 +1,97 @@
+package backend.yappplus.afterparty
+
+import backend.yappplus.afterparty.application.*
+import backend.yappplus.user.Position
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.media.ArraySchema
+import tools.jackson.databind.JsonNode
+import java.time.Instant
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+import java.security.MessageDigest
+
+/** Account data is intentionally never included by generated toString. */
+class SettlementWriteRequest(
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val bank:SettlementBank,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="앞자리 0을 보존하는 숫자·하이픈 문자열, trim 후1~50자") val accountNumber:String,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="trim 후1~100코드포인트") val accountHolder:String,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64",description="클라이언트 원문 총액. 인당금액과 일치 검증하지 않음") val totalAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64",description="클라이언트 원문 인당금액. 서버 분할계산 없음") val perPersonAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val recipientIds:Set<Long>,
+    @field:ArraySchema(maxItems=5,arraySchema=Schema(requiredMode=Schema.RequiredMode.REQUIRED)) val imageIds:List<Long>,
+)
+class SettlementUpdateRequest(
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val bank:SettlementBank,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="앞자리0 보존 문자열,trim후1~50자") val accountNumber:String,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="trim후1~100코드포인트") val accountHolder:String,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64") val totalAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64") val perPersonAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val recipientIds:Set<Long>,
+    @field:ArraySchema(maxItems=5,arraySchema=Schema(requiredMode=Schema.RequiredMode.REQUIRED)) val imageIds:List<Long>,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="0",format="int64") val expectedRevision:Long,
+)
+data class SettlementPresignRequest(val filename:String,val contentType:String,val sizeBytes:Long,val checksumSha256:String,
+    @field:Schema(nullable=true,description="기존 정산 수정이면 지정. 해당 creator만 허용") val settlementId:Long?=null)
+data class SettlementPaymentRequest(@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED)val paymentStatus:SettlementPaymentStatus)
+data class SettlementListItemResponse(val settlementId:Long,val afterpartyId:Long,val creatorUserId:Long,val creatorName:String,
+    @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED)val isMe:Boolean,
+    val participantCount:Int,val myAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val bank:SettlementBank?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val accountNumber:String?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val accountHolder:String?)
+data class SettlementListResponse(val items:List<SettlementListItemResponse>,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val nextCursor:String?)
+class SettlementDetailResponse(val settlementId:Long,val afterpartyId:Long,val creatorUserId:Long,val creatorName:String,
+    @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED)val isMe:Boolean,
+    val totalAmount:Long,val perPersonAmount:Long,val bank:SettlementBank,val accountNumber:String,val accountHolder:String,
+    val participantCount:Int,val debtorCount:Int,val paidCount:Int,val myAmount:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
+    val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant)
+data class SettlementSummaryResponse(val settlementId:Long,val expectedReceivableAmount:Long,val perPersonAmount:Long,val debtorCount:Int,val paidCount:Int)
+data class SettlementPeopleResponse(val afterpartyId:Long,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val settlementId:Long?,
+    val items:List<SettlementPersonResponse>,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val nextCursor:String?)
+data class SettlementPhotoResponse(val imageId:Long,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val readUrl:String?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val expiresAt:Instant?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val retentionExpiresAt:Instant?)
+data class SettlementPersonResponse(
+    @field:Schema(description="후보 API는 Afterparty 초대 대상 ID, 납부 명단 API는 Settlement 대상 ID. 생성/수정 입력에는 항상 후보 ID 사용") val recipientId:Long,val userId:Long,val membershipId:Long,val name:String,
+    @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED) val isMe:Boolean,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val teamId:Long?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val teamName:String?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val position:Position?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val paymentStatus:SettlementPaymentStatus?,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val statusChangedAt:Instant?)
+internal fun SettlementPerson.response(actorId:Long)=SettlementPersonResponse(recipientId,userId,membershipId,name,userId==actorId,teamId,teamName,position,paymentStatus,statusChangedAt)
+internal fun SettlementPhotoRead.response()=SettlementPhotoResponse(imageId,readUrl,expiresAt,retentionExpiresAt)
+data class SettlementPhotoUploadResponse(val imageId:Long,val uploadUrl:String,val signedHeaders:Map<String,String>,val expiresAt:Instant)
+data class SettlementPaymentResponse(val settlementId:Long,val recipientId:Long,val paymentStatus:SettlementPaymentStatus,val statusChangedAt:Instant)
+internal fun SettlementPhotoUpload.response()=SettlementPhotoUploadResponse(imageId,uploadUrl,signedHeaders,expiresAt)
+internal fun SettlementPaymentResult.response()=SettlementPaymentResponse(settlementId,recipientId,paymentStatus,statusChangedAt)
+internal fun JsonNode.requiredLong(name:String):Long {
+    val node=get(name)?.takeIf { it.isIntegralNumber }?:throw IllegalArgumentException("Integer required.")
+    return node.asText().toLongOrNull()?:throw IllegalArgumentException("Integer out of range.")
+}
+internal fun JsonNode.ids(name:String):List<Long> {
+    val node=get(name)?.takeIf { it.isArray }?:throw IllegalArgumentException("Array required.")
+    val result=(0 until node.size()).map { i -> val item=node[i];require(item.isIntegralNumber);item.asText().toLongOrNull()?.takeIf { it>0 }?:throw IllegalArgumentException("Invalid identifier.") }
+    require(result.distinct().size==result.size)
+    return result
+}
+internal fun JsonNode.settlementInput():SettlementInput {
+    require(isObject)
+    return SettlementInput(SettlementBank.valueOf(string("bank")),SettlementAccount(string("accountNumber").trim(),string("accountHolder").trim()),
+        SettlementAmounts(requiredLong("totalAmount"),requiredLong("perPersonAmount")),ids("recipientIds").toSet(),ids("imageIds"))
+}
+internal object SettlementCursor {
+    private fun scope(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
+    fun encode(time:Instant?,id:Long?,binding:String):String?=id?.let { Base64.getUrlEncoder().withoutPadding().encodeToString("1|${scope(binding)}|${time?:"null"}|$id".toByteArray()) }
+    fun decode(raw:String?,binding:String):Pair<Instant?,Long>?=raw?.let {
+        require(it.length in 1..512)
+        val p=String(Base64.getUrlDecoder().decode(it),StandardCharsets.UTF_8).split('|')
+        require(p.size==4 && p[0]=="1" && p[1]==scope(binding))
+        val time=p[2].takeUnless { it=="null" }?.let(Instant::parse)
+        require(time==null || (time.atOffset(java.time.ZoneOffset.UTC).year in 1..9999 && time.nano%1000==0))
+        val id=p[3].toLong();require(id>0);time to id
+    }
+}

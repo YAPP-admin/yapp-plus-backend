@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.notification.persistence.NotificationMutationGate
 import backend.yappplus.notification.application.DispatchSummary
 import backend.yappplus.notification.application.NotificationSafetyDecision
 import backend.yappplus.notification.application.NotificationSendSafetyPort
@@ -39,10 +40,11 @@ internal class PostPushPersistenceAdapter(
         catch (error: TransactionException) { throw PostPushStorageException(error) }
 
     private fun dispatchDueInternal(now: Instant, limit: Int, sender: PostPushSenderPort, canStartCall: () -> Boolean): DispatchSummary {
+        val preparedSafety = safety.prepare()
         var resolved = 0
         var blocked = 0
         for (index in 0 until 10) {
-            when (resolveOne(now)) {
+            when (resolveOne(now,preparedSafety)) {
                 Resolution.READY -> resolved++
                 Resolution.BLOCKED -> { resolved++; blocked++ }
                 null -> break
@@ -57,7 +59,7 @@ internal class PostPushPersistenceAdapter(
             if (delivery.recovered) recovered++
             val recipientIds = jdbc.query("SELECT user_id FROM post_push_recipients WHERE job_id=?",
                 { rs, _ -> rs.getLong(1) }, delivery.jobId).toSet()
-            if (safety.inspectRecipients(recipientIds) == NotificationSafetyDecision.BLOCKED) {
+            if (preparedSafety.inspectRecipients(recipientIds) == NotificationSafetyDecision.BLOCKED) {
                 blockJob(delivery.jobId, clock.instant())
                 blocked++
                 continue
@@ -89,7 +91,8 @@ internal class PostPushPersistenceAdapter(
 
     private enum class Resolution { READY, BLOCKED }
 
-    private fun resolveOne(now: Instant): Resolution? = transactions.execute {
+    private fun resolveOne(now: Instant, preparedSafety: NotificationSendSafetyPort): Resolution? = transactions.execute {
+            NotificationMutationGate.worker(jdbc)
         val job = jdbc.query("""SELECT j.id FROM post_push_jobs j JOIN posts p ON p.id=j.post_id
             WHERE j.status='QUEUED' AND p.deleted_at IS NULL ORDER BY j.created_at,j.id
             FOR UPDATE OF j SKIP LOCKED LIMIT 1""".trimIndent(), { rs, _ -> rs.getLong(1) }).singleOrNull() ?: return@execute null
@@ -122,6 +125,7 @@ internal class PostPushPersistenceAdapter(
     )
 
     private fun claimOne(now: Instant): Claimed? = transactions.execute {
+            NotificationMutationGate.worker(jdbc)
         jdbc.update("""UPDATE post_push_deliveries d SET status='FAILED',failed_at=?,lease_owner=NULL,lease_until=NULL,
             next_attempt_at=NULL,last_error_code='LEASE_EXPIRED_RETRY_LIMIT'
             FROM post_push_jobs j WHERE j.id=d.job_id AND d.status='CLAIMED' AND d.lease_until<=?
@@ -180,6 +184,7 @@ internal class PostPushPersistenceAdapter(
 
     private fun cancelInvalidClaim(d: Claimed, now: Instant) {
         transactions.execute {
+            NotificationMutationGate.worker(jdbc)
             jdbc.update("""UPDATE post_push_deliveries SET status='CANCELED',lease_owner=NULL,lease_until=NULL,
                 cancellation_requested_at=COALESCE(cancellation_requested_at,?) WHERE id=? AND lease_owner=?""".trimIndent(),
                 Timestamp.from(now), d.id, d.owner)
@@ -191,6 +196,7 @@ internal class PostPushPersistenceAdapter(
 
     private fun releaseUnsentClaim(d: Claimed, now: Instant) {
         transactions.execute {
+            NotificationMutationGate.worker(jdbc)
             jdbc.update("""UPDATE post_push_deliveries SET
                 status=CASE WHEN cancellation_requested_at IS NULL THEN 'RETRY_PENDING' ELSE 'CANCELED' END,
                 attempts=attempts-1,
@@ -204,6 +210,7 @@ internal class PostPushPersistenceAdapter(
 
     private fun blockJob(jobId: Long, now: Instant) {
         transactions.execute {
+            NotificationMutationGate.worker(jdbc)
             jdbc.update("UPDATE post_push_jobs SET status='FAILED',failure_reason='DEV_SEND_SAFETY_BLOCKED',finalized_at=? WHERE id=? AND status IN ('SENDING','RETRY_PENDING')",
                 Timestamp.from(now), jobId)
             jdbc.update("UPDATE post_push_deliveries SET status='FAILED',failed_at=?,lease_owner=NULL,lease_until=NULL,next_attempt_at=NULL WHERE job_id=? AND status IN ('PENDING','RETRY_PENDING')",
@@ -214,6 +221,7 @@ internal class PostPushPersistenceAdapter(
     }
 
     private fun saveResult(d: Claimed, outcome: PushSendOutcome, now: Instant): Boolean = transactions.execute {
+            NotificationMutationGate.worker(jdbc)
         // DELETE locks post, then job, then delivery. Lock the job before writing the delivery too.
         jdbc.queryForObject("SELECT id FROM post_push_jobs WHERE id=? FOR UPDATE", Long::class.java, d.jobId)
         val deleted = jdbc.queryForObject("SELECT p.deleted_at IS NOT NULL FROM post_push_jobs j JOIN posts p ON p.id=j.post_id WHERE j.id=?",
@@ -249,6 +257,7 @@ internal class PostPushPersistenceAdapter(
     private fun finalizeJobs(now: Instant) {
         val ids = jdbc.query("SELECT id FROM post_push_jobs WHERE status IN ('SENDING','RETRY_PENDING')", { rs, _ -> rs.getLong(1) })
         ids.forEach { id -> transactions.execute {
+            NotificationMutationGate.worker(jdbc)
             val current = jdbc.queryForObject("SELECT status FROM post_push_jobs WHERE id=? FOR UPDATE", String::class.java, id)
             if (current !in setOf("SENDING","RETRY_PENDING")) return@execute
             val counts = jdbc.query("""SELECT COUNT(*),COUNT(*) FILTER(WHERE status='ACCEPTED'),

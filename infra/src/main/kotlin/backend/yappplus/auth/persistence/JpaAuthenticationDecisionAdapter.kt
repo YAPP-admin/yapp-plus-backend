@@ -21,6 +21,7 @@ import java.time.Instant
 
 @Repository
 internal class JpaAuthenticationDecisionAdapter(
+    private val jdbc: org.springframework.jdbc.core.JdbcTemplate,
     private val identityLock: OidcIdentityLock,
     private val users: AuthUserJpaRepository,
     private val registrationTokens: RegistrationTokenPort,
@@ -34,6 +35,7 @@ internal class JpaAuthenticationDecisionAdapter(
 
     override fun authenticate(identity: OidcIdentity, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult =
         requireNotNull(transactions.execute {
+            backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc)
             if (identity.provider == OidcProvider.APPLE && identity.verifiedTokenIssuedAt == null) {
                 throw OidcAuthenticationException("A fresh Apple authentication is required.")
             }
