@@ -12,7 +12,6 @@ import backend.yappplus.member.application.MemberDetailView
 import backend.yappplus.member.application.MemberMembershipView
 import backend.yappplus.member.application.MemberNotFoundException
 import backend.yappplus.member.application.PendingMemberView
-import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.member.application.RosterCandidateView
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.user.MemberRole
@@ -53,11 +52,6 @@ data class ApproveMemberRequest(
     val phoneNumber: String? = null,
     val generationId: Long? = null,
     val rosterEntryId: Long? = null,
-)
-
-data class RejectMemberRequest(
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "사전 확인된 활동 대상자가 아닙니다.")
-    val reason: String,
 )
 
 data class MemberDetailResponse(
@@ -136,17 +130,6 @@ class MemberController(
         reviewerStaffId,
     ).toResponse()
 
-    @Operation(summary = "가입 대기 회원 거절")
-    @PostMapping("/{memberId}/reject")
-    fun reject(
-        @PathVariable memberId: Long,
-        @RequestAttribute(STAFF_ID_ATTRIBUTE) reviewerStaffId: Long,
-        @RequestBody request: RejectMemberRequest,
-    ): MemberDetailResponse = service.reject(
-        RejectMemberCommand(backend.yappplus.user.MemberId(memberId), request.reason),
-        reviewerStaffId,
-    ).toResponse()
-
     @ExceptionHandler(MemberNotFoundException::class)
     fun notFound(exception: MemberNotFoundException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("MEMBER_NOT_FOUND", exception.message))
@@ -164,7 +147,7 @@ class MemberController(
         ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse("MEMBER_APPROVAL_UNAVAILABLE", exception.message))
 }
 
-private fun MemberDetailView.toResponse(): MemberDetailResponse = MemberDetailResponse(
+internal fun MemberDetailView.toResponse(): MemberDetailResponse = MemberDetailResponse(
     memberId = memberId,
     userId = userId,
     name = name,

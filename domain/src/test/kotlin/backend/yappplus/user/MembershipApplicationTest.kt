@@ -49,6 +49,26 @@ class MembershipApplicationTest : BehaviorSpec({
             }
         }
     }
+    given("정규화된 가입 신청 반려 사유") {
+        then("공통 문자 정책으로 개행과 공백을 정규화한다") {
+            val application = anApplication(submittedAt)
+            application.reject("  첫 줄\r\n둘째\t😀 ", StaffId(2), reviewedAt)
+            application.rejectionReason shouldBe "첫 줄\n둘째\t😀"
+        }
+        then("이모지 2000개를 저장한 거절 상태를 다시 복원한다") {
+            val application = anApplication(submittedAt)
+            val reason = "😀".repeat(2000)
+            application.reject(reason, StaffId(2), reviewedAt)
+            val restored = MembershipApplication(
+                userId = application.userId, generationId = application.generationId,
+                rosterEntryId = application.rosterEntryId, appliedName = application.appliedName,
+                appliedPhoneNumber = application.appliedPhoneNumber, submittedAt = submittedAt,
+                status = MembershipApplicationStatus.REJECTED, reviewedByStaffId = StaffId(2),
+                reviewedAt = reviewedAt, rejectionReason = reason,
+            )
+            restored.rejectionReason shouldBe reason
+        }
+    }
 })
 
 private fun anApplication(submittedAt: Instant) = MembershipApplication(

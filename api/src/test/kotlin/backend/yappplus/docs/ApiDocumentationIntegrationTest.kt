@@ -325,6 +325,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("반려 사유 원본 DTO는 필수 문자열이며 정규화 후 길이와 고정 오류를 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val request = document.path("components").path("schemas").path("RejectMemberRequest")
+        check("reason" in request.path("required").map { it.asText() })
+        val reason = request.path("properties").path("reason")
+        val types = reason.path("type")
+        check(types.asText() == "string" || types.isArray && types.map { it.asText() } == listOf("string"))
+        check(reason.path("minLength").asInt() == 1)
+        check(!reason.has("maxLength")) { "정규화 후 제한을 원문 maxLength로 잘못 표현하면 안 됩니다." }
+        check("2,000 Unicode 코드포인트" in reason.path("description").asText())
+        val operation = document.path("paths").path("/api/admin/membership-approvals/{memberId}/reject").path("post")
+        listOf("200", "400", "401", "404", "409").forEach { check(operation.path("responses").has(it)) }
+        check(operation.at("/responses/400/description").asText() == "INVALID_MEMBER_REQUEST")
+        listOf("반려 사유를 입력해 주세요.", "반려 사유는 2,000자 이하로 입력해 주세요.", "반려 사유는 문자열로 입력해 주세요.",
+            "반려 사유에 허용되지 않는 문자가 포함되어 있습니다.", "요청 형식을 확인해 주세요.").forEach {
+            check(it in operation.path("description").asText())
+        }
+    }
+
     test("Swagger UI 진입 경로는 UI 페이지로 리다이렉트한다") {
         mockMvc.perform(get("/swagger-ui.html"))
             .andExpect(status().is3xxRedirection)
