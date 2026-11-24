@@ -12,6 +12,7 @@ value class MembershipId(val value: Long) {
 enum class MembershipEntryRole {
     PLAYER,
     OB,
+    STAFF,
 }
 
 enum class MembershipStatus {
@@ -19,6 +20,7 @@ enum class MembershipStatus {
     OB,
     COMPLETED_MEMBER,
     DEFERRED,
+    STAFF,
     WITHDRAWN,
 }
 
@@ -135,6 +137,7 @@ class Membership(
                 MembershipStatus.WITHDRAWN,
             ),
             MembershipStatus.OB to setOf(MembershipStatus.WITHDRAWN),
+            MembershipStatus.STAFF to setOf(MembershipStatus.WITHDRAWN),
             MembershipStatus.WITHDRAWN to emptySet(),
         )
     }

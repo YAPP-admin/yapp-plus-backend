@@ -49,6 +49,20 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
 ) : BehaviorSpec({
     val approvedAt = Instant.parse("2026-10-18T00:00:00Z")
 
+
+    given("STAFF 승인 역할과 다른 최종 상태가 섞인 요청") {
+        then("저장 전에 역할 불일치를 거절하고 가입 대기를 유지한다") {
+            val actor = insertApprovalStaff(jdbcTemplate, "staff-status-mismatch")
+            val user = insertApprovalUser(jdbcTemplate, "+821099441001", "staff-mismatch")
+            val member = insertApprovalPendingMember(jdbcTemplate, user)
+            val generation = insertApprovalGeneration(jdbcTemplate, 151)
+            shouldThrow<InvalidMemberApprovalException> {
+                memberApprovalPort.approve(ApproveMemberCommand(MemberId(member), MemberApprovalType.MANUAL,
+                    MemberRole.STAFF, Position.SERVER, null, generation, null, MembershipStatus.PLAYER), actor, Instant.now())
+            }
+            jdbcTemplate.queryForObject("SELECT review_status FROM members WHERE id=?", String::class.java, member) shouldBe "PENDING"
+        }
+    }
     given("SERVER Position이 등록된 기수 명단과 가입 대기 Member") {
         `when`("명단 승인으로 Membership을 생성하면") {
             val reviewerStaffId = insertApprovalStaff(jdbcTemplate, "position-reviewer")

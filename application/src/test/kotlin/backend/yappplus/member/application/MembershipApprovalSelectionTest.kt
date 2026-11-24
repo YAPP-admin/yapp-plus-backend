@@ -7,7 +7,10 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 
 class MembershipApprovalSelectionTest : FunSpec({
-    test("네 승인 선택은 기존 진입 역할과 최종 기수 상태로 명확히 변환된다") {
+    test("다섯 승인 선택은 기존 진입 역할과 최종 기수 상태로 명확히 변환된다") {
+        MembershipApprovalSelection.STAFF.memberRole shouldBe MemberRole.STAFF
+        MembershipApprovalSelection.STAFF.joinedAs shouldBe MembershipEntryRole.STAFF
+        MembershipApprovalSelection.STAFF.finalStatus shouldBe MembershipStatus.STAFF
         MembershipApprovalSelection.PLAYER.memberRole shouldBe MemberRole.PLAYER
         MembershipApprovalSelection.PLAYER.joinedAs shouldBe MembershipEntryRole.PLAYER
         MembershipApprovalSelection.OB.memberRole shouldBe MemberRole.OB

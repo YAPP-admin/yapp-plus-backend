@@ -442,7 +442,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.at("/responses/422/description").asText() == "ROSTER_VALIDATION_FAILED")
         check(operation.at("/responses/422/content/application~1json/schema/\$ref").asText() == "#/components/schemas/GenerationRosterRegistrationErrorResponse")
         val roleValues = document.at("/components/schemas/GenerationRosterEntryRequest/properties/role/enum").map { it.asText() }
-        check(roleValues == listOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED")) {
+        check(roleValues == listOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF")) {
             document.at("/components/schemas/GenerationRosterEntryRequest/properties/role").toString()
         }
         val approvalValues = document.at("/components/schemas/ApproveMemberRequest/properties/role/enum").map { it.asText() }
@@ -467,6 +467,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val entry = document.at("/components/schemas/GenerationRosterListEntryResponse/properties")
         check(entry.path("phoneNumber").path("description").asText() == "E.164 형식")
         check(entry.path("role").toString().contains("COMPLETED_MEMBER"))
+        check(entry.path("role").toString().contains("STAFF"))
         check(entry.path("status").toString().contains("AVAILABLE"))
     }
 
@@ -722,7 +723,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val membershipProperty = schema.at("/properties/membershipStatus")
         val membershipValues = membershipProperty.path("oneOf").flatMap { it.path("enum").map { value -> value.asText() } }.toSet() +
             membershipProperty.path("enum").map { it.asText() }
-        check(membershipValues == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED")) {
+        check(membershipValues == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF")) {
             "프로필 회원 상태 enum이 공개 계약과 다릅니다: $membershipProperty"
         }
         check(document.at("/components/schemas/ErrorResponse/properties/code/enum")

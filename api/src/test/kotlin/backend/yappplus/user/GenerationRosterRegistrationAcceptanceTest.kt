@@ -74,7 +74,7 @@ internal class GenerationRosterRegistrationAcceptanceTest @Autowired constructor
                 mockMvc.perform(post("/api/admin/generations/$generationId/roster-registrations")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content(body(generationId, "STAFF")))
+                    .content(body(generationId, "ADMIN")))
                     .andExpect(status().isUnprocessableEntity)
                     .andExpect(jsonPath("$.fieldErrors[0].field").value("role"))
                 jdbc.queryForObject(

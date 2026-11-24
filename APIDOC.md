@@ -679,7 +679,7 @@ version을 요구하지 않는다. Team은 soft delete되고 탈퇴하지 않은
 }
 ```
 
-path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,000행이며 `clientRowId`는 요청 안에서 고유한 1~100자 문자열이다. 이름은 trim 후 1~100자, 전화번호는 `010-1234-5678` 형식만 허용하며 서버가 E.164로 정규화한다. `position`은 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE` 중 하나이며 필수다. 명단 `role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 필수다.
+path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,000행이며 `clientRowId`는 요청 안에서 고유한 1~100자 문자열이다. 이름은 trim 후 1~100자, 전화번호는 `010-1234-5678` 형식만 허용하며 서버가 E.164로 정규화한다. `position`은 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE` 중 하나이며 필수다. 명단 `role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 필수다.
 
 동일 기수·전화번호의 `AVAILABLE` 명단은 정정하거나 동일하면 `UNCHANGED`로 기록한다. `MATCHED` 또는 `CANCELLED`이면 전체 요청이 `409`로 실패한다. 성공 시 `201` 응답은 `registrationId`, `generationId`, `rows` 배열, `createdCount`, `updatedCount`, `unchangedCount`를 반환한다. 각 행에는 `clientRowId`, `rosterEntryId`, `action`(`CREATED`/`UPDATED`/`UNCHANGED`)이 있다. 배치와 모든 행의 before/after·처리자·시각이 이력에 남는다. 이력 조회·복구 API는 제공하지 않는다. 계정 탈퇴로 연결 명단이 비식별화되면 행 이력의 이름·전화번호도 같은 트랜잭션에서 비식별화된다.
 
@@ -734,7 +734,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 { "position": null, "status": "OB", "expectedRevision": 0 }
 ```
 
-세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나다. `WITHDRAWN` 정정·복원, 이름·기수 변경은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다.
+세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나다. `WITHDRAWN` 정정·복원, 이름·기수 변경은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다.
 
 | HTTP status | code | 의미 |
 | --- | --- | --- |
@@ -836,7 +836,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `OB`를 제외한 세 값은 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `OB`를 제외한 세 값은 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
 명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. Staff의 네 값 선택은 명단의 원래 `role`과 독립적이다. `PLAYER`/`OB`는 같은 이름의 최종 Membership 상태가 되고, `COMPLETED_MEMBER`/`DEFERRED`는 PLAYER로 가입한 뒤 같은 트랜잭션에서 해당 최종 상태로 전이하며 상태 이력을 남긴다. `Member.role`과 `Membership.joinedAs`는 진입 역할인 PLAYER/OB를 유지한다. 감사 이력에는 명단 원래 역할과 Staff가 선택한 최종 상태를 별도 snapshot으로 남긴다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
@@ -1239,7 +1239,7 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 
 `POST /api/users`
 
-OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. 서버의 Asia/Seoul 날짜에 활동 중인 기수가 정확히 하나이고, 그 기수의 `AVAILABLE` 명단에서 이름(trim 비교)과 정규화된 E.164 전화번호가 모두 일치하며 명단의 직군·역할이 유효하면 `Member`를 자동 승인한다. 명단의 기수·직군과 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 최종 Membership 상태를 반영하고 명단을 `MATCHED`로 소비한다. 자동 승인에는 Staff 처리자가 없으며 별도 심사 출처·감사 이벤트를 기록한다. 자동 승인 결과와 token 소비·User/Member·Membership·세션은 한 트랜잭션으로 확정된다.
+OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. 서버의 Asia/Seoul 날짜에 활동 중인 기수가 정확히 하나이고, 그 기수의 `AVAILABLE` 명단에서 이름(trim 비교)과 정규화된 E.164 전화번호가 모두 일치하며 명단의 직군·역할이 유효하면 `Member`를 자동 승인한다. 명단의 기수·직군과 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 최종 Membership 상태를 반영하고 명단을 `MATCHED`로 소비한다. 자동 승인에는 Staff 처리자가 없으며 별도 심사 출처·감사 이벤트를 기록한다. 자동 승인 결과와 token 소비·User/Member·Membership·세션은 한 트랜잭션으로 확정된다.
 
 현재 활동 기수가 없거나 둘 이상이면 기수를 추측하지 않고, 명단이 없거나 이름·전화번호가 불일치하거나 이미 `MATCHED`/`CANCELLED`이면 `PENDING`으로 가입한다. 명단 조회 후 새 명단이 등록된 기존 PENDING 계정은 소급 승인되지 않는다. 탈퇴 뒤 새 계정도 같은 명단 기준을 적용하며 과거 계정과 연결하지 않는다. 이후 Staff의 기존 명단·수동 승인/거절 API를 사용할 수 있다. 가입 요청에는 기수·직군·회원 상태 필드가 없다.
 
@@ -1381,7 +1381,7 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 }
 ```
 
-`userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
+`userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
 
 유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 네 키의 값은 명시적인 `null`이다.
 
@@ -1415,3 +1415,9 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 4. 공유 DTO, 공통 exception mapping, cookie/header, redirect, enum 변경의 영향 API
 5. Controller/acceptance test와 `/v3/api-docs` integration test
 6. 클라이언트가 사용하는 field/status/error code의 하위 호환성
+
+### 앱 기수 소속 STAFF 상태
+
+앱 회원의 `STAFF`는 특정 기수의 단일 Membership 상태이며 같은 기수에서 PLAYER·OB와 동시에 가지지 않는다. 다른 기수의 기존 소속·팀·출결·점수는 보존한다. 독립 관리자 `Staff` 계정과 연결하지 않으며 앱 STAFF의 사용자 토큰으로 `/api/admin/**`에 접근하면 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+명단 등록/조회, 수동·명단 승인 입력, 자동 승인, 회원 전체 목록·상세·정정, 프로필 응답에서 STAFF를 지원한다. 최초 STAFF 승인 시 `Member.role`, `Membership.joinedAs`, `Membership.status`를 STAFF로 저장한다. 기존 소속의 상태를 정정할 때 최초 joinedAs는 바꾸지 않으며 변경 이력만 추가한다. STAFF에서 기존 상태로 운영진 정정도 가능하나 탈퇴/복원은 기존 별도 흐름을 따른다. STAFF 자체는 PLAYER 출석·점수 대상이 아니며 기존 PLAYER 시기의 점수는 기존 보존 기준을 따른다. 직군·팀별 회원 필터의 PLAYER 한정, 출석 통계의 기존 4종 범위와 공지/알림 대상 그룹 선택지는 변경하지 않는다. ALL_USERS는 기존 승인·탈퇴 정책을 적용한다. STAFF 전용 관리자 기능이나 새 알림 그룹은 추가하지 않는다.

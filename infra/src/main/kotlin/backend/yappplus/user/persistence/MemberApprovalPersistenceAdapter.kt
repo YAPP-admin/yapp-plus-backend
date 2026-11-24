@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.member.application.MembershipApprovalSelection
 import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberApprovalPort
@@ -96,11 +97,11 @@ internal class MemberApprovalPersistenceAdapter(
         val selectedStatus = command.selectedMembershipStatus ?: when (command.role) {
             MemberRole.PLAYER -> MembershipStatus.PLAYER
             MemberRole.OB -> MembershipStatus.OB
+            MemberRole.STAFF -> MembershipStatus.STAFF
         }
-        if (selectedStatus !in APPROVAL_STATUSES ||
-            (command.role == MemberRole.OB) != (selectedStatus == MembershipStatus.OB)) {
-            throw InvalidMemberApprovalException("Approval role and selected membership status do not match.")
-        }
+        val selection = MembershipApprovalSelection.entries.singleOrNull {
+            it.finalStatus == selectedStatus && it.memberRole == command.role
+        } ?: throw InvalidMemberApprovalException("Approval role and selected membership status do not match.")
         val userId = memberRepository.findUserId(command.memberId.value)
             ?: throw InvalidMemberApprovalException("Member was not found: ${command.memberId.value}")
         val user = userRepository.findForUpdate(userId)
@@ -179,6 +180,7 @@ internal class MemberApprovalPersistenceAdapter(
             val (joinedAs, initialStatus) = when (command.role) {
                 MemberRole.PLAYER -> MembershipEntryRole.PLAYER to MembershipStatus.PLAYER
                 MemberRole.OB -> MembershipEntryRole.OB to MembershipStatus.OB
+                MemberRole.STAFF -> selection.joinedAs to selection.finalStatus
             }
             val membership = membershipRepository.saveAndFlush(
                 MembershipJpaEntity(
@@ -240,13 +242,6 @@ internal class MemberApprovalPersistenceAdapter(
             ),
         )
         return entity.toDetailView(membershipRepository)
-    }
-
-    private companion object {
-        val APPROVAL_STATUSES = setOf(
-            MembershipStatus.PLAYER, MembershipStatus.OB,
-            MembershipStatus.COMPLETED_MEMBER, MembershipStatus.DEFERRED,
-        )
     }
 
     @Transactional
