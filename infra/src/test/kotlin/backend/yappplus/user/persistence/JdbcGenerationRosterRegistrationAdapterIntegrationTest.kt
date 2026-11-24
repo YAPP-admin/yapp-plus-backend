@@ -42,6 +42,16 @@ internal class JdbcGenerationRosterRegistrationAdapterIntegrationTest @Autowired
     private val jdbc: JdbcTemplate,
     private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
+
+    given("STAFF 명단 역할을 생성하고 기존 역할을 정정하는 요청") {
+        then("명단과 행별 변경 전후 스냅샷에 STAFF를 저장한다") {
+            val generationId = insertRosterGeneration(jdbc, 9911)
+            val actorId = insertRosterStaff(jdbc, "roster-staff-status")
+            port.register(batch(generationId, actorId, row("staff", "운영회원", "+821099441002", GenerationRosterRole.STAFF)))
+            port.register(batch(generationId, actorId, row("staff", "운영회원", "+821099441002", GenerationRosterRole.OB)))
+            jdbc.queryForObject("SELECT count(*) FROM generation_roster_registration_rows r JOIN generation_roster_registrations b ON b.id=r.registration_id WHERE b.generation_id=? AND r.before_role='STAFF' AND r.after_role='OB'", Int::class.java, generationId) shouldBe 1
+        }
+    }
     given("새 기수 명단 한 행") {
         `when`("같은 전화번호를 다시 등록하면") {
             then("생성·갱신·변경 없음이 각각 기록된다") {

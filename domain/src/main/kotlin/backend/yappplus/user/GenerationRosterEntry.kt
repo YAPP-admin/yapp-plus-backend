@@ -21,6 +21,7 @@ enum class GenerationRosterRole {
     OB,
     COMPLETED_MEMBER,
     DEFERRED,
+    STAFF,
 }
 
 class GenerationRosterEntry(

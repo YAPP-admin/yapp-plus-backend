@@ -46,7 +46,7 @@ data class GenerationRosterEntryRequest(
     val phoneNumber: String? = null,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PM", "DESIGN", "ANDROID", "IOS", "WEB", "MOBILE", "SERVER", "AI_NATIVE"])
     val position: String? = null,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED"])
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"])
     val role: String? = null,
 )
 

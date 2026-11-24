@@ -12,6 +12,7 @@ enum class MembershipApprovalSelection(
 ) {
     PLAYER(MemberRole.PLAYER, MembershipEntryRole.PLAYER, MembershipStatus.PLAYER),
     OB(MemberRole.OB, MembershipEntryRole.OB, MembershipStatus.OB),
+    STAFF(MemberRole.STAFF, MembershipEntryRole.STAFF, MembershipStatus.STAFF),
     COMPLETED_MEMBER(MemberRole.PLAYER, MembershipEntryRole.PLAYER, MembershipStatus.COMPLETED_MEMBER),
     DEFERRED(MemberRole.PLAYER, MembershipEntryRole.PLAYER, MembershipStatus.DEFERRED),
 }

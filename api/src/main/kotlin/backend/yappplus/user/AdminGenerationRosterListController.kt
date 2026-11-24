@@ -36,7 +36,7 @@ data class GenerationRosterListEntryResponse(
     val generationId: Long,
     @field:Schema(nullable = true)
     val position: Position?,
-    @field:Schema(nullable = true, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED"])
+    @field:Schema(nullable = true, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"])
     val role: GenerationRosterRole?,
     @field:Schema(allowableValues = ["AVAILABLE"])
     val status: GenerationRosterEntryStatus,

@@ -98,4 +98,25 @@ class MembershipTest : BehaviorSpec({
             }
         }
     }
+    given("최초 STAFF로 등록된 소속") {
+        then("STAFF에서 PLAYER로 정정해도 최초 역할은 STAFF이고 탈퇴 전이는 가능하다") {
+            val membership = Membership(userId = UserId(1), generationId = GenerationId(29),
+                joinedAs = MembershipEntryRole.STAFF, status = MembershipStatus.STAFF, joinedAt = joinedAt)
+            membership.correct(Position.SERVER, MembershipStatus.PLAYER, joinedAt.plusSeconds(10))
+            membership.joinedAs shouldBe MembershipEntryRole.STAFF
+            membership.correct(Position.SERVER, MembershipStatus.STAFF, joinedAt.plusSeconds(20))
+            membership.withdraw(joinedAt.plusSeconds(30))
+            membership.status shouldBe MembershipStatus.WITHDRAWN
+            membership.withdrawnAt shouldBe joinedAt.plusSeconds(30)
+        }
+    }
+    given("이전 PLAYER 소속의 STAFF 정정") {
+        then("최초 PLAYER 이력은 보존하고 같은 소속의 현재 상태만 STAFF로 교체한다") {
+            val membership = aMembership(joinedAt = joinedAt)
+            membership.correct(Position.SERVER, MembershipStatus.STAFF, joinedAt.plusSeconds(10))
+            membership.joinedAs shouldBe MembershipEntryRole.PLAYER
+            membership.status shouldBe MembershipStatus.STAFF
+        }
+    }
+
 })

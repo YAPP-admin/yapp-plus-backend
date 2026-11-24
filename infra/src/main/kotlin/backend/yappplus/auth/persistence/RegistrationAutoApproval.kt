@@ -1,14 +1,12 @@
 package backend.yappplus.auth.persistence
 
+import backend.yappplus.member.application.MembershipApprovalSelection
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.GenerationRosterEntryStatus
-import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.Member
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewSource
-import backend.yappplus.user.MemberRole
 import backend.yappplus.user.Membership
-import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import backend.yappplus.user.persistence.GenerationJpaRepository
@@ -50,13 +48,9 @@ internal class RegistrationAutoApproval(
 
         val memberEntity = members.findByUser_Id(userId) ?: error("New user is missing a member.")
         val member = Member(id = MemberId(requireNotNull(memberEntity.id)), userId = UserId(userId))
-        val selectedStatus = when (requireNotNull(roster.rosterRole)) {
-            GenerationRosterRole.PLAYER -> MembershipStatus.PLAYER
-            GenerationRosterRole.OB -> MembershipStatus.OB
-            GenerationRosterRole.COMPLETED_MEMBER -> MembershipStatus.COMPLETED_MEMBER
-            GenerationRosterRole.DEFERRED -> MembershipStatus.DEFERRED
-        }
-        val role = if (selectedStatus == MembershipStatus.OB) MemberRole.OB else MemberRole.PLAYER
+        val selection = MembershipApprovalSelection.valueOf(requireNotNull(roster.rosterRole).name)
+        val selectedStatus = selection.finalStatus
+        val role = selection.memberRole
         member.approveAutomatically(role, now)
         memberEntity.reviewStatus = member.reviewStatus
         memberEntity.reviewSource = member.reviewSource
@@ -66,8 +60,8 @@ internal class RegistrationAutoApproval(
         memberEntity.updatedAt = now
 
         val generation = generations.findById(generationId).orElseThrow()
-        val joinedAs = if (role == MemberRole.OB) MembershipEntryRole.OB else MembershipEntryRole.PLAYER
-        val initialStatus = if (role == MemberRole.OB) MembershipStatus.OB else MembershipStatus.PLAYER
+        val joinedAs = selection.joinedAs
+        val initialStatus = MembershipStatus.valueOf(joinedAs.name)
         val membership = memberships.saveAndFlush(
             MembershipJpaEntity(
                 user = memberEntity.user,

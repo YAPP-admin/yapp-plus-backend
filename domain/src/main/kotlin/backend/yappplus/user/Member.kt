@@ -24,6 +24,7 @@ enum class MemberReviewSource {
 enum class MemberRole {
     PLAYER,
     OB,
+    STAFF,
 }
 
 class Member(

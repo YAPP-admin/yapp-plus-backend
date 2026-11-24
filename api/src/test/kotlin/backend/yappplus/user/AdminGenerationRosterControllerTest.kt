@@ -48,7 +48,7 @@ internal class AdminGenerationRosterControllerTest @Autowired constructor(
             post("/api/admin/generations/29/roster-registrations")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(validBody.replace("PLAYER", "STAFF")),
+                .content(validBody.replace("PLAYER", "ADMIN")),
         )
             .andExpect(status().isUnprocessableEntity)
             .andExpect(jsonPath("$.code").value("ROSTER_VALIDATION_FAILED"))

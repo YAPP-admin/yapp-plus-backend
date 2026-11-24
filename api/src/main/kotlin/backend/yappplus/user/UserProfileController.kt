@@ -24,7 +24,7 @@ data class UserProfileResponse(
     val userId: Long,
     val name: String,
     @field:Schema(description = "선택된 기수의 회원 상태. 유효 소속이 없으면 null", nullable = true,
-        allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED"])
+        allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"])
     val membershipStatus: MembershipStatus?,
     @field:Schema(description = "선택된 기수의 DB ID. 유효 소속이 없으면 null", nullable = true)
     val generationId: Long?,

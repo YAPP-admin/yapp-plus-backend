@@ -46,7 +46,7 @@ data class PendingMemberListResponse(
 data class ApproveMemberRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["ROSTER", "MANUAL"])
     val approvalType: MemberApprovalType,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED"])
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = ["PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"])
     val role: MembershipApprovalSelection,
     val position: Position? = null,
     val phoneNumber: String? = null,
