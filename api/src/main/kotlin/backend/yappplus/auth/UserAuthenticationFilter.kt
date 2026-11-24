@@ -19,6 +19,8 @@ class UserAuthenticationFilter(
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
         (request.requestPath() !in USER_SESSION_PATHS &&
             !request.requestPath().startsWith("/api/posts/") &&
+            request.requestPath() != "/api/afterparties" &&
+            !request.requestPath().startsWith("/api/afterparties/") &&
             request.requestPath() != "/api/users/me" &&
             request.requestPath() != "/api/users/me/notifications" &&
             !NOTIFICATION_DEVICE_PATH.matches(request.requestPath()) &&
@@ -78,6 +80,7 @@ class UserAuthenticationFilter(
                 path == "/api/users/me" -> READ_METHODS + HttpMethod.DELETE.name()
                 NOTIFICATION_DEVICE_PATH.matches(path) -> setOf(HttpMethod.PUT.name(), HttpMethod.DELETE.name())
                 POST_READ_PATH.matches(path) -> READ_METHODS + HttpMethod.PUT.name()
+                path.startsWith("/api/afterparties/") && path.endsWith("/response") -> READ_METHODS + HttpMethod.PUT.name()
                 else -> READ_METHODS
             }
     }

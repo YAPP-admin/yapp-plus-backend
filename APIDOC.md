@@ -1485,3 +1485,69 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 앱 회원의 `STAFF`는 특정 기수의 단일 Membership 상태이며 같은 기수에서 PLAYER·OB와 동시에 가지지 않는다. 다른 기수의 기존 소속·팀·출결·점수는 보존한다. 독립 관리자 `Staff` 계정과 연결하지 않으며 앱 STAFF의 사용자 토큰으로 `/api/admin/**`에 접근하면 `401 STAFF_AUTHENTICATION_FAILED`다.
 
 명단 등록/조회, 수동·명단 승인 입력, 자동 승인, 회원 전체 목록·상세·정정, 프로필 응답에서 STAFF를 지원한다. 최초 STAFF 승인 시 `Member.role`, `Membership.joinedAs`, `Membership.status`를 STAFF로 저장한다. 기존 소속의 상태를 정정할 때 최초 joinedAs는 바꾸지 않으며 변경 이력만 추가한다. STAFF에서 기존 상태로 운영진 정정도 가능하나 탈퇴/복원은 기존 별도 흐름을 따른다. STAFF 자체는 PLAYER 출석·점수 대상이 아니며 기존 PLAYER 시기의 점수는 기존 보존 기준을 따른다. 직군·팀별 회원 필터의 PLAYER 한정, 출석 통계의 기존 4종 범위와 공지/알림 대상 그룹 선택지는 변경하지 않는다. ALL_USERS는 기존 승인·탈퇴 정책을 적용한다. STAFF 전용 관리자 기능이나 새 알림 그룹은 추가하지 않는다.
+
+## Afterparty — 기수 초대 및 참석 조사
+
+Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 초대 대상이다. 앱의 `STAFF` 기수 상태는 독립 어드민 `Staff` 계정과 다르다. 이후 신규 가입·역할/팀 변경으로 초대 대상을 추가·제거하지 않지만 `WITHDRAWN` 소속·soft delete 계정은 모든 열람·투표·집계에서 제외한다. 이름과 직군은 현재 사용자/해당 기수 소속 값이고, 팀 ID·팀 이름·그룹 역할은 생성 당시 값이다. 운영진 정정으로 응답이 입력된 경우에도 현재 응답이 있으면 참석자 명단을 조회할 수 있다. 운영진이 미응답으로 초기화하면 이 열람 권한은 다시 사라진다.
+
+### 공통 계약
+
+- 어드민 `/api/admin/**`: 독립 Staff Bearer 인증. 앱 `/api/afterparties/**`: User Bearer 인증. 토큰 없음·무효는 각각 `401 STAFF_AUTHENTICATION_FAILED` / `401 AUTHENTICATION_FAILED`다. OPTIONS는 기존 CORS 정책을 따른다.
+- 생성 본문: 필수 `title`, `content`, `startsAt`, `deadline`, `invitationRoles`.
+- 제목은 앞뒤 공백 제거 후 **1~50 Unicode 코드포인트** 한 줄이며 제어문자·줄 구분자를 허용하지 않는다. 내용은 앞뒤 공백 제거 후 **1~2,000 코드포인트**이며 개행·탭·특수문자·이모지를 허용한다. NUL·잘못된 Unicode는 거절한다. 원본 문자열 길이가 아니라 정규화 후 길이를 검증하므로 OpenAPI 입력 문자열에 raw `maxLength`를 지정하지 않는다.
+- `invitationRoles`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나 이상을 중복 없이 선택한다. 탈퇴 상태는 지정할 수 없다.
+- 일시 입력은 offset 포함 ISO8601(`2030-11-30T18:00:00+09:00` 등), 연도 1~9999(UTC 변환 후에도 동일 범위), 소수 초는 마이크로초 이하를 버려 저장한다. 미래 `deadline < startsAt`이어야 한다. 요일은 입력하지 않는다.
+- 응답 `startsAt`/`deadline`은 ISO8601 Instant 원본이며, `startsAtDisplay`/`deadlineDisplay`는 **KST `MM.dd [요일] HH:mm`**이다. 응답 시각은 `respondedAt`(nullable ISO8601)과 `respondedAtDisplay`(nullable KST `MM.dd HH:mm`)로 제공한다.
+- 상태: `OPEN`(now < deadline), `CLOSED`(deadline <= now < startsAt), `ENDED`(startsAt <= now). ENDED는 실제 종료 시각이 아닌 뒤풀이 시작 시각 경과를 뜻한다.
+- `counts`: `totalCount`, `respondedCount`, `attendingCount`, `notAttendingCount`, `unansweredCount`. 투표 완료 수는 참석+불참 합계다.
+- 페이지 크기는 항상 **20**. `nextCursor=null`이면 마지막 페이지다. cursor는 버전·API·요청 주체·대상·필터에 연결되고 다른 조건으로 재사용할 수 없다. 잘못된 형식/범위/버전/필터의 cursor는 400이다. 별도 조회 스냅샷 테이블 없이 원본을 조회하므로 페이지 사이 응답·상태 변경/탈퇴 시 일부 중복·누락을 허용한다.
+- 모든 실제 대상에 `afterpartyId`, `recipientId`, `userId`, `membershipId` 등 식별자를 포함한다.
+
+### 어드민 API
+
+| Method | Path | 요청/정상 응답 |
+|---|---|---|
+| GET | `/api/admin/generations/{generationId}/afterparties/recipient-count` | 필수 `roles` 복수 query. `200 {generationId, invitationRoles, recipientCount}`. 생성 직전 재계산되므로 미리보기 인원과 달라질 수 있다. |
+| POST | `/api/admin/generations/{generationId}/afterparties` | 공통 생성 본문. `201` 생성된 기본 상세와 `Location: /api/admin/afterparties/{afterpartyId}`. |
+| GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 startsAt>now, 시작 시각·ID 오름차순. PAST는 startsAt<=now, 내림차순. `200 {items, nextCursor}`. |
+| GET | `/api/admin/afterparties/{afterpartyId}` | `200` 기본 상세. |
+| GET | `/api/admin/afterparties/{afterpartyId}/team-responses` | `200 {afterpartyId, groups:[{groupId, kind, teamId, name, counts}]}`. |
+| GET | `/api/admin/afterparties/{afterpartyId}/recipients` | `response=ALL`(기본)/`ATTENDING`/`NOT_ATTENDING`/`UNANSWERED`, 선택 cursor. `200 {afterpartyId, totalCount, items, nextCursor}`. totalCount는 필터와 무관한 전체 유효 초대 인원 수다. |
+| PUT | `/api/admin/afterparties/{afterpartyId}/recipients/{recipientId}/response` | 필수 문자열 response=`UNANSWERED`/`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
+
+기본 상세/목록 항목: `afterpartyId`, `generationId`, `generationNumber`, `title`, `content`, `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `invitationRoles`, `state`, `counts`.
+
+팀별 집계는 대상이 존재하는 그룹만 반환한다. `kind=TEAM`은 `groupId=TEAM:{teamId}`와 생성 당시 팀 이름을 사용한다. 앱 STAFF는 팀과 무관하게 `kind=STAFF`, `groupId=STAFF`, `teamId=null`, `name=운영진`에 한 번만 집계한다. 나머지 팀 없는 대상은 `kind=UNASSIGNED`, `groupId=UNASSIGNED`, `teamId=null`, `name=미배정`이다. 그룹 합계는 전체 대상과 일치한다.
+
+명단 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), `response`, `respondedAt`(nullable), `respondedAtDisplay`(nullable). 응답 시각 오름차순·recipientId 오름차순이고 미응답은 뒤에 ID순이다.
+
+운영진은 마감·시작 시각과 무관하게 언제든 수정한다. 실제 변경 시 표시 응답 시각을 수정 시각으로 갱신하고, UNANSWERED면 null로 초기화한다. 동일 값은 기존 시각·감사 이력을 유지한다. 변경 전후·운영진·시각은 내부 감사 이력에 원자적으로 남긴다. 앱과 운영진 간 특별한 우선순위 없이 최종 저장 응답이 적용된다.
+
+### 앱 API
+
+| Method | Path | 요청/정상 응답 |
+|---|---|---|
+| GET | `/api/afterparties` | `filter=ALL`(기본)/`OPEN`/`CLOSED`, 선택 cursor. CLOSED에는 ENDED도 포함한다. 시작 시각·ID 내림차순. `200 {items,nextCursor}`. |
+| GET | `/api/afterparties/{afterpartyId}` | `200` 상세 및 본인 응답. |
+| GET | `/api/afterparties/{afterpartyId}/attendees` | 선택 cursor. 본인 현재 응답이 참석·불참 중 하나일 때만 가능. `200 {afterpartyId,attendingCount,items,nextCursor}`. |
+| PUT | `/api/afterparties/{afterpartyId}/response` | 필수 문자열 response=`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
+
+목록 항목: `afterpartyId`, `title`, `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+
+참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
+
+앱 투표·변경은 잠금 획득 후 판단한 시각이 **deadline 직전일 때만** 가능하다. 정확히 deadline부터 같은 값의 재시도도 409다. 기한 전 같은 값은 기존 응답 시각 유지, 참석↔불참은 시각 갱신, 미응답 취소는 불가다. 운영진이 바꾼 응답도 사용자가 기한 전이라면 다시 변경할 수 있다.
+
+### 오류와 범위
+
+| HTTP | code | 조건 |
+|---|---|---|
+| 400 | `INVALID_AFTERPARTY_REQUEST` | 필수/타입/ID/enum/문자/일시/커서 오류. 고정 메시지 `뒤풀이 요청이 올바르지 않습니다.` |
+| 401 | 기존 인증 코드 | 유효한 User 또는 Staff 인증 없음. |
+| 403 | `AFTERPARTY_RESPONSE_REQUIRED` | 초대됐지만 현재 미응답인 사용자의 참석자 명단 조회. |
+| 404 | `GENERATION_NOT_FOUND` | 어드민 대상 수/생성/목록의 기수가 없음. |
+| 404 | `AFTERPARTY_NOT_FOUND` | 글/대상 없음, 앱 초대 권한 없음, 탈퇴로 접근 권한 상실. |
+| 409 | `AFTERPARTY_VOTING_CLOSED` | 앱 투표 마감. 운영진 수동 정정에는 적용하지 않음. |
+| 503 | `AFTERPARTY_UNAVAILABLE` | 저장소 처리 실패. SQL·벤더 예외를 응답에 노출하지 않음. |
+
+글 수정·삭제·푸시/앱 알림 생성은 이번 범위에 포함하지 않는다.

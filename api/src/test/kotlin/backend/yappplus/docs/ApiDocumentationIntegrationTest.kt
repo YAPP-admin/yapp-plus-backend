@@ -53,6 +53,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/auth/oidc/apple/callback",
             "/api/auth/oidc/apple/notifications",
             "/api/auth/oidc/mobile-handoffs",
+            "/api/admin/generations/{generationId}/afterparties/recipient-count",
+            "/api/admin/generations/{generationId}/afterparties",
+            "/api/admin/afterparties/{afterpartyId}",
+            "/api/admin/afterparties/{afterpartyId}/team-responses",
+            "/api/admin/afterparties/{afterpartyId}/recipients",
+            "/api/admin/afterparties/{afterpartyId}/recipients/{recipientId}/response",
+            "/api/afterparties",
+            "/api/afterparties/{afterpartyId}",
+            "/api/afterparties/{afterpartyId}/attendees",
+            "/api/afterparties/{afterpartyId}/response",
             "/api/users",
             "/api/users/me",
             "/api/users/me/notification-devices/{installationId}",
@@ -801,6 +811,52 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(!reason.path("nullable").asBoolean())
         check(reason.path("minLength").asInt() == 2 && reason.path("maxLength").asInt() == 30)
         check(document.path("paths").path("/api/attendance-reports").path("post").path("responses").path("400").path("description").asText() == "INVALID_ATTENDANCE_REPORT")
+    }
+
+
+    test("Afterparty OpenAPI는 모든 경로와 초대·응답 enum 및 isMe 필수 Boolean을 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val paths = document.path("paths")
+        val schemas = document.path("components").path("schemas")
+        val admin = "/api/admin/afterparties/{afterpartyId}"
+        val app = "/api/afterparties/{afterpartyId}"
+        listOf(
+            "/api/admin/generations/{generationId}/afterparties/recipient-count" to "get",
+            "/api/admin/generations/{generationId}/afterparties" to "post",
+            "/api/admin/generations/{generationId}/afterparties" to "get",
+            admin to "get", "$admin/team-responses" to "get", "$admin/recipients" to "get",
+            "$admin/recipients/{recipientId}/response" to "put",
+            "/api/afterparties" to "get", app to "get", "$app/attendees" to "get", "$app/response" to "put",
+        ).forEach { (path, method) ->
+            check(paths.path(path).has(method)) { "$path $method" }
+            val operation = paths.path(path).path(method)
+            check(operation.path("security").toString().contains(if (path.startsWith("/api/admin/")) "staffBearerAuth" else "userBearerAuth"))
+            listOf("400", "401", "404", "503").forEach { status ->
+                check(operation.path("responses").has(status)) { "$path $status" }
+                check(operation.path("responses").path(status).path("content").path("application/json").path("schema").path("\$ref").asText() == "#/components/schemas/ErrorResponse") { "$path $status" }
+            }
+            check(operation.path("responses").has(if (method == "post") "201" else "200"))
+        }
+        val create = schemas.path("AfterpartyCreateRequest")
+        check(create.path("required").map { it.asText() }.toSet() == setOf("title", "content", "startsAt", "deadline", "invitationRoles")) { create.toString() }
+        listOf("title", "content").forEach { check(!create.path("properties").path(it).has("maxLength")) }
+        val roles = create.path("properties").path("invitationRoles")
+        check(roles.path("minItems").asInt() == 1 && roles.path("uniqueItems").asBoolean()) { roles.toString() }
+        fun resolved(property: com.fasterxml.jackson.databind.JsonNode): com.fasterxml.jackson.databind.JsonNode =
+            if (property.has("\$ref")) schemas.path(property.path("\$ref").asText().substringAfterLast('/')) else property
+        check(resolved(roles.path("items")).path("enum").map { it.asText() }.toSet() == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"))
+        val vote = schemas.path("AfterpartyVoteRequest").path("properties").path("response")
+        check(resolved(vote).path("enum").map { it.asText() }.toSet() == setOf("ATTENDING", "NOT_ATTENDING"))
+        val correction = schemas.path("AdminAfterpartyResponseRequest").path("properties").path("response")
+        check(resolved(correction).path("enum").map { it.asText() }.toSet() == setOf("UNANSWERED", "ATTENDING", "NOT_ATTENDING"))
+        val attendee = schemas.path("AfterpartyAttendeeResponse")
+        check(attendee.path("properties").path("isMe").path("type").asText() == "boolean") { attendee.toString() }
+        check(attendee.path("required").map { it.asText() }.contains("isMe"))
+        check(!attendee.path("properties").has("me"))
+        check(paths.path("$app/attendees").path("get").path("responses").has("403"))
+        check(paths.path("$app/response").path("put").path("responses").has("409"))
+        val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
+        check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_UNAVAILABLE")))
     }
 
 })

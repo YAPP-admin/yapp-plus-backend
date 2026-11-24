@@ -5,6 +5,11 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 /** Public error codes returned by API exception handlers and authentication filters. */
 enum class ApiErrorCode {
+    INVALID_AFTERPARTY_REQUEST,
+    AFTERPARTY_NOT_FOUND,
+    AFTERPARTY_RESPONSE_REQUIRED,
+    AFTERPARTY_VOTING_CLOSED,
+    AFTERPARTY_UNAVAILABLE,
     APPLE_REVOKE_PENDING,
     APPLE_UNAVAILABLE,
     APPLE_NOTIFICATION_INVALID,
