@@ -7,6 +7,12 @@ import org.flywaydb.core.Flyway
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import backend.yappplus.afterparty.application.*
+import backend.yappplus.afterparty.persistence.*
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.sql.Timestamp
 import java.time.Instant
 
@@ -42,7 +48,7 @@ internal class NotificationHistoryPersistenceIntegrationTest : BehaviorSpec({
             scheduledAt?.let(Timestamp::from), Timestamp.from(createdAt), finalizedAt?.let(Timestamp::from))!!
     }
 
-    fun addResult(jobId: Long, at: Instant, result: String) {
+    fun addResult(jobId: Long, at: Instant?, result: String?): Long {
         sequence++
         val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
             VALUES ('이력 회원',?, 'APPLE',?) RETURNING id""".trimIndent(), Long::class.java,
@@ -52,7 +58,8 @@ internal class NotificationHistoryPersistenceIntegrationTest : BehaviorSpec({
         val delivery = jdbc.queryForObject("""INSERT INTO notification_deliveries(job_id,recipient_id,status,created_at)
             VALUES (?,?,'FAILED',?) RETURNING id""".trimIndent(), Long::class.java, jobId, recipient, Timestamp.from(base))!!
         jdbc.update("""INSERT INTO notification_delivery_attempts(delivery_id,attempt_number,lease_owner,claimed_at,result_at,result)
-            VALUES (?,1,gen_random_uuid(),?,?,?)""".trimIndent(), delivery, Timestamp.from(base), Timestamp.from(at), result)
+            VALUES (?,1,gen_random_uuid(),?,?,?)""".trimIndent(), delivery, Timestamp.from(base), at?.let(Timestamp::from), result)
+        return delivery
     }
 
     fun cleanup(staffId: Long) {
@@ -89,6 +96,57 @@ internal class NotificationHistoryPersistenceIntegrationTest : BehaviorSpec({
                 rows.first { it.id == failed }.referenceAt shouldBe base.plusSeconds(700)
                 rows.first { it.id == completed }.targetPosition?.name shouldBe "PM"
             } finally { cleanup(staff) }
+        }
+    }
+
+    given("처리결과가없거나NULL인경우와한작업의여러처리결과") {
+        then("상태별fallback과최신결과를보존하며예약시각을우선한다") {
+            val staff=createStaff()
+            try {
+                val queued=createJob(staff,"QUEUED")
+                val scheduledQueued=createJob(staff,"QUEUED",scheduledAt=base.plusSeconds(900))
+                addResult(scheduledQueued,null,null)
+                val sending=createJob(staff,"SENDING",createdAt=base.plusSeconds(600))
+                addResult(sending,null,null)
+                val failed=createJob(staff,"FAILED",finalizedAt=base.plusSeconds(700))
+                addResult(failed,null,null)
+                val failedWithResult=createJob(staff,"FAILED",finalizedAt=base.plusSeconds(400))
+                addResult(failedWithResult,base.plusSeconds(1200),"PERMANENT_FAILURE")
+                val scheduled=createJob(staff,"SCHEDULED",scheduledAt=base.plusSeconds(3600))
+                addResult(scheduled,base.plusSeconds(5000),"ACCEPTED")
+                val completed=createJob(staff,"COMPLETED",finalizedAt=base.plusSeconds(6000))
+                val delivery=addResult(completed,base.plusSeconds(1100),"RETRYABLE_FAILURE")
+                jdbc.update("""INSERT INTO notification_delivery_attempts(delivery_id,attempt_number,lease_owner,claimed_at,result_at,result)
+                    VALUES (?,2,gen_random_uuid(),?,?,'ACCEPTED')""",delivery,Timestamp.from(base),Timestamp.from(base.plusSeconds(1300)))
+                addResult(completed,base.plusSeconds(1250),"ACCEPTED")
+                val rows=adapter.findPage(null,21)
+                rows.map{it.id} shouldBe listOf(scheduled,completed,failedWithResult,scheduledQueued,failed,sending,queued)
+                val times=rows.associate{it.id to it.referenceAt}
+                times shouldBe mapOf(scheduled to base.plusSeconds(3600),completed to base.plusSeconds(1300),failedWithResult to base.plusSeconds(1200),
+                    scheduledQueued to base.plusSeconds(900),failed to base.plusSeconds(700),sending to base.plusSeconds(600),queued to base)
+            } finally { cleanup(staff) }
+        }
+        then("유효한세션·정산알림과그처리결과는운영진일반알림이력에섞이지않는다") {
+            val manager=DataSourceTransactionManager(requireNotNull(jdbc.dataSource))
+            TransactionTemplate(manager).executeWithoutResult { tx ->
+                try {
+                    val staff=createStaff();val general=createJob(staff,"QUEUED")
+                    val clock=SettlementTestClock();val parties=PostgresAfterpartyAdapter(jdbc,manager,clock)
+                    val f=settlementFixture(jdbc,parties,clock,2)
+                    val settlements=PostgresSettlementAdapter(jdbc,manager,clock,SettlementNotificationPlanner(jdbc,manager))
+                    val settlement=settlements.create(SettlementCreateCommand(f.afterpartyId,f.users[0],f.input(setOf(f.recipients[1])),byteArrayOf(1),emptyList()))
+                    val settlementJob=jdbc.queryForObject("SELECT id FROM notification_jobs WHERE settlement_id=?",Long::class.java,settlement.settlementId)!!
+                    addResult(settlementJob,base.plusSeconds(9000),"ACCEPTED")
+                    val session=jdbc.queryForObject("""INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name)
+                        VALUES (?,'이력 소스 검증','REGULAR',?,?,'장소') RETURNING id""",Long::class.java,f.generationId,Timestamp.from(base),Timestamp.from(base.plusSeconds(7200)))!!
+                    val reminder=jdbc.queryForObject("""INSERT INTO notification_jobs(idempotency_key,request_fingerprint,content,target_role,status,source,session_id,reminder_kind,
+                        scheduled_at,valid_until,session_starts_at,session_ends_at,created_at)
+                        VALUES ('history-reminder',repeat('d',64),'세션 안내','PLAYER','SCHEDULED','SESSION_REMINDER',?,'AFTER_REGULAR_START',?,?,?,?,?) RETURNING id""",
+                        Long::class.java,session,Timestamp.from(base.plusSeconds(600)),Timestamp.from(base.plusSeconds(7200)),Timestamp.from(base),Timestamp.from(base.plusSeconds(7200)),Timestamp.from(base))!!
+                    addResult(reminder,base.plusSeconds(10000),"ACCEPTED")
+                    adapter.findPage(null,21).map{it.id} shouldBe listOf(general)
+                } finally { tx.setRollbackOnly() }
+            }
         }
     }
 
@@ -131,22 +189,35 @@ internal class NotificationHistoryPersistenceIntegrationTest : BehaviorSpec({
                     Timestamp.from(base), Timestamp.from(base.plusSeconds(1)), staff)
                 listOf("notification_jobs", "notification_recipients", "notification_deliveries", "notification_delivery_attempts")
                     .forEach { jdbc.execute("ANALYZE $it") }
-                val firstPlan = jdbc.query("EXPLAIN (ANALYZE, BUFFERS) ${notificationHistoryPageSql(false)}",
+                val firstPlan = jdbc.query("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${notificationHistoryPageSql(false)}",
                     { rs, _ -> rs.getString(1) }, 21)
                 val first = adapter.findPage(null, 21)
                 val anchor = first[19]
-                val nextPlan = jdbc.query("EXPLAIN (ANALYZE, BUFFERS) ${notificationHistoryPageSql(true)}",
+                val nextPlan = jdbc.query("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${notificationHistoryPageSql(true)}",
                     { rs, _ -> rs.getString(1) }, Timestamp.from(anchor.referenceAt), anchor.id, 21)
                 val firstMs = executionTimeMs(firstPlan)
                 val nextMs = executionTimeMs(nextPlan)
                 println("notification-history EXPLAIN ANALYZE jobs=10000 attempts=10000 firstMs=$firstMs nextMs=$nextMs")
                 println(firstPlan.joinToString("\n"))
                 println(nextPlan.joinToString("\n"))
+                listOf(firstPlan,nextPlan).forEach { plan ->
+                    // Detect per-job aggregation without forbidding legitimate nested index lookups.
+                    check(planNodes(parsePlan(plan).path("Plan")).filter { it.path("Node Type").asText()=="Aggregate" }
+                        .none { it.path("Actual Loops").asDouble()>=10000 }) { "작업별 반복 집계가 재발했습니다." }
+                }
                 check(firstMs <= 2000 && nextMs <= 2000) { "이력 조회 실행 계획을 재검토해야 합니다: first=$firstMs ms next=$nextMs ms" }
             } finally { cleanup(staff) }
         }
     }
 })
 
-private fun executionTimeMs(plan: List<String>): Double = Regex("Execution Time: ([0-9.]+) ms")
-    .find(plan.last())?.groupValues?.get(1)?.toDouble() ?: error("EXPLAIN ANALYZE 실행 시간을 찾지 못했습니다.")
+private fun parsePlan(plan:List<String>):JsonNode=JsonMapper.builder().build().readTree(plan.joinToString("\n"))[0]
+private fun executionTimeMs(plan:List<String>):Double {
+    val value=parsePlan(plan).path("Execution Time")
+    check(value.isNumber) { "EXPLAIN ANALYZE 실행 시간을 찾지 못했습니다." }
+    return value.asDouble()
+}
+private fun planNodes(node:JsonNode):Sequence<JsonNode> = sequence {
+    yield(node)
+    node.path("Plans").forEach { yieldAll(planNodes(it)) }
+}

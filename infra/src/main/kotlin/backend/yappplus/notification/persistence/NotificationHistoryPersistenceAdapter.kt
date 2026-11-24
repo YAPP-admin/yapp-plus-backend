@@ -57,12 +57,13 @@ internal fun notificationHistoryPageSql(hasCursor: Boolean): String {
                     ELSE j.finalized_at
                 END AS reference_at
             FROM notification_jobs j
-            LEFT JOIN LATERAL (
-                SELECT MAX(a.result_at) AS last_result_at
+            LEFT JOIN (
+                SELECT d.job_id, MAX(a.result_at) AS last_result_at
                 FROM notification_deliveries d
                 JOIN notification_delivery_attempts a ON a.delivery_id = d.id
-                WHERE d.job_id = j.id
-            ) attempts ON TRUE
+                JOIN notification_jobs scoped_job ON scoped_job.id = d.job_id AND scoped_job.source = 'GENERAL'
+                GROUP BY d.job_id
+            ) attempts ON attempts.job_id = j.id
             WHERE j.source='GENERAL'
         )
         SELECT id, content, target_role, target_position, status, reference_at
