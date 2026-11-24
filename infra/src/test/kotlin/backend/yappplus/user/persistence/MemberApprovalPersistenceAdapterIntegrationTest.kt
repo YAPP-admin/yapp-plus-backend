@@ -6,6 +6,7 @@ import backend.yappplus.member.application.MemberConflictException
 import backend.yappplus.member.application.MemberApprovalPort
 import backend.yappplus.member.application.MemberApprovalType
 import backend.yappplus.member.application.MemberApprovalService
+import backend.yappplus.user.InvalidMemberRejectionReasonException
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.member.application.RejectMemberCommand
 import backend.yappplus.user.MemberId
@@ -324,6 +325,44 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
             )
             entityManager.clear()
             service.findPending(100, cursor).items.map { it.memberId }.filter { it in setOf(first, third) } shouldBe listOf(third)
+        }
+    }
+    given("반려 사유를 직접 저장하는 경계") {
+        then("정규화한 사유를 Member와 감사 이력 상세 조회에 동일하게 보존한다") {
+            val staffId = insertApprovalStaff(jdbcTemplate, "reason-normalization-reviewer")
+            val userId = insertApprovalUser(jdbcTemplate, "+821055559971", "reason-normalization-user")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, userId)
+            val normalized = "첫째\n둘째\t😀"
+            memberApprovalPort.reject(RejectMemberCommand(MemberId(memberId), "  첫째\r\n둘째\t😀  "), staffId, approvedAt)
+                .rejectionReason shouldBe normalized
+            entityManager.flush()
+            entityManager.clear()
+            jdbcTemplate.queryForObject("SELECT rejection_reason FROM members WHERE id = ?", String::class.java, memberId) shouldBe normalized
+            jdbcTemplate.queryForObject("SELECT rejection_reason FROM member_review_histories WHERE member_id = ? AND event_type = 'REJECTED'", String::class.java, memberId) shouldBe normalized
+            memberApprovalPort.findDetail(MemberId(memberId))!!.rejectionReason shouldBe normalized
+        }
+        then("PostgreSQL의 2000문자 경계에 이모지 2000개를 그대로 저장한다") {
+            val staffId = insertApprovalStaff(jdbcTemplate, "reason-unicode-reviewer")
+            val userId = insertApprovalUser(jdbcTemplate, "+821055559972", "reason-unicode-user")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, userId)
+            val reason = "😀".repeat(2000)
+            memberApprovalPort.reject(RejectMemberCommand(MemberId(memberId), " $reason "), staffId, approvedAt)
+            entityManager.flush()
+            entityManager.clear()
+            jdbcTemplate.queryForObject("SELECT CHAR_LENGTH(rejection_reason) FROM members WHERE id = ?", Int::class.java, memberId) shouldBe 2000
+            jdbcTemplate.queryForObject("SELECT rejection_reason FROM member_review_histories WHERE member_id = ?", String::class.java, memberId) shouldBe reason
+        }
+        then("제어문자 또는 길이 초과로 거절되면 회원 상태와 감사 기록을 변경하지 않는다") {
+            val staffId = insertApprovalStaff(jdbcTemplate, "reason-invalid-reviewer")
+            val userId = insertApprovalUser(jdbcTemplate, "+821055559973", "reason-invalid-user")
+            val memberId = insertApprovalPendingMember(jdbcTemplate, userId)
+            listOf("사유\u0000", "😀".repeat(2001)).forEach { reason ->
+                shouldThrow<InvalidMemberRejectionReasonException> {
+                    memberApprovalPort.reject(RejectMemberCommand(MemberId(memberId), reason), staffId, approvedAt)
+                }
+            }
+            jdbcTemplate.queryForObject("SELECT review_status FROM members WHERE id = ?", String::class.java, memberId) shouldBe "PENDING"
+            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM member_review_histories WHERE member_id = ?", Long::class.java, memberId) shouldBe 0L
         }
     }
 }) {

@@ -279,7 +279,7 @@ internal class MemberApprovalPersistenceAdapter(
                 eventType = "REJECTED",
                 reviewedByStaffId = reviewerStaffId,
                 reviewSource = member.reviewSource,
-                rejectionReason = command.reason,
+                rejectionReason = member.rejectionReason,
                 createdAt = now,
             ),
         )

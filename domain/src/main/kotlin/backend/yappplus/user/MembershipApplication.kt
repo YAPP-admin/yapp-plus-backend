@@ -82,16 +82,13 @@ class MembershipApplication(
         reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
-        require(reason.isNotBlank()) { "Membership application rejection reason must not be blank." }
-        require(reason.length <= MAX_REJECTION_REASON_LENGTH) {
-            "Membership application rejection reason must be $MAX_REJECTION_REASON_LENGTH characters or fewer."
-        }
+        val normalizedReason = MemberRejectionReason.of(reason).value
         requirePendingReview(reviewedAt)
 
         status = MembershipApplicationStatus.REJECTED
         this.reviewedByStaffId = reviewedByStaffId
         this.reviewedAt = reviewedAt
-        rejectionReason = reason
+        rejectionReason = normalizedReason
     }
 
     private fun requirePendingReview(reviewedAt: Instant) {
@@ -121,13 +118,12 @@ class MembershipApplication(
         require(currentReviewedAt == null || currentReviewedAt >= submittedAt) {
             "Review time must not be before submission time."
         }
-        require(currentRejectionReason == null || currentRejectionReason.length <= MAX_REJECTION_REASON_LENGTH) {
-            "Membership application rejection reason must be $MAX_REJECTION_REASON_LENGTH characters or fewer."
+        require(currentRejectionReason == null || currentRejectionReason.codePointCount(0, currentRejectionReason.length) <= MemberRejectionReason.MAX_CODE_POINTS) {
+            "Membership application rejection reason must be ${MemberRejectionReason.MAX_CODE_POINTS} characters or fewer."
         }
     }
 
     private companion object {
         const val MAX_NAME_LENGTH = 100
-        const val MAX_REJECTION_REASON_LENGTH = 2_000
     }
 }

@@ -89,16 +89,13 @@ class Member(
         reviewedByStaffId: StaffId,
         reviewedAt: Instant,
     ) {
-        require(reason.isNotBlank()) { "Member rejection reason must not be blank." }
-        require(reason.length <= MAX_REJECTION_REASON_LENGTH) {
-            "Member rejection reason must be $MAX_REJECTION_REASON_LENGTH characters or fewer."
-        }
+        val normalizedReason = MemberRejectionReason.of(reason).value
         require(reviewStatus == MemberReviewStatus.PENDING) { "Only a pending member can be rejected." }
         this.reviewStatus = MemberReviewStatus.REJECTED
         this.reviewedByStaffId = reviewedByStaffId
         this.reviewSource = MemberReviewSource.STAFF
         this.reviewedAt = reviewedAt
-        this.rejectionReason = reason
+        this.rejectionReason = normalizedReason
         validateState()
     }
 
@@ -121,7 +118,4 @@ class Member(
         }
     }
 
-    private companion object {
-        const val MAX_REJECTION_REASON_LENGTH = 2_000
-    }
 }

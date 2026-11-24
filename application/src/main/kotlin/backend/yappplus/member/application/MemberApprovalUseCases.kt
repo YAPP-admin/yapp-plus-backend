@@ -1,5 +1,6 @@
 package backend.yappplus.member.application
 
+import backend.yappplus.user.MemberRejectionReason
 import backend.yappplus.user.MemberId
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.MemberRole
@@ -149,7 +150,7 @@ class MemberApprovalService(
         port.approve(command, reviewerStaffId, clock.instant())
 
     fun reject(command: RejectMemberCommand, reviewerStaffId: Long): MemberDetailView =
-        port.reject(command, reviewerStaffId, clock.instant())
+        port.reject(command.copy(reason = MemberRejectionReason.of(command.reason).value), reviewerStaffId, clock.instant())
 }
 
 class MemberNotFoundException(memberId: Long) : RuntimeException("Member was not found: $memberId")

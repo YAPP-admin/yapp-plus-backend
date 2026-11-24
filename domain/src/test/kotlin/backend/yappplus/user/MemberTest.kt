@@ -23,7 +23,7 @@ class MemberTest : BehaviorSpec({
 
         `when`("공백 사유로 거절하면") {
             then("거절을 거부한다") {
-                shouldThrow<IllegalArgumentException> {
+                shouldThrow<InvalidMemberRejectionReasonException> {
                     Member(userId = UserId(1)).reject(" ", StaffId(9), reviewedAt)
                 }
             }
@@ -53,6 +53,24 @@ class MemberTest : BehaviorSpec({
                     member.approve(MemberRole.PLAYER, StaffId(9), reviewedAt)
                 }
             }
+        }
+    }
+    given("코드포인트 기준 반려 사유") {
+        then("CRLF와 CR을 LF로 통일하고 앞뒤 Unicode 공백을 제거한다") {
+            val member = Member(userId = UserId(1))
+            member.reject("\u2003첫 줄\r\n둘째 줄\r셋째\t! 😀\u00a0", StaffId(9), reviewedAt)
+            member.rejectionReason shouldBe "첫 줄\n둘째 줄\n셋째\t! 😀"
+        }
+        then("이모지 2000개를 UTF16 4000자여도 반려 사유로 보존한다") {
+            val member = Member(userId = UserId(1))
+            val reason = "😀".repeat(2000)
+            member.reject(reason, StaffId(9), reviewedAt)
+            member.rejectionReason shouldBe reason
+        }
+        then("제어문자가 포함되면 상태를 변경하지 않는다") {
+            val member = Member(userId = UserId(1))
+            shouldThrow<InvalidMemberRejectionReasonException> { member.reject("사유\u0000", StaffId(9), reviewedAt) }
+            member.reviewStatus shouldBe MemberReviewStatus.PENDING
         }
     }
 })
