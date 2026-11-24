@@ -32,13 +32,13 @@ internal class AttendanceReportControllerTest @Autowired constructor(
     private val mvc: MockMvc,
     private val useCase: MutableReportUseCase,
 ) : FunSpec({
-    beforeTest { useCase.failure = null }
+    beforeTest { useCase.failure = null; useCase.commands.clear() }
 
     test("세 종류 모두 접수 기한 종료 또는 마감 오류를 기존 409 코드로 응답한다") {
         useCase.failure = AttendanceReportWindowClosedException()
         listOf("LATE", "EARLY_LEAVE", "ABSENT").forEach { type ->
             mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token")
-                .contentType(MediaType.APPLICATION_JSON).content("""{"type":"$type"}"""))
+                .contentType(MediaType.APPLICATION_JSON).content("""{"type":"$type","reason":"개인 사유"}"""))
                 .andExpect(status().isConflict)
                 .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_UNAVAILABLE"))
         }
@@ -57,6 +57,34 @@ internal class AttendanceReportControllerTest @Autowired constructor(
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
     }
+    test("누락·null·공백·길이·타입 오류는 원문 없는 고정 400이며 유스케이스를 호출하지 않는다") {
+        val invalid = listOf(
+            """{"type":"LATE"}""", """{"type":"LATE","reason":null}""",
+            """{"type":"LATE","reason":""}""", """{"type":"LATE","reason":"가"}""",
+            """{"type":"LATE","reason":"  "}""", """{"type":"LATE","reason":"${"가".repeat(31)}"}""",
+            """{"type":"LATE","reason":7}""", """{"type":"LATE","reason":true}""",
+            """{"type":"LATE","reason":[]}""", """{"type":"LATE","reason":{}}""",
+            """{"reason":"비공개사유"}""", """{"type":null,"reason":"비공개사유"}""",
+            """{"type":5,"reason":"비공개사유"}""", """{"type":"비공개유형","reason":"비공개사유"}""",
+            """{"type":"LATE","reason":"비공개사유"""",
+        )
+        invalid.forEach { body ->
+            mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REPORT"))
+                .andExpect(jsonPath("$.message").value("출결 보고 요청이 올바르지 않습니다."))
+        }
+        check(useCase.commands.isEmpty())
+    }
+    test("2·30코드포인트와 이모지 경계 및 앞뒤 공백 원문을 전달한다") {
+        listOf("사유", "가".repeat(30), "😀".repeat(30), " 사유 ").forEach { reason ->
+            mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"type":"LATE","reason":"$reason"}"""))
+                .andExpect(status().isOk)
+            check(useCase.commands.last().reason == reason)
+        }
+    }
+
 })
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -69,7 +97,9 @@ internal class AttendanceReportControllerTestConfiguration {
 
 internal class MutableReportUseCase : SubmitAttendanceReportUseCase {
     var failure: RuntimeException? = null
+    val commands = mutableListOf<SubmitAttendanceReportCommand>()
     override fun submitAttendanceReport(command: SubmitAttendanceReportCommand): AttendanceReportSubmitted {
+        commands += command
         failure?.let { throw it }
         return AttendanceReportSubmitted(SessionId(42), Instant.parse("2026-11-21T04:59:59Z"))
     }

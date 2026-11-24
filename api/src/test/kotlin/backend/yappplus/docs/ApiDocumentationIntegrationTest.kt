@@ -784,4 +784,15 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("AdminMemberDetailResponse").path("required").map { it.asText() }.contains("generationId"))
     }
 
+    test("출결 사유 OpenAPI는 필수 비nullable 문자열과 2~30자 및 400 코드를 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schema = document.path("components").path("schemas").path("SubmitAttendanceReportRequest")
+        check(schema.path("required").map { it.asText() }.toSet() == setOf("type", "reason")) { schema.toString() }
+        val reason = schema.path("properties").path("reason")
+        check(reason.path("type").asText() == "string") { reason.toString() }
+        check(!reason.path("nullable").asBoolean())
+        check(reason.path("minLength").asInt() == 2 && reason.path("maxLength").asInt() == 30)
+        check(document.path("paths").path("/api/attendance-reports").path("post").path("responses").path("400").path("description").asText() == "INVALID_ATTENDANCE_REPORT")
+    }
+
 })

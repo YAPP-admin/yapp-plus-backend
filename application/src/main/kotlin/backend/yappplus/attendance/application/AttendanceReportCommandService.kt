@@ -13,9 +13,6 @@ class AttendanceReportCommandService(
             AttendanceReportType.EARLY_LEAVE,
             AttendanceReportType.ABSENT,
         )) { "Unsupported attendance report type." }
-        require(command.reason == null || command.reason.length <= 30) {
-            "Attendance report reason must be 30 characters or fewer."
-        }
         return transactionRunner.required {
             port.submit(command.userId, command.type, command.reason)
         }

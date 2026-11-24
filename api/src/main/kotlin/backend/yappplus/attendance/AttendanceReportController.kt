@@ -11,6 +11,9 @@ import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.user.UserId
+import tools.jackson.databind.JsonNode
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -27,7 +30,12 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.http.converter.HttpMessageNotReadableException
 
 enum class AttendanceReportRequestType { LATE, EARLY_LEAVE, ABSENT }
-data class SubmitAttendanceReportRequest(val type: AttendanceReportRequestType, val reason: String? = null)
+data class SubmitAttendanceReportRequest(
+    val type: AttendanceReportRequestType,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 2, maxLength = 30,
+        description = "필수 원문 문자열, 공백만 불가. 2~30 Unicode 코드포인트이며 trim하지 않는다. NUL·잘못된 Unicode는 거절한다.")
+    val reason: String,
+)
 data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant)
 
 @RestController
@@ -43,20 +51,32 @@ internal class AttendanceReportController(
         description = "지각·조퇴·결석 보고는 서버 DB 시각이 세션 시작 시각보다 이전이고 출석 미마감일 때만 접수한다. " +
             "시작 정각부터 또는 조기 마감 후에는 409 ATTENDANCE_REPORT_UNAVAILABLE이다. " +
             "토요일 종료 시각까지는 당일 세션을 대상으로 하므로 시작 이후 요청을 다음 주로 넘기지 않는다. 종료 후에만 다음 토요일로 연결한다. " +
-            "결석 보고 접수 기한과 감점 인정은 별개이며, 일반 결석 감점은 시작 48시간 전까지 제출한 보고만 인정한다.",
+            "결석 보고 접수 기한과 감점 인정은 별개이며, 일반 결석 감점은 시작 48시간 전까지 제출한 보고만 인정한다. " +
+            "reason은 필수 JSON 문자열이며 공백만 불가, 2~30 Unicode 코드포인트의 원문을 보존한다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "보고 제출 성공"),
+            ApiResponse(responseCode = "400", description = "INVALID_ATTENDANCE_REPORT"),
             ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT 또는 ATTENDANCE_REPORT_SESSION_CHANGED"),
         ],
     )
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+        content = [Content(schema = Schema(implementation = SubmitAttendanceReportRequest::class))])
     fun submit(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
-        @RequestBody request: SubmitAttendanceReportRequest,
-    ): AttendanceReportResponse = submit.submitAttendanceReport(
-        SubmitAttendanceReportCommand(UserId(userId), AttendanceReportType.valueOf(request.type.name), request.reason),
-    ).let { AttendanceReportResponse(it.sessionId.value, it.submittedAt) }
+        @RequestBody body: JsonNode,
+    ): AttendanceReportResponse {
+        require(body.isObject) { "Report request must be an object." }
+        val type = body["type"]?.takeIf { it.isString }?.stringValue()
+            ?: throw IllegalArgumentException("Report type must be a string.")
+        val reason = body["reason"]?.takeIf { it.isString }?.stringValue()
+            ?: throw IllegalArgumentException("Report reason must be a string.")
+        val requestType = AttendanceReportRequestType.valueOf(type)
+        return submit.submitAttendanceReport(
+            SubmitAttendanceReportCommand(UserId(userId), AttendanceReportType.valueOf(requestType.name), reason),
+        ).let { AttendanceReportResponse(it.sessionId.value, it.submittedAt) }
+    }
 
     @ExceptionHandler(AttendanceReportSessionNotFoundException::class)
     fun missing(exception: RuntimeException) = ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -80,5 +100,5 @@ internal class AttendanceReportController(
 
     @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
     fun invalidRequest(exception: Exception) = ResponseEntity.badRequest()
-        .body(ErrorResponse("INVALID_ATTENDANCE_REPORT", exception.message))
+        .body(ErrorResponse("INVALID_ATTENDANCE_REPORT", "출결 보고 요청이 올바르지 않습니다."))
 }
