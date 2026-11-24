@@ -9,9 +9,9 @@
 | `POST` | `/api/admin/notifications/{notificationId}/cancel` | Staff Bearer | `204` 본문 없음 |
 | `PUT` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
 | `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
-| `GET` | `/api/users/me/notifications` | User Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02", "type": "GENERAL", "postId": null }], "nextCursor": null }` |
+| `GET` | `/api/users/me/notifications` | User Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02", "type": "GENERAL", "postId": null, "sessionId": null, "reminderKind": null, "navigationTarget": null }], "nextCursor": null }` |
 
-본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이며 이동하지 않는다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 두 출처를 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
+본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이며 이동하지 않는다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 일반·공지·세션 자동 알림을 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
 
 알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 Staff와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 User, 직군 지정 시 유효한 과거·현재 Membership 중 하나라도 일치하는 User다. 다른 역할과 직군의 조합은 동일 Membership에서 일치해야 한다. User당 알림 수신 기록은 한 건이다.
 
@@ -28,6 +28,28 @@
 유효한 refresh token으로 로그아웃하면 해당 세션 기기 등록을 삭제하고, 토큰 없는 로그아웃은 기존 `204` 무동작 계약에 따라 기기를 해제하지 않는다. refresh 시 세션 연결을 새 세션으로 옮기고, 탈퇴 시 모든 기기 등록을 제거한다. 발송 결과는 수신자 없음, 기기 없음, 일부 실패를 별도 상태로 저장한다. FCM payload의 `notificationId`를 클라이언트 중복 표시 억제 키로 사용한다. FCM 수락은 단말 표시 확인을 뜻하지 않으며 응답 유실 뒤 재시도 시 같은 알림이 다시 도착할 수 있다. dev 발송은 최초 수신자 확정 때와 각 기기 전송 직전에 Firebase 서비스 계정의 프로젝트 ID가 기대값과 일치해야 한다. 기본 정책은 승인된 테스트 사용자 allowlist도 요구한다. dev에서 `NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS=true`를 명시한 경우에만 사용자 ID 목록 검사를 생략하며 프로젝트 일치 검사는 유지한다. 하나라도 일치하지 않으면 FCM 호출 전에 작업을 차단하고 안전 경보를 발생시킨다. FCM과 비밀 키가 준비되지 않은 환경은 기본적으로 발송을 비활성화한다.
 
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
+
+### 세션 자동 알림과 일정 화면 이동
+
+`GET /api/users/me/notifications`의 `type`은 `GENERAL|POST|SESSION_REMINDER`다. 기존 `postId`와 함께 `sessionId`·`reminderKind`·`navigationTarget`도 항상 응답하고, 세션 자동 알림 외에는 신규 세 필드가 null이다. 자동 알림은 `postId=null`, `sessionId`는 일정 조회에 사용할 세션 ID, `navigationTarget=SESSION_SCHEDULE`이며 별도 알림 상세·읽음 API는 없다.
+
+```json
+{ "id": 25, "content": "오늘 세션 출석이 아직 확인되지 않았어요.", "sentDate": "2026-11-21", "type": "SESSION_REMINDER", "postId": null, "sessionId": 42, "reminderKind": "AFTER_REGULAR_START", "navigationTarget": "SESSION_SCHEDULE" }
+```
+
+| reminderKind | 세션·예정 시각 (Asia/Seoul) | 내용 | 대상 |
+|---|---|---|---|
+| `DAY_BEFORE_REGULAR` | REGULAR 전날 18:00 | `내일 세션이 있어요.` + 줄바꿈 + `내일 HH:mm, 정기 세션이 열려요. 늦지 않게 와 주세요.` | 해당 세션 기수의 활성 승인 PLAYER 전체 |
+| `BEFORE_ATTENDANCE_END` | REGULAR·TEAM 종료 10분 전 | `10분 뒤에 출석 체크가 끝나요. 얼른 출석해 주세요.` | 해당 세션 기수 미출석 PLAYER |
+| `AFTER_REGULAR_START` | REGULAR 시작 10분 후 | `오늘 세션 출석이 아직 확인되지 않았어요.` | 해당 세션 기수 미출석 PLAYER |
+
+미출석 알림 2종은 실제 체크인, 운영진의 최종 수동 정정(UNDECIDED 제외), 접수된 ABSENT 보고가 있는 사람을 제외한다. 결석 보고의 48시간 감점 자격과 알림 제외는 별개다. TEAM은 현재 팀 미배정·삭제 팀, 최신 PENDING 사진에 참석 선택된 사람(현재 팀 이동과 무관한 제출 스냅샷 기준), 현재 팀의 최신 APPROVED 사진으로 사용자 재제출이 불가능한 미선택자·신규 합류자도 제외한다.
+
+기존 1분 주기 발송 worker가 처리하며 정확한 초 단위 수신은 보장하지 않는다. 세션·종류별 논리 발송은 한 번이고 목록 기록은 기기 없음·FCM 실패와 무관하다. 최초 활성화 이전 예정 알림은 소급하지 않으며 장애 후에는 만료 전만 복구한다. 전날 알림은 세션일 자정(KST), 나머지는 세션 종료 시 만료한다. 종료 10분 전이 시작 전인 짧은 세션은 해당 알림을 생략하고, 시작 10분 후가 종료 이상이면 시작 후 알림을 생략한다. 20분 정기 세션에서 두 알림 시각이 같아도 두 종류를 각각 제공한다.
+
+수신자 확정 전 일정 변경은 본문·시각에 반영한다. 목록에 논리 발송한 후에는 내용을 바꾸거나 같은 종류를 다시 발송하지 않고, 시작·종료 시각 변경이나 삭제·출석 마감 시 남은 푸시를 중단한다. 사용자 자격·출결도 claim과 FCM 호출 직전 재검사한다. 이미 생성된 목록 항목은 유지된다. 운영진 일반 알림 이력·예약 취소에는 시스템 자동 알림을 포함하지 않는다.
+
+FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionId`, `reminderKind`, `navigationTarget=SESSION_SCHEDULE`를 문자열로 제공한다. Android TTL·iOS `apns-expiration`은 해당 만료 시각으로 제한한다. 기존 일반 알림·공지 푸시 payload는 유지한다. 외부 전송 성공과 DB 결과 저장은 원자화할 수 없어 장애 재시도 시 물리 푸시가 중복될 가능성은 있으며 안정된 `notificationId`를 전달한다.
 
 ## 문서 접근 경로
 

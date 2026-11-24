@@ -715,7 +715,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val item = schemas.path("UserNotificationListItemResponse")
         check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate", "type", "postId")))
         check(item.at("/properties/sentDate/format").asText() == "date")
-        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST"))
+        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST", "SESSION_REMINDER"))
+        listOf("sessionId", "reminderKind", "navigationTarget").forEach { field ->
+            check(field in item.path("required").map { it.asText() })
+            val property = item.path("properties").path(field)
+            check(property.path("nullable").asBoolean() || property.toString().contains("\"null\""))
+        }
+        check(item.path("properties").path("reminderKind").toString().contains("DAY_BEFORE_REGULAR"))
+        check(item.path("properties").path("navigationTarget").toString().contains("SESSION_SCHEDULE"))
         val postIdSchema = item.at("/properties/postId")
         check(postIdSchema.toString().contains("\"integer\""))
         check(postIdSchema.path("nullable").asBoolean() || postIdSchema.toString().contains("\"null\""))

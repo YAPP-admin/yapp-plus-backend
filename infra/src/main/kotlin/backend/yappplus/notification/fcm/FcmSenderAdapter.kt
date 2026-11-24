@@ -11,6 +11,10 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingException
+import com.google.firebase.messaging.AndroidConfig
+import com.google.firebase.messaging.Aps
+import com.google.firebase.messaging.ApsAlert
+import com.google.firebase.messaging.ApnsConfig
 import com.google.firebase.messaging.Message
 import com.google.firebase.messaging.MessagingErrorCode
 import com.google.firebase.messaging.Notification
@@ -93,11 +97,23 @@ class FcmSenderAdapter(
 internal fun isApprovedFirebaseProject(environment: String, actualProjectId: String?, expectedProjectId: String): Boolean =
     environment in setOf("dev", "prod") && expectedProjectId.isNotBlank() && actualProjectId == expectedProjectId
 
-internal fun buildNotificationMessage(message: PushMessage): Message = Message.builder()
-    .setToken(message.registrationToken)
-    .setNotification(Notification.builder().setBody(message.content).build())
-    .putData("notificationId", message.notificationId.toString())
-    .build()
+internal fun buildNotificationMessage(message: PushMessage, now: Instant = Instant.now()): Message {
+    val builder = Message.builder().setToken(message.registrationToken)
+        .setNotification(Notification.builder().setBody(message.content).build())
+        .putData("notificationId", message.notificationId.toString())
+    val reminderKind = message.reminderKind
+    if (reminderKind != null) {
+        val expiresAt = requireNotNull(message.expiresAt)
+        require(expiresAt > now) { "Session reminder expired before FCM submission." }
+        builder.putData("source", "SESSION_REMINDER")
+            .putData("sessionId", requireNotNull(message.sessionId).toString())
+            .putData("reminderKind", reminderKind.name)
+            .putData("navigationTarget", "SESSION_SCHEDULE")
+            .setAndroidConfig(AndroidConfig.builder().setTtl(java.time.Duration.between(now, expiresAt).toMillis()).build())
+            .setApnsConfig(ApnsConfig.builder().setAps(Aps.builder().setAlert(ApsAlert.builder().setBody(message.content).build()).build()).putHeader("apns-expiration", expiresAt.epochSecond.toString()).build())
+    }
+    return builder.build()
+}
 
 internal fun buildPostMessage(message: PostPushMessage): Message = Message.builder()
     .setToken(message.registrationToken)
