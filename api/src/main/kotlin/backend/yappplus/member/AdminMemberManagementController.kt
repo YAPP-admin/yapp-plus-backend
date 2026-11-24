@@ -64,11 +64,23 @@ data class AdminMemberDetailResponse(
     val generationId: Long,
 )
 data class AdminMemberTeamOptionResponse(val teamId: Long, val name: String, val playerMemberCount: Int)
+enum class AdminMemberUpdateStatus(val membershipStatus: MembershipStatus) {
+    PLAYER(MembershipStatus.PLAYER),
+    OB(MembershipStatus.OB),
+    COMPLETED_MEMBER(MembershipStatus.COMPLETED_MEMBER),
+    STAFF(MembershipStatus.STAFF),
+    DEFERRED(MembershipStatus.DEFERRED),
+}
+
+private const val INVALID_MEMBER_UPDATE_STATUS =
+    "status는 PLAYER, OB, COMPLETED_MEMBER, STAFF, DEFERRED 중 하나여야 합니다."
+
 data class AdminMemberUpdateRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
     val position: Position?,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
-    val status: MembershipStatus,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED,
+        description = "PLAYER(활동회원), OB(정회원), COMPLETED_MEMBER(수료회원), STAFF(앱 운영진), DEFERRED(유예회원). WITHDRAWN은 요청할 수 없으며 STAFF는 독립 관리자 계정 권한과 다르다.")
+    val status: AdminMemberUpdateStatus,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
     val expectedRevision: Long,
     @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, minimum = "1",
@@ -121,7 +133,11 @@ class AdminMemberManagementController(private val service: AdminMemberManagement
             "position, status and expectedRevision are required."
         }
         val position = body["position"].let { if (it.isNull) null else Position.valueOf(it.asText()) }
-        val status = MembershipStatus.valueOf(body["status"].asText())
+        val statusNode = body["status"]
+        require(statusNode.isString) { INVALID_MEMBER_UPDATE_STATUS }
+        val rawStatus = statusNode.stringValue()
+        val status = AdminMemberUpdateStatus.entries.firstOrNull { it.name == rawStatus }?.membershipStatus
+            ?: throw IllegalArgumentException(INVALID_MEMBER_UPDATE_STATUS)
         val revision = body["expectedRevision"].takeIf { it.isIntegralNumber }?.longValue()
             ?: throw IllegalArgumentException("expectedRevision must be an integer.")
         val target = body["targetGenerationId"]?.let { node ->

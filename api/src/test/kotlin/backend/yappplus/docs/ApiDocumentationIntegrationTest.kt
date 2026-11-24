@@ -774,6 +774,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val required = request.path("required").map { it.asText() }.toSet()
         check(required == setOf("position", "status", "expectedRevision")) { request.toString() }
         val properties = request.path("properties")
+        fun enumValues(property: com.fasterxml.jackson.databind.JsonNode): Set<String> {
+            val ref = property.path("\$ref").asText()
+            val resolved = if (ref.startsWith("#/components/schemas/")) schemas.path(ref.substringAfterLast('/')) else property
+            return resolved.path("enum").map { it.asText() }.toSet()
+        }
+        check(enumValues(properties.path("status")) == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "STAFF", "DEFERRED")) { properties.path("status").toString() }
+        val responseStatus = schemas.path("AdminMemberDetailResponse").path("properties").path("status")
+        check(enumValues(responseStatus) == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "STAFF", "DEFERRED", "WITHDRAWN")) { responseStatus.toString() }
         val target = properties.path("targetGenerationId")
         check(target.findValues("format").any { it.asText() == "int64" }) { target.toString() }
         check(target.toString().contains("integer"))

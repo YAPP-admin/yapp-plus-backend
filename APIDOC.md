@@ -761,7 +761,19 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 { "position": null, "status": "OB", "expectedRevision": 0 }
 ```
 
-세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나다. `WITHDRAWN` 정정·복원은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다. 상세 응답에는 대상 `generationId`가 항상 포함된다.
+세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 요청 전용 `AdminMemberUpdateStatus`의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `STAFF`, `DEFERRED` 중 하나다. `WITHDRAWN` 정정·복원은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다. 상세 응답에는 대상 `generationId`가 항상 포함된다.
+
+이 PUT의 요청 상태와 표시 의미는 다음 다섯 값이다. 기존 기수 정정과 새 기수 소속 추가에 동일하게 적용한다.
+
+| 요청 status | 표시 의미 |
+| --- | --- |
+| `PLAYER` | 활동회원 |
+| `OB` | 정회원 |
+| `COMPLETED_MEMBER` | 수료회원 |
+| `STAFF` | 앱 운영진 |
+| `DEFERRED` | 유예회원 |
+
+`WITHDRAWN`과 잘못된 값·비문자열은 `400 INVALID_MEMBER_REQUEST`로 거절하며, 잘못된 상태 값의 메시지는 `status는 PLAYER, OB, COMPLETED_MEMBER, STAFF, DEFERRED 중 하나여야 합니다.`로 고정해 입력 원문·내부 enum 클래스명을 노출하지 않는다. 생략/null은 기존 필수 필드 오류 400이다. 검증 실패 시 이름·소속·감사·revision은 변경하지 않는다. 요청 스키마만 다섯 값으로 분리하며 기존 상세/공통 응답은 `WITHDRAWN`을 포함한 여섯 MembershipStatus와 기존 유예·탈퇴 이력을 보존한다. 명단 등록·가입 승인·내부 상태 정책은 바꾸지 않는다. 앱 소속 `STAFF`는 독립 관리자 Staff 계정의 로그인/권한과 연결하지 않는다.
 
 선택 입력을 포함한 요청 예:
 

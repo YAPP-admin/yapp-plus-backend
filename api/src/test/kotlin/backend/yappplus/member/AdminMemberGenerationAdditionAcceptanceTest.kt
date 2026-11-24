@@ -153,6 +153,50 @@ internal class AdminMemberGenerationAdditionAcceptanceTest @Autowired constructo
                 .andExpect(jsonPath("$.name").value("정상😀"))
         }
     }
+    given("회원 수정의 다섯 요청 상태") {
+        then("다섯 값 모두 기존 기수 정정과 새 기수 소속 추가에 적용된다") {
+            listOf("PLAYER", "OB", "COMPLETED_MEMBER", "STAFF", "DEFERRED").forEach { selected ->
+                val f = fixture()
+                update(f, status = selected).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.status").value(selected)).andExpect(jsonPath("$.revision").value(8))
+                update(f, ",\"targetGenerationId\":$future", revision = 8, status = selected)
+                    .andExpect(status().isOk).andExpect(jsonPath("$.generationId").value(future))
+                    .andExpect(jsonPath("$.status").value(selected)).andExpect(jsonPath("$.revision").value(0))
+            }
+        }
+        then("WITHDRAWN과 잘못된 값은 400이며 이름·소속·감사·revision을 변경하지 않는다") {
+            val f = fixture()
+            val before = jdbc.queryForObject("SELECT row_to_json(ms)::text FROM memberships ms WHERE id=?", String::class.java, f.membership)
+            listOf("\"WITHDRAWN\"", "\"비공개잘못된상태\"", "\"player\"", "7", "true", "[]", "{}").forEach { raw ->
+                mvc.perform(put("/api/admin/generations/$source/members/${f.member}")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType("application/json")
+                    .content("""{"position":"SERVER","status":$raw,"expectedRevision":7,"targetGenerationId":$future,"name":"변경 금지 이름"}"""))
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_MEMBER_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("status는 PLAYER, OB, COMPLETED_MEMBER, STAFF, DEFERRED 중 하나여야 합니다."))
+            }
+            listOf("""{"position":null,"expectedRevision":7}""", """{"position":null,"status":null,"expectedRevision":7}""").forEach { body ->
+                mvc.perform(put("/api/admin/generations/$source/members/${f.member}")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_MEMBER_REQUEST"))
+            }
+            jdbc.queryForObject("SELECT row_to_json(ms)::text FROM memberships ms WHERE id=?", String::class.java, f.membership) shouldBe before
+            jdbc.queryForObject("SELECT name FROM users WHERE id=?", String::class.java, f.user) shouldBe "기수 추가 회원"
+            jdbc.queryForObject("SELECT count(*) FROM memberships WHERE user_id=?", Int::class.java, f.user) shouldBe 1
+            jdbc.queryForObject("SELECT count(*) FROM membership_admin_changes WHERE membership_id=?", Int::class.java, f.membership) shouldBe 0
+            jdbc.queryForObject("SELECT count(*) FROM user_admin_name_changes WHERE user_id=?", Int::class.java, f.user) shouldBe 0
+            jdbc.queryForObject("SELECT count(*) FROM member_review_histories WHERE member_id=?", Int::class.java, f.member) shouldBe 0
+        }
+        then("기존 DEFERRED 조회와 그 상태 이력은 새로운 요청 타입과 무관하게 보존된다") {
+            val f = fixture()
+            jdbc.update("UPDATE memberships SET status='DEFERRED',status_changed_at=TIMESTAMPTZ '2020-01-02T00:00:00Z' WHERE id=?", f.membership)
+            jdbc.update("INSERT INTO membership_status_histories(membership_id,previous_status,changed_status,changed_at) VALUES(?,'OB','DEFERRED',TIMESTAMPTZ '2020-01-02T00:00:00Z')", f.membership)
+            mvc.perform(get("/api/admin/generations/$source/members/${f.member}").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.status").value("DEFERRED"))
+            update(f, status = "STAFF").andExpect(status().isOk).andExpect(jsonPath("$.status").value("STAFF"))
+            jdbc.queryForObject("SELECT count(*) FROM membership_status_histories WHERE membership_id=? AND previous_status='OB' AND changed_status='DEFERRED'", Int::class.java, f.membership) shouldBe 1
+        }
+    }
+
 })
 
 private data class GenerationAdditionFixture(val user: Long, val member: Long, val membership: Long)
