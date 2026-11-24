@@ -39,6 +39,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.DayOfWeek
 import java.time.temporal.TemporalAdjusters
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -376,38 +378,75 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
         val userId = insertTestUser(jdbcTemplate)
         insertTestMembership(jdbcTemplate, userId, generationId)
 
-        then("잠금 대기 중 일정이 바뀌면 예전 일정으로 보고를 저장하지 않는다") {
-            val marker = "session-update-report-${UUID.randomUUID()}"
-            val executor = Executors.newSingleThreadExecutor()
-            try {
-                val result = transactionRunner.required {
-                    jdbcTemplate.queryForObject("SELECT id FROM sessions WHERE id = ? FOR UPDATE", Long::class.java, sessionId.value)
-                    val pending = executor.submit<Result<Unit>> {
-                        runCatching {
-                            transactionRunner.required {
-                                jdbcTemplate.queryForObject("SELECT set_config('application_name', ?, true)", String::class.java, marker)
-                                reports.submit(UserId(userId), AttendanceReportType.LATE, null)
-                                Unit
+        fun primeActivitySnapshot() {
+            check(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM pg_stat_activity", Long::class.java)!! > 0)
+        }
+
+        listOf("통계 snapshot 선조회" to true, "worker 연결 선준비" to false).forEach { (order, snapshotFirst) ->
+            then("$order 순서에서도 10회 모두 변경된 일정의 보고를 저장하지 않는다") {
+                repeat(10) { iteration ->
+                    val description = "$order ${iteration + 1}회"
+                    val executor = Executors.newSingleThreadExecutor()
+                    val workerMayProceed = CountDownLatch(1)
+                    var pending: Future<Result<Unit>>? = null
+                    try {
+                        val result = transactionRunner.required {
+                            jdbcTemplate.queryForObject("SELECT id FROM sessions WHERE id = ? FOR UPDATE", Long::class.java, sessionId.value)
+                            val holderPid = jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!
+                            if (snapshotFirst) primeActivitySnapshot()
+                            val workerReady = CompletableFuture<Int>()
+                            val worker = executor.submit<Result<Unit>> {
+                                runCatching {
+                                    transactionRunner.required {
+                                        workerReady.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!)
+                                        check(workerMayProceed.await(15, TimeUnit.SECONDS)) { "보고 worker 진행 신호 대기 시간 초과" }
+                                        reports.submit(UserId(userId), AttendanceReportType.LATE, null)
+                                        Unit
+                                    }
+                                }.onFailure { workerReady.completeExceptionally(it) }
                             }
+                            pending = worker
+                            val workerPid = try {
+                                workerReady.get(15, TimeUnit.SECONDS)
+                            } catch (failure: Exception) {
+                                val type = (failure.cause ?: failure).javaClass.simpleName
+                                error("$description: 보고 연결 준비 실패 ($type)")
+                            }
+                            check(workerPid != holderPid) { "$description: 보고가 별도 연결을 사용하지 않았습니다." }
+                            if (!snapshotFirst) primeActivitySnapshot()
+                            workerMayProceed.countDown()
+
+                            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                            while (true) {
+                                if (worker.isDone) {
+                                    val type = worker.get().exceptionOrNull()?.javaClass?.simpleName ?: "completed"
+                                    error("$description: 보고가 잠금 대기 전에 종료됐습니다 ($type)")
+                                }
+                                // Consult the lock manager, not the transaction-cached activity snapshot.
+                                val blockedByHolder = jdbcTemplate.queryForObject(
+                                    "SELECT ? = ANY(pg_blocking_pids(?))", Boolean::class.java, holderPid, workerPid,
+                                ) == true
+                                if (blockedByHolder) break
+                                check(System.nanoTime() < deadline) { "$description: 세션 수정자의 잠금 대기 확인 시간 초과" }
+                                Thread.sleep(20)
+                            }
+                            jdbcTemplate.update("UPDATE sessions SET ends_at = ends_at + interval '10 minutes' WHERE id = ?", sessionId.value)
+                            worker
                         }
+                        val failure = result.get(15, TimeUnit.SECONDS).exceptionOrNull()
+                        check(failure is AttendanceReportSessionChangedException) {
+                            "$description: 변경된 일정 보고가 올바르게 거절되지 않았습니다 (${failure?.javaClass?.simpleName ?: "completed"})"
+                        }
+                        jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id = ?", Long::class.java, sessionId.value) shouldBe 0L
+                    } finally {
+                        workerMayProceed.countDown()
+                        pending?.cancel(true)
+                        executor.shutdownNow()
+                        check(executor.awaitTermination(15, TimeUnit.SECONDS)) { "$description: 보고 worker가 종료되지 않았습니다." }
+                        // A failed assertion must not leave this scenario's report fixture behind.
+                        jdbcTemplate.update("DELETE FROM attendance_report_submissions WHERE session_id = ?", sessionId.value)
                     }
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    var waiting = false
-                    while (System.nanoTime() < deadline && !waiting) {
-                        waiting = jdbcTemplate.queryForObject(
-                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND wait_event_type = 'Lock')",
-                            Boolean::class.java, marker,
-                        ) == true
-                        if (!waiting) Thread.sleep(20)
-                    }
-                    check(waiting) { "Report submission did not reach the session lock." }
-                    jdbcTemplate.update("UPDATE sessions SET ends_at = ends_at + interval '10 minutes' WHERE id = ?", sessionId.value)
-                    pending
                 }
-                (result.get(5, TimeUnit.SECONDS).exceptionOrNull() is AttendanceReportSessionChangedException) shouldBe true
-                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id = ?", Long::class.java, sessionId.value) shouldBe 0L
-            } finally {
-                executor.shutdownNow()
             }
         }
     }
