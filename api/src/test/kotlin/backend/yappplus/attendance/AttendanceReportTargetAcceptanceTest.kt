@@ -34,6 +34,7 @@ import java.util.UUID
     "yappplus.client.web-app-origin=https://web.example.test",
     "yappplus.client.cors-allowed-origins=https://web.example.test",
     "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
+    "spring.datasource.hikari.connection-init-sql=SET TIME ZONE 'UTC'",
 ])
 @AutoConfigureMockMvc
 @Import(ApiTestContainerConfiguration::class)
@@ -109,7 +110,7 @@ internal class AttendanceReportTargetAcceptanceTest @Autowired constructor(
             tx.executeWithoutResult { status ->
                 try {
                     jdbc.update("UPDATE memberships SET status='OB' WHERE id=?", membership)
-                    jdbc.update("UPDATE generations SET activity_ended_at=CURRENT_DATE-1 WHERE id=?", generation)
+                    jdbc.update("UPDATE generations SET activity_ended_at=activity_started_at WHERE id=?", generation)
                     request().andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("ATTENDANCE_SESSION_NOT_FOUND"))
                 } finally { status.setRollbackOnly() }
             }
@@ -117,7 +118,7 @@ internal class AttendanceReportTargetAcceptanceTest @Autowired constructor(
                 try {
                     jdbc.update("UPDATE memberships SET status='OB' WHERE id=?", membership)
                     jdbc.execute("ALTER TABLE generations DROP CONSTRAINT ex_generations_activity_period_overlap")
-                    jdbc.update("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (99442,'중복 기수',CURRENT_DATE-1,CURRENT_DATE+10)")
+                    jdbc.update("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) SELECT 99442,'중복 기수',activity_started_at,activity_ended_at FROM generations WHERE id=?", generation)
                     request().andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_SESSION_CONFLICT"))
                 } finally { status.setRollbackOnly() }
             }
