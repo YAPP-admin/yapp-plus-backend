@@ -7,53 +7,127 @@ import backend.yappplus.attendance.AttendanceScoreInput
 import backend.yappplus.attendance.application.AdminAttendanceList
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceRow
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
 import backend.yappplus.attendance.application.TeamPhotoPendingException
 import backend.yappplus.session.SessionId
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionException
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.sql.Timestamp
 import java.time.Instant
 
 @Repository
-internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate, private val events: PostgresAttendanceEventAdapter) : AdminAttendancePort {
-    override fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList {
-        val session = requireSession(generationId, sessionId)
-        val rows = jdbc.query(
-            """
-            SELECT ar.membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
-                   ar.presence_status, ar.staff_override_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
-            FROM memberships m
-            JOIN users u ON u.id = m.user_id
-            LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
-            LEFT JOIN LATERAL (
-                SELECT report_type, reason FROM attendance_report_submissions x
-                WHERE x.session_id = ? AND x.membership_id = m.id
-                ORDER BY x.submitted_at DESC, x.id DESC LIMIT 1
-            ) r ON TRUE
-            WHERE m.generation_id = ? AND m.status = 'PLAYER' AND (?::bigint IS NULL OR m.id > ?)
-            ORDER BY m.id
-            LIMIT ?
-            """.trimIndent(),
-            { rs, _ ->
-                val memberId = rs.getLong("membership_id")
-                val checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant()
-                val status = AttendancePresenceStatus.valueOf(rs.getString("presence_status") ?: "UNDECIDED")
-                val storedScore = rs.getInt("score_delta").takeUnless { rs.wasNull() }
-                val earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant()
-                val override = rs.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf)
-                val score = if (session.closedAt != null && storedScore != null) storedScore else score(session, memberId, status, checkedInAt, earlyLeaveAt, false, override)
-                val reportType = rs.getString("report_type")?.let { if (it == "ONE_HOUR_LATE" || it == "THREE_HOUR_LATE") "LATE" else it }
-                AdminAttendanceRow(memberId, rs.getString("name"), rs.getString("position"), reportType, rs.getString("reason"), checkedInAt, earlyLeaveAt, status, score, rs.getTimestamp("badge_verified_at") != null, rs.getTimestamp("badge_verified_at")?.toInstant())
-            },
-            sessionId, sessionId, generationId.value, cursor, cursor, size + 1,
-        )
-        return AdminAttendanceList(rows.take(size), rows.drop(size).firstOrNull()?.membershipId)
+internal class PostgresAdminAttendanceAdapter(
+    private val jdbc: JdbcTemplate,
+    private val events: PostgresAttendanceEventAdapter,
+    transactionManager: PlatformTransactionManager,
+) : AdminAttendancePort {
+    private val readTransaction = TransactionTemplate(transactionManager).apply {
+        isReadOnly = true
+        isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
     }
+
+    override fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList = try {
+        require(size > 0) { "Page size must be positive." }
+        requireNotNull(readTransaction.execute {
+            val session = requireSession(generationId, sessionId)
+            val rows = jdbc.query(
+                """
+                SELECT m.id AS membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
+                       ar.presence_status, ar.staff_override_status, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
+                LEFT JOIN LATERAL (
+                    SELECT report_type, reason FROM attendance_report_submissions x
+                    WHERE x.session_id = ? AND x.membership_id = m.id
+                    ORDER BY x.submitted_at DESC, x.id DESC LIMIT 1
+                ) r ON TRUE
+                WHERE m.generation_id = ? AND m.status = 'PLAYER' AND (?::bigint IS NULL OR m.id > ?)
+                ORDER BY m.id
+                LIMIT ?
+                """.trimIndent(),
+                { rs, _ ->
+                    val memberId = rs.getLong("membership_id")
+                    val checkedInAt = rs.getTimestamp("checked_in_at")?.toInstant()
+                    val status = AttendancePresenceStatus.valueOf(rs.getString("presence_status") ?: "UNDECIDED")
+                    val storedScore = rs.getInt("score_delta").takeUnless { rs.wasNull() }
+                    val earlyLeaveAt = rs.getTimestamp("early_leave_at")?.toInstant()
+                    val override = rs.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf)
+                    val reportType = rs.getString("report_type")?.let { if (it == "ONE_HOUR_LATE" || it == "THREE_HOUR_LATE") "LATE" else it }
+                    AttendanceListRow(
+                        item = AdminAttendanceRow(
+                            memberId, rs.getString("name"), rs.getString("position"), reportType,
+                            rs.getString("reason"), checkedInAt, earlyLeaveAt, status, storedScore,
+                            rs.getTimestamp("badge_verified_at") != null, rs.getTimestamp("badge_verified_at")?.toInstant(),
+                        ),
+                        staffOverrideStatus = override,
+                    )
+                },
+                sessionId, sessionId, generationId.value, cursor, cursor, size.toLong() + 1,
+            )
+            val page = rows.take(size)
+            val calculationIds = page.filter { session.closedAt == null || it.item.scoreDelta == null }
+                .map { it.item.membershipId }
+            val reports = findReportTimes(sessionId, calculationIds)
+            val items = page.map { row ->
+                val item = row.item
+                val delta = if (session.closedAt != null && item.scoreDelta != null) {
+                    item.scoreDelta
+                } else {
+                    AttendanceScore.delta(AttendanceScoreInput(
+                        startsAt = session.startsAt,
+                        endsAt = session.endsAt,
+                        status = item.status,
+                        checkedInAt = item.checkedInAt,
+                        earlyLeaveAt = item.earlyLeaveAt,
+                        reports = reports[item.membershipId] ?: AttendanceReportTimes(),
+                        closed = false,
+                        staffOverrideStatus = row.staffOverrideStatus,
+                    ))
+                }
+                item.copy(scoreDelta = delta)
+            }
+            AdminAttendanceList(items, items.lastOrNull()?.membershipId?.takeIf { rows.size > size })
+        })
+    } catch (exception: DataAccessException) {
+        throw AttendancePersistenceException(exception)
+    } catch (exception: TransactionException) {
+        throw AttendancePersistenceException(exception)
+    }
+
+    private fun findReportTimes(sessionId: Long, membershipIds: List<Long>): Map<Long, AttendanceReportTimes> {
+        if (membershipIds.isEmpty()) return emptyMap()
+        val placeholders = membershipIds.joinToString(",") { "?" }
+        val reports = jdbc.query(
+            """SELECT DISTINCT ON (membership_id, CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
+                      membership_id,
+                      CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END AS report_type,
+                      submitted_at
+               FROM attendance_report_submissions
+               WHERE session_id = ? AND membership_id IN ($placeholders)
+               ORDER BY membership_id,
+                        CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END,
+                        submitted_at DESC, id DESC""".trimIndent(),
+            { rs, _ -> Triple(rs.getLong("membership_id"), rs.getString("report_type"), rs.getTimestamp("submitted_at").toInstant()) },
+            sessionId, *membershipIds.toTypedArray(),
+        )
+        return reports.groupBy { it.first }.mapValues { (_, memberReports) ->
+            val times = memberReports.associate { it.second to it.third }
+            AttendanceReportTimes(times["LATE"], times["EARLY_LEAVE"], times["ABSENT"])
+        }
+    }
+
+    private data class AttendanceListRow(val item: AdminAttendanceRow, val staffOverrideStatus: AttendancePresenceStatus?)
 
     @Transactional
     override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) {
