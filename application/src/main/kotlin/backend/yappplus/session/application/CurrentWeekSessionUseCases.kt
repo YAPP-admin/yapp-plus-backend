@@ -1,6 +1,7 @@
 package backend.yappplus.session.application
 
 import backend.yappplus.attendance.AttendanceVerificationWindow
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionType
@@ -53,6 +54,7 @@ data class CurrentWeekAttendanceSnapshot(
     val membershipStatus: MembershipStatus?,
     val checkedIn: Boolean,
     val pendingTeamApproval: Boolean = false,
+    val staffOverrideStatus: AttendancePresenceStatus? = null,
 )
 
 interface CurrentWeekSessionQueryPort {
@@ -95,6 +97,7 @@ class CurrentWeekSessionService(
             pendingTeamApproval = attendance.pendingTeamApproval,
             session = session,
             now = now,
+            staffOverrideStatus = attendance.staffOverrideStatus,
         )
         val startsAt = session.startsAt.atZone(SESSION_ZONE)
         return CurrentWeekSessionView(
@@ -133,8 +136,13 @@ class CurrentWeekSessionService(
         pendingTeamApproval: Boolean,
         session: GenerationSession,
         now: Instant,
+        staffOverrideStatus: AttendancePresenceStatus?,
     ): CurrentWeekAttendanceStatus = when {
         !eligible -> CurrentWeekAttendanceStatus.NOT_ELIGIBLE
+        staffOverrideStatus in setOf(AttendancePresenceStatus.PRESENT, AttendancePresenceStatus.LATE_ONE_HOUR,
+            AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE,
+            AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR) -> CurrentWeekAttendanceStatus.CHECKED_IN
+        staffOverrideStatus in setOf(AttendancePresenceStatus.ABSENT, AttendancePresenceStatus.EXCUSED_ABSENCE) -> CurrentWeekAttendanceStatus.NOT_OPEN
         checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
         session.type == SessionType.TEAM && pendingTeamApproval -> CurrentWeekAttendanceStatus.PENDING_APPROVAL
         AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, now) ->
