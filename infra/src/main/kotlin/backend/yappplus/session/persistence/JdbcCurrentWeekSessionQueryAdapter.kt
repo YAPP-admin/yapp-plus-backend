@@ -73,6 +73,34 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         )
     }
 
+    override fun findNextSession(generationId: GenerationId, notBefore: Instant): GenerationSession? =
+        translatePersistenceFailure {
+            jdbcTemplate.query(
+                """
+                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                       location_road_address, location_latitude, location_longitude, location_detail_address
+                FROM sessions
+                WHERE generation_id = ? AND starts_at >= ? AND deleted_at IS NULL
+                ORDER BY starts_at, id
+                LIMIT 1
+                """.trimIndent(),
+                { rs, _ ->
+                    GenerationSession(
+                        id = SessionId(rs.getLong("id")),
+                        generationId = GenerationId(rs.getLong("generation_id")),
+                        name = rs.getString("name"),
+                        type = SessionType.valueOf(rs.getString("session_type")),
+                        startsAt = rs.getTimestamp("starts_at").toInstant(),
+                        endsAt = rs.getTimestamp("ends_at").toInstant(),
+                        location = rs.getString("location_name")?.let {
+                            SessionLocation(it, rs.getString("location_url"), rs.getString("location_road_address"),
+                                rs.getBigDecimal("location_latitude"), rs.getBigDecimal("location_longitude"), rs.getString("location_detail_address"))
+                        },
+                    )
+                }, generationId.value, Timestamp.from(notBefore),
+            ).singleOrNull()
+        }
+
     override fun findAttendance(
         userId: UserId,
         generationId: GenerationId,

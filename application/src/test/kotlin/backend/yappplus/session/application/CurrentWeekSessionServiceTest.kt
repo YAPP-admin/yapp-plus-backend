@@ -64,7 +64,7 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
-    given("현재 활동 기수의 이번 주 세션이 없는 경우") {
+    given("현재 활동 기수에 오늘과 미래 세션이 없는 경우") {
         val port = FakeCurrentWeekSessionPort(generationIds = listOf(GenerationId(33)))
 
         then("세션을 null로 반환한다") {
@@ -79,15 +79,13 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
             sessions = listOf(session, session.copy(id = SessionId(2))),
         )
 
-        then("임의 세션을 선택하지 않고 충돌을 반환한다") {
-            shouldThrow<CurrentWeekSessionConflictException> {
-                serviceAt("2026-10-21T00:00:00Z", port).find(userId)
-            }
+        then("미래 시작 시각이 같으면 가장 작은 ID로 한 건을 선택한다") {
+            serviceAt("2026-10-21T00:00:00Z", port).find(userId).session?.sessionId shouldBe 1L
         }
     }
 
     given("현재 기수 PLAYER가 아닌 인증 사용자") {
-        listOf(null, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER, MembershipStatus.DEFERRED, MembershipStatus.WITHDRAWN).forEach { status ->
+        listOf(null, MembershipStatus.OB, MembershipStatus.COMPLETED_MEMBER, MembershipStatus.DEFERRED, MembershipStatus.STAFF, MembershipStatus.WITHDRAWN).forEach { status ->
             then("Membership 상태가 $status 이면 세션은 보되 출석 자격 없음으로 반환한다") {
                 val result = serviceAt(
                     "2026-10-24T04:50:00Z",
@@ -213,33 +211,102 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
-    given("dev QA에서 오늘의 지정 세션을 조회할 때") {
-        val qa = sessionOn("2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z").copy(id = SessionId(7))
-        val saturday = sessionOn("2026-11-28T05:00:00Z", "2026-11-28T09:00:00Z")
-        fun find(at: String, candidates: List<GenerationSession>, id: SessionId? = SessionId(7), checkedIn: Boolean = false): Pair<CurrentWeekSessionView, QaCurrentWeekPort> {
-            val port = QaCurrentWeekPort(candidates, checkedIn)
-            val result = CurrentWeekSessionService(port, Clock.fixed(Instant.parse(at), ZoneOffset.UTC), id).find(userId)
-            return result to port
-        }
-        then("수요일 당일 세션을 우선하고 주 범위와 출석 가능 상태를 보존한다") {
-            val result = find("2026-11-25T11:30:00Z", listOf(qa, saturday)).first
+    given("평일 오늘 세션과 미래 토요일 세션") {
+        then("환경이나 QA 대상 ID 없이 오늘 진행 중인 세션을 반환한다") {
+            val port = homePort(listOf(
+                homeSession(7, "2026-11-25T11:00:00Z", "2026-11-25T13:00:00Z"),
+                homeSession(8, "2026-11-28T05:00:00Z", "2026-11-28T09:00:00Z"),
+            ))
+            val result = serviceAt("2026-11-25T11:30:00Z", port).find(userId)
             result.session?.sessionId shouldBe 7L
-            result.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.AVAILABLE
             result.weekStartDate shouldBe LocalDate.parse("2026-11-22")
             result.weekEndDate shouldBe LocalDate.parse("2026-11-28")
+            result.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.AVAILABLE
+            port.nextQueries shouldBe emptyList()
         }
-        then("종료 정각과 다른 날짜·기수·ID는 토요일로 복귀한다") {
-            find("2026-11-25T12:00:00Z", listOf(qa, saturday)).first.session?.sessionId shouldBe 1L
-            listOf(qa.copy(generationId = GenerationId(44)), qa.copy(id = SessionId(99)),
-                qa.copy(startsAt = Instant.parse("2026-11-24T11:00:00Z"))).forEach { invalid ->
-                find("2026-11-25T11:30:00Z", listOf(invalid, saturday)).first.session?.sessionId shouldBe 1L
-            }
+    }
+
+    given("오늘 진행·예정·종료 세션이 함께 있는 경우") {
+        then("가장 늦게 시작한 진행 중 세션을 먼저 선택하고 같은 시작은 큰 ID를 선택한다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T08:00:00Z", "2026-11-25T09:00:00Z"),
+                homeSession(2, "2026-11-25T10:00:00Z", "2026-11-25T14:00:00Z"),
+                homeSession(3, "2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z"),
+                homeSession(4, "2026-11-25T11:00:00Z", "2026-11-25T13:00:00Z"),
+                homeSession(5, "2026-11-25T12:00:00Z", "2026-11-25T13:00:00Z"),
+            ))
+            serviceAt("2026-11-25T11:30:00Z", port).find(userId).session?.sessionId shouldBe 4L
+            port.nextQueries shouldBe emptyList()
         }
-        then("기본 비활성 경로는 토요일 한 번만 조회하고 인증 완료 우선순위는 유지한다") {
-            val disabled = find("2026-11-25T11:30:00Z", listOf(qa, saturday), null)
-            disabled.first.session?.sessionId shouldBe 1L
-            disabled.second.ranges.size shouldBe 1
-            find("2026-11-25T11:30:00Z", listOf(qa, saturday), checkedIn = true).first.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.CHECKED_IN
+        then("진행 중이 없으면 종료 세션보다 가장 가까운 예정 세션을 우선하고 같은 시작은 작은 ID를 선택한다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T08:00:00Z", "2026-11-25T09:00:00Z"),
+                homeSession(8, "2026-11-25T13:00:00Z", "2026-11-25T14:00:00Z"),
+                homeSession(7, "2026-11-25T12:00:00Z", "2026-11-25T13:00:00Z"),
+                homeSession(6, "2026-11-25T12:00:00Z", "2026-11-25T13:00:00Z"),
+            ))
+            serviceAt("2026-11-25T11:30:00Z", port).find(userId).session?.sessionId shouldBe 6L
+        }
+        then("오늘 모두 종료됐으면 종료·시작·ID 역순으로 선택하고 미래 조회를 하지 않는다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T08:00:00Z", "2026-11-25T09:00:00Z"),
+                homeSession(2, "2026-11-25T08:00:00Z", "2026-11-25T11:00:00Z"),
+                homeSession(3, "2026-11-25T09:00:00Z", "2026-11-25T11:00:00Z"),
+                homeSession(4, "2026-11-25T09:00:00Z", "2026-11-25T11:00:00Z"),
+                homeSession(5, "2026-11-28T05:00:00Z", "2026-11-28T09:00:00Z"),
+            ))
+            val result = serviceAt("2026-11-25T11:30:00Z", port).find(userId)
+            result.session?.sessionId shouldBe 4L
+            result.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.NOT_OPEN
+            port.nextQueries shouldBe emptyList()
+        }
+    }
+
+    given("오늘 세션이 없고 이번 주 밖의 미래 세션만 있는 경우") {
+        then("가장 빠른 시작과 작은 ID로 선택하고 달력 주차는 현재 주를 유지한다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-24T11:00:00Z", "2026-11-24T12:00:00Z"),
+                homeSession(5, "2026-12-03T11:00:00Z", "2026-12-03T12:00:00Z"),
+                homeSession(4, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z"),
+                homeSession(3, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z"),
+            ))
+            val result = serviceAt("2026-11-25T11:30:00Z", port).find(userId)
+            result.session?.sessionId shouldBe 3L
+            result.session?.date shouldBe LocalDate.parse("2026-12-01")
+            result.weekStartDate shouldBe LocalDate.parse("2026-11-22")
+            result.weekEndDate shouldBe LocalDate.parse("2026-11-28")
+            port.nextQueries shouldBe listOf(GenerationId(33) to Instant.parse("2026-11-25T11:30:00Z"))
+        }
+        then("과거 세션만 있으면 이전 세션을 복원하지 않고 null을 반환한다") {
+            val port = homePort(listOf(homeSession(1, "2026-11-24T11:00:00Z", "2026-11-24T12:00:00Z")))
+            serviceAt("2026-11-25T11:30:00Z", port).find(userId).session shouldBe null
+            port.lastAttendanceQuery shouldBe null
+        }
+    }
+
+    given("한국 날짜와 세션 시작·종료 경계") {
+        then("이전 날짜에 시작한 자정 넘김 세션은 오늘 후보에서 제외한다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T14:30:00Z", "2026-11-25T16:00:00Z"),
+                homeSession(2, "2026-11-26T01:00:00Z", "2026-11-26T02:00:00Z"),
+            ))
+            serviceAt("2026-11-25T15:00:00Z", port).find(userId).session?.sessionId shouldBe 2L
+            port.lastRange shouldBe (Instant.parse("2026-11-25T15:00:00Z") to Instant.parse("2026-11-26T15:00:00Z"))
+        }
+        then("정확히 시작한 세션은 진행 중이고 종료 정각 세션보다 우선한다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T10:00:00Z", "2026-11-25T11:00:00Z"),
+                homeSession(2, "2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z"),
+            ))
+            serviceAt("2026-11-25T11:00:00Z", port).find(userId).session?.sessionId shouldBe 2L
+        }
+        then("다음날 자정 시작 세션은 당일 종료 세션을 대체하지 않고 날짜가 바뀌면 선택된다") {
+            val port = homePort(listOf(
+                homeSession(1, "2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z"),
+                homeSession(2, "2026-11-25T15:00:00Z", "2026-11-25T16:00:00Z"),
+            ))
+            serviceAt("2026-11-25T14:59:59Z", port).find(userId).session?.sessionId shouldBe 1L
+            serviceAt("2026-11-25T15:00:00Z", port).find(userId).session?.sessionId shouldBe 2L
         }
     }
 
@@ -269,6 +336,7 @@ private class FakeCurrentWeekSessionPort(
     private val pendingTeamApproval: Boolean = false,
 ) : CurrentWeekSessionQueryPort {
     var lastRange: Pair<Instant, Instant>? = null
+    val nextQueries = mutableListOf<Pair<GenerationId, Instant>>()
     var lastAttendanceQuery: Triple<UserId, GenerationId, SessionId>? = null
 
     override fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId> = generationIds
@@ -279,7 +347,13 @@ private class FakeCurrentWeekSessionPort(
         startsAtExclusive: Instant,
     ): List<GenerationSession> {
         lastRange = startsAtInclusive to startsAtExclusive
-        return sessions
+        return sessions.filter { it.generationId == generationId && it.startsAt >= startsAtInclusive && it.startsAt < startsAtExclusive }
+    }
+
+    override fun findNextSession(generationId: GenerationId, notBefore: Instant): GenerationSession? {
+        nextQueries += generationId to notBefore
+        return sessions.filter { it.generationId == generationId && it.startsAt >= notBefore }
+            .minWithOrNull(compareBy<GenerationSession> { it.startsAt }.thenBy { requireNotNull(it.id).value })
     }
 
     override fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId): CurrentWeekAttendanceSnapshot {
@@ -305,12 +379,7 @@ private fun sessionOn(
     location = if (type == SessionType.REGULAR) SessionLocation("DMC 첨단산업센터") else null,
 )
 
-private class QaCurrentWeekPort(private val sessions: List<GenerationSession>, private val checkedIn: Boolean) : CurrentWeekSessionQueryPort {
-    val ranges = mutableListOf<Pair<Instant, Instant>>()
-    override fun findActiveGenerationIds(onDate: LocalDate) = listOf(GenerationId(33))
-    override fun findActiveSessions(generationId: GenerationId, startsAtInclusive: Instant, startsAtExclusive: Instant): List<GenerationSession> {
-        ranges += startsAtInclusive to startsAtExclusive
-        return sessions.filter { it.startsAt >= startsAtInclusive && it.startsAt < startsAtExclusive }
-    }
-    override fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId) = CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, checkedIn)
-}
+private fun homeSession(id: Long, start: String, end: String) = sessionOn(start, end, SessionType.TEAM).copy(id = SessionId(id))
+private fun homePort(sessions: List<GenerationSession>) = FakeCurrentWeekSessionPort(
+    generationIds = listOf(GenerationId(33)), sessions = sessions, membershipStatus = MembershipStatus.PLAYER,
+)

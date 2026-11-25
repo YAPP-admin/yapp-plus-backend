@@ -64,13 +64,15 @@ interface CurrentWeekSessionQueryPort {
         startsAtExclusive: Instant,
     ): List<GenerationSession>
 
+    /** The first non-deleted session starting at or after notBefore, ordered by start and ID. */
+    fun findNextSession(generationId: GenerationId, notBefore: Instant): GenerationSession?
+
     fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId): CurrentWeekAttendanceSnapshot
 }
 
 class CurrentWeekSessionService(
     private val port: CurrentWeekSessionQueryPort,
     private val clock: Clock,
-    private val qaSessionId: SessionId? = null,
 ) : FindCurrentWeekSessionUseCase {
     override fun find(userId: UserId): CurrentWeekSessionView {
         val now = clock.instant()
@@ -81,20 +83,10 @@ class CurrentWeekSessionService(
         if (generationIds.size > 1) throw ActiveGenerationConflictException()
         val generationId = generationIds.singleOrNull() ?: throw CurrentGenerationNotFoundException()
 
-        val saturdayStart = weekEndDate.atStartOfDay(SESSION_ZONE).toInstant()
-        val saturdayEnd = weekEndDate.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
-        val qaSession = qaSessionId?.let { id ->
-            val todayStart = today.atStartOfDay(SESSION_ZONE).toInstant()
-            val tomorrowStart = today.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
-            port.findActiveSessions(generationId, todayStart, tomorrowStart).singleOrNull { candidate ->
-                candidate.id == id && candidate.generationId == generationId &&
-                    candidate.startsAt.atZone(SESSION_ZONE).toLocalDate() == today && now < candidate.endsAt
-            }
-        }
-        val sessions = if (qaSession != null) listOf(qaSession)
-            else port.findActiveSessions(generationId, saturdayStart, saturdayEnd)
-        if (sessions.size > 1) throw CurrentWeekSessionConflictException()
-        val session = sessions.singleOrNull()
+        val todayStart = today.atStartOfDay(SESSION_ZONE).toInstant()
+        val tomorrowStart = today.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
+        val todaySessions = port.findActiveSessions(generationId, todayStart, tomorrowStart)
+        val session = selectToday(todaySessions, now) ?: port.findNextSession(generationId, now)
             ?: return CurrentWeekSessionView(weekStartDate, weekEndDate, null)
         val attendance = port.findAttendance(userId, generationId, requireNotNull(session.id))
         val attendanceStatus = attendanceStatus(
@@ -123,6 +115,16 @@ class CurrentWeekSessionService(
                 attendanceStatus = attendanceStatus,
             ),
         )
+    }
+
+    private fun selectToday(sessions: List<GenerationSession>, now: Instant): GenerationSession? {
+        val byStartAndId = compareBy<GenerationSession> { it.startsAt }.thenBy { requireNotNull(it.id).value }
+        return sessions.filter { !now.isBefore(it.startsAt) && now.isBefore(it.endsAt) }
+            .maxWithOrNull(byStartAndId)
+            ?: sessions.filter { now.isBefore(it.startsAt) }.minWithOrNull(byStartAndId)
+            ?: sessions.filter { !now.isBefore(it.endsAt) }.maxWithOrNull(
+                compareBy<GenerationSession> { it.endsAt }.thenBy { it.startsAt }.thenBy { requireNotNull(it.id).value },
+            )
     }
 
     private fun attendanceStatus(
