@@ -141,4 +141,48 @@ class AttendanceScoreTest : FunSpec({
             listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, -14),
                 AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, -10))
     }
+
+    listOf(
+        AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR to (-4 to -10),
+        AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR to (-8 to -14),
+    ).forEach { (status, penalties) ->
+        test("운영진 $status 선택은 실제 조퇴 길이보다 우선하며 보고는 실제 퇴장으로 판단한다") {
+            listOf(1L, 59L, 60L, 3600L, 3601L, 10801L).forEach { seconds ->
+                val left = end.minusSeconds(seconds)
+                val original = input(leftAt = left, status = status).copy(staffOverrideStatus = status)
+                AttendanceScore.result(original) shouldBe AttendanceScoreResult(penalties.second, 1, 0, 0, 1)
+                AttendanceScore.delta(original.copy(reports = AttendanceReportTimes(earlyLeave = left.minusNanos(1)))) shouldBe penalties.first
+                AttendanceScore.delta(original.copy(reports = AttendanceReportTimes(earlyLeave = left))) shouldBe penalties.second
+                AttendanceScore.delta(original.copy(reports = AttendanceReportTimes(earlyLeave = left.plusNanos(1)))) shouldBe penalties.second
+                AttendanceScore.delta(original.copy(reports = AttendanceReportTimes(late = start, absent = start.minusSeconds(172800)))) shouldBe penalties.second
+                AttendanceScore.displayStatus(original) shouldBe AttendanceDisplayStatus.EARLY_LEAVE
+                AttendanceScore.evaluate(original).incidents shouldBe listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, penalties.second))
+            }
+        }
+        test("운영진 $status 조퇴와 실제 지각은 각각 계산하고 마감 전후 결과가 같다") {
+            val original = input(arrivedAt = start.plusSeconds(3601), leftAt = end.minusSeconds(60), status = status,
+                reports = AttendanceReportTimes(late = start, earlyLeave = start)).copy(staffOverrideStatus = status)
+            AttendanceScore.result(original) shouldBe AttendanceScoreResult(-8 + penalties.first, 1, 1, 0, 1)
+            AttendanceScore.evaluate(original).incidents shouldBe listOf(
+                AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, -8),
+                AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, penalties.first),
+            )
+            AttendanceScore.evaluate(original.copy(closed = true)) shouldBe AttendanceScore.evaluate(original)
+            AttendanceScore.displayStatus(original) shouldBe AttendanceDisplayStatus.EARLY_LEAVE
+        }
+        test("운영진 $status 정정도 실제 도착이나 퇴장이 없으면 점수를 확정하지 않는다") {
+            val original = input(leftAt = end.minusSeconds(60), status = status).copy(staffOverrideStatus = status)
+            AttendanceScore.delta(original.copy(earlyLeaveAt = null, closed = true)) shouldBe null
+            AttendanceScore.delta(original.copy(checkedInAt = null, closed = true)) shouldBe null
+        }
+    }
+    test("기존 일반 조퇴는 신규 선택 구간으로 바꾸지 않고 실제 한 시간 경계를 유지한다") {
+        fun legacy(seconds: Long) = input(leftAt = end.minusSeconds(seconds), status = AttendancePresenceStatus.EARLY_LEAVE)
+            .copy(staffOverrideStatus = AttendancePresenceStatus.EARLY_LEAVE)
+        AttendanceScore.delta(legacy(3600)) shouldBe -10
+        AttendanceScore.delta(legacy(3601)) shouldBe -14
+        AttendanceScore.delta(legacy(10801)) shouldBe -14
+        AttendanceScore.delta(input(leftAt = end.minusSeconds(10801))) shouldBe -20
+    }
+
 })

@@ -65,7 +65,7 @@ object AttendanceScore {
         }
         if (status == AttendancePresenceStatus.UNDECIDED) return evaluated(null, 0, 0, 0, 0)
         if (input.staffOverrideStatus == AttendancePresenceStatus.PRESENT) return evaluated(0, 1, 0, 0, 0)
-        if (status == AttendancePresenceStatus.EARLY_LEAVE && input.earlyLeaveAt == null) return evaluated(null, 0, 0, 0, 0)
+        if (status in EARLY_LEAVE_STATUSES && input.earlyLeaveAt == null) return evaluated(null, 0, 0, 0, 0)
 
         val checkedInAt = input.checkedInAt ?: return evaluated(null, 0, 0, 0, 0)
         val late = Duration.between(input.startsAt, checkedInAt)
@@ -80,13 +80,17 @@ object AttendanceScore {
         val lateIncident = late >= ONE_MINUTE ||
             (input.staffOverrideStatus != null && status in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR))
         val earlyIncident = (earlyLeave != null && earlyLeave >= ONE_MINUTE) ||
-            input.staffOverrideStatus == AttendancePresenceStatus.EARLY_LEAVE
+            input.staffOverrideStatus in EARLY_LEAVE_STATUSES
         val lateForScore = if (input.staffOverrideStatus in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR)) {
             late.coerceIn(ONE_MINUTE, THREE_HOURS)
         } else late.coerceAtMost(THREE_HOURS)
         val earlyForScore = earlyLeave?.let {
-            if (input.staffOverrideStatus == AttendancePresenceStatus.EARLY_LEAVE) it.coerceIn(ONE_MINUTE, THREE_HOURS)
-            else it.coerceAtMost(THREE_HOURS)
+            when (input.staffOverrideStatus) {
+                AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR -> ONE_HOUR
+                AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR -> THREE_HOURS
+                AttendancePresenceStatus.EARLY_LEAVE -> it.coerceIn(ONE_MINUTE, THREE_HOURS)
+                else -> it.coerceAtMost(THREE_HOURS)
+            }
         }
         val lateDelta = incident(lateForScore, lateReported)
         val earlyDelta = earlyForScore?.let { incident(it, earlyReported) } ?: 0
@@ -114,7 +118,9 @@ object AttendanceScore {
                 AttendancePresenceStatus.UNDECIDED -> AttendanceDisplayStatus.UNDECIDED
                 AttendancePresenceStatus.PRESENT -> AttendanceDisplayStatus.PRESENT
                 AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR -> AttendanceDisplayStatus.LATE
-                AttendancePresenceStatus.EARLY_LEAVE -> AttendanceDisplayStatus.EARLY_LEAVE
+                AttendancePresenceStatus.EARLY_LEAVE,
+                AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR,
+                AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR -> AttendanceDisplayStatus.EARLY_LEAVE
                 AttendancePresenceStatus.ABSENT -> AttendanceDisplayStatus.ABSENT
                 AttendancePresenceStatus.EXCUSED_ABSENCE -> AttendanceDisplayStatus.EXCUSED_ABSENCE
             }
@@ -126,7 +132,7 @@ object AttendanceScore {
         val early = input.earlyLeaveAt?.let { Duration.between(it, input.endsAt) }
         if (late != null && late > THREE_HOURS || early != null && early > THREE_HOURS) return AttendanceDisplayStatus.ABSENT
         val isLate = if (late == null) input.status in setOf(AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.LATE_THREE_HOUR) else late >= ONE_MINUTE
-        val isEarly = if (early == null) input.status == AttendancePresenceStatus.EARLY_LEAVE else early >= ONE_MINUTE
+        val isEarly = if (early == null) input.status in EARLY_LEAVE_STATUSES else early >= ONE_MINUTE
         return when {
             isLate && isEarly -> AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
             isLate -> AttendanceDisplayStatus.LATE
@@ -145,6 +151,11 @@ object AttendanceScore {
         else -> error("Absence duration must be handled before incident scoring.")
     }
 
+    private val EARLY_LEAVE_STATUSES = setOf(
+        AttendancePresenceStatus.EARLY_LEAVE,
+        AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR,
+        AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR,
+    )
     private val ONE_MINUTE = Duration.ofMinutes(1)
     private val ONE_HOUR = Duration.ofHours(1)
     private val THREE_HOURS = Duration.ofHours(3)

@@ -38,7 +38,7 @@ internal class AttendanceRecordJpaEntity(
     var membershipId: Long,
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "presence_status", nullable = false, length = 20)
+    @Column(name = "presence_status", nullable = false, length = 30)
     var presenceStatus: AttendancePresenceStatus = AttendancePresenceStatus.UNDECIDED,
 
     @Column(name = "checked_in_at")
@@ -98,7 +98,7 @@ internal class AttendanceRecordHistoryJpaEntity(
     var generationId: Long,
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "presence_status", nullable = false, updatable = false, length = 20)
+    @Column(name = "presence_status", nullable = false, updatable = false, length = 30)
     var presenceStatus: AttendancePresenceStatus,
 
     @Column(name = "checked_in_at", updatable = false)

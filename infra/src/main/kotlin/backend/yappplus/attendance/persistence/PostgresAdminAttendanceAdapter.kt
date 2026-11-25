@@ -64,12 +64,14 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
             { rs, _ -> rs.getTimestamp(1)?.toInstant() to rs.getTimestamp(2)?.toInstant() }, sessionId, membershipId.value,
         ).singleOrNull() ?: throw IllegalArgumentException("Membership is not in this attendance roster.")
         val presence = status in setOf(AttendancePresenceStatus.PRESENT, AttendancePresenceStatus.LATE_ONE_HOUR,
-            AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE)
+            AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE,
+            AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR)
         require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
         require(status != AttendancePresenceStatus.EXCUSED_ABSENCE || !reason.isNullOrBlank()) { "Excused absence reason is required." }
         require(session.closedAt == null || status != AttendancePresenceStatus.UNDECIDED) { "Closed attendance cannot be undecided." }
         require(!presence || checkedInAt != null || previous.first != null) { "Actual check-in time is required." }
-        require(status != AttendancePresenceStatus.EARLY_LEAVE || earlyLeaveAt != null || previous.second != null) {
+        require(status !in setOf(AttendancePresenceStatus.EARLY_LEAVE, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR,
+            AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR) || earlyLeaveAt != null || previous.second != null) {
             "Actual departure time is required."
         }
         require(checkedInAt == null || checkedInAt.isBefore(session.endsAt)) { "Actual check-in must be before session end." }

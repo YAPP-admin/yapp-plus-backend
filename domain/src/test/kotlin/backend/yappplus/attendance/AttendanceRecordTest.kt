@@ -95,6 +95,27 @@ class AttendanceRecordTest : BehaviorSpec({
             }
         }
     }
+
+    given("운영진이 구간을 명시한 조퇴 기록을 복원할 때") {
+        listOf(AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR).forEach { status ->
+            then("$status 상태는 출석 시각과 인증 방법을 가진 채 유지한다") {
+                val record = AttendanceRecord(generationId = GenerationId(29), sessionId = SessionId(1), membershipId = MembershipId(1),
+                    presenceStatus = status, checkedInAt = checkedInAt, verificationMethod = AttendanceVerificationMethod.STAFF)
+                record.presenceStatus shouldBe status
+                record.checkedInAt shouldBe checkedInAt
+                record.verificationMethod shouldBe AttendanceVerificationMethod.STAFF
+            }
+            then("$status 상태도 출석 시각이나 인증 방법 누락을 거절한다") {
+                shouldThrow<IllegalArgumentException> {
+                    AttendanceRecord(generationId = GenerationId(29), sessionId = SessionId(1), membershipId = MembershipId(1), presenceStatus = status)
+                }
+                shouldThrow<IllegalArgumentException> {
+                    AttendanceRecord(generationId = GenerationId(29), sessionId = SessionId(1), membershipId = MembershipId(1), presenceStatus = status, checkedInAt = checkedInAt)
+                }
+            }
+        }
+    }
+
 })
 
 private fun anAttendanceRecord() = AttendanceRecord(

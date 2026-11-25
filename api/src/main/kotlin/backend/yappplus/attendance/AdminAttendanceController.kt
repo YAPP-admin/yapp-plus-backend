@@ -11,6 +11,7 @@ import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.attendance.AttendancePresenceStatus
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Schema
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -28,7 +29,15 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 
 data class AdminAttendanceListResponse(val items: List<AdminAttendanceRow>, val nextCursor: Long?)
-data class OverrideAttendanceRequest(val status: AttendancePresenceStatus, val reason: String? = null, val checkedInAt: Instant? = null, val earlyLeaveAt: Instant? = null)
+data class OverrideAttendanceRequest(
+    @field:Schema(description = "운영진 최종 상태. EARLY_LEAVE는 실제 조퇴 시간 기준, EARLY_LEAVE_ONE_HOUR/THREE_HOUR는 선택한 1시간/3시간 감점 구간을 우선 적용한다.", requiredMode = Schema.RequiredMode.REQUIRED)
+    val status: AttendancePresenceStatus,
+    val reason: String? = null,
+    @field:Schema(description = "실제 도착 시각. 출석·지각·조퇴 상태는 요청 또는 기존 기록에 필요하다.", nullable = true)
+    val checkedInAt: Instant? = null,
+    @field:Schema(description = "실제 퇴장 시각. 세 조퇴 상태 모두 요청 또는 기존 기록에 필요하며 조퇴 보고의 선행 여부는 이 실제 시각으로 판단한다.", nullable = true)
+    val earlyLeaveAt: Instant? = null,
+)
 data class BadgeRequest(val enabled: Boolean)
 
 @RestController
@@ -37,10 +46,11 @@ data class BadgeRequest(val enabled: Boolean)
 @SecurityRequirement(name = "staffBearerAuth")
 internal class AdminAttendanceController(private val service: AdminAttendanceService) {
     @GetMapping
-    @Operation(summary = "세션 출석 현황 조회")
+    @Operation(summary = "세션 출석 현황 조회", description = "status는 저장된 운영진 정정 상태를 그대로 반환한다. 명시 조퇴 구간도 EARLY_LEAVE_ONE_HOUR 또는 EARLY_LEAVE_THREE_HOUR로 구분하며 scoreDelta는 마감 전 예상 감점, 마감 후 확정 감점이다.")
     fun list(@PathVariable generationId: Long, @PathVariable sessionId: Long, @RequestParam cursor: Long?, @RequestParam(defaultValue = "20") size: Int) =
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
+    @Operation(summary = "회원 출결 상태 정정", description = "실제 도착·퇴장 시각은 보존하며 명시 조퇴 상태는 운영진이 선택한 감점 구간을 우선한다. 조퇴 보고가 실제 퇴장 전에 제출되었으면 일반 감점을 적용한다. 기존 EARLY_LEAVE는 실제 시간 기반이고, 지각이 함께 있으면 합산한다. 마감된 기록도 정정 후 점수를 다시 계산한다.")
     @PatchMapping("/{membershipId}")
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) =
         service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), request.status, request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))

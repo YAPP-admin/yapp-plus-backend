@@ -9,6 +9,7 @@ import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
+import io.kotest.assertions.throwables.shouldThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
@@ -72,6 +73,30 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.LATE_THREE_HOUR, "지각 정정", null, null, staff)
             then("3시간 초과 실제 도착과 보존된 한 시간 조퇴를 모두 감점한다") {
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -24
+            }
+            then("긴 조퇴 상태를 현재와 감사 이력에 저장하고 마감 뒤 선택 구간을 재계산한다") {
+                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, "한 시간 구간", null, null, staff)
+                attendance.list(GenerationId(generation), session, null, 20).items.single().let {
+                    it.status shouldBe AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR
+                    it.checkedInAt shouldBe checkedInAt
+                    it.earlyLeaveAt shouldBe end.minusSeconds(3600)
+                    it.scoreDelta shouldBe -24
+                }
+                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR, "세 시간 구간", null, null, staff)
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe -28
+                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_ONE_HOUR"
+                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.PRESENT, "현장 확인", null, null, staff)
+                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_THREE_HOUR"
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe 0
+                listOf("attendance_records", "attendance_record_histories").forEach { table ->
+                    jdbc.queryForObject("SELECT character_maximum_length FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='presence_status'", Int::class.java, table) shouldBe 30
+                }
+                val historyCount = jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE generation_id=?", Long::class.java, generation)
+                shouldThrow<IllegalArgumentException> {
+                    attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR, "역전", null, checkedInAt.minusSeconds(1), staff)
+                }
+                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE generation_id=?", Long::class.java, generation) shouldBe historyCount
+                jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id=?", String::class.java, session) shouldBe "PRESENT"
             }
         }
     }
