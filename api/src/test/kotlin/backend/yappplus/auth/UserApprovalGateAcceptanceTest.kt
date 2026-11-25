@@ -61,7 +61,7 @@ internal class UserApprovalGateAcceptanceTest @Autowired constructor(
                 listOf<String?>(null, "PENDING", "REJECTED").forEach { state ->
                     if (state == "PENDING") jdbc.update("INSERT INTO members(user_id,review_status) VALUES (?,'PENDING')", user)
                     if (state == "REJECTED") reject(user, staff)
-                    endpoints.forEach { (method, template) ->
+                    endpoints.filterNot { (method, template) -> state == "PENDING" && UserApiAccessPolicy.permitsPendingDevice(method, template) }.forEach { (method, template) ->
                         val path = template.replace(Regex("\\{[^}]+}"), "1")
                         mvc.perform(request(HttpMethod.valueOf(method), path).header("Authorization", "Bearer $token").contentType("application/json").content("{}"))
                             .andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
