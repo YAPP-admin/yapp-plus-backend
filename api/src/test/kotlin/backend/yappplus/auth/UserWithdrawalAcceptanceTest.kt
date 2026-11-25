@@ -101,6 +101,7 @@ internal class UserWithdrawalAcceptanceTest @Autowired constructor(
 
     given("서로 다른 두 세션이 있는 심사 대기 계정") {
         val user = users.create("HTTP 탈퇴 검증", "+821099990079", OidcIdentity(OidcProvider.KAKAO, "withdrawal-http-subject", null))
+        jdbc.update("UPDATE members SET review_status='APPROVED',review_source='AUTOMATIC',role='PLAYER',reviewed_at=CURRENT_TIMESTAMP WHERE user_id=?", user.id)
         ids += user.id
         val memberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id = ?", Long::class.java, user.id)!!
         val staffLoginId = "withdrawal-staff-${user.id}"

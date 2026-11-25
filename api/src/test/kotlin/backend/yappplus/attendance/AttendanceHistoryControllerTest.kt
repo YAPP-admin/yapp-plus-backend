@@ -72,7 +72,7 @@ internal class AttendanceHistoryControllerTestConfig {
     @Bean fun useCase() = StubAttendanceHistoryUseCase()
     @Bean fun authPort() = AccessTokenAuthenticationPort { token, _ -> UserId(7).takeIf { token == "valid-token" } }
     @Bean fun clock(): Clock = Clock.fixed(Instant.parse("2026-10-26T05:00:00Z"), ZoneOffset.UTC)
-    @Bean fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock) = UserAuthenticationFilter(port, clock)
+    @Bean fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock) = UserAuthenticationFilter(port, clock, backend.yappplus.user.application.MemberApprovalAccessService { backend.yappplus.user.MemberReviewStatus.APPROVED })
 }
 
 internal class StubAttendanceHistoryUseCase : FindAttendanceHistoryUseCase {

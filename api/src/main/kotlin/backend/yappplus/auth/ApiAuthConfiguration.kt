@@ -1,5 +1,7 @@
 package backend.yappplus.auth
 
+import backend.yappplus.user.application.MemberApprovalQueryPort
+import backend.yappplus.user.application.MemberApprovalAccessService
 import backend.yappplus.auth.application.AuthService
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.auth.application.OidcPort
@@ -110,6 +112,7 @@ class AuthConfiguration {
         registrationTokenPort: RegistrationTokenPort,
         registrationCompletionPort: RegistrationCompletionPort,
         sessionPort: SessionPort,
+        memberApprovalQuery: MemberApprovalQueryPort,
         authenticationDecisionPort: AuthenticationDecisionPort,
         handoffAuthenticationPort: ObjectProvider<HandoffAuthenticationPort>,
         properties: ApiAuthProperties,
@@ -120,6 +123,7 @@ class AuthConfiguration {
         registrationCompletionPort = registrationCompletionPort,
         sessionPort = sessionPort,
         clock = Clock.systemUTC(),
+        memberApprovalQuery = memberApprovalQuery,
         registrationTokenTtlSeconds = properties.token.registrationTtlSeconds,
         authenticationDecisionPort = authenticationDecisionPort,
         handoffAuthenticationPort = handoffAuthenticationPort.getIfAvailable(),
@@ -185,11 +189,15 @@ class AuthConfiguration {
     ): StaffAuthenticationFilter = StaffAuthenticationFilter(authenticationPort)
 
     @Bean
+    fun memberApprovalAccessService(port: MemberApprovalQueryPort): MemberApprovalAccessService = MemberApprovalAccessService(port)
+
+    @Bean
     @ConditionalOnBean(AccessTokenAuthenticationPort::class)
     fun userAuthenticationFilter(
         accessTokenAuthenticationPort: AccessTokenAuthenticationPort,
         clock: Clock,
-    ): UserAuthenticationFilter = UserAuthenticationFilter(accessTokenAuthenticationPort, clock)
+        approval: MemberApprovalAccessService,
+    ): UserAuthenticationFilter = UserAuthenticationFilter(accessTokenAuthenticationPort, clock, approval)
 
     @Bean
     fun authCorsConfigurer(

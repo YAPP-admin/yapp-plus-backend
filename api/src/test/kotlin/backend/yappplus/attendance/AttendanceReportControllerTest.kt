@@ -92,7 +92,7 @@ internal class AttendanceReportControllerTestConfiguration {
     @Bean fun reportUseCase() = MutableReportUseCase()
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun authenticationPort() = AccessTokenAuthenticationPort { token, _ -> UserId(7).takeIf { token == "report-test-token" } }
-    @Bean fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock) = UserAuthenticationFilter(port, clock)
+    @Bean fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock) = UserAuthenticationFilter(port, clock, backend.yappplus.user.application.MemberApprovalAccessService { backend.yappplus.user.MemberReviewStatus.APPROVED })
 }
 
 internal class MutableReportUseCase : SubmitAttendanceReportUseCase {

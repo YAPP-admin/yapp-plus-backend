@@ -1,5 +1,8 @@
 package backend.yappplus.auth.application
 
+import backend.yappplus.user.MemberReviewStatus
+import backend.yappplus.user.UserId
+import backend.yappplus.user.application.MemberApprovalQueryPort
 import backend.yappplus.user.OidcProvider
 import backend.yappplus.user.PhoneNumber
 import backend.yappplus.user.UserName
@@ -13,7 +16,7 @@ data class RenewSessionCommand(val refreshToken: String)
 data class RevokeSessionCommand(val refreshToken: String)
 
 sealed interface AuthenticationResult {
-    data class SignedIn(val user: UserRecord, val session: SessionTokens) : AuthenticationResult
+    data class SignedIn(val user: UserRecord, val session: SessionTokens, val reviewStatus: MemberReviewStatus? = null) : AuthenticationResult
     data class SignupRequired(val grant: RegistrationGrant) : AuthenticationResult
 }
 
@@ -29,6 +32,7 @@ class AuthService(
     private val registrationCompletionPort: RegistrationCompletionPort,
     private val sessionPort: SessionPort,
     private val clock: Clock,
+    private val memberApprovalQuery: MemberApprovalQueryPort,
     private val registrationTokenTtlSeconds: Long = 600,
     private val authenticationDecisionPort: AuthenticationDecisionPort? = null,
     private val handoffAuthenticationPort: HandoffAuthenticationPort? = null,
@@ -71,7 +75,7 @@ class AuthService(
             throw InvalidRegistrationFieldException("phoneNumber", "INVALID_FORMAT")
         }
         val completion = registrationCompletionPort.complete(command.registrationToken, name.value, phoneNumber.value, now)
-        return AuthenticationResult.SignedIn(completion.user, completion.session)
+        return AuthenticationResult.SignedIn(completion.user, completion.session, completion.reviewStatus)
     }
 
     fun renew(command: RenewSessionCommand): SessionTokens = sessionPort.renew(command.refreshToken, clock.instant())
@@ -88,7 +92,8 @@ class AuthService(
                 registrationTokenPort.issue(identity, now.plusSeconds(registrationTokenTtlSeconds)),
             )
         } else {
-            AuthenticationResult.SignedIn(user, sessionPort.issue(user.id, now))
+            val reviewStatus = memberApprovalQuery.findReviewStatus(UserId(user.id))
+            AuthenticationResult.SignedIn(user, sessionPort.issue(user.id, now), reviewStatus)
         }
     }
 }

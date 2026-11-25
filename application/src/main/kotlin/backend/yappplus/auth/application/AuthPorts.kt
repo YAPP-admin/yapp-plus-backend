@@ -76,7 +76,7 @@ interface RegistrationTokenPort {
     fun consume(token: String, now: Instant): OidcIdentity
 }
 
-data class RegistrationCompletion(val user: UserRecord, val session: SessionTokens)
+data class RegistrationCompletion(val user: UserRecord, val session: SessionTokens, val reviewStatus: backend.yappplus.user.MemberReviewStatus? = null)
 
 fun interface AuthenticationDecisionPort {
     fun authenticate(identity: OidcIdentity, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult

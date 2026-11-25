@@ -86,6 +86,7 @@ internal class RegistrationAcceptanceTest @Autowired constructor(
                     .content("""{"registrationToken":"$token","name":"자동 가입자","phoneNumber":"+821011119005"}"""),
             ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.result").value("SIGNED_IN"))
+                .andExpect(jsonPath("$.user.reviewStatus").value("APPROVED"))
             jdbc.queryForObject(
                 "SELECT m.review_source FROM members m JOIN users u ON u.id=m.user_id WHERE u.oidc_subject='registration-acceptance-auto'",
                 String::class.java,
@@ -112,7 +113,7 @@ internal class RegistrationAcceptanceTest @Autowired constructor(
                 mockMvc.perform(
                     post("/api/users").contentType(MediaType.APPLICATION_JSON)
                         .content("""{"registrationToken":"$token","name":"수정 사용자","phoneNumber":"+821011119001"}"""),
-                ).andExpect(status().isOk)
+                ).andExpect(status().isOk).andExpect(jsonPath("$.user.reviewStatus").value("PENDING"))
                 jdbc.queryForObject(
                     "SELECT COUNT(*) FROM users WHERE oidc_subject = ?",
                     Int::class.java,

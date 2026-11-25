@@ -139,10 +139,12 @@ internal class JpaRegistrationCompletionPort(
                             .attach(attempt, identity.subject, user.id, now)
                     }
                 }
-                if (!autoApproval.approveIfMatched(user.id, name, phoneNumber, now)) {
+                val approved = autoApproval.approveIfMatched(user.id, name, phoneNumber, now)
+                if (!approved) {
                     autoApproval.recordPending(user.id, now)
                 }
-                RegistrationCompletion(user, sessionPort.issue(user.id, now))
+                RegistrationCompletion(user, sessionPort.issue(user.id, now),
+                    if (approved) backend.yappplus.user.MemberReviewStatus.APPROVED else backend.yappplus.user.MemberReviewStatus.PENDING)
             })
         } catch (exception: RegistrationTokenInvalidException) {
             throw exception

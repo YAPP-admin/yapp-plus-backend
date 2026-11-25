@@ -465,7 +465,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to "patch",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision" to "post",
         ).forEach { (path, method) ->
-            check(document.path("paths").path(path).path(method).at("/responses/503/description").asText() == "ATTENDANCE_UNAVAILABLE")
+            val description = document.path("paths").path(path).path(method).at("/responses/503/description").asText()
+            if (path.startsWith("/api/admin/")) check(description == "ATTENDANCE_UNAVAILABLE") else {
+                check(description.contains("ATTENDANCE_UNAVAILABLE"))
+                check(description.contains("MEMBER_APPROVAL_CHECK_UNAVAILABLE"))
+            }
         }
     }
 
@@ -789,7 +793,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.path("security").toString().contains("userBearerAuth"))
         check(operation.at("/responses/400/description").asText() == "INVALID_USER_NOTIFICATION_CURSOR")
         check(operation.at("/responses/401/description").asText() == "AUTHENTICATION_FAILED")
-        check(operation.at("/responses/503/description").asText() == "NOTIFICATION_UNAVAILABLE")
+        check(operation.at("/responses/503/description").asText().contains("NOTIFICATION_UNAVAILABLE"))
+        check(operation.at("/responses/503/description").asText().contains("MEMBER_APPROVAL_CHECK_UNAVAILABLE"))
         val schemas = document.path("components").path("schemas")
         check(schemas.path("ErrorResponse").path("properties").path("code").path("enum")
             .map { it.asText() }.contains("INVALID_USER_NOTIFICATION_CURSOR"))
@@ -1027,6 +1032,34 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session.description").value(org.hamcrest.Matchers.containsString("dev QA")))
             .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
+    }
+
+    test("공통 승인 제한과 로그인 심사 상태가 실제 OpenAPI에 표현된다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas = doc.path("components").path("schemas")
+        val user = schemas.path("UserResponse")
+        check("reviewStatus" in user.path("required").map { it.asText() })
+        val state = user.path("properties").path("reviewStatus")
+        check(state.toString().contains("null"))
+        val allEnum = state.findValues("enum").flatMap { it.map { value -> value.asText() } }
+        check(allEnum.containsAll(listOf("PENDING", "APPROVED", "REJECTED")))
+        check(!schemas.path("UserProfileResponse").path("properties").has("reviewStatus"))
+        val codes = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
+        check(codes.containsAll(listOf("MEMBER_APPROVAL_REQUIRED", "MEMBER_APPROVAL_CHECK_UNAVAILABLE")))
+        doc.path("paths").fields().forEach { (path, pathItem) ->
+            pathItem.fields().forEach { (method, operation) ->
+                if (backend.yappplus.auth.UserApiAccessPolicy.requiresApproval(method.uppercase(), path)) {
+                    check(operation.path("responses").path("403").path("description").asText().contains("MEMBER_APPROVAL_REQUIRED")) { "$method $path" }
+                    check(operation.path("responses").path("503").path("description").asText().contains("MEMBER_APPROVAL_CHECK_UNAVAILABLE")) { "$method $path" }
+                }
+            }
+        }
+        val apple = doc.path("paths").path("/api/auth/oidc/apple/native-authentications").path("post").path("responses").path("503")
+        check(apple.path("description").asText().contains("APPLE_REVOKE_PENDING"))
+        check(apple.path("description").asText().contains("MEMBER_APPROVAL_CHECK_UNAVAILABLE"))
+        check(apple.path("headers").has("Retry-After"))
+        val profile = doc.path("paths").path("/api/users/me").path("get").path("responses")
+        check(!profile.path("403").toString().contains("MEMBER_APPROVAL_REQUIRED"))
     }
 
 })

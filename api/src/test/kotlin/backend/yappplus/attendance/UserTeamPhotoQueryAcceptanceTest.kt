@@ -204,6 +204,7 @@ internal fun photoQueryFixture(jdbc: JdbcTemplate): PhotoQueryFixture {
     val team = team("사진 팀"); val other = team("다른 팀")
     val users = (0..2).map { index -> jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES (?,?,'GOOGLE',?) RETURNING id", Long::class.java,
         "사진 회원$index", "+82107777${index.toString().padStart(4,'0')}", UUID.randomUUID().toString())!! }
+    users.forEach { jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,'APPROVED','AUTOMATIC','PLAYER',CURRENT_TIMESTAMP)", it) }
     val members = users.mapIndexed { index, user -> jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,team_id,position,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',?,'SERVER',now(),now()) RETURNING id", Long::class.java, user, generation, if (index < 2) team else other)!! }
     val tokens = users.map { user ->
         val token = "test-query-${UUID.randomUUID()}"

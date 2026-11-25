@@ -140,6 +140,8 @@ data class UserResponse(
     val name: String,
     @field:Schema(description = "E.164 형식 전화번호", example = "+821012345678")
     val phoneNumber: String,
+    @field:Schema(description = "동아리원 심사 상태. Member가 없는 과거 계정은 null이며 승인으로 간주하지 않는다.", nullable = true, requiredMode = Schema.RequiredMode.REQUIRED)
+    val reviewStatus: backend.yappplus.user.MemberReviewStatus?,
 )
 
 data class AuthSessionResponse(
@@ -660,6 +662,10 @@ class AuthController(
         return ResponseEntity.noContent().build()
     }
 
+    @ExceptionHandler(backend.yappplus.user.application.MemberApprovalCheckUnavailableException::class)
+    fun approvalCheckUnavailable(): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .body(ErrorResponse(ApiErrorCode.MEMBER_APPROVAL_CHECK_UNAVAILABLE.name, "Member approval could not be checked."))
+
     @ExceptionHandler(OidcAuthenticationException::class)
     fun unauthorized(exception: OidcAuthenticationException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse("AUTHENTICATION_FAILED", exception.message))
@@ -819,7 +825,7 @@ private fun JsonNode.registrationFields(): RegistrationFields {
 private fun AuthenticationResult.toResponse(exposeRefreshToken: Boolean = true): AuthenticationResponse = when (this) {
     is AuthenticationResult.SignedIn -> AuthenticationResponse(
         result = "SIGNED_IN",
-        user = UserResponse(user.id, user.name, user.phoneNumber),
+        user = UserResponse(user.id, user.name, user.phoneNumber, reviewStatus),
         session = session.toResponse(exposeRefreshToken),
     )
     is AuthenticationResult.SignupRequired -> AuthenticationResponse(

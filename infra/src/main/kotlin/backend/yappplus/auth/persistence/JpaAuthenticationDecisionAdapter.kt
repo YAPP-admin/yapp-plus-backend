@@ -26,6 +26,7 @@ internal class JpaAuthenticationDecisionAdapter(
     private val users: AuthUserJpaRepository,
     private val registrationTokens: RegistrationTokenPort,
     private val sessions: SessionPort,
+    private val approval: backend.yappplus.user.application.MemberApprovalQueryPort,
     transactionManager: PlatformTransactionManager,
     private val appleEvents: AppleAccountEventPersistence? = null,
     private val appleCredentials: AppleCredentialPersistence? = null,
@@ -75,7 +76,8 @@ internal class JpaAuthenticationDecisionAdapter(
                         } catch (_: Exception) { throw AppleLifecycleUnavailableException() }
                     }
                 }
-                AuthenticationResult.SignedIn(locked.toRecord(), sessions.issue(requireNotNull(locked.id), now))
+                val reviewStatus = approval.findReviewStatus(backend.yappplus.user.UserId(requireNotNull(locked.id)))
+                AuthenticationResult.SignedIn(locked.toRecord(), sessions.issue(requireNotNull(locked.id), now), reviewStatus)
             }
         })
 }

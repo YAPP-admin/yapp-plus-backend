@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class AuthAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val objectMapper: ObjectMapper,
+    private val approval: StubApprovalQueryPort,
     private val oidcStub: StubOidcPort,
     private val userStub: StubUserPort,
     private val registrationCompletionStub: StubRegistrationCompletionPort,
@@ -431,6 +432,60 @@ internal class AuthAcceptanceTest @Autowired constructor(
             .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
             .andExpect(jsonPath("$.fieldErrors").doesNotExist())
     }
+    test("각 native 로그인은 현재 심사 상태 세 값과 Member 누락 null을 공통 user에 제공한다") {
+        val providers = listOf("google" to OidcProvider.GOOGLE, "apple" to OidcProvider.APPLE, "kakao" to OidcProvider.KAKAO)
+        providers.forEach { (endpoint, provider) ->
+            listOf(backend.yappplus.user.MemberReviewStatus.PENDING, backend.yappplus.user.MemberReviewStatus.APPROVED, backend.yappplus.user.MemberReviewStatus.REJECTED, null).forEach { state ->
+                val identity = OidcIdentity(provider, "review-$endpoint-$state", null)
+                oidcStub.identity = identity
+                userStub.seed(identity)
+                approval.status = state
+                val result = mockMvc.perform(post("/api/auth/oidc/$endpoint/native-authentications").contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"idToken":"id-token","authorizationCode":"code","nonce":"nonce"}"""))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.result").value("SIGNED_IN")).andReturn()
+                val user = objectMapper.readTree(result.response.contentAsString).get("user")
+                check(user.has("reviewStatus"))
+                if (state == null) check(user.get("reviewStatus").isNull) else user.get("reviewStatus").asText() shouldBe state.name
+            }
+        }
+        approval.status = null
+    }
+    test("로그인 승인 조회 실패는 400 catchall 대신 안전한 503으로 응답한다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "review-query-error", null)
+        oidcStub.identity = identity
+        userStub.seed(identity)
+        approval.fail = true
+        try {
+            mockMvc.perform(post("/api/auth/oidc/google/native-authentications").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"idToken":"id-token","nonce":"nonce"}"""))
+                .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_CHECK_UNAVAILABLE"))
+        } finally { approval.fail = false }
+    }
+
+    test("Web callback의 승인 조회 실패도 안전한 503이고 성공하면 기존 302를 유지한다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "web-review-failure", null)
+        oidcStub.identity = identity
+        userStub.seed(identity)
+        approval.fail = true
+        try {
+            mockMvc.perform(get("/api/auth/oidc/google/callback").param("code", "code").param("state", "state"))
+                .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_CHECK_UNAVAILABLE"))
+        } finally { approval.fail = false }
+        mockMvc.perform(get("/api/auth/oidc/google/callback").param("code", "code").param("state", "state"))
+            .andExpect(status().isFound).andExpect(header().string("Location", "https://web.example.test/auth/callback?result=SIGNED_IN"))
+    }
+
+    test("mobile handoff의 공통 user 응답에도 승인 상태가 포함된다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "handoff-review-response", null)
+        oidcStub.identity = identity
+        userStub.seed(identity)
+        approval.status = backend.yappplus.user.MemberReviewStatus.APPROVED
+        try {
+            mockMvc.perform(post("/api/auth/oidc/mobile-handoffs").contentType(MediaType.APPLICATION_JSON).content("""{"code":"handoff-review"}"""))
+                .andExpect(status().isOk).andExpect(jsonPath("$.user.reviewStatus").value("APPROVED"))
+        } finally { approval.status = null }
+    }
+
 })
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -440,14 +495,20 @@ internal class StubAuthTestConfiguration {
         userPort: UserPort,
         registrationTokenPort: RegistrationTokenPort,
         sessionPort: SessionPort,
+        approval: StubApprovalQueryPort,
     ): AuthenticationDecisionPort = object : AuthenticationDecisionPort {
         override fun authenticate(identity: OidcIdentity, now: Instant, registrationTokenTtlSeconds: Long): AuthenticationResult {
             val existing = userPort.find(identity.provider, identity.subject)
             return if (existing == null) AuthenticationResult.SignupRequired(
                 registrationTokenPort.issue(identity, now.plusSeconds(registrationTokenTtlSeconds)),
-            ) else AuthenticationResult.SignedIn(existing, sessionPort.issue(existing.id, now))
+            ) else {
+                val reviewStatus = approval.findReviewStatus(backend.yappplus.user.UserId(existing.id))
+                AuthenticationResult.SignedIn(existing, sessionPort.issue(existing.id, now), reviewStatus)
+            }
         }
     }
+
+    @Bean fun approvalQueryStub() = StubApprovalQueryPort()
 
     @Bean
     @Primary
@@ -601,4 +662,13 @@ internal class StubTokenGenerator(private val prefix: String) : RandomTokenGener
     private val sequence = AtomicLong(0)
 
     override fun generate(): String = "$prefix-token-${sequence.incrementAndGet()}"
+}
+
+internal class StubApprovalQueryPort : backend.yappplus.user.application.MemberApprovalQueryPort {
+    var status: backend.yappplus.user.MemberReviewStatus? = null
+    var fail = false
+    override fun findReviewStatus(userId: backend.yappplus.user.UserId): backend.yappplus.user.MemberReviewStatus? {
+        if (fail) throw backend.yappplus.user.application.MemberApprovalCheckUnavailableException()
+        return status
+    }
 }

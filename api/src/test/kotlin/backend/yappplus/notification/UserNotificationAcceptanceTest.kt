@@ -44,6 +44,7 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 VALUES ('목록 HTTP','+821099998911','APPLE','notify-list-http-user') RETURNING id""".trimIndent(), Long::class.java)!!
             val other = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('타인 HTTP','+821099998912','APPLE','notify-list-http-other') RETURNING id""".trimIndent(), Long::class.java)!!
+            listOf(user, other).forEach { jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,'APPROVED','AUTOMATIC','PLAYER',CURRENT_TIMESTAMP)", it) }
             val token = "notify-list-user-token"
             val otherToken = "notify-list-other-token"
             val at = Instant.parse("2026-11-01T15:00:00Z")
@@ -132,6 +133,7 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
                 jdbc.update("DELETE FROM notification_jobs WHERE staff_id=?", staff)
                 jdbc.update("DELETE FROM auth_sessions WHERE user_id IN (?,?)", user, other)
                 jdbc.update("DELETE FROM staff_sessions WHERE staff_id=?", staff)
+                jdbc.update("DELETE FROM members WHERE user_id IN (?,?)", user, other)
                 jdbc.update("DELETE FROM users WHERE id IN (?,?)", user, other)
                 jdbc.update("DELETE FROM staff WHERE id=?", staff)
             }

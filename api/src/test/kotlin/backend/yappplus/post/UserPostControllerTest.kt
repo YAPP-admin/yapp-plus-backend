@@ -91,11 +91,12 @@ internal class UserPostControllerTest @Autowired constructor(private val mockMvc
             .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
     }
 
-    test("읽음 처리와 무관한 PUT 경로는 사용자 인증 필터의 범위를 넓히지 않는다") {
-        mockMvc.perform(put("/api/posts/42/other"))
-            .andExpect(status().isNotFound)
-        mockMvc.perform(put("/api/posts/42/read/extra"))
-            .andExpect(status().isNotFound)
+    test("등록되지 않은 앱 PUT도 미인증을 막고 인증 후에는 원래 404를 반환한다") {
+        listOf("/api/posts/42/other", "/api/posts/42/read/extra").forEach { path ->
+            mockMvc.perform(put(path)).andExpect(status().isUnauthorized)
+            mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isNotFound)
+        }
     }
 
     test("잘못된 유형과 cursor는 각각 구분되는 400 오류를 반환한다") {
@@ -120,7 +121,7 @@ internal class UserPostControllerTestConfiguration {
 
     @Bean
     fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock): UserAuthenticationFilter =
-        UserAuthenticationFilter(port, clock)
+        UserAuthenticationFilter(port, clock, backend.yappplus.user.application.MemberApprovalAccessService { backend.yappplus.user.MemberReviewStatus.APPROVED })
 
     @Bean
     fun userPostService(clock: Clock): UserPostService = UserPostService(object : UserPostAccessPort {

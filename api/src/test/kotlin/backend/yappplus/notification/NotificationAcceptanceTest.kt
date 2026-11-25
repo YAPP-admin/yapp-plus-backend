@@ -127,6 +127,7 @@ internal class NotificationAcceptanceTest @Autowired constructor(
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('알림기기회원','+821099998603','APPLE','notify-device-http') RETURNING id""".trimIndent(), Long::class.java)!!
             val session = UUID.randomUUID()
+            jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,'APPROVED','AUTOMATIC','PLAYER',CURRENT_TIMESTAMP)", user)
             val accessToken = "notify-device-access"
             val now = Instant.now()
             jdbc.update("""INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at)
@@ -149,6 +150,7 @@ internal class NotificationAcceptanceTest @Autowired constructor(
             } finally {
                 jdbc.update("DELETE FROM notification_device_registrations WHERE user_id=?", user)
                 jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", user)
+                jdbc.update("DELETE FROM members WHERE user_id=?", user)
                 jdbc.update("DELETE FROM users WHERE id=?", user)
             }
         }

@@ -1,5 +1,35 @@
 # YAPP Plus API 문서
 
+## 앱 공통 승인 권한과 로그인 응답
+
+User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외 **모든 앱 업무 API는 매 요청 시 Member.reviewStatus=APPROVED**를 요구한다. 기존 세션으로 요청해도 최신 DB 상태가 적용된다. PENDING·REJECTED·Member 기록 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 상태 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 업무 처리는 실행되지 않는다. 토큰 없음·무효·만료·탈퇴는 기존 `401 AUTHENTICATION_FAILED`다. 승인 후에도 PLAYER·소속 기수·팀·공지 수신자·본인 소유 등 각 API의 기존 조건은 계속 적용한다.
+
+공통 승인 검사 예외는 다음의 정확한 메서드·경로다. 예외는 익명 접근 허용이나 추가 공지 열람 권한을 뜻하지 않는다.
+
+- `GET`/`HEAD /api/users/me`, `/api/sessions/current-week`, `/api/generations/current/sessions`, `/api/posts`, `/api/posts/{postId}`: 기존 사용자 인증과 개별 조회 정책 유지.
+- `DELETE /api/users/me`: 승인 대기·반려도 기존 탈퇴 허용.
+- 기존 회원가입·OIDC 인증·세션 갱신·로그아웃: 기존 토큰·cookie 검증 유지.
+- 독립 Staff의 `/api/admin/**`, Apple 서버 간 통지, 문서 노출과 OPTIONS는 기존 경계 유지.
+
+알림 조회·기기 등록/해제, 출결 보고/인증/이력/점수, 팀원·사진 조회/제출, 공지 읽음 처리, Afterparty 조회/투표/정산/송금 상태 등은 승인 필수다. 추가 요청 body/header/query/cookie 또는 정상 응답 header는 없다. 신규 앱 업무 경로도 기본 승인 필수로 처리한다.
+
+다음 최종 JSON 응답의 공통 `user`에는 `reviewStatus` 키가 항상 포함된다.
+
+- `POST /api/auth/oidc/google/native-authentications`
+- `POST /api/auth/oidc/apple/native-authentications`
+- `POST /api/auth/oidc/kakao/native-authentications`
+- `POST /api/auth/oidc/mobile-handoffs`
+- `POST /api/users`
+
+```json
+{ "result": "SIGNED_IN", "user": { "id": 1, "name": "홍길동", "phoneNumber": "+821012345678", "reviewStatus": "APPROVED" }, "session": { "accessToken": "<access-token>", "refreshToken": "<refresh-token>", "expiresIn": 3600 }, "registrationToken": null, "expiresIn": null }
+```
+
+`reviewStatus`는 `PENDING`(심사 대기), `APPROVED`(승인), `REJECTED`(반려)의 필수·nullable enum이다. 과거 수동 생성 등 Member가 없는 기존 계정만 null이며 승인으로 간주하지 않는다. 정상 새 가입은 현재 기수 명단 매칭 승인 시 APPROVED, 그 외 PENDING이다. 가입 토큰 소비·User/Member 생성·심사 처리·세션 발급과 같은 트랜잭션에서 상태를 확정한다. 기존 로그인은 응답 생성에 사용되는 현재 심사 상태를 조회하며 그 조회가 실패하면 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 세션을 발급하지 않는다. signup의 저장 실패는 기존 `500 USER_REGISTRATION_FAILED` 및 토큰 롤백 정책을 유지한다.
+
+클라이언트는 SIGNED_IN 후 `user.reviewStatus`로 승인 대기/반려 화면과 업무 진입을 구분한다. 서버가 최종 권한을 매 요청 재검사한다. `SIGNUP_REQUIRED`와 세션 갱신의 `user=null`, Web OAuth callback의 기존 302·cookie 흐름은 유지한다. Web redirect URL에 심사 상태를 넣지 않는다. Web Kakao/Google GET callback 및 Apple POST callback에서도 기존 사용자 승인 상태 조회가 실패하면 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이며, 성공 시 기존 302를 유지한다. `GET /api/users/me` 프로필 필드는 변경하지 않는다. 기존 Apple `503 APPLE_REVOKE_PENDING`의 `Retry-After`와 다른 인증 오류도 유지한다.
+
+
 ## 운영진 알림과 기기 등록
 
 | Method | Path | 인증 | 정상 응답 |

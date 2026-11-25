@@ -94,7 +94,7 @@ class AuthServiceTest : FunSpec({
         val service = AuthService(
             FakeOidc(identity), FakeUsers(null), FakeRegistrations(),
             RegistrationCompletionPort { _, _, _, _ -> error("사용하지 않음") },
-            FakeSessions(), clock,
+            FakeSessions(), clock, backend.yappplus.user.application.MemberApprovalQueryPort { null },
             handoffAuthenticationPort = HandoffAuthenticationPort { code, at, ttl ->
                 receivedCode = code
                 at shouldBe now
@@ -106,6 +106,30 @@ class AuthServiceTest : FunSpec({
         service.authenticateHandoff(AuthenticateHandoffCommand("handoff-code")) shouldBe AuthenticationResult.SignupRequired(grant)
         receivedCode shouldBe "handoff-code"
     }
+    test("서비스 fallback 로그인도 현재 승인 상태를 세션 발급 전에 읽는다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "review-fallback", null)
+        val user = UserRecord(10, "회원", "+821012345678", identity.provider, identity.subject, null)
+        val sessions = FakeSessions()
+        val service = AuthService(FakeOidc(identity), FakeUsers(user), FakeRegistrations(),
+            RegistrationCompletionPort { _, _, _, _ -> error("사용 안 함") }, sessions, clock,
+            backend.yappplus.user.application.MemberApprovalQueryPort { backend.yappplus.user.MemberReviewStatus.REJECTED })
+        (service.authenticateNative(AuthenticateNativeCommand(NativeOidcCredential(identity.provider,"token",null,"nonce"))) as AuthenticationResult.SignedIn)
+            .reviewStatus shouldBe backend.yappplus.user.MemberReviewStatus.REJECTED
+        sessions.issuedUserId shouldBe user.id
+    }
+    test("승인 상태 조회 실패는 fallback 세션을 발급하지 않는다") {
+        val identity = OidcIdentity(OidcProvider.GOOGLE, "review-failed", null)
+        val user = UserRecord(11, "회원", "+821012345679", identity.provider, identity.subject, null)
+        val sessions = FakeSessions()
+        val service = AuthService(FakeOidc(identity), FakeUsers(user), FakeRegistrations(),
+            RegistrationCompletionPort { _, _, _, _ -> error("사용 안 함") }, sessions, clock,
+            backend.yappplus.user.application.MemberApprovalQueryPort { throw backend.yappplus.user.application.MemberApprovalCheckUnavailableException() })
+        shouldThrow<backend.yappplus.user.application.MemberApprovalCheckUnavailableException> {
+            service.authenticateNative(AuthenticateNativeCommand(NativeOidcCredential(identity.provider,"token",null,"nonce")))
+        }
+        sessions.issuedUserId shouldBe null
+    }
+
 }) {
     companion object {
         private fun service(
@@ -123,6 +147,7 @@ class AuthServiceTest : FunSpec({
             },
             sessions,
             Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
+            backend.yappplus.user.application.MemberApprovalQueryPort { null },
         )
     }
 }

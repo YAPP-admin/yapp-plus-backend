@@ -185,6 +185,7 @@ internal class AuthPersistenceAdapterIntegrationTest @Autowired constructor(
         JpaSessionPort::class,
         JpaAccessTokenAuthenticationAdapter::class,
         JpaAuthenticationDecisionAdapter::class,
+        backend.yappplus.user.persistence.JdbcMemberApprovalAccessAdapter::class,
         OidcIdentityLock::class,
         backend.yappplus.user.persistence.JdbcUserWithdrawalAdapter::class,
         backend.yappplus.user.persistence.JdbcRetainedHistoryAdapter::class,

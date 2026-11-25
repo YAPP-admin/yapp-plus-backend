@@ -44,6 +44,7 @@ internal class NotificationDeviceHttpContractTest @Autowired constructor(
         then("현재 세션 등록·충돌·삭제 HTTP 계약을 제공한다") {
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('알림기기계약','+821099998604','APPLE','notify-device-contract') RETURNING id""".trimIndent(), Long::class.java)!!
+            jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,'APPROVED','AUTOMATIC','PLAYER',CURRENT_TIMESTAMP)", user)
             val session = UUID.randomUUID()
             val token = "notify-device-contract-access"
             val now = Instant.now()
@@ -68,6 +69,7 @@ internal class NotificationDeviceHttpContractTest @Autowired constructor(
                 fake.registered = null
                 fake.removedSession = null
                 jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", user)
+                jdbc.update("DELETE FROM members WHERE user_id=?", user)
                 jdbc.update("DELETE FROM users WHERE id=?", user)
             }
         }

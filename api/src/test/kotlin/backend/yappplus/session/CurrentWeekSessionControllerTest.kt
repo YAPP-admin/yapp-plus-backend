@@ -133,7 +133,10 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             post("/api/sessions/current-week")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"),
-        ).andExpect(status().isMethodNotAllowed)
+        ).andExpect(status().isUnauthorized)
+        mockMvc.perform(post("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isMethodNotAllowed)
         mockMvc.perform(
             get("/api/sessions/current-week/")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
@@ -195,7 +198,7 @@ internal class CurrentWeekSessionControllerTestConfiguration {
     fun userAuthenticationFilter(
         port: AccessTokenAuthenticationPort,
         clock: Clock,
-    ): UserAuthenticationFilter = UserAuthenticationFilter(port, clock)
+    ): UserAuthenticationFilter = UserAuthenticationFilter(port, clock, backend.yappplus.user.application.MemberApprovalAccessService { backend.yappplus.user.MemberReviewStatus.APPROVED })
 }
 
 internal class MutableCurrentWeekSessionUseCase : FindCurrentWeekSessionUseCase {

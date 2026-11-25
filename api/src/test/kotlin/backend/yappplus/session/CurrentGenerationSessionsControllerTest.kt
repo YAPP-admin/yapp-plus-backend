@@ -89,7 +89,10 @@ internal class CurrentGenerationSessionsControllerTest @Autowired constructor(
             post("/api/generations/current/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"),
-        ).andExpect(status().isMethodNotAllowed)
+        ).andExpect(status().isUnauthorized)
+        mockMvc.perform(post("/api/generations/current/sessions").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isMethodNotAllowed)
         mockMvc.perform(
             get("/api/generations/current/sessions/")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
@@ -136,7 +139,7 @@ internal class CurrentGenerationSessionsControllerTestConfiguration {
 
     @Bean
     fun userAuthenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock) =
-        UserAuthenticationFilter(port, clock)
+        UserAuthenticationFilter(port, clock, backend.yappplus.user.application.MemberApprovalAccessService { backend.yappplus.user.MemberReviewStatus.APPROVED })
 }
 
 internal class MutableCurrentGenerationSessionsUseCase : FindCurrentGenerationSessionsUseCase {
