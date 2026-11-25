@@ -1156,7 +1156,7 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 
 `DELETE /api/admin/generations/{generationId}/sessions/{sessionId}`
 
-출석 코드, 출석 레코드 또는 해당 세션에 연결된 출석 보고가 없는 세션만 soft delete할 수 있다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
+출석 코드, 출석 레코드 또는 현행 사전보고(`attendance_report_submissions`)가 없는 세션만 soft delete할 수 있다. 출석 레코드 없이 현행 사전보고만 있어도 `409 SESSION_DELETE_CONFLICT`이며 보고와 세션을 보존한다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
 
 - `204 No Content`: 삭제 성공
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
@@ -1536,6 +1536,9 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 재가입은 새 User와 새 승인 절차로 시작한다. 기존 이력은 새 계정에 연결하지 않는다. 이전에 발급된 presigned GET/PUT URL은 만료 시각까지 S3에서 철회할 수 없다. 새 URL의 유효 시간은 최대 5분이다. 배포 전에 발급된 15분 URL은 해당 URL의 만료 시각까지 사용할 수 있으나, 탈퇴 후 팀 사진 최종 제출은 거절된다.
 
 `GET /api/admin/users/{userId}/retained-history?cursor=&size=20`
+
+현행 사전보고 사유는 `ATTENDANCE_SUBMISSION`으로 제공한다. 구형 출결 보고 구조의 `ATTENDANCE_REPORT`·`ATTENDANCE_REPORT_CHANGE`·`ATTENDANCE_REPORT_HISTORY_ITEM`은 조회 원천에서 제외한다. 심사·회원 상태·출결·TEAM 사진 판단 등 다른 보존 이력과 응답 필드·정렬·페이지·인증 정책은 유지한다. 구형 테이블 자체의 삭제는 코드 참조 제거가 각 대상 환경에 배포된 뒤 별도 migration 단계로 진행한다. 이번 1차에서는 테이블을 유지한다.
+
 
 인증된 모든 Staff에게 `staffBearerAuth`로 보존된 자유 입력 사유를 제공한다. `userId`는 필수 path parameter, `cursor`는 직전 응답의 `nextCursor`, `size`는 1–100이다. `200` 응답은 `{ "items": [{ "sourceType", "sourceId", "occurredAt", "reason" }], "nextCursor": null }` 형식이다. 이력은 최신 시각부터 정렬하며 이름·전화번호·OIDC 식별자는 반환하지 않는다. 이력이 없으면 빈 배열을 반환한다. `400 INVALID_HISTORY_REQUEST`는 잘못된 cursor/size, `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증 실패, `404 USER_NOT_FOUND`는 존재하지 않는 User, `503 RETAINED_HISTORY_UNAVAILABLE`은 저장소 오류다. 보존된 팀 사진 원본은 기존 Staff 전용 팀 사진 조회 API의 `readUrl`로 열람한다.
 

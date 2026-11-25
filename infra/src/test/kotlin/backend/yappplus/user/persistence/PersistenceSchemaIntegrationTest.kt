@@ -4,10 +4,6 @@ import backend.yappplus.attendance.persistence.AttendanceIncidentJpaEntity
 import backend.yappplus.attendance.persistence.AttendanceRecordHistoryIncidentJpaEntity
 import backend.yappplus.attendance.persistence.AttendanceRecordHistoryJpaEntity
 import backend.yappplus.attendance.persistence.AttendanceRecordJpaEntity
-import backend.yappplus.attendance.persistence.AttendanceReportHistoryItemJpaEntity
-import backend.yappplus.attendance.persistence.AttendanceReportHistoryJpaEntity
-import backend.yappplus.attendance.persistence.AttendanceReportItemJpaEntity
-import backend.yappplus.attendance.persistence.AttendanceReportJpaEntity
 import backend.yappplus.attendance.persistence.SessionAttendanceCodeStateJpaEntity
 import backend.yappplus.post.persistence.AssignmentPostDetailJpaEntity
 import backend.yappplus.post.persistence.AudienceRoleTargetJpaEntity
@@ -32,6 +28,7 @@ import org.postgresql.PGConnection
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.persistence.autoconfigure.EntityScan
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
@@ -41,6 +38,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
 import javax.sql.DataSource
+import jakarta.persistence.EntityManagerFactory
 
 @SpringBootTest(
     classes = [PersistenceSchemaIntegrationTest.TestApplication::class],
@@ -52,11 +50,23 @@ import javax.sql.DataSource
 @ApplyExtension(SpringExtension::class)
 class PersistenceSchemaIntegrationTest @Autowired constructor(
     private val dataSource: DataSource,
+    private val entityManagerFactory: EntityManagerFactory,
     private val jdbcTemplate: JdbcTemplate,
 ) : BehaviorSpec({
     val fixtureMonkey = FixtureMonkey.builder()
         .plugin(KotlinPlugin())
         .build()
+
+    given("1차 코드 참조 제거 후 JPA 검증 컨텍스트") {
+        then("구형 네 테이블은 유지하지만 ORM 엔티티로 관리하지 않는다") {
+            val entities = entityManagerFactory.metamodel.entities.map { it.javaType.simpleName }.toSet()
+            ("AttendanceRecordJpaEntity" in entities) shouldBe true
+            listOf("AttendanceReportJpaEntity", "AttendanceReportItemJpaEntity", "AttendanceReportHistoryJpaEntity", "AttendanceReportHistoryItemJpaEntity").forEach {
+                (it in entities) shouldBe false
+            }
+            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('attendance_reports','attendance_report_items','attendance_report_histories','attendance_report_history_items')", Long::class.java) shouldBe 4L
+        }
+    }
 
     given("Flyway가 적용된 PostgreSQL") {
         `when`("JPA가 사용하는 테이블을 조회하면") {
@@ -716,6 +726,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
 }) {
     @SpringBootConfiguration
     @EnableAutoConfiguration
+    @EntityScan("backend.yappplus")
     @Import(
         UserJpaEntity::class,
         GenerationJpaEntity::class,
@@ -726,10 +737,6 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         AttendanceIncidentJpaEntity::class,
         AttendanceRecordHistoryJpaEntity::class,
         AttendanceRecordHistoryIncidentJpaEntity::class,
-        AttendanceReportJpaEntity::class,
-        AttendanceReportItemJpaEntity::class,
-        AttendanceReportHistoryJpaEntity::class,
-        AttendanceReportHistoryItemJpaEntity::class,
         SessionAttendanceCodeStateJpaEntity::class,
         PostCategoryJpaEntity::class,
         AudienceSetJpaEntity::class,

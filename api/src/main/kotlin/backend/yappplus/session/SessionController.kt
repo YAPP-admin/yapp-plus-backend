@@ -168,7 +168,7 @@ class SessionController(
         return ResponseEntity.status(HttpStatus.CREATED).body(CreateSessionResponse(sessionId.value))
     }
 
-    @Operation(summary = "기수 세션 수정", description = "생성과 동일한 본문으로 세션 정보를 전체 덮어쓴다. 연결된 출결 자료에 영향을 주는 시각·유형 변경은 제한한다.")
+    @Operation(summary = "기수 세션 수정", description = "생성과 동일한 본문으로 세션 정보를 전체 덮어쓴다. 현행 사전보고가 있으면 시각·유형 변경을 제한하며 이름·장소 변경은 허용한다. 연결된 다른 출결 자료의 보호 정책도 유지한다.")
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "204", description = "수정 성공"),
@@ -223,7 +223,7 @@ class SessionController(
         SessionListQuery(GenerationId(generationId), type.toSessionType()),
     ).toResponse()
 
-    @Operation(summary = "기수 세션 삭제", description = "출석이 시작되지 않은 세션 한 건을 soft delete한다.")
+    @Operation(summary = "기수 세션 삭제", description = "출석 코드·출석 레코드·현행 사전보고가 없는 세션 한 건을 soft delete한다. 현행 사전보고만 있어도 SESSION_DELETE_CONFLICT다.")
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "204", description = "삭제 성공"),

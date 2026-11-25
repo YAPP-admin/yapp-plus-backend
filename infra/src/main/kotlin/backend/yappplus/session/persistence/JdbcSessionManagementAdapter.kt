@@ -171,17 +171,13 @@ internal class JdbcSessionManagementAdapter(
             JOIN attendance_records ar ON ar.id = h.attendance_record_id
             WHERE ar.session_id = ?
         ) OR EXISTS (
-            SELECT 1 FROM attendance_reports WHERE target_session_id = ?
-        ) OR EXISTS (
-            SELECT 1 FROM attendance_report_histories WHERE target_session_id = ?
-        ) OR EXISTS (
             SELECT 1 FROM attendance_report_submissions WHERE session_id = ?
         ) OR EXISTS (
             SELECT 1 FROM team_attendance_photos WHERE session_id = ?
         )
         """.trimIndent(),
         Boolean::class.java,
-        sessionId, sessionId, sessionId, sessionId, sessionId, sessionId,
+        sessionId, sessionId, sessionId, sessionId,
     ) == true
 
     override fun activeSessionExistsOn(generationId: GenerationId, date: LocalDate): Boolean =
@@ -274,7 +270,7 @@ internal class JdbcSessionManagementAdapter(
                 ) OR EXISTS (
                     SELECT 1 FROM attendance_records WHERE session_id = ? AND generation_id = ?
                 ) OR EXISTS (
-                    SELECT 1 FROM attendance_reports WHERE target_session_id = ? AND generation_id = ?
+                    SELECT 1 FROM attendance_report_submissions WHERE session_id = ? AND generation_id = ?
                 )
                 """.trimIndent(),
                 Boolean::class.java,
