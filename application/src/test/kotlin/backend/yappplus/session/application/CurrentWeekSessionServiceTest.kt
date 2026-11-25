@@ -213,6 +213,36 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
+    given("dev QA에서 오늘의 지정 세션을 조회할 때") {
+        val qa = sessionOn("2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z").copy(id = SessionId(7))
+        val saturday = sessionOn("2026-11-28T05:00:00Z", "2026-11-28T09:00:00Z")
+        fun find(at: String, candidates: List<GenerationSession>, id: SessionId? = SessionId(7), checkedIn: Boolean = false): Pair<CurrentWeekSessionView, QaCurrentWeekPort> {
+            val port = QaCurrentWeekPort(candidates, checkedIn)
+            val result = CurrentWeekSessionService(port, Clock.fixed(Instant.parse(at), ZoneOffset.UTC), id).find(userId)
+            return result to port
+        }
+        then("수요일 당일 세션을 우선하고 주 범위와 출석 가능 상태를 보존한다") {
+            val result = find("2026-11-25T11:30:00Z", listOf(qa, saturday)).first
+            result.session?.sessionId shouldBe 7L
+            result.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.AVAILABLE
+            result.weekStartDate shouldBe LocalDate.parse("2026-11-22")
+            result.weekEndDate shouldBe LocalDate.parse("2026-11-28")
+        }
+        then("종료 정각과 다른 날짜·기수·ID는 토요일로 복귀한다") {
+            find("2026-11-25T12:00:00Z", listOf(qa, saturday)).first.session?.sessionId shouldBe 1L
+            listOf(qa.copy(generationId = GenerationId(44)), qa.copy(id = SessionId(99)),
+                qa.copy(startsAt = Instant.parse("2026-11-24T11:00:00Z"))).forEach { invalid ->
+                find("2026-11-25T11:30:00Z", listOf(invalid, saturday)).first.session?.sessionId shouldBe 1L
+            }
+        }
+        then("기본 비활성 경로는 토요일 한 번만 조회하고 인증 완료 우선순위는 유지한다") {
+            val disabled = find("2026-11-25T11:30:00Z", listOf(qa, saturday), null)
+            disabled.first.session?.sessionId shouldBe 1L
+            disabled.second.ranges.size shouldBe 1
+            find("2026-11-25T11:30:00Z", listOf(qa, saturday), checkedIn = true).first.session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.CHECKED_IN
+        }
+    }
+
     given("UTC 금요일이지만 KST 토요일인 시각") {
         val port = FakeCurrentWeekSessionPort(
             generationIds = listOf(GenerationId(33)),
@@ -274,3 +304,13 @@ private fun sessionOn(
     endsAt = Instant.parse(endsAt),
     location = if (type == SessionType.REGULAR) SessionLocation("DMC 첨단산업센터") else null,
 )
+
+private class QaCurrentWeekPort(private val sessions: List<GenerationSession>, private val checkedIn: Boolean) : CurrentWeekSessionQueryPort {
+    val ranges = mutableListOf<Pair<Instant, Instant>>()
+    override fun findActiveGenerationIds(onDate: LocalDate) = listOf(GenerationId(33))
+    override fun findActiveSessions(generationId: GenerationId, startsAtInclusive: Instant, startsAtExclusive: Instant): List<GenerationSession> {
+        ranges += startsAtInclusive to startsAtExclusive
+        return sessions.filter { it.startsAt >= startsAtInclusive && it.startsAt < startsAtExclusive }
+    }
+    override fun findAttendance(userId: UserId, generationId: GenerationId, sessionId: SessionId) = CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, checkedIn)
+}

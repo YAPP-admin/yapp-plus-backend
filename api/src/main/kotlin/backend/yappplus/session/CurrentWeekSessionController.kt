@@ -32,7 +32,7 @@ data class CurrentWeekSessionResponse(
     val weekStartDate: LocalDate,
     @field:Schema(description = "이번 주 종료일(토요일)", example = "2026-10-24")
     val weekEndDate: LocalDate,
-    @field:Schema(description = "이번 주 토요일 세션. 예정된 세션이 없으면 null", nullable = true)
+    @field:Schema(description = "이번 주 토요일 세션. dev QA 설정 시 오늘의 지정 세션을 종료 전까지 우선하며, 없으면 null", nullable = true)
     val session: CurrentWeekSessionDetailResponse?,
 )
 

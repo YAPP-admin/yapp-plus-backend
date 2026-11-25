@@ -341,3 +341,7 @@ dev 발송을 켠 배포 job은 artifact 버전 재검증 후 GitHub dev Environ
   네트워크·DB를 포함하므로 cold restore 시간이나 개선율로 단정하지 않는다.
 - 원복은 dev 변수만 `false`로 바꾸고 동일 수동 배포를 다시 실행한다. 버전/별칭과
   불변 ZIP 검증 절차는 유지하며, prod 환경변수·권한·스택은 변경하지 않는다.
+
+### dev QA 홈 세션 지정
+
+GitHub `dev` Environment variable `DEV_QA_CURRENT_WEEK_SESSION_ID`에 QA 세션 ID를 설정하면 dev 배포 시 같은 이름의 API Lambda 환경 변수에 전달된다. 기본 `0`은 비활성이다. 현재 기수·오늘(KST)·비삭제·종료 전인 지정 세션만 `current-week`에 우선 표시하며 종료 정각부터 토요일 조회로 자동 복귀한다. 테스트 후 변수 `0`으로 정리할 수 있다. prod workflow는 값을 전달하지 않으며 SAM과 API composition이 비dev 적용을 차단한다. 실 세션 날짜나 전역 시계를 바꾸지 않는다.

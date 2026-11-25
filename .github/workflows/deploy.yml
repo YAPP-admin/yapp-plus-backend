@@ -271,6 +271,7 @@ jobs:
       id-token: write
 
     env:
+      DEV_QA_CURRENT_WEEK_SESSION_ID: ${{ vars.DEV_QA_CURRENT_WEEK_SESSION_ID || '0' }}
       ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       STACK_NAME: ${{ vars.STACK_NAME }}
@@ -332,6 +333,7 @@ jobs:
           set -euo pipefail
           test "${GITHUB_REF}" = "refs/heads/dev"
           test "${STACK_NAME}" = "yappplus-dev"
+          python3 -c 'import os,re; v=os.environ["DEV_QA_CURRENT_WEEK_SESSION_ID"]; assert re.fullmatch(r"0|[1-9][0-9]{0,18}",v) and int(v)<=9223372036854775807, "Invalid dev QA session ID"'
           test "${ENABLE_PUBLIC_API}" = "true"
           test -n "${AWS_REGION}"
           test -n "${ARTIFACT_BUCKET}"
@@ -424,6 +426,7 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides \
               Environment=dev \
+              DevQaCurrentWeekSessionId="${DEV_QA_CURRENT_WEEK_SESSION_ID}" \
               ArtifactBucketName="${ARTIFACT_BUCKET}" \
               ArtifactKey="${ARTIFACT_KEY}" \
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \

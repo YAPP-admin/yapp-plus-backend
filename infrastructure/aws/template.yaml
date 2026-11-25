@@ -3,6 +3,11 @@ Transform: AWS::Serverless-2016-10-31
 Description: YAPP Plus Lambda, HTTP API, image bucket, and logs for one environment.
 
 Parameters:
+  DevQaCurrentWeekSessionId:
+    Type: String
+    Default: "0"
+    AllowedPattern: "^(0|[1-9][0-9]{0,18})$"
+    Description: Dev-only current-week QA session ID; disabled by default and ignored in prod.
   EnableApiSnapStart:
     Type: String
     Default: "false"
@@ -484,6 +489,7 @@ Resources:
           NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
           NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
           ENVIRONMENT: !Ref Environment
+          DEV_QA_CURRENT_WEEK_SESSION_ID: !If [IsDev, !Ref DevQaCurrentWeekSessionId, "0"]
       Tags:
         Project: yappplus
         Environment: !Ref Environment

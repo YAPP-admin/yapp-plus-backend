@@ -1023,4 +1023,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(schemas.path("SessionListResponse").at("/properties/sessions/items/\$ref").asText()=="#/components/schemas/AdminSessionResponse")
     }
 
+    test("현재주 세션은 dev QA 선택 조건을 설명하고 기존 응답 계약을 유지한다") {
+        mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+            .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session.description").value(org.hamcrest.Matchers.containsString("dev QA")))
+            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
+    }
+
 })

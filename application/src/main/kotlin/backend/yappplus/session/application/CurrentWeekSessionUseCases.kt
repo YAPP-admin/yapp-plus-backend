@@ -70,6 +70,7 @@ interface CurrentWeekSessionQueryPort {
 class CurrentWeekSessionService(
     private val port: CurrentWeekSessionQueryPort,
     private val clock: Clock,
+    private val qaSessionId: SessionId? = null,
 ) : FindCurrentWeekSessionUseCase {
     override fun find(userId: UserId): CurrentWeekSessionView {
         val now = clock.instant()
@@ -82,7 +83,16 @@ class CurrentWeekSessionService(
 
         val saturdayStart = weekEndDate.atStartOfDay(SESSION_ZONE).toInstant()
         val saturdayEnd = weekEndDate.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
-        val sessions = port.findActiveSessions(generationId, saturdayStart, saturdayEnd)
+        val qaSession = qaSessionId?.let { id ->
+            val todayStart = today.atStartOfDay(SESSION_ZONE).toInstant()
+            val tomorrowStart = today.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
+            port.findActiveSessions(generationId, todayStart, tomorrowStart).singleOrNull { candidate ->
+                candidate.id == id && candidate.generationId == generationId &&
+                    candidate.startsAt.atZone(SESSION_ZONE).toLocalDate() == today && now < candidate.endsAt
+            }
+        }
+        val sessions = if (qaSession != null) listOf(qaSession)
+            else port.findActiveSessions(generationId, saturdayStart, saturdayEnd)
         if (sessions.size > 1) throw CurrentWeekSessionConflictException()
         val session = sessions.singleOrNull()
             ?: return CurrentWeekSessionView(weekStartDate, weekEndDate, null)

@@ -1622,3 +1622,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
 정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
+
+### dev QA 현재주 세션 선택
+
+`GET /api/sessions/current-week`는 기본적으로 이번 주 토요일을 조회한다. `ENVIRONMENT=dev`이며 GitHub dev Environment 변수 `DEV_QA_CURRENT_WEEK_SESSION_ID`가 양수일 때에만, 현재 활동 기수의 비삭제·KST 오늘 시작·종료 전 지정 세션을 먼저 반환한다. `0`(기본), 잘못된 대상, 다른 기수·날짜, 삭제, 종료 정각 이후에는 기존 토요일 조회로 자동 복귀한다. prod/local 등 다른 환경에서는 양수 설정도 무시한다. 응답 필드·인증·오류·PLAYER 자격·출석 상태 우선순위·실제 출석/보고/점수 정책은 바뀌지 않는다.
