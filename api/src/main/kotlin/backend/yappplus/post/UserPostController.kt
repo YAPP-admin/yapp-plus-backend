@@ -56,6 +56,7 @@ data class UserPostAssignmentResponse(
 
 data class UserPostImageResponse(
     val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long,
+    @field:Schema(description = "본문 최하단 첨부 이미지 표시 순서. 생성·수정 요청 imageKeys 배열의 0 기반 순서")
     val displayOrder: Int, val readUrl: String,
     @field:Schema(description = "이미지 읽기 URL의 만료 시각. 발급 후 최대 5분")
     val readUrlExpiresAt: Instant,
@@ -66,10 +67,12 @@ data class UserPostDetailResponse(
     @field:Schema(allowableValues = ["SESSION", "ASSIGNMENT", "OPERATION"])
     val type: String,
     val title: String,
+    @field:Schema(description = "일반 텍스트 본문 원문. 기존 필드명은 호환을 위해 유지하며 Markdown과 post-image:// 문자열을 해석하지 않는다.")
     val contentMarkdown: String,
     val createdDate: LocalDate,
     @field:Schema(nullable = true, description = "과제 공지에서만 제공하는 제출 정보")
     val assignment: UserPostAssignmentResponse?,
+    @field:Schema(description = "본문 최하단에 표시할 첨부 이미지. 저장된 displayOrder 오름차순이며 본문의 이미지 참조와 무관하다.")
     val images: List<UserPostImageResponse>,
     val readCount: Long,
     val read: Boolean,

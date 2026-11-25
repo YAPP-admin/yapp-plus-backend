@@ -20,6 +20,7 @@ import backend.yappplus.post.application.UpdateAdminPostCommand
 import backend.yappplus.user.Position
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -88,21 +89,27 @@ data class CreateAdminPostRequest(
     val type: String,
     val audience: PostAudienceRequest,
     val title: String,
+    @field:Schema(description = "일반 텍스트 본문 원문. 기존 필드명은 호환을 위해 유지하며 Markdown과 post-image:// 문자열을 해석하지 않는다.")
     val contentMarkdown: String,
+    @field:ArraySchema(arraySchema = Schema(description = "본문과 독립적인 하단 첨부 이미지 키. 중복 없이 최대 20개이며 배열 순서대로 displayOrder=0부터 저장한다."), maxItems = 20, uniqueItems = true)
     val imageKeys: List<String> = emptyList(),
     val assignment: AssignmentPostRequest? = null,
 )
 
 data class UpdateAdminPostRequest(
     val title: String,
+    @field:Schema(description = "일반 텍스트 본문 원문. 기존 필드명은 호환을 위해 유지하며 Markdown과 post-image:// 문자열을 해석하지 않는다.")
     val contentMarkdown: String,
+    @field:ArraySchema(arraySchema = Schema(description = "본문과 독립적인 하단 첨부 이미지 키. 중복 없이 최대 20개이며 배열 순서대로 displayOrder=0부터 저장한다."), maxItems = 20, uniqueItems = true)
     val imageKeys: List<String> = emptyList(),
 )
 
 data class CreatedPostResponse(val postId: Long)
 
 data class PostAudienceResponse(val type: String, val target: AudienceGroup?, val positions: Set<Position>)
-data class PostImageResponse(val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long, val displayOrder: Int, val readUrl: String?)
+data class PostImageResponse(val imageKey: String, val filename: String, val contentType: String, val sizeBytes: Long,
+    @field:Schema(description = "본문 최하단 첨부 이미지 표시 순서. 생성·수정 요청 imageKeys 배열의 0 기반 순서")
+    val displayOrder: Int, val readUrl: String?)
 data class AssignmentPostResponse(val deadlineDate: LocalDate, val daysUntilDeadline: Long, val submissionUrl: String, val submissionLinkText: String)
 
 data class AdminPostListItemResponse(
@@ -122,6 +129,7 @@ data class AdminPostListResponse(val totalPostCount: Long, val items: List<Admin
 data class AdminPostDetailResponse(
     val postId: Long,
     val title: String,
+    @field:Schema(description = "일반 텍스트 본문 원문. 기존 필드명은 호환을 위해 유지하며 Markdown과 post-image:// 문자열을 해석하지 않는다.")
     val contentMarkdown: String,
     val type: String,
     val audience: PostAudienceResponse,
@@ -131,6 +139,7 @@ data class AdminPostDetailResponse(
     val recipientCount: Long,
     val readCount: Long,
     val assignment: AssignmentPostResponse?,
+    @field:Schema(description = "본문 최하단에 표시할 첨부 이미지. 저장된 displayOrder 오름차순이며 본문의 이미지 참조와 무관하다.")
     val images: List<PostImageResponse>,
 )
 

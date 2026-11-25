@@ -228,7 +228,7 @@ class AdminPostService(
         port.findCreatedPostId(command.generationId, command.actorStaffId, command.idempotencyKey, requestFingerprint)?.let { return it }
         val now = clock.instant()
         val images = try {
-            verifyImages(command.generationId, command.actorStaffId, orderedImageKeys(command.contentMarkdown, command.imageKeys))
+            verifyImages(command.generationId, command.actorStaffId, validatedImageKeys(command.imageKeys))
         } catch (validationFailure: RuntimeException) {
             port.findCreatedPostIdAfterValidationFailure(command.generationId, command.actorStaffId, command.idempotencyKey, requestFingerprint)
                 ?.let { return it }
@@ -256,7 +256,7 @@ class AdminPostService(
         val verified = verifyImages(
             command.generationId,
             command.actorStaffId,
-            orderedImageKeys(command.contentMarkdown, command.imageKeys),
+            validatedImageKeys(command.imageKeys),
             existing.images.map { it.storageKey }.toSet(),
         )
         val updated = existing.update(command.title, command.contentMarkdown, verified, clock.instant())
@@ -385,13 +385,11 @@ class AdminPostService(
         }
     }
 
-    private fun orderedImageKeys(contentMarkdown: String, suppliedKeys: List<String>): List<String> {
+    private fun validatedImageKeys(suppliedKeys: List<String>): List<String> {
         require(suppliedKeys.size <= 20 && suppliedKeys.distinct().size == suppliedKeys.size) {
             "Image keys must be unique and contain at most 20 entries."
         }
-        val firstAppearance = IMAGE_REFERENCE.findAll(contentMarkdown).map { it.groupValues[1] }.distinct().toList()
-        require(firstAppearance.toSet() == suppliedKeys.toSet()) { "Markdown image references and imageKeys must match." }
-        return firstAppearance
+        return suppliedKeys
     }
 
     private fun validateImageInput(filename: String, contentType: String, sizeBytes: Long, checksum: String) {
@@ -440,7 +438,7 @@ class AdminPostService(
             audience,
             command.title,
             command.contentMarkdown,
-            orderedImageKeys(command.contentMarkdown, command.imageKeys).joinToString(","),
+            validatedImageKeys(command.imageKeys).joinToString(","),
             assignment,
         ).joinToString("\u001F")
         return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
@@ -451,7 +449,6 @@ class AdminPostService(
         val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
         val BASE64_SHA256 = Regex("^[A-Za-z0-9+/]{43}=$")
         val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-        val IMAGE_REFERENCE = Regex("post-image://([A-Za-z0-9._/-]+)")
     }
 }
 

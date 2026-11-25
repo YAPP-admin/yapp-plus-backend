@@ -69,16 +69,36 @@ class PostTest : FunSpec({
         )
     }
 
-    test("본문에서 제거된 이미지를 이미지 목록에 남겨두면 거부한다") {
-        shouldThrow<IllegalArgumentException> {
-            aPost(
-                categoryCode = PostCategoryCode.SESSION,
-                audience = GroupAudience(AudienceGroup.ALL_USERS),
-                assignmentDetails = null,
-                publishedAt = publishedAt,
-                images = listOf(anImage("posts/29/first.png", 0)),
-            )
-        }
+    test("본문에 이미지 참조가 없어도 별도 첨부를 허용하고 본문 원문을 유지한다") {
+        val content = "  일반 본문\n**기호도 텍스트**  "
+        val post = aPost(PostCategoryCode.SESSION, GroupAudience(AudienceGroup.ALL_USERS), null, publishedAt,
+            content, listOf(anImage("posts/29/first.png", 0)))
+        post.contentMarkdown shouldBe content
+        post.images.single().storageKey shouldBe "posts/29/first.png"
+    }
+
+    test("첨부되지 않은 post-image 문자열을 일반 텍스트로 허용한다") {
+        val content = "post-image://등록하지않은키 ![표현](post-image://missing-key)"
+        val post = aPost(PostCategoryCode.SESSION, GroupAudience(AudienceGroup.ALL_USERS), null, publishedAt, content)
+        post.contentMarkdown shouldBe content
+        post.images shouldBe emptyList()
+    }
+
+    test("본문과 독립적으로 스무 장까지 허용하되 중복 키와 순서 및 초과 개수는 거절한다") {
+        fun post(images: List<PostImageMetadata>) = aPost(PostCategoryCode.SESSION,
+            GroupAudience(AudienceGroup.ALL_USERS), null, publishedAt, "일반 본문", images)
+        post((0 until 20).map { anImage("image-$it", it) }).images.size shouldBe 20
+        shouldThrow<IllegalArgumentException> { post((0 until 21).map { anImage("image-$it", it) }) }
+        shouldThrow<IllegalArgumentException> { post(listOf(anImage("same", 0), anImage("same", 1))) }
+        shouldThrow<IllegalArgumentException> { post(listOf(anImage("first", 0), anImage("second", 0))) }
+    }
+
+    test("기존 마커가 있던 본문도 일반 원문으로 수정하고 별도 이미지를 유지한다") {
+        val original = aPost(PostCategoryCode.SESSION, GroupAudience(AudienceGroup.ALL_USERS), null, publishedAt,
+            "![사진](post-image://existing)", listOf(anImage("existing", 0)))
+        val updated = original.update("제목", "그냥 텍스트", original.images, publishedAt.plusSeconds(1))
+        updated.contentMarkdown shouldBe "그냥 텍스트"
+        updated.images shouldBe original.images
     }
 
     test("공지 수정은 제목 본문 이미지와 수정 시각만 변경한다") {

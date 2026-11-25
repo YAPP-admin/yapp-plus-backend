@@ -473,6 +473,31 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("공지 본문은 기존 문자열 필드로 일반 TEXT를 제공하고 이미지 배열의 하단 순서를 명시한다") {
+        val document=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas=document.path("components").path("schemas")
+        listOf("CreateAdminPostRequest","UpdateAdminPostRequest","AdminPostDetailResponse","UserPostDetailResponse").forEach { name ->
+            val field=schemas.path(name).path("properties").path("contentMarkdown")
+            check(field.path("type").asText()=="string")
+            check(field.path("description").asText().contains("일반 텍스트"))
+            check(field.path("description").asText().contains("해석하지 않는다"))
+            check("contentMarkdown" in schemas.path(name).path("required").map { it.asText() })
+        }
+        listOf("CreateAdminPostRequest","UpdateAdminPostRequest").forEach { name ->
+            val images=schemas.path(name).path("properties").path("imageKeys")
+            check(images.path("type").asText()=="array")
+            check(images.path("maxItems").asInt()==20)
+            check(images.path("uniqueItems").asBoolean())
+            check(images.path("description").asText().contains("배열 순서"))
+        }
+        listOf("AdminPostDetailResponse","UserPostDetailResponse").forEach { name ->
+            check(schemas.path(name).path("properties").path("images").path("description").asText().contains("본문 최하단"))
+        }
+        listOf("PostImageResponse","UserPostImageResponse").forEach { name ->
+            check(schemas.path(name).path("properties").path("displayOrder").path("description").asText().contains("0 기반"))
+        }
+    }
+
     test("공지 읽음 처리 OpenAPI는 204 무본문과 인증·권한 오류를 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val operation = document.path("paths").path("/api/posts/{postId}/read").path("put")
