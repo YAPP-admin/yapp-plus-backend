@@ -58,6 +58,7 @@ data class PushMessage(
     val settlementId: Long? = null,
     val afterpartyId: Long? = null,
     val settlementKind: String? = null,
+    val payload: NotificationPushPayload? = null,
 )
 enum class PushResult { ACCEPTED, INVALID_REGISTRATION, RETRYABLE_FAILURE, PERMANENT_FAILURE }
 data class PushSendOutcome(val result: PushResult, val retryAfterSeconds: Long? = null)

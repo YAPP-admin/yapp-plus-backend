@@ -83,6 +83,32 @@ internal class SessionReminderIntegrationTest : BehaviorSpec({
         members.forEach { (membership, selected) -> jdbc.update("INSERT INTO team_attendance_photo_members(photo_id,membership_id,user_name,selected) VALUES (?,?,'팀원',?)", id, membership, selected) }
     }
 
+    given("신규 payload와 과거 NULL 예약의 호환 경계") {
+        then("새 시작후 알림은 기존 목록 본문과 HOME 푸시 스냅샷을 분리한다") {
+            val f = fixture(); device(f)
+            dispatch(clock.instant()); dispatch(Instant.parse("2026-11-21T05:10:00Z"))
+            val message = sent.single { it.reminderKind?.name == "AFTER_REGULAR_START" }
+            message.content shouldBe "오늘 세션 출석이 아직 확인되지 않았어요."
+            message.payload?.navigationTarget shouldBe NotificationNavigationTarget.HOME
+            message.payload?.body shouldBe "정기 검증 · 출석을 인증해 주세요."
+            val row = UserNotificationListAdapter(jdbc).find(f.user, null, 20).first { it.reminderKind?.name == "AFTER_REGULAR_START" }
+            row.content shouldBe message.content
+            row.navigationTarget shouldBe NotificationNavigationTarget.HOME
+        }
+        then("NULL 예약은 반복 조회와 상태 정리만으로 변환하지 않고 실제 일정 변경 때만 새 스냅샷을 기록한다") {
+            val f = fixture()
+            dispatch(clock.instant())
+            jdbc.update("UPDATE notification_jobs SET push_title=NULL,push_body=NULL,navigation_target=NULL WHERE source='SESSION_REMINDER'")
+            val count = jdbc.queryForObject("SELECT count(*) FROM notification_jobs", Int::class.java)
+            dispatch(clock.instant())
+            jdbc.queryForObject("SELECT count(*) FROM notification_jobs WHERE push_title IS NOT NULL", Int::class.java) shouldBe 0
+            jdbc.update("UPDATE sessions SET starts_at=starts_at+INTERVAL '1 minute',ends_at=ends_at+INTERVAL '1 minute' WHERE id=?", f.session)
+            dispatch(clock.instant())
+            jdbc.queryForObject("SELECT count(*) FROM notification_jobs", Int::class.java) shouldBe count
+            jdbc.queryForObject("SELECT count(*) FROM notification_jobs WHERE push_title IS NOT NULL", Int::class.java) shouldBe count
+        }
+    }
+
     given("정기 세션과 해당 기수 승인 PLAYER") {
         then("전날 한국 시각 18시에 기기가 없어도 알림 목록을 한 번 생성한다") {
             val f = fixture()

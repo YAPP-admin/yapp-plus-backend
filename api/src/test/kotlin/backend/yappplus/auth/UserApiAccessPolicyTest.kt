@@ -12,6 +12,16 @@ import org.springframework.mock.web.MockHttpServletResponse
 import java.time.Clock
 
 class UserApiAccessPolicyTest : FunSpec({
+    test("PENDING 기기 예외는 정확한 PUT·DELETE 경로만 분류하고 승인 검사는 계속 요구한다") {
+        listOf("PUT", "DELETE").forEach { method ->
+            UserApiAccessPolicy.permitsPendingDevice(method, "/api/users/me/notification-devices/fid") shouldBe true
+            UserApiAccessPolicy.requiresApproval(method, "/api/users/me/notification-devices/fid") shouldBe true
+        }
+        listOf("GET", "HEAD", "POST", "PATCH").forEach { UserApiAccessPolicy.permitsPendingDevice(it, "/api/users/me/notification-devices/fid") shouldBe false }
+        listOf("/api/users/me/notification-devices", "/api/users/me/notification-devices/", "/api/users/me/notification-devices/fid/extra").forEach {
+            UserApiAccessPolicy.permitsPendingDevice("PUT", it) shouldBe false
+        }
+    }
     test("GET과 HEAD 예외만 승인 검사에서 제외하고 변경 요청은 검사한다") {
         listOf("/api/users/me", "/api/sessions/current-week", "/api/generations/current/sessions", "/api/posts", "/api/posts/1", "/api/posts/{postId}").forEach { path ->
             listOf("GET", "HEAD").forEach { method ->

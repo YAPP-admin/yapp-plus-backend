@@ -24,6 +24,8 @@ dependencies {
 	implementation("software.amazon.awssdk:secretsmanager")
 	implementation("software.amazon.awssdk:url-connection-client")
 	implementation("com.google.firebase:firebase-admin:9.11.0")
+	// Match the Firebase Admin SDK transport serializer for actual payload byte accounting.
+	implementation("com.google.http-client:google-http-client-jackson2:2.2.0")
 	runtimeOnly("org.flywaydb:flyway-database-postgresql")
 	runtimeOnly("org.postgresql:postgresql")
 	runtimeOnly("org.crac:crac")

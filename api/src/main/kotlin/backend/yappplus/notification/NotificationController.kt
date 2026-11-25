@@ -86,7 +86,7 @@ class AdminNotificationController(
 @SecurityRequirement(name = "userBearerAuth")
 class NotificationDeviceController(private val service: NotificationService) {
     @PutMapping("/{installationId}")
-    @Operation(summary = "현재 세션 기기 등록·갱신", description = "installationId는 FID이며 전송 대상은 registrationToken이다. 토큰 원문은 응답하지 않는다.")
+    @Operation(summary = "현재 세션 기기 등록·갱신", description = "installationId는 FID이며 전송 대상은 registrationToken이다. 토큰 원문은 응답하지 않는다. APPROVED 또는 PENDING 회원의 현재 유효 세션만 허용하고 REJECTED·Member 없음은 403 MEMBER_APPROVAL_REQUIRED다. 이 예외는 기기 PUT·DELETE에만 적용된다.")
     @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun register(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
                  @RequestAttribute(AUTHENTICATED_SESSION_ID_ATTRIBUTE) sessionId: UUID,
@@ -97,7 +97,7 @@ class NotificationDeviceController(private val service: NotificationService) {
     }
 
     @DeleteMapping("/{installationId}")
-    @Operation(summary = "현재 세션 기기 등록 해제", description = "없는 기기 또는 타인 소유 FID도 204로 응답한다.")
+    @Operation(summary = "현재 세션 기기 등록 해제", description = "APPROVED 또는 PENDING 회원의 현재 유효 세션만 허용하고 REJECTED·Member 없음은 403 MEMBER_APPROVAL_REQUIRED다. 없는 기기 또는 타인 소유 FID도 204로 응답한다.")
     @ApiResponses(ApiResponse(responseCode = "204"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "503"))
     fun remove(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
                @RequestAttribute(AUTHENTICATED_SESSION_ID_ATTRIBUTE) sessionId: UUID,

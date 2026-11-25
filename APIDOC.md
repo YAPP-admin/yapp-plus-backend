@@ -1680,3 +1680,39 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
 정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
+
+
+## FCM 푸시 전용 스냅샷과 목록 이동 계약
+
+신규 작업은 푸시 제목·본문·목적지를 전용 스냅샷으로 저장하며 기존 앱 목록의 `content`와 정산 `title`은 유지한다. 공지 목록 고정문구는 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`다. FCM `notification.title/body`는 다음과 같다.
+
+| 종류 | 제목 | 본문 | navigationTarget |
+| --- | --- | --- | --- |
+| 운영진 일반 | 운영진 알림 | 운영진 입력 원문 | NOTIFICATION_LIST |
+| SESSION 공지 | 새 세션 공지가 올라왔어요 | 발행 당시 공지 제목 | POST_DETAIL |
+| OPERATION 공지 | 새 공지가 올라왔어요. | 발행 당시 공지 제목 | POST_DETAIL |
+| ASSIGNMENT | 새 과제가 올라왔어요 | 발행 당시 제목 · yyyy.MM.dd까지 | POST_DETAIL |
+| 정규 전날 | 내일 세션이 있어요 | yyyy.MM.dd(요일) HH:mm · 장소명 | SESSION_SCHEDULE |
+| 정규 시작 10분 후 | 오늘 세션 출석이 아직 확인되지 않았어요. | 세션 이름 · 출석을 인증해 주세요. | HOME |
+| 종료 10분 전 | 10분 뒤 출석이 마감돼요 | 세션 이름 · 아직 출석 전이에요 | HOME |
+| 정산 요청 | 정산자님이 정산을 요청했어요 | 뒤풀이 제목 · 인당금액원 | SETTLEMENT |
+| 미송금 | 보내지 않은 정산이 있어요 | 뒤풀이 제목 · 정산자님에게 인당금액원 | SETTLEMENT |
+
+날짜·요일·시각은 Asia/Seoul이다. 이 작업은 기존 트리거만 변경하며 D-1·TEAM 전날·새 업무 이벤트를 추가하지 않는다. 목록과 푸시는 동일 목적지·ID를 사용한다. 기존 `notificationId`, `source`, `postId`, `postPushDeliveryId`, `sessionId`, `reminderKind`, `settlementId`, `afterpartyId`, `settlementKind`는 보존하고 해당되는 ID만 문자열 data로 보낸다. 신규 일반 알림의 source는 GENERAL이다. HOME/NOTIFICATION_LIST는 추가 목적지 ID가 필요 없으며 SESSION_SCHEDULE·HOME 세션 알림에는 sessionId, POST_DETAIL에는 postId, SETTLEMENT에는 settlementId와 afterpartyId가 포함된다. AFTERPARTY_DETAIL은 후속 기능을 위한 enum이며 이번에 초대 이벤트는 생성하지 않는다.
+
+기존 NULL 스냅샷 작업은 기존 제목·본문·data 및 목록 목적지를 유지한다. 기존 일반·공지 목록의 navigationTarget은 null, 기존 세션은 SESSION_SCHEDULE, 정산은 SETTLEMENT다. 기존 예약은 단순 배포·반복 worker 실행·NULL 차이만으로 새 payload로 변환하지 않는다. 실제 일정이 달라져 기존 정책상 재계획되는 미확정 작업만 새 스냅샷을 저장한다. 수신자 확정·완료 작업을 되살리거나 과거 이벤트를 재발송하지 않는다. 공지 수정은 발행 당시 푸시 문구를 바꾸지 않으며 삭제는 기존대로 남은 발송만 취소한다.
+
+FCM에 보내는 notification/data와 플랫폼별 실 payload는 UTF-8 4096바이트 이하로 검사하며 토큰·HTTP envelope는 예산에 합산하지 않는다. 초과는 외부 호출 없이 해당 delivery를 영구 실패시키고 다음 기기를 처리하며 목록은 보존한다. 공통 제목·본문과 APNs override는 일치하고 기존 Android TTL/APNs expiration은 유지한다. FCM 수락과 실제 단말 표시는 구분한다.
+
+`PUT|DELETE /api/users/me/notification-devices/{installationId}`만 APPROVED·PENDING에 허용한다. REJECTED·Member 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 무효·만료·폐기·삭제 계정 세션은 기존 `401 AUTHENTICATION_FAILED`다. 다른 앱 업무의 APPROVED 조건과 기기/FID/token 소유권·충돌·로그아웃/탈퇴 해제 정책을 유지한다. 별도 요청·응답 필드는 추가하지 않는다.
+
+V50은 nullable 전용 컬럼만 추가하며 기존 행을 backfill하지 않는다. 기존 source CHECK 및 title/content와 공지·정산 원본은 보존한다. 장애 복구는 컬럼 삭제가 아닌 호환 가능한 forward fix로 진행한다. 기존 Lambda/코드도 추가 컬럼을 무시할 수 있으며 발송 설정·자격증명은 이 변경에서 수정하지 않는다.
+
+
+### 새 알림 유형을 위한 구버전 worker 호환 게이트
+
+worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFORE_REGULAR/BEFORE_ATTENDANCE_END/AFTER_REGULAR_START), SETTLEMENT(CREATED/REMINDER)와 지원 역할·직군·목적지만 처리한다. 미지원 source·kind·navigationTarget은 일반 알림으로 확대 해석하거나 실패·취소·완료로 만들지 않고 다음 버전에 남겨 둔다. 수신자 확정·claim·기기 없음 정리·결과 저장·최종 집계·세션 예약 취소·정산 갱신에도 같은 지원 경계를 적용한다. 사용자 목록은 미지원 행만 숨기고 지원 기록은 정상 조회한다. 이는 탈퇴 개인정보 비식별화·세션/기기 폐기 같은 정당한 보안 정리를 막는 정책이 아니다.
+
+후속 새 source/kind 이벤트를 활성화하기 전에 **dev·prod 각 환경에 이 공통 호환 기반을 먼저 배포한 사실을 확인**해야 한다. dev 적용 확인만으로 prod에서 두 단계 변경을 한 번에 활성화하지 않는다. 이번 V50은 production 허용 source/kind를 확장하지 않는다. 미래 스키마를 가정하는 CHECK 확장은 격리 Testcontainers fixture에서만 수행한다.
+
+운영 전환 순서는 [FCM payload rolling 전환 runbook](docs/runbooks/fcm-payload-rolling-transition.md)을 따른다.

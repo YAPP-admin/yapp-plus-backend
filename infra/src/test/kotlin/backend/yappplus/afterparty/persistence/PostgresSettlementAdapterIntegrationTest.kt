@@ -120,9 +120,12 @@ internal class PostgresSettlementAdapterIntegrationTest @Autowired constructor(
             val f=settlementFixture(jdbc,afterparties,clock)
             val record=create(f)
             val ids=jdbc.queryForList("SELECT id FROM notification_jobs WHERE settlement_id=? ORDER BY id",Long::class.java,record.settlementId)
+            jdbc.update("UPDATE notification_jobs SET push_title=NULL,push_body=NULL,navigation_target=NULL WHERE id=?", ids.first())
             port.update(SettlementUpdateCommand(f.afterpartyId,record.settlementId,f.users[0],0,f.input(record.recipientIds).copy(amounts=SettlementAmounts(3,777)),byteArrayOf(1,2,3),false,emptyList()))
             jdbc.queryForList("SELECT id FROM notification_jobs WHERE settlement_id=? ORDER BY id",Long::class.java,record.settlementId) shouldBe ids
             jdbc.queryForList("SELECT content FROM notification_jobs WHERE settlement_id=?",String::class.java,record.settlementId).all{it?.contains("777원")==true} shouldBe true
+            jdbc.queryForObject("SELECT push_body FROM notification_jobs WHERE id=?",String::class.java,ids.first()) shouldBe null
+            jdbc.queryForList("SELECT push_body FROM notification_jobs WHERE settlement_id=? AND id<>?",String::class.java,record.settlementId,ids.first()).all { it?.contains("777원") == true } shouldBe true
             jdbc.queryForList("SELECT settlement_financial_version FROM notification_jobs WHERE settlement_id=?",Long::class.java,record.settlementId).toSet() shouldBe setOf(1L)
         }
     }

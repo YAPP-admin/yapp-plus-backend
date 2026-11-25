@@ -214,6 +214,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("새 알림 목적지와 PENDING 기기 관리만 허용하는 계약을 문서화한다") {
+        val doc = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val item = doc.path("components").path("schemas").path("UserNotificationListItemResponse")
+        val destination = item.path("properties").path("navigationTarget").toString()
+        listOf("NOTIFICATION_LIST", "HOME", "POST_DETAIL", "SESSION_SCHEDULE", "SETTLEMENT", "AFTERPARTY_DETAIL").forEach { check(destination.contains(it)) }
+        check(item.path("required").any { it.asText() == "navigationTarget" })
+        val devices = doc.path("paths").path("/api/users/me/notification-devices/{installationId}")
+        listOf("put", "delete").forEach { method ->
+            check(devices.path(method).path("description").asText().contains("APPROVED/PENDING"))
+            check(devices.path(method).path("responses").path("403").path("description").asText().contains("MEMBER_APPROVAL_REQUIRED"))
+            check(devices.path(method).path("responses").has("204"))
+        }
+    }
+
     test("팀 사진 사용자·운영진 경계는 각각 인증을 요구한다") {
         mockMvc.perform(post("/api/sessions/1/team-attendance-photos/presign"))
             .andExpect(status().isUnauthorized)

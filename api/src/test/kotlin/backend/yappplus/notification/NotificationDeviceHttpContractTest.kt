@@ -20,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.security.MessageDigest
@@ -65,6 +66,18 @@ internal class NotificationDeviceHttpContractTest @Autowired constructor(
                 mvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isNoContent)
                 fake.removedSession shouldBe session
+                jdbc.update("UPDATE members SET review_status='PENDING',review_source=NULL,role=NULL,reviewed_at=NULL WHERE user_id=?", user)
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType("application/json").content("""{"platform":"ANDROID","registrationToken":"pending-token"}"""))
+                    .andExpect(status().isNoContent)
+                mvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token")).andExpect(status().isNoContent)
+                mvc.perform(get("/api/users/me/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+                jdbc.update("DELETE FROM members WHERE user_id=?", user)
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType("application/json").content("""{"platform":"ANDROID","registrationToken":"pending-token"}"""))
+                    .andExpect(status().isForbidden)
+                jdbc.update("UPDATE auth_sessions SET revoked_at=now() WHERE session_id=?", session)
+                mvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token")).andExpect(status().isUnauthorized)
+
             } finally {
                 fake.registered = null
                 fake.removedSession = null
