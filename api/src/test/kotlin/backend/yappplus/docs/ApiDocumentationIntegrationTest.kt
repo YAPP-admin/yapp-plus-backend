@@ -226,6 +226,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
     }
 
+    test("운영진 팀 사진 GET 문서는 목록 DTO와 인증·세션·DB·스토리지 오류를 보존한다") {
+        val document = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos").path("get")
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/TeamPhotoListResponse")
+        listOf("401", "404", "503").forEach { code ->
+            check(operation.path("responses").path(code).at("/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+        }
+        val unavailable = operation.at("/responses/503/description").asText()
+        check(unavailable.contains("ATTENDANCE_UNAVAILABLE"))
+        check(unavailable.contains("TEAM_PHOTO_STORAGE_FAILED"))
+        check(operation.path("security").toString().contains("staffBearerAuth"))
+    }
+
     test("TEAM 사진 두 POST의 OpenAPI 문서는 시작 20분 전 허용과 종료 직전 마감 및 기존 409 오류를 명시한다") {
         val doc = JsonMapper.builder().build().readTree(
             mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString,
