@@ -3,7 +3,6 @@ package backend.yappplus.session
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.session.application.ActiveGenerationConflictException
-import backend.yappplus.session.application.CurrentWeekSessionConflictException
 import backend.yappplus.session.application.CurrentWeekSessionDetailView
 import backend.yappplus.session.application.CurrentWeekSessionView
 import backend.yappplus.session.application.CurrentGenerationNotFoundException
@@ -28,11 +27,11 @@ import java.time.LocalTime
 import java.math.BigDecimal
 
 data class CurrentWeekSessionResponse(
-    @field:Schema(description = "이번 주 시작일(일요일)", example = "2026-10-18")
+    @field:Schema(description = "현재 KST 달력 주의 일요일. 선택 세션이 이 주에 속한다는 의미는 아니다.")
     val weekStartDate: LocalDate,
-    @field:Schema(description = "이번 주 종료일(토요일)", example = "2026-10-24")
+    @field:Schema(description = "현재 KST 달력 주의 토요일. 선택 세션은 다음 주 이후일 수 있다.")
     val weekEndDate: LocalDate,
-    @field:Schema(description = "이번 주 토요일 세션. dev QA 설정 시 오늘의 지정 세션을 종료 전까지 우선하며, 없으면 null", nullable = true)
+    @field:Schema(description = "요일과 무관한 홈 선택 세션. 오늘 진행 중·예정·종료 순으로 선택하고 오늘 세션이 없으면 가장 가까운 미래 세션을 반환한다. 대상이 없으면 null", nullable = true)
     val session: CurrentWeekSessionDetailResponse?,
 )
 
@@ -83,13 +82,13 @@ class CurrentWeekSessionController(
 ) {
     @Operation(
         summary = "이번 주 세션 조회",
-        description = "현재 활동 중인 기수의 돌아오는 토요일 세션과 로그인 사용자의 출석 UI 상태를 조회한다. 현재 기수 PLAYER가 아니면 NOT_ELIGIBLE, 본인의 현재 체크인 기록이 있으면 CHECKED_IN을 우선 반환하며 세션 종료 후에도 유지한다. TEAM 최종 제출 사진에 본인이 참석자로 선택되어 PENDING 심사 중이면 PENDING_APPROVAL을 반환하며 종료 후에도 유지한다. REGULAR에는 적용하지 않는다. 개인 STAFF 정정과 CHECKED_IN이 확인 중보다 우선한다. 사진 제출만으로 체크인이 완료되지는 않으며 운영진 승인 등으로 체크인 기록이 생성되어야 한다.",
+        description = "현재 활동 기수의 비삭제 REGULAR·TEAM을 요일과 무관하게 조회한다. KST 오늘 시작한 세션 중 진행 중(startsAt<=now<endsAt)은 시작시각·ID 역순, 예정은 시작시각·ID 오름차순, 종료는 종료시각·시작시각·ID 역순으로 우선 선택한다. 오늘 세션이 없으면 가장 가까운 미래 세션을 시작시각·ID 오름차순으로 선택하며 주차 제한은 없다. 오늘은 KST 자정 이상 다음 날 자정 미만이다. 전날 시작한 세션은 오늘 후보에서 제외한다. weekStartDate/weekEndDate는 현재 KST 일요일~토요일이며 선택 세션은 이 범위 밖일 수 있다. 현재 기수 PLAYER가 아니면 NOT_ELIGIBLE, 본인의 현재 체크인 기록이 있으면 CHECKED_IN을 우선 반환하며 세션 종료 후에도 유지한다. TEAM 최종 제출 사진에 본인이 참석자로 선택되어 PENDING 심사 중이면 PENDING_APPROVAL을 반환하며 종료 후에도 유지한다. REGULAR에는 적용하지 않는다. 개인 STAFF 정정과 CHECKED_IN이 확인 중보다 우선한다. 사진 제출만으로 체크인이 완료되지는 않으며 운영진 승인 등으로 체크인 기록이 생성되어야 한다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "조회 성공. 토요일 세션이 없으면 session은 null",
+                description = "조회 성공. 오늘 세션과 미래 세션이 모두 없으면 session은 null",
                 content = [Content(schema = Schema(implementation = CurrentWeekSessionResponse::class))],
             ),
             ApiResponse(
@@ -104,7 +103,7 @@ class CurrentWeekSessionController(
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "ACTIVE_GENERATION_CONFLICT 또는 CURRENT_WEEK_SESSION_CONFLICT",
+                description = "ACTIVE_GENERATION_CONFLICT",
                 content = [Content(schema = Schema(implementation = ErrorResponse::class))],
             ),
         ],
@@ -118,11 +117,6 @@ class CurrentWeekSessionController(
     fun activeGenerationConflict(exception: ActiveGenerationConflictException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.CONFLICT)
             .body(ErrorResponse("ACTIVE_GENERATION_CONFLICT", exception.message))
-
-    @ExceptionHandler(CurrentWeekSessionConflictException::class)
-    fun currentWeekSessionConflict(exception: CurrentWeekSessionConflictException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.CONFLICT)
-            .body(ErrorResponse("CURRENT_WEEK_SESSION_CONFLICT", exception.message))
 
     @ExceptionHandler(CurrentGenerationNotFoundException::class)
     fun currentGenerationNotFound(exception: CurrentGenerationNotFoundException): ResponseEntity<ErrorResponse> =

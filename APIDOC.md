@@ -245,7 +245,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
-| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 이번 주 토요일 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
 | `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
@@ -414,7 +414,14 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 
 `Authorization: Bearer <access-token>`이 필요하다. 서버는 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 Generation을 현재 활동 기수로 결정한다. 로그인 사용자가 과거 기수 OB이거나 현재 기수 Membership이 없더라도 현재 활동 기수의 세션 정보는 조회할 수 있다.
 
-이번 주는 일요일부터 토요일까지이며, 오늘이 토요일이면 오늘, 그 외에는 돌아오는 토요일의 active 세션을 조회한다. 같은 Generation의 같은 토요일에는 active 세션이 최대 한 건이다.
+요일과 무관하게 현재 활동 기수의 삭제되지 않은 REGULAR·TEAM 중 아래 순서로 한 세션을 선택한다. 모든 시간 비교는 요청당 한 번 읽은 서버 시각을 사용한다.
+
+1. KST 오늘 시작한 세션 중 진행 중(`시작 <= 현재 < 종료`)이면 시작 시각·ID 내림차순.
+2. 오늘 진행 중 세션이 없으면 오늘 예정 세션을 시작 시각·ID 오름차순.
+3. 오늘 세션이 모두 종료됐으면 종료 시각·시작 시각·ID 내림차순.
+4. 오늘 시작한 세션이 없으면 날짜·주에 제한 없이 가장 가까운 미래 세션을 시작 시각·ID 오름차순. 미래 세션도 없으면 `session: null`.
+
+오늘의 범위는 KST 자정 이상 다음 날 자정 미만이며 전날 시작해 오늘까지 이어지는 세션은 오늘 후보에 포함하지 않는다. 오늘 종료 세션이 있으면 다음 날 세션보다 우선한다. 후보가 여러 개여도 위 정렬로 한 건을 선택한다. `weekStartDate`·`weekEndDate`는 현재 KST 달력 주(일요일~토요일)의 메타데이터이며, 선택 세션은 다음 주 이후일 수 있다. 토요일 중복 생성 제한과 실제 출석·보고 가능 시간은 별도 정책으로 유지한다.
 
 ```json
 {
@@ -437,7 +444,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 }
 ```
 
-돌아오는 토요일에 세션이 없으면 다음처럼 `session: null`을 반환한다.
+오늘 시작한 세션도 가까운 미래 세션도 없으면 다음처럼 `session: null`을 반환한다.
 
 세션이 있으면 `session.type`은 필수이며 null이 아닌 `REGULAR`(정규) 또는 `TEAM`(팀)을 반환한다. 저장된 세션 유형을 그대로 전달하므로 클라이언트는 이 값으로 화면을 구분한다. 세션이 없으면 `session: null`을 유지한다.
 
@@ -469,7 +476,6 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
 - `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 Generation이 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
 - `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
-- `409 CURRENT_WEEK_SESSION_CONFLICT`: 동일 Generation의 대상 토요일 active 세션이 둘 이상 존재함
 
 ## 사용자 앱 현재 기수 전체 세션 일정
 
@@ -1660,7 +1666,3 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
 정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
-
-### dev QA 현재주 세션 선택
-
-`GET /api/sessions/current-week`는 기본적으로 이번 주 토요일을 조회한다. `ENVIRONMENT=dev`이며 GitHub dev Environment 변수 `DEV_QA_CURRENT_WEEK_SESSION_ID`가 양수일 때에만, 현재 활동 기수의 비삭제·KST 오늘 시작·종료 전 지정 세션을 먼저 반환한다. `0`(기본), 잘못된 대상, 다른 기수·날짜, 삭제, 종료 정각 이후에는 기존 토요일 조회로 자동 복귀한다. prod/local 등 다른 환경에서는 양수 설정도 무시한다. 응답 필드·인증·오류·PLAYER 자격·출석 상태 우선순위·실제 출석/보고/점수 정책은 바뀌지 않는다.

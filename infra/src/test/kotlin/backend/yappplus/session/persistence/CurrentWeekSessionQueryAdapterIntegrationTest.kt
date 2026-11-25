@@ -54,6 +54,46 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
     fun rollback(action: () -> Unit) = TransactionTemplate(transactionManager).executeWithoutResult { status ->
         try { action() } finally { status.setRollbackOnly() }
     }
+    given("요일과 주차가 다른 미래 세션 후보") {
+        then("현재 기수 비삭제 세션만 시작 시각과 ID 오름차순으로 한 건 조회한다") {
+            rollback {
+                val gen = insertGeneration(jdbcTemplate, 17301, LocalDate.of(2026, 11, 1), LocalDate.of(2027, 3, 1))
+                val other = insertGeneration(jdbcTemplate, 17302, LocalDate.of(2027, 4, 1), LocalDate.of(2027, 10, 1))
+                val now = Instant.parse("2026-11-25T11:30:00Z")
+                insertSession(jdbcTemplate, gen, "과거", now.minusSeconds(3600), now.minusSeconds(1800))
+                insertSession(jdbcTemplate, other, "다른 기수", now.plusSeconds(1), now.plusSeconds(3600))
+                insertSession(jdbcTemplate, gen, "삭제", now.plusSeconds(2), now.plusSeconds(3600), deleted = true)
+                val start = Instant.parse("2026-12-01T10:00:00Z")
+                val first = insertSession(jdbcTemplate, gen, "가장 가까운 미래", start, start.plusSeconds(3600))
+                insertSession(jdbcTemplate, gen, "동일 시각 큰 ID", start, start.plusSeconds(7200))
+                insertSession(jdbcTemplate, gen, "먼 미래", start.plusSeconds(86400), start.plusSeconds(90000))
+                jdbcTemplate.update("""UPDATE sessions SET session_type='TEAM',location_name=NULL,location_url=NULL
+                    WHERE id=?""", first)
+                val selected = port.findNextSession(GenerationId(gen), now)!!
+                selected.id?.value shouldBe first
+                selected.type shouldBe backend.yappplus.session.SessionType.TEAM
+                selected.location shouldBe null
+                port.findNextSession(GenerationId(gen), start.plusSeconds(90001)) shouldBe null
+            }
+        }
+        then("정확한 시작 경계를 포함하고 장소와 좌표를 복원한다") {
+            rollback {
+                val gen = insertGeneration(jdbcTemplate, 17303, LocalDate.of(2026, 11, 1), LocalDate.of(2027, 3, 1))
+                val now = Instant.parse("2026-11-25T11:30:00Z")
+                val id = insertSession(jdbcTemplate, gen, "정각", now, now.plusSeconds(3600))
+                jdbcTemplate.update("""UPDATE sessions SET location_road_address='도로명',location_latitude=37.1234567,
+                    location_longitude=127.1234567,location_detail_address='2층' WHERE id=?""", id)
+                val selected = port.findNextSession(GenerationId(gen), now)!!
+                selected.id?.value shouldBe id
+                selected.location?.roadAddress shouldBe "도로명"
+                selected.location?.latitude shouldBe BigDecimal("37.1234567")
+                selected.location?.longitude shouldBe BigDecimal("127.1234567")
+                selected.location?.detailAddress shouldBe "2층"
+                port.findNextSession(GenerationId(gen), now.plusNanos(1000)) shouldBe null
+            }
+        }
+    }
+
     given("KST 기준 현재 활동 기수와 이번 주 토요일 세션") {
         val userId = insertUser(jdbcTemplate, "current-week-user")
         val generationId = insertGeneration(jdbcTemplate, 331, LocalDate.of(2026, 10, 18), LocalDate.of(2026, 10, 24))

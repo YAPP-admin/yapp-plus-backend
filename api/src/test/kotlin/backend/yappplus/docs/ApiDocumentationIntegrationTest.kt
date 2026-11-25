@@ -667,6 +667,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(type.path("enum").map { it.asText() }.toSet() == setOf("REGULAR", "TEAM"))
     }
 
+    test("홈 세션의 오늘 우선·미래 선택과 현재 달력 주 메타데이터를 문서화한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/sessions/current-week").path("get")
+        val description = operation.path("description").asText()
+        listOf("오늘", "진행 중", "예정", "종료", "미래", "ID", "자정").forEach { check(it in description) }
+        val conflict = operation.path("responses").path("409").path("description").asText()
+        check("ACTIVE_GENERATION_CONFLICT" in conflict)
+        check("CURRENT_WEEK_SESSION_CONFLICT" !in conflict)
+        val properties = document.path("components").path("schemas").path("CurrentWeekSessionResponse").path("properties")
+        check("현재 KST 달력 주" in properties.path("weekStartDate").path("description").asText())
+        check("다음 주 이후" in properties.path("weekEndDate").path("description").asText())
+    }
+
     test("이번 주 세션 출석 UI의 다섯 상태와 TEAM 심사 조건을 OpenAPI에 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
@@ -1026,12 +1039,6 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val summary=resolve(schemas.path("AttendanceSummaryResponse").path("properties").path("status"))
         check(summary.path("enum").map{it.asText()}.toSet()==setOf("NOT_STARTED","STARTED"))
         check(schemas.path("SessionListResponse").at("/properties/sessions/items/\$ref").asText()=="#/components/schemas/AdminSessionResponse")
-    }
-
-    test("현재주 세션은 dev QA 선택 조건을 설명하고 기존 응답 계약을 유지한다") {
-        mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
-            .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session.description").value(org.hamcrest.Matchers.containsString("dev QA")))
-            .andExpect(jsonPath("$.paths['/api/sessions/current-week'].get.responses['200']").exists())
     }
 
     test("공통 승인 제한과 로그인 심사 상태가 실제 OpenAPI에 표현된다") {

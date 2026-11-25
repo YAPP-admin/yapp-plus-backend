@@ -5,7 +5,6 @@ import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.session.application.ActiveGenerationConflictException
 import backend.yappplus.session.application.CurrentWeekAttendanceStatus
 import backend.yappplus.session.application.CurrentWeekSessionDetailView
-import backend.yappplus.session.application.CurrentWeekSessionConflictException
 import backend.yappplus.session.application.CurrentWeekSessionView
 import backend.yappplus.session.application.CurrentGenerationNotFoundException
 import backend.yappplus.session.application.FindCurrentWeekSessionUseCase
@@ -169,16 +168,7 @@ internal class CurrentWeekSessionControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.code").value("CURRENT_GENERATION_NOT_FOUND"))
     }
 
-    test("이번 주 토요일 세션이 중복되면 구분 가능한 409 오류를 반환한다") {
-        useCase.failure = CurrentWeekSessionConflictException()
 
-        mockMvc.perform(
-            get("/api/sessions/current-week")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"),
-        )
-            .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.code").value("CURRENT_WEEK_SESSION_CONFLICT"))
-    }
 })
 
 @TestConfiguration(proxyBeanMethods = false)

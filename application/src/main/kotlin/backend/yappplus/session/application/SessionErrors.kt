@@ -24,5 +24,3 @@ class SessionDateConflictException(
 class ActiveGenerationConflictException : RuntimeException("More than one active generation exists.")
 
 class CurrentGenerationNotFoundException : RuntimeException("No generation is active today.")
-
-class CurrentWeekSessionConflictException : RuntimeException("More than one active session exists for the current Saturday.")
