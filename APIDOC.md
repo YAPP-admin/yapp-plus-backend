@@ -345,6 +345,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
     "teamId": 7,
     "teamName": "팀 이름",
     "status": "PENDING",
+    "rejectionReason": null,
     "imageUrl": "<private-presigned-url>",
     "imageUrlExpiresAt": "2026-11-23T02:05:00Z",
     "uploadedAt": "2026-11-23T01:59:00Z",
@@ -358,7 +359,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 
 해당 세션 기수의 현재 PLAYER이며 사진 제출 당시 전체 팀원 스냅샷에 포함된 사용자만 조회한다. 참석 미선택자도 허용하며 팀 이동 후에도 스냅샷 권한을 유지한다. 신규 합류자에게 과거 사진 권한을 부여하지 않는다. 팀별 최신 제출을 먼저 선정한 뒤 권한을 확인하므로, 최신 명단에 없으면 이전 사진으로 돌아가지 않는다. 여러 과거 팀의 사진에 권한이 있으면 그중 가장 최근 제출 한 건을 반환한다. `REPLACED`는 제외하며 `PENDING`, `APPROVED`, `REJECTED`는 조회 가능하다. UI는 `PENDING`일 때 확인 중 화면을 표시한다. 업로드 URL 발급·S3 PUT만으로는 사진이 제출된 것이 아니다.
 
-`uploadedAt`은 실제 S3 업로드 시각, `uploadedTime`은 이를 한국 시간 `HH:mm`으로 표시한 값이다. `submittedAt`은 최종 제출 시각으로 선택된 팀원의 공통 출석 시각이며 실제 업로드 시각과 다를 수 있다. `selectedMemberCount`는 제출 당시 선택 인원이고 현재 팀원 수가 아니다. `uploader.userId`와 `name`은 업로드 주체이며 탈퇴 비식별화된 이름은 null이다. 모든 예시 필드는 항상 존재하며 `imageUrl`·`imageUrlExpiresAt`은 nullable이다. 버전 고정 URL은 최대 5분이며 업로드 후 6개월을 넘지 않는다. 기한 경과·객체 삭제 후에는 메타데이터를 보존하고 두 URL 필드는 null이다. 기존 발급 URL은 만료까지 접근될 수 있으며 만료 후 재조회하여 새 URL을 받는다.
+`rejectionReason`은 사진이 `REJECTED`이고 운영진이 반려 사유를 저장했을 때만 그 문자열이다. `PENDING`·`APPROVED`에서는 DB에 기존 사유가 남아 있어도 `null`이고, 사유를 저장하지 않은 기존 `REJECTED` 사진도 `null`이다. 사진 객체가 있으면 이 필드는 항상 존재한다. `uploadedAt`은 실제 S3 업로드 시각, `uploadedTime`은 이를 한국 시간 `HH:mm`으로 표시한 값이다. `submittedAt`은 최종 제출 시각으로 선택된 팀원의 공통 출석 시각이며 실제 업로드 시각과 다를 수 있다. `selectedMemberCount`는 제출 당시 선택 인원이고 현재 팀원 수가 아니다. `uploader.userId`와 `name`은 업로드 주체이며 탈퇴 비식별화된 이름은 null이다. 모든 예시 필드는 항상 존재하며 `imageUrl`·`imageUrlExpiresAt`은 nullable이다. 버전 고정 URL은 최대 5분이며 업로드 후 6개월을 넘지 않는다. 기한 경과·객체 삭제 후에는 메타데이터를 보존하고 두 URL 필드는 null이다. 기존 발급 URL은 만료까지 접근될 수 있으며 만료 후 재조회하여 새 URL을 받는다.
 
 - `200`: 조회 성공 또는 본인 팀 미제출 `{ "photo": null }`. 현재 팀이 미제출이면 다른 팀의 제출 여부와 무관하다.
 - `401 AUTHENTICATION_FAILED`: 미인증·만료·탈퇴로 폐기된 세션.

@@ -622,8 +622,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("photo" in schemas.path("UserTeamPhotoResponse").path("required").map { it.asText() })
         val photo = schemas.path("UserTeamPhotoDetailResponse")
         val required = photo.path("required").map { it.asText() }
-        listOf("photoId", "teamId", "teamName", "status", "imageUrl", "imageUrlExpiresAt", "uploadedAt", "uploadedTime", "submittedAt", "uploader", "selectedMemberCount").forEach { check(it in required) }
+        listOf("photoId", "teamId", "teamName", "status", "rejectionReason", "imageUrl", "imageUrlExpiresAt", "uploadedAt", "uploadedTime", "submittedAt", "uploader", "selectedMemberCount").forEach { check(it in required) }
         check(photo.path("properties").path("status").path("enum").map { it.asText() }.toSet() == setOf("PENDING", "APPROVED", "REJECTED"))
+        val rejectionReason = photo.path("properties").path("rejectionReason")
+        check(rejectionReason.path("type").map { it.asText() }.toSet() == setOf("string", "null"))
         check(photo.path("properties").path("uploadedTime").path("example").asText() == "14:05")
     }
 

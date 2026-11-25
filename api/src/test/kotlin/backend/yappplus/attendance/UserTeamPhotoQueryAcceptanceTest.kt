@@ -53,6 +53,7 @@ internal class UserTeamPhotoQueryAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.photo.photoId").value(photo))
                     .andExpect(jsonPath("$.photo.teamName").value("사진 팀"))
                     .andExpect(jsonPath("$.photo.status").value("PENDING"))
+                    .andExpect(jsonPath("$.photo.rejectionReason").value(null as Any?))
                     .andExpect(jsonPath("$.photo.imageUrl").value("https://photo.example.test/version-1"))
                     .andExpect(jsonPath("$.photo.imageUrlExpiresAt").value("2026-11-23T02:05:00Z"))
                     .andExpect(jsonPath("$.photo.uploadedTime").value("10:59"))
@@ -75,13 +76,20 @@ internal class UserTeamPhotoQueryAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.photo.selectedMemberCount").value(1))
             }
         }
-        then("승인과 거절 후에도 동일한 스냅샷 권한으로 조회한다") {
+        then("대기·승인에는 저장 사유가 있어도 숨기고 거절에는 저장된 사유만 보인다") {
             isolated { f ->
                 val photo = f.photo()
-                listOf("APPROVED", "REJECTED").forEach { state ->
-                    jdbc.update("UPDATE team_attendance_photos SET status=? WHERE id=?", state, photo)
-                    request(f).andExpect(status().isOk).andExpect(jsonPath("$.photo.status").value(state))
-                }
+                jdbc.update("UPDATE team_attendance_photos SET decision_reason='이전 내부 사유' WHERE id=?", photo)
+                request(f).andExpect(status().isOk).andExpect(jsonPath("$.photo.status").value("PENDING"))
+                    .andExpect(jsonPath("$.photo.rejectionReason").value(null as Any?))
+                jdbc.update("UPDATE team_attendance_photos SET status='APPROVED' WHERE id=?", photo)
+                request(f).andExpect(status().isOk).andExpect(jsonPath("$.photo.status").value("APPROVED"))
+                    .andExpect(jsonPath("$.photo.rejectionReason").value(null as Any?))
+                jdbc.update("UPDATE team_attendance_photos SET status='REJECTED', decision_reason='얼굴 확인 불가' WHERE id=?", photo)
+                request(f).andExpect(status().isOk).andExpect(jsonPath("$.photo.status").value("REJECTED"))
+                    .andExpect(jsonPath("$.photo.rejectionReason").value("얼굴 확인 불가"))
+                jdbc.update("UPDATE team_attendance_photos SET decision_reason=NULL WHERE id=?", photo)
+                request(f).andExpect(status().isOk).andExpect(jsonPath("$.photo.rejectionReason").value(null as Any?))
             }
         }
         then("팀 이동은 기존 스냅샷 열람을 유지하고 신규 합류자는 과거 사진에 접근하지 못한다") {

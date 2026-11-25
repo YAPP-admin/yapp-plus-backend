@@ -11,8 +11,9 @@ import java.time.ZoneOffset
 
 internal class UserTeamPhotoQueryServiceTest : FunSpec({
     val now = Instant.parse("2026-11-23T02:00:00Z")
-    fun photo(uploaded: Instant = now.minusSeconds(60), deleted: Boolean = false) = UserTeamPhotoRecord(
-        1, 2, "팀", UserTeamPhotoStatus.PENDING, uploaded, now, 3, "제출자", 4, "private-key", "version-1", deleted,
+    fun photo(uploaded: Instant = now.minusSeconds(60), deleted: Boolean = false,
+              status: UserTeamPhotoStatus = UserTeamPhotoStatus.PENDING, reason: String? = null) = UserTeamPhotoRecord(
+        1, 2, "팀", status, uploaded, now, 3, "제출자", 4, "private-key", "version-1", deleted, reason,
     )
     test("미제출은 사진과 URL 발급 없이 null을 반환한다") {
         val storage = QueryPhotoStorage()
@@ -26,6 +27,12 @@ internal class UserTeamPhotoQueryServiceTest : FunSpec({
         storage.ttl shouldBe Duration.ofMinutes(5)
         storage.version shouldBe "version-1"
         result.imageUrlExpiresAt shouldBe now.plusSeconds(300)
+    }
+    test("반려 사유는 사진 조회 서비스에서 변경하지 않고 전달한다") {
+        val storage = QueryPhotoStorage()
+        val result = UserTeamPhotoQueryService(UserTeamPhotoQueryPort { _, _ -> photo(status = UserTeamPhotoStatus.REJECTED, reason = "얼굴 확인 불가") },
+            storage, Clock.fixed(now, ZoneOffset.UTC)).find(1, UserId(2))!!
+        result.record.rejectionReason shouldBe "얼굴 확인 불가"
     }
     test("6개월 만료까지 1분이면 URL도 1분까지만 허용한다") {
         val storage = QueryPhotoStorage()

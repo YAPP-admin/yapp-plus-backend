@@ -26,6 +26,7 @@ internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTe
                        latest.uploaded_at, latest.submitted_at, uploader.user_id AS uploader_user_id,
                        CASE WHEN u.deleted_at IS NULL THEN u.name ELSE NULL END AS uploader_name, latest.image_key, latest.object_version_id,
                        latest.deleted_at IS NOT NULL AS image_deleted,
+                       CASE WHEN latest.status = 'REJECTED' THEN latest.decision_reason ELSE NULL END AS rejection_reason,
                        (SELECT COUNT(*)::int FROM team_attendance_photo_members selected
                         WHERE selected.photo_id = latest.id AND selected.selected) AS selected_count
                 FROM (
@@ -53,6 +54,7 @@ internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTe
                     rs.getTimestamp("uploaded_at").toInstant(), rs.getTimestamp("submitted_at").toInstant(),
                     rs.getLong("uploader_user_id"), rs.getString("uploader_name"), rs.getInt("selected_count"),
                     rs.getString("image_key"), rs.getString("object_version_id"), rs.getBoolean("image_deleted"),
+                    rs.getString("rejection_reason"),
                 )
             }, userId.value, sessionId,
         )
