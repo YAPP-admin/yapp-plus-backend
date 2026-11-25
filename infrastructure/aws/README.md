@@ -83,6 +83,43 @@ target database, create a recovery point if it contains data, and run migration
 plus application deployment in the same approved window. Production may perform
 this baseline cutover only while its database is confirmed empty.
 
+### Dev test-user FK policy
+
+Only the `migrate-dev` job enables `R__dev_test_user_personal_cascade.devsql`.
+The file remains under infra's normal migration directory, while its `.devsql`
+suffix is recognized only when `ENVIRONMENT=dev` and the explicit dev flag are
+both set. The default and production Flyway paths explicitly recognize only
+`.sql`, so they neither apply nor validate this dev-only migration. Once the
+repeatable is in the dev schema history, all later dev MIGRATE and CHECK runs
+must keep the same flag. A default CHECK against that dev database correctly
+fails with an unresolved migration; do not use Flyway `repair` or ignore-missing
+to hide it. The deployed API Lambdas keep Flyway disabled. If a local process
+connects to dev, disable its automatic Flyway validation or provide the same
+dev suffix configuration.
+
+The migration changes only the 36 reviewed personal FK paths. A user tied to
+a TEAM photo, shared afterparty settlement, settlement image, or another
+person's settlement audit record still cannot be physically deleted; PostgreSQL
+rolls back the entire DELETE. This is a schema preparation step only: the
+workflow does not select or delete any real user. Account withdrawal continues
+to use soft delete and de-identification. Roster `MATCHED` entries are not
+reset, and database FK actions do not clean up S3 objects or Apple resources.
+Apple credential rows alone keep their existing `ON DELETE SET NULL` behavior.
+An active Apple identity row also has a generation consistency CHECK; its
+existing FK action cannot clear that generation timestamp, so the CHECK blocks
+physical user deletion and rolls back the transaction. This migration leaves
+that Apple lifecycle rule unchanged; unlinking it needs a separate decision.
+
+Before applying this dev-only DDL, preserve the reviewed definitions of the
+36 original FK constraints and the tested reverse DDL. The migration checks
+all original or already-correct definitions before changing any FK, uses a
+short lock timeout, and verifies the final definitions. Recovery requires a
+reviewed forward dev-only migration restoring the original definitions while
+keeping Flyway history consistent. Restoring constraints alone cannot restore
+rows deleted by a later, separately approved user DELETE. The Flyway Gradle
+entry point disables configuration cache so each run uses its current
+environment flag and database credentials.
+
 ## Deployment sequence
 
 1. Validate `bootstrap.yaml` and `template.yaml`.

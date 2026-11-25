@@ -177,6 +177,8 @@ jobs:
       deployment: false
 
     env:
+      ENVIRONMENT: dev
+      FLYWAY_DEV_PERSONAL_CASCADE_ENABLED: "true"
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
