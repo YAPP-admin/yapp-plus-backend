@@ -611,6 +611,8 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
 
 `GET /api/admin/generations/{generationId}/posts/{postId}`
 
+운영진 목록 `GET /api/admin/generations/{generationId}/posts`, 일반 상세 `GET /api/admin/generations/{generationId}/posts/{postId}`, 수정 `PATCH /api/admin/generations/{generationId}/posts/{postId}`에서 직접 변경한 공지 조회 경계의 DB 오류는 `503 POST_QUERY_UNAVAILABLE`(고정 메시지: `공지 조회를 일시적으로 처리할 수 없습니다.`) 또는 `500 POST_QUERY_FAILED`(고정 메시지: `공지 조회 처리 중 오류가 발생했습니다.`)로 반환한다. SQL·접속 정보·벤더 메시지는 응답하지 않고 자동 재시도나 `Retry-After` 헤더는 추가하지 않는다. 수정의 기존 `503 POST_IMAGE_STORAGE_FAILED`는 이미지 저장 확인 실패로 별개 유지된다. 정상 응답·필터·type 생략=ALL 및 조회 권한은 동일하다. 이는 공지 목록·복원·상세의 직접 변경 경계에 대한 계약이며 공통 기수 존재·전체 건수·수신자 조회 등 모든 DB 예외를 포괄한다는 뜻은 아니다. 각 쿼리는 순차 실행하며 목록·전체 건수가 단일 스냅샷이라는 보장은 추가하지 않는다. 공통 DB 설정은 `spring.jpa.open-in-view=false`를 사용한다. HTTP 요청의 화면 렌더링 단계까지 JPA 연결을 보유하지 않는다. JPA 데이터의 응답 변환은 해당 저장소 트랜잭션 경계에서 완료한다. 이는 API 응답 형식이나 연결 풀 크기 변경이 아니다.
+
 일반 상세는 제목·일반 TEXT 원문(contentMarkdown)·유형·audience·시각·현재 열람 가능한 수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
 
 ### 수신자·읽음 현황

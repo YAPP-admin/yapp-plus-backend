@@ -23,12 +23,18 @@ import backend.yappplus.post.application.PersistAdminPostUpdateCommand
 import backend.yappplus.post.application.PostIdempotencyConflictException
 import backend.yappplus.post.application.PostImageUploadStatus
 import backend.yappplus.post.application.PostImageDeletionJob
+import backend.yappplus.post.application.PostQueryUnavailableException
+import backend.yappplus.post.application.PostQueryFailedException
 import backend.yappplus.post.application.PostListCursor
 import backend.yappplus.post.application.RecipientCursor
 import backend.yappplus.post.application.StoredPostImage
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.Position
+import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.dao.RecoverableDataAccessException
+import org.springframework.dao.TransientDataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.support.GeneratedKeyHolder
@@ -206,7 +212,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         return postId
     }
 
-    override fun findPost(generationId: Long, postId: Long): Post? = loadPost(generationId, postId)
+    override fun findPost(generationId: Long, postId: Long): Post? = readPostQuery { loadPost(generationId, postId) }
 
     @Transactional
     override fun update(command: PersistAdminPostUpdateCommand) {
@@ -303,7 +309,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         Long::class.java,
     ) ?: 0L
 
-    override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem> {
+    override fun findPostList(generationId: Long, categoryCode: PostCategoryCode?, cursor: PostListCursor?, size: Int): List<AdminPostListItem> = readPostQuery {
         val conditions = mutableListOf("p.generation_id = ?", "p.deleted_at IS NULL")
         val args = mutableListOf<Any>(generationId)
         categoryCode?.let { conditions += "p.category_code = ?"; args += it.value }
@@ -326,14 +332,17 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             FROM posts p LEFT JOIN assignment_post_details a ON a.post_id = p.id
             WHERE ${conditions.joinToString(" AND ")}
             ORDER BY p.published_at DESC, p.id DESC LIMIT ?""".trimIndent()
-        return jdbc.query(sql, { rs, _ ->
-            val id = rs.getLong("id")
-            AdminPostListItem(
-                id, rs.getString("title"), PostCategoryCode(rs.getString("category_code")), rs.getTimestamp("created_at").toInstant(),
-                rs.getObject("deadline_date", LocalDate::class.java), audienceFor(id, rs.getString("audience_kind"), rs.getString("audience_group")),
-                rs.getLong("recipient_count"), rs.getLong("read_count"),
-            )
+        val rows = jdbc.query(sql, { rs, _ ->
+            PostListRow(rs.getLong("id"), rs.getString("title"), rs.getString("category_code"),
+                rs.getTimestamp("created_at").toInstant(), rs.getObject("deadline_date", LocalDate::class.java),
+                rs.getString("audience_kind"), rs.getString("audience_group"),
+                rs.getLong("recipient_count"), rs.getLong("read_count"))
         }, *args.toTypedArray())
+        val positions = loadAudiencePositions(rows.filter { it.audienceKind == "POSITIONS" }.map { it.id })
+        rows.map { row ->
+            AdminPostListItem(row.id, row.title, PostCategoryCode(row.categoryCode), row.createdAt, row.deadlineDate,
+                audienceFor(row.audienceKind, row.audienceGroup, positions[row.id].orEmpty()), row.recipientCount, row.readCount)
+        }
     }
 
     override fun countPosts(generationId: Long, categoryCode: PostCategoryCode?): Long = if (categoryCode == null) {
@@ -342,8 +351,8 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         jdbc.queryForObject("SELECT COUNT(*) FROM posts WHERE generation_id = ? AND category_code = ? AND deleted_at IS NULL", Long::class.java, generationId, categoryCode.value) ?: 0
     }
 
-    override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? {
-        val post = loadPost(generationId, postId) ?: return null
+    override fun findPostDetail(generationId: Long, postId: Long): AdminPostDetail? = readPostQuery {
+        val post = loadPost(generationId, postId) ?: return@readPostQuery null
         val counts = jdbc.queryForObject(
             """SELECT CASE WHEN p.audience_kind = 'GROUP' AND p.audience_group = 'ALL_USERS'
                     THEN (SELECT COUNT(*) FROM users u WHERE ${PostAccessSql.allUsersRecipient("u.id")})
@@ -357,7 +366,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                FROM posts p WHERE p.id = ?""".trimIndent(),
             { rs, _ -> rs.getLong("recipients") to rs.getLong("reads") }, postId,
         )
-        return AdminPostDetail(post, counts.first, counts.second, emptyMap())
+        AdminPostDetail(post, counts.first, counts.second, emptyMap())
     }
 
     override fun findRecipients(generationId: Long, postId: Long, cursor: RecipientCursor?, asOf: Instant, size: Int): List<AdminPostRecipient> {
@@ -573,27 +582,55 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         if (updated != keys.size) throw backend.yappplus.post.application.PostImageConflictException("An image was already attached or is no longer available.")
     }
 
-    private fun loadPost(generationId: Long, postId: Long): Post? = jdbc.query(
-        """SELECT p.*, a.deadline_date, a.submission_url, a.submission_link_text
-            FROM posts p LEFT JOIN assignment_post_details a ON a.post_id = p.id
-            WHERE p.generation_id = ? AND p.id = ? AND p.deleted_at IS NULL""".trimIndent(),
-        { rs, _ ->
-            val id = rs.getLong("id")
-            val details = rs.getObject("deadline_date", LocalDate::class.java)?.let {
-                AssignmentPostDetails(it, rs.getString("submission_url"), rs.getString("submission_link_text"))
-            }
-            Post(
-                PostId(id), GenerationId(rs.getLong("generation_id")), StaffId(rs.getLong("author_staff_id")),
-                PostCategoryCode(rs.getString("category_code")), audienceFor(id, rs.getString("audience_kind"), rs.getString("audience_group")),
+    private fun loadPost(generationId: Long, postId: Long): Post? {
+        val row = jdbc.query(
+            """SELECT p.*, a.deadline_date, a.submission_url, a.submission_link_text
+                FROM posts p LEFT JOIN assignment_post_details a ON a.post_id = p.id
+                WHERE p.generation_id = ? AND p.id = ? AND p.deleted_at IS NULL""".trimIndent(),
+            { rs, _ -> PostRow(rs.getLong("id"), rs.getLong("generation_id"), rs.getLong("author_staff_id"),
+                rs.getString("category_code"), rs.getString("audience_kind"), rs.getString("audience_group"),
                 rs.getString("title"), rs.getString("content_markdown"), rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("published_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), details, loadImages(id),
-            )
-        }, generationId, postId,
-    ).firstOrNull()
+                rs.getTimestamp("published_at").toInstant(), rs.getTimestamp("updated_at").toInstant(),
+                rs.getObject("deadline_date", LocalDate::class.java), rs.getString("submission_url"), rs.getString("submission_link_text")) },
+            generationId, postId,
+        ).firstOrNull() ?: return null
+        val positions = if (row.audienceKind == "POSITIONS") loadAudiencePositions(listOf(row.id))[row.id].orEmpty() else emptySet()
+        val images = loadImages(row.id)
+        val details = row.deadlineDate?.let { AssignmentPostDetails(it, requireNotNull(row.submissionUrl), requireNotNull(row.submissionLinkText)) }
+        return Post(PostId(row.id), GenerationId(row.generationId), StaffId(row.authorStaffId), PostCategoryCode(row.categoryCode),
+            audienceFor(row.audienceKind, row.audienceGroup, positions), row.title, row.content, row.createdAt,
+            row.publishedAt, row.updatedAt, details, images)
+    }
 
-    private fun audienceFor(postId: Long, kind: String, group: String?): PostAudience = if (kind == "POSITIONS") {
-        AssignmentAudience(jdbc.query("SELECT position FROM post_audience_positions WHERE post_id = ? ORDER BY position", { rs, _ -> Position.valueOf(rs.getString(1)) }, postId).toSet())
-    } else GroupAudience(AudienceGroup.valueOf(requireNotNull(group)))
+    private fun loadAudiencePositions(postIds: List<Long>): Map<Long, Set<Position>> {
+        if (postIds.isEmpty()) return emptyMap()
+        val ids = postIds.distinct()
+        val placeholders = ids.joinToString(",") { "?" }
+        return jdbc.query(
+            "SELECT post_id, position FROM post_audience_positions WHERE post_id IN ($placeholders) ORDER BY post_id, position",
+            { rs, _ -> rs.getLong("post_id") to Position.valueOf(rs.getString("position")) }, *ids.toTypedArray(),
+        ).groupBy({ it.first }, { it.second }).mapValues { (_, values) -> values.toSet() }
+    }
+
+    private fun audienceFor(kind: String, group: String?, positions: Set<Position>): PostAudience =
+        if (kind == "POSITIONS") AssignmentAudience(positions) else GroupAudience(AudienceGroup.valueOf(requireNotNull(group)))
+
+    private inline fun <T> readPostQuery(block: () -> T): T = try {
+        block()
+    } catch (error: DataAccessException) {
+        when (error) {
+            is TransientDataAccessException, is RecoverableDataAccessException, is DataAccessResourceFailureException ->
+                throw PostQueryUnavailableException(error)
+            else -> throw PostQueryFailedException(error)
+        }
+    }
+
+    private data class PostListRow(val id: Long, val title: String, val categoryCode: String, val createdAt: Instant,
+        val deadlineDate: LocalDate?, val audienceKind: String, val audienceGroup: String?, val recipientCount: Long, val readCount: Long)
+
+    private data class PostRow(val id: Long, val generationId: Long, val authorStaffId: Long, val categoryCode: String,
+        val audienceKind: String, val audienceGroup: String?, val title: String, val content: String, val createdAt: Instant,
+        val publishedAt: Instant, val updatedAt: Instant, val deadlineDate: LocalDate?, val submissionUrl: String?, val submissionLinkText: String?)
 
     private fun loadImages(postId: Long): List<PostImageMetadata> = jdbc.query(
         """SELECT storage_key, original_filename, content_type, size_bytes, display_order
