@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @SpringBootTest(classes = [AdminAttendanceOverrideScoreTestApp::class], properties = [
@@ -45,7 +46,9 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             "INSERT INTO memberships(user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'PLAYER', 'PLAYER', now(), now()) RETURNING id",
             Long::class.java, user, generation,
         )!!)
-        val start = Instant.now().minusSeconds(4 * 3600)
+        // PostgreSQL은 마이크로초로 저장하므로 나노초 fixture를 DB 정밀도에 맞춘다.
+        val start = Instant.ofEpochSecond(Instant.now().minusSeconds(4 * 3600).epochSecond, 123_456_789)
+            .truncatedTo(ChronoUnit.MICROS)
         val end = start.plusSeconds(5 * 3600)
         val checkedInAt = start.plusSeconds(3 * 3600 + 60)
         val session = jdbc.queryForObject(
