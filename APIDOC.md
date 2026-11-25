@@ -214,6 +214,14 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | iOS Native | Native ID Token endpoint | Native ID Token + authorization code endpoint | Native ID Token endpoint |
 | Web | Browser authorization/callback | Browser authorization/form_post callback | Browser authorization/callback |
 
+### 어드민 세션 출석 목록
+
+`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance`는 Staff Bearer 인증을 요구한다. 선택 query `size`는 양수이며 기본 20이다. 선택 query `cursor`는 이전 응답의 `nextCursor`를 사용하며 해당 membershipId보다 큰 회원부터 조회한다. body와 cookie는 없다.
+
+`200` 응답은 `{ "items": [...], "nextCursor": null|number }`다. `items`의 각 항목은 `membershipId`, `userName`, nullable `position`, nullable `latestReportType`, nullable `latestReportReason`, nullable `checkedInAt`, nullable `earlyLeaveAt`, `status`, nullable `scoreDelta`, `badgeVerified`, nullable `badgeVerifiedAt`을 포함한다. 시각은 ISO-8601 UTC다. 지정 기수의 현재 PLAYER를 membershipId 오름차순으로 반환하며 출석 행이 없으면 실제 membershipId와 `UNDECIDED`, null 점수를 반환한다. 보고는 최신 제출 시각과 ID 순으로 선택하고 레거시 지각 종류는 `LATE`로 표시한다. 마감 전에는 예상 점수, 마감 후에는 저장된 확정 점수를 반환한다. 마감 행의 저장 점수가 없으면 기존 예상 점수 계산을 적용한다. 세션 상태·회원 목록·계산용 사전 보고는 같은 읽기 스냅샷에서 조회한다.
+
+추가 페이지가 있으면 `nextCursor`는 마지막 반환 항목의 membershipId이며, 마지막 페이지와 빈 페이지에서는 null이다. 정상 응답에 추가 header는 없다. 잘못된 형식의 query/path 또는 양수가 아닌 size는 `400`, 유효하지 않은 Staff 인증은 `401 STAFF_AUTHENTICATION_FAILED`, 기수에 속한 유효한 세션이 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`, 저장소 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`로 응답한다. size 검증 오류의 코드는 `INVALID_ATTENDANCE_REQUEST`다.
+
 ## API 목록
 
 | Method | Path | 설명 |
