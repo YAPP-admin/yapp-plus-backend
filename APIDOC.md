@@ -562,7 +562,7 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
 
 `postId`는 필수 정수 path parameter다. `Authorization: Bearer {accessToken}`이 필수이며 query parameter, body, cookie, 추가 요청 header는 없다. 성공 시 `200 OK`, `Content-Type: application/json`을 반환하며 전용 응답 header와 cookie는 없다.
 
-응답에는 `postId`, `type`(`SESSION`/`ASSIGNMENT`/`OPERATION`), `title`, Markdown 원문 `contentMarkdown`, 서울 날짜의 `createdDate`, `readCount`, 본인 읽음 여부 `read`, `assignment`, `images`를 포함한다. `ASSIGNMENT`의 `assignment`는 `deadlineDate`, 제출 대상 `positions`, 실제 `submissionUrl`, `submissionLinkText`를 모두 포함한다. 다른 유형은 `assignment: null`이다. `images`는 첨부가 없으면 빈 배열이며 각 항목의 `imageKey`, `filename`, `contentType`, `sizeBytes`, `displayOrder`, `readUrl`, `readUrlExpiresAt`을 `displayOrder` 오름차순으로 반환한다. `readCount`는 현재 이 글을 열람할 수 있는 읽음 처리자만 센다. GET은 읽음 기록을 생성하거나 변경하지 않는다.
+응답에는 `postId`, `type`(`SESSION`/`ASSIGNMENT`/`OPERATION`), `title`, 일반 TEXT 원문 `contentMarkdown`(기존 필드명 유지, Markdown/`post-image://` 해석 없음), 서울 날짜의 `createdDate`, `readCount`, 본인 읽음 여부 `read`, `assignment`, `images`를 포함한다. `ASSIGNMENT`의 `assignment`는 `deadlineDate`, 제출 대상 `positions`, 실제 `submissionUrl`, `submissionLinkText`를 모두 포함한다. 다른 유형은 `assignment: null`이다. `images`는 본문 최하단에 표시할 별도 첨부 이미지이며 본문을 파싱해서 배치하지 않는다. 첨부가 없으면 빈 배열이며 각 항목의 `imageKey`, `filename`, `contentType`, `sizeBytes`, `displayOrder`, `readUrl`, `readUrlExpiresAt`을 `displayOrder` 오름차순으로 반환한다. `readCount`는 현재 이 글을 열람할 수 있는 읽음 처리자만 센다. GET은 읽음 기록을 생성하거나 변경하지 않는다.
 
 권한 판정은 목록과 같다. 공지 내용·제출 링크·이미지 URL은 권한 확인 뒤에만 반환한다. DB 단일 조회 시작 시점의 권한과 읽음 상태를 사용한다. 모든 Membership의 탈퇴가 커밋된 뒤 시작한 새 조회는 차단되어 새 이미지 URL을 발급하지 않는다. 이미 발급된 presigned 이미지 URL은 탈퇴 직후에도 남은 만료 시간(발급 시점부터 최대 5분) 동안 사용될 수 있다. `readUrlExpiresAt`은 그 만료 시각이다.
 
@@ -594,7 +594,10 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
 }
 ```
 
-과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문의 이미지는 `post-image://{imageKey}`로 참조하며 서로 다른 key는 최대 20개다. 같은 key의 본문 반복 참조는 허용한다. 성공 응답은 `201 Created`와 `postId`다.
+과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문은 일반 TEXT이며 `contentMarkdown` 필드명은 호환을 위해 유지한다. `post-image://{imageKey}`를 포함한 문자열도 변환·참조 해석 없이 원문 그대로 저장한다. 이미지는 본문 참조 없이 `imageKeys`로 별도 첨부하고, 중복 없이 최대 20개를 받는다. `imageKeys` 요청 배열 순서대로 0부터 `displayOrder`를 저장하며 사용자·어드민 상세 `images`를 이 순서로 반환한다. 클라이언트는 TEXT 본문 최하단에 첨부 이미지를 순서대로 표시한다. 본문의 참조 문자열 유무·등장 순서는 첨부 목록과 관계없다. 성공 응답은 `201 Created`와 `postId`다.
+
+같은 `Idempotency-Key`에 동일 TEXT 본문·동일 `imageKeys` 순서로 재요청하면 기존 공지 ID를 반환한다. 배열 순서만 바뀌어도 다른 요청이므로 `409 POST_IDEMPOTENCY_CONFLICT`다. 기존 서버는 본문 참조 첫 등장 순서를 fingerprint에 사용했으므로 과거 요청 배열과 본문 등장 순서가 달랐던 키의 재사용은 새 정책에서 409가 될 수 있다. 이 경우 새 의미의 요청에는 새 키를 사용한다. 기존 저장 fingerprint·본문·이미지 순서는 재작성하지 않는다. 이미지가 없거나 기존 배열과 본문 순서가 같았던 요청의 재생은 유지한다.
+
 
 `ALL_USERS`는 현재 승인(`APPROVED`) Member 중 모든 Membership이 `WITHDRAWN`인 경우를 제외한 일반 사용자를 포함한다. Membership이 없는 승인 Member도 대상이다. 독립 Staff 계정은 제외한다. 발행 시 수신자와 표시용 기수·Position snapshot을 감사 자료로 저장한다. 게시 후 승인된 회원은 과거 `ALL_USERS` 공지도 읽을 수 있다.
 
@@ -608,7 +611,7 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
 
 `GET /api/admin/generations/{generationId}/posts/{postId}`
 
-일반 상세는 제목·Markdown·유형·audience·시각·현재 열람 가능한 수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
+일반 상세는 제목·일반 TEXT 원문(contentMarkdown)·유형·audience·시각·현재 열람 가능한 수신자/읽음 수·과제 정보와 이미지 metadata/단기 read URL을 반환한다. 개별 수신자 정보는 포함하지 않는다.
 
 ### 수신자·읽음 현황
 
@@ -631,6 +634,9 @@ TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 
   "imageKeys": ["existing-key", "new-key"]
 }
 ```
+
+수정 본문도 일반 TEXT 원문이며 이미지 참조를 넣을 필요가 없다. `imageKeys` 전체 배열을 새 순서로 전달하면 하단 첨부의 `displayOrder`를 그 순서로 다시 저장한다. 제외된 이미지는 기존 해제·정리 정책을 따르고 기존 첨부와 새 첨부의 소유자·업로드 상태·실제 파일 검증은 유지한다. 기존 공지 본문과 저장된 이미지 순서는 소급 변경하지 않는다.
+
 
 제목·본문·이미지만 수정한다. 제거한 이미지는 즉시 상세에서 제외하고 `DETACHED` 전환 시각으로부터 7일 뒤 정리 대상으로 만든다. `ATTACHED` 이미지는 자동 만료하지 않는다. 정리 작업 실행 주기는 삭제 기준이 아니며 각 객체의 `cleanupAfter`가 지난 미연결 객체만 삭제한다.
 공지를 수정해도 앱 푸시를 다시 보내지 않으며 이미 저장된 푸시 제목도 바꾸지 않는다.

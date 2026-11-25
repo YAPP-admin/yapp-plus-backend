@@ -92,6 +92,7 @@ data class Post(
     val categoryCode: PostCategoryCode,
     val audience: PostAudience,
     val title: String,
+    /** 호환을 위해 기존 필드명을 유지하며 값은 해석하지 않는 일반 텍스트다. */
     val contentMarkdown: String,
     val createdAt: Instant,
     val publishedAt: Instant,
@@ -114,7 +115,7 @@ data class Post(
             }
             else -> throw IllegalArgumentException("Unsupported post category: ${categoryCode.value}")
         }
-        validateImages(contentMarkdown, images)
+        validateImages(images)
     }
 
     fun update(
@@ -125,7 +126,7 @@ data class Post(
     ): Post {
         validateText(title, contentMarkdown)
         require(updatedAt >= this.updatedAt) { "Post updates must be chronological." }
-        validateImages(contentMarkdown, images)
+        validateImages(images)
         return copy(title = title, contentMarkdown = contentMarkdown, images = images, updatedAt = updatedAt)
     }
 
@@ -135,7 +136,7 @@ data class Post(
         require(contentMarkdown.isNotBlank()) { "Post content must not be blank." }
     }
 
-    private fun validateImages(contentMarkdown: String, images: List<PostImageMetadata>) {
+    private fun validateImages(images: List<PostImageMetadata>) {
         require(images.size <= MAX_IMAGE_COUNT) { "A post may contain at most $MAX_IMAGE_COUNT images." }
         require(images.map { it.displayOrder }.distinct().size == images.size) {
             "Post image display orders must not be duplicated."
@@ -143,16 +144,12 @@ data class Post(
         require(images.map { it.storageKey }.distinct().size == images.size) {
             "Post image storage keys must not be duplicated."
         }
-        val referencedKeys = IMAGE_REFERENCE.findAll(contentMarkdown).map { it.groupValues[1] }.toSet()
-        require(referencedKeys == images.map { it.storageKey }.toSet()) {
-            "Markdown image references and post images must match."
-        }
+
     }
 
     private companion object {
         const val MAX_TITLE_LENGTH = 200
         const val MAX_IMAGE_COUNT = 20
-        val IMAGE_REFERENCE = Regex("post-image://([A-Za-z0-9._/-]+)")
     }
 }
 
