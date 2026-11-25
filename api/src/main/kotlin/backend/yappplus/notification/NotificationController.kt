@@ -5,7 +5,7 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.notification.application.*
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
-import backend.yappplus.user.Position
+import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -23,14 +23,14 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 data class CreateNotificationRequest(val content: String, val targetRole: NotificationTargetRole,
-                                     val position: String, val scheduledAt: OffsetDateTime? = null)
+                                     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val position: AdminNotificationPosition, val scheduledAt: OffsetDateTime? = null)
 data class CreatedNotificationResponse(val id: Long, val status: NotificationStatus, val scheduledAt: Instant?)
 data class RegisterNotificationDeviceRequest(val platform: DevicePlatform, val registrationToken: String)
 data class NotificationHistoryItemResponse(
     val id: Long,
     val content: String,
     val targetRole: NotificationTargetRole,
-    val position: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val position: AdminNotificationPosition,
     val status: NotificationHistoryStatus,
     val referenceAt: Instant,
 )
@@ -46,25 +46,25 @@ class AdminNotificationController(
     @Value("\${yappplus.notification.send-enabled:false}") private val sendEnabled: Boolean,
 ) {
     @GetMapping
-    @Operation(summary = "알림 발송 이력 조회", description = "20건 고정 커서로 현재 원본 작업 상태를 조회한다. referenceAt은 처리 결과 기록 시각이며 FCM 호출·전달 시각이 아니다. 상태 전이 중 페이지 간 중복·일시적 누락이 가능하다.")
+    @Operation(summary = "알림 발송 이력 조회", description = "20건 고정 커서로 현재 원본 작업 상태를 조회한다. referenceAt은 처리 결과 기록 시각이며 FCM 호출·전달 시각이 아니다. 상태 전이 중 페이지 간 중복·일시적 누락이 가능하다. position은 필수 문자열 enum이며 전체 직군은 ALL, 개별 직군은 기존 8개 값을 반환한다.")
     @ApiResponses(ApiResponse(responseCode = "200"), ApiResponse(responseCode = "400", description = "INVALID_NOTIFICATION_HISTORY_CURSOR"),
         ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED"), ApiResponse(responseCode = "503", description = "NOTIFICATION_UNAVAILABLE"))
     fun history(@Parameter(description = "이전 응답의 nextCursor") @RequestParam(required = false) cursor: String?): NotificationHistoryPageResponse {
         val page = historyService.list(cursor)
         return NotificationHistoryPageResponse(
-            page.items.map { NotificationHistoryItemResponse(it.id, it.content, it.targetRole, it.position, it.status, it.referenceAt) },
+            page.items.map { NotificationHistoryItemResponse(it.id, it.content, it.targetRole, AdminNotificationPosition.valueOf(it.position), it.status, it.referenceAt) },
             page.nextCursor,
         )
     }
 
     @PostMapping
-    @Operation(summary = "알림 즉시·예약 발송 접수", description = "Idempotency-Key가 필수다. 발송 기능이 비활성화된 환경에서는 503을 반환한다.")
+    @Operation(summary = "알림 즉시·예약 발송 접수", description = "Idempotency-Key가 필수다. 발송 기능이 비활성화된 환경에서는 503을 반환한다. position은 모든 targetRole에서 ALL 또는 개별 직군 8개를 받는 필수 non-null 문자열 enum이다. 숫자 ordinal 및 문자열 외 타입은 허용하지 않는다.")
     @ApiResponses(ApiResponse(responseCode = "202"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "401"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun create(@RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long,
                @Parameter(required = true) @RequestHeader("Idempotency-Key") idempotencyKey: String,
                @RequestBody request: CreateNotificationRequest): ResponseEntity<CreatedNotificationResponse> {
         if (!sendEnabled) throw NotificationUnavailableException()
-        val position = request.position.takeUnless { it == "ALL" }?.let(Position::valueOf)
+        val position = request.position.toDomain()
         val created = service.create(CreateNotificationCommand(staffId, idempotencyKey, request.content,
             NotificationAudience(request.targetRole, position), request.scheduledAt?.toInstant()))
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(CreatedNotificationResponse(created.id, created.status, created.scheduledAt))

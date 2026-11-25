@@ -41,11 +41,14 @@ internal class NotificationHistoryAcceptanceTest @Autowired constructor(
             val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-history-http',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
             val at = Instant.parse("2026-11-02T10:00:00Z")
             try {
+                val positions=listOf("PM","DESIGN","ANDROID","IOS","MOBILE","WEB","SERVER","AI_NATIVE")
+                val expectedPositions=mutableMapOf<Long,String>()
                 val ids = (1..21).map { index ->
+                    val position=if(index==1 || index==21)null else positions[(index-2)%positions.size]
                     jdbc.queryForObject("""INSERT INTO notification_jobs
-                        (staff_id,idempotency_key,request_fingerprint,content,target_role,status,created_at)
-                        VALUES (?,?,?,'이력 알림','ALL_USERS','QUEUED',?) RETURNING id""".trimIndent(), Long::class.java,
-                        staff, "history-http-$index", "b".repeat(64), Timestamp.from(at))!!
+                        (staff_id,idempotency_key,request_fingerprint,content,target_role,status,created_at,target_position)
+                        VALUES (?,?,?,'이력 알림','ALL_USERS','QUEUED',?,?) RETURNING id""".trimIndent(), Long::class.java,
+                        staff, "history-http-$index", "b".repeat(64), Timestamp.from(at),position)!!.also { expectedPositions[it]=position?:"ALL" }
                 }
                 mvc.perform(get("/api/admin/notifications")).andExpect(status().isUnauthorized)
                 mvc.perform(get("/api/admin/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer user-token"))
@@ -59,10 +62,14 @@ internal class NotificationHistoryAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.items[0].position").value("ALL"))
                     .andExpect(jsonPath("$.items[0].referenceAt").value("2026-11-02T10:00:00Z"))
                     .andReturn()
+                val firstItems=mapper.readTree(first.response.contentAsString)["items"]
+                (0 until firstItems.size()).map{firstItems[it]["position"].asText()}.toSet() shouldBe (positions+"ALL").toSet()
+                (0 until firstItems.size()).forEach{index->val item=firstItems[index];item["position"].asText() shouldBe expectedPositions[item["id"].asLong()]}
                 val cursor = mapper.readTree(first.response.contentAsString).get("nextCursor").asText()
                 val second = mvc.perform(get("/api/admin/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
                     .param("cursor", cursor))
                     .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].position").value("ALL"))
                     .andExpect(jsonPath("$.items[0].id").value(ids.first()))
                     .andReturn()
                 mapper.readTree(second.response.contentAsString).get("nextCursor").isNull shouldBe true

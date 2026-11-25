@@ -905,4 +905,39 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_UNAVAILABLE")))
     }
 
+    test("운영진 알림 요청과 이력의 직군은 필수 non-null 9개 enum을 제공한다") {
+        val doc=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas=doc.path("components").path("schemas")
+        fun resolve(node:com.fasterxml.jackson.databind.JsonNode):com.fasterxml.jackson.databind.JsonNode {
+            val ref=node.path("\$ref").asText()
+            return if(ref.startsWith("#/components/schemas/"))schemas.path(ref.substringAfterLast('/'))else node
+        }
+        val values=setOf("ALL","PM","DESIGN","ANDROID","IOS","MOBILE","WEB","SERVER","AI_NATIVE")
+        listOf("CreateNotificationRequest","NotificationHistoryItemResponse").forEach{name->
+            val dto=schemas.path(name)
+            check("position" in dto.path("required").map{it.asText()}) { "$name.position must be required" }
+            val property=dto.path("properties").path("position")
+            val position=resolve(property)
+            check(position.path("enum").map{it.asText()}.toSet()==values) { "$name $position" }
+            check(position.path("type").asText()=="string") { "$name $position" }
+            check(!property.path("nullable").asBoolean() && !position.path("nullable").asBoolean())
+            check(!property.toString().contains("\"null\"") && !position.toString().contains("\"null\""))
+        }
+        fun enumValues(node:com.fasterxml.jackson.databind.JsonNode):Set<String> {
+            val resolved=resolve(node)
+            return resolved.path("enum").filter{it.isTextual}.map{it.asText()}.toSet()+
+                listOf("oneOf","anyOf","allOf").flatMap{kind->resolved.path(kind).flatMap{enumValues(it)}}
+        }
+        val memberPosition=schemas.path("AdminMemberUpdateRequest").path("properties").path("position")
+        check(enumValues(memberPosition)==values-"ALL") { memberPosition.toString() }
+        val path=doc.path("paths").path("/api/admin/notifications")
+        val post=path.path("post");val get=path.path("get")
+        check(post.path("responses").has("202") && get.path("responses").has("200"))
+        check(post.path("parameters").any{it.path("name").asText()=="Idempotency-Key" && it.path("required").asBoolean()})
+        val scheduled=schemas.path("CreateNotificationRequest").path("properties").path("scheduledAt")
+        check("scheduledAt" !in schemas.path("CreateNotificationRequest").path("required").map{it.asText()})
+        check(scheduled.path("nullable").asBoolean() || scheduled.toString().contains("\"null\""))
+        check(get.path("parameters").any{it.path("name").asText()=="cursor" && !it.path("required").asBoolean()})
+    }
+
 })
