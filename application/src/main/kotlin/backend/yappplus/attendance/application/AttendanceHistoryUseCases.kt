@@ -3,6 +3,7 @@ package backend.yappplus.attendance.application
 import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.AttendanceScore
+import backend.yappplus.attendance.AttendanceScorePolicyVersion
 import backend.yappplus.attendance.AttendanceScoreInput
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.UserId
@@ -40,6 +41,7 @@ data class AttendanceHistoryRow(
     val earlyLeaveAt: Instant?,
     val photoStatus: String?,
     val photoSelected: Boolean?,
+    val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
 )
 
 data class AttendanceHistoryQueryResult(
@@ -76,6 +78,7 @@ class AttendanceHistoryService(
                         AttendanceScoreInput(
                             row.startsAt, row.endsAt, row.presenceStatus, row.checkedInAt,
                             row.earlyLeaveAt, closed = row.closed, staffOverrideStatus = row.staffOverrideStatus,
+                            staffOverridePolicyVersion = row.staffOverridePolicyVersion,
                         ),
                     ),
                     if (row.sessionType == SessionType.REGULAR) null else when {

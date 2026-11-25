@@ -3,12 +3,16 @@ package backend.yappplus.attendance
 import java.time.Duration
 import java.time.Instant
 
-/** A report is eligible only when it preceded the actual event recorded by the server. */
+/** Reports precede the actual event; selected Staff policy without an actual event uses the session start. */
 data class AttendanceReportTimes(
     val late: Instant? = null,
     val earlyLeave: Instant? = null,
     val absent: Instant? = null,
 )
+
+enum class AttendanceScorePolicyVersion(val value: Int) {
+    LEGACY(1), STAFF_SELECTED_STATUS(2),
+}
 
 data class AttendanceScoreInput(
     val startsAt: Instant,
@@ -19,6 +23,7 @@ data class AttendanceScoreInput(
     val reports: AttendanceReportTimes = AttendanceReportTimes(),
     val closed: Boolean = false,
     val staffOverrideStatus: AttendancePresenceStatus? = null,
+    val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
 ) {
     init {
         require(endsAt.isAfter(startsAt)) { "Session end must be after start." }
@@ -57,6 +62,9 @@ object AttendanceScore {
     fun result(input: AttendanceScoreInput): AttendanceScoreResult = evaluate(input).result
 
     fun evaluate(input: AttendanceScoreInput): AttendanceScoreEvaluation {
+        if (input.staffOverrideStatus != null && input.staffOverridePolicyVersion == AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS) {
+            return evaluateSelectedStaffStatus(input)
+        }
         val status = input.staffOverrideStatus ?: input.status
         if (status == AttendancePresenceStatus.EXCUSED_ABSENCE) return evaluated(0, 1, 0, 0, 0)
         if (status == AttendancePresenceStatus.ABSENT || (input.closed && status == AttendancePresenceStatus.UNDECIDED)) {
@@ -106,6 +114,32 @@ object AttendanceScore {
             if (earlyIncident) 1 else 0,
             incidents,
         )
+    }
+
+    private fun evaluateSelectedStaffStatus(input: AttendanceScoreInput): AttendanceScoreEvaluation = when (val status = requireNotNull(input.staffOverrideStatus)) {
+        AttendancePresenceStatus.PRESENT, AttendancePresenceStatus.EXCUSED_ABSENCE -> evaluated(0, 1, 0, 0, 0)
+        AttendancePresenceStatus.UNDECIDED -> if (input.closed) selectedAbsence(input) else evaluated(null, 0, 0, 0, 0)
+        AttendancePresenceStatus.ABSENT -> selectedAbsence(input)
+        else -> {
+            val late = status == AttendancePresenceStatus.LATE_ONE_HOUR || status == AttendancePresenceStatus.LATE_THREE_HOUR
+            val actual = if (late) input.checkedInAt else input.earlyLeaveAt
+            val report = if (late) input.reports.late else input.reports.earlyLeave
+            val reported = report?.isBefore(actual ?: input.startsAt) == true
+            val duration = when (status) {
+                AttendancePresenceStatus.LATE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR -> ONE_HOUR
+                AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR -> THREE_HOURS
+                AttendancePresenceStatus.EARLY_LEAVE -> actual?.let { Duration.between(it, input.endsAt).coerceIn(ONE_MINUTE, THREE_HOURS) } ?: ONE_HOUR
+                else -> error("Unsupported selected attendance status.")
+            }
+            val delta = incident(duration, reported)
+            evaluated(delta, 1, if (late) 1 else 0, 0, if (late) 0 else 1,
+                listOf(AttendanceScoreIncident(if (late) AttendanceScoreIncidentType.LATE else AttendanceScoreIncidentType.EARLY_LEAVE, delta)))
+        }
+    }
+
+    private fun selectedAbsence(input: AttendanceScoreInput): AttendanceScoreEvaluation {
+        val delta = absence(input)
+        return evaluated(delta, 0, 0, 1, 0, listOf(AttendanceScoreIncident(AttendanceScoreIncidentType.ABSENT, delta)))
     }
 
     private fun evaluated(delta: Int?, attendance: Int, late: Int, absent: Int, earlyLeave: Int,

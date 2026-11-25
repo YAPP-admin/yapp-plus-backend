@@ -74,8 +74,8 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe 0
             }
             attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.LATE_THREE_HOUR, "지각 정정", null, null, staff)
-            then("3시간 초과 실제 도착과 보존된 한 시간 조퇴를 모두 감점한다") {
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -24
+            then("운영진이 선택한 세 시간 지각만 감점한다") {
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -14
             }
             then("긴 조퇴 상태를 현재와 감사 이력에 저장하고 마감 뒤 선택 구간을 재계산한다") {
                 attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, "한 시간 구간", null, null, staff)
@@ -83,10 +83,10 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
                     it.status shouldBe AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR
                     it.checkedInAt shouldBe checkedInAt
                     it.earlyLeaveAt shouldBe end.minusSeconds(3600)
-                    it.scoreDelta shouldBe -24
+                    it.scoreDelta shouldBe -10
                 }
                 attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR, "세 시간 구간", null, null, staff)
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe -28
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe -14
                 jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_ONE_HOUR"
                 attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.PRESENT, "현장 확인", null, null, staff)
                 jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_THREE_HOUR"

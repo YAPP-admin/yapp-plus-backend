@@ -72,36 +72,34 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
                     .contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.start.plusSeconds(60)}","earlyLeaveAt":"$left"}"""))
                     .andExpect(status().isOk)
                 mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].scoreDelta").value(-14))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].scoreDelta").value(-4))
                     .andExpect(jsonPath("$.items[0].earlyLeaveAt").value(left.toString()))
                 mvc.perform(post("${fixture.path}/close").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
                 fun assertSummaries(score: Int, earlyDelta: Int) {
                     mvc.perform(get("/api/attendance-scores/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.userToken}"))
                         .andExpect(status().isOk).andExpect(jsonPath("$.totalScore").value(score))
-                        .andExpect(jsonPath("$.attendanceCount").value(1)).andExpect(jsonPath("$.lateCount").value(1))
+                        .andExpect(jsonPath("$.attendanceCount").value(1)).andExpect(jsonPath("$.lateCount").value(0))
                         .andExpect(jsonPath("$.earlyLeaveCount").value(1)).andExpect(jsonPath("$.absentCount").value(0))
                     mvc.perform(get("/api/attendance-history").header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.userToken}"))
                         .andExpect(status().isOk).andExpect(jsonPath("$.items[0].attendanceStatus").value("EARLY_LEAVE"))
                     mvc.perform(get("/api/admin/generations/${fixture.generation}/attendance-statistics").header(HttpHeaders.AUTHORIZATION, auth))
                         .andExpect(status().isOk).andExpect(jsonPath("$.items[0].totalScore").value(score))
-                        .andExpect(jsonPath("$.items[0].lateCount").value(1)).andExpect(jsonPath("$.items[0].earlyLeaveCount").value(1))
+                        .andExpect(jsonPath("$.items[0].lateCount").value(0)).andExpect(jsonPath("$.items[0].earlyLeaveCount").value(1))
                     mvc.perform(get("/api/admin/generations/${fixture.generation}/memberships/${fixture.membership}/attendance-statistics").header(HttpHeaders.AUTHORIZATION, auth))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.deductions.length()").value(2))
-                        .andExpect(jsonPath("$.deductions[0].status").value("LATE"))
-                        .andExpect(jsonPath("$.deductions[0].delta").value(-10))
-                        .andExpect(jsonPath("$.deductions[1].status").value("EARLY_LEAVE"))
-                        .andExpect(jsonPath("$.deductions[1].delta").value(earlyDelta))
+                        .andExpect(status().isOk).andExpect(jsonPath("$.deductions.length()").value(1))
+                        .andExpect(jsonPath("$.deductions[0].status").value("EARLY_LEAVE"))
+                        .andExpect(jsonPath("$.deductions[0].delta").value(earlyDelta))
                 }
-                assertSummaries(86, -4)
+                assertSummaries(96, -4)
                 mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
                     .contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_THREE_HOUR"}"""))
                     .andExpect(status().isOk)
                 mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
                     .andExpect(jsonPath("$.items[0].status").value("EARLY_LEAVE_THREE_HOUR"))
-                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-18))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-8))
                     .andExpect(jsonPath("$.items[0].checkedInAt").value(fixture.start.plusSeconds(60).toString()))
                     .andExpect(jsonPath("$.items[0].earlyLeaveAt").value(left.toString()))
-                assertSummaries(82, -8)
+                assertSummaries(92, -8)
                 jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories ORDER BY id DESC LIMIT 1", String::class.java) shouldBe "EARLY_LEAVE_ONE_HOUR"
                 mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
                     .contentType(MediaType.APPLICATION_JSON).content("""{"status":"PRESENT"}"""))
@@ -111,7 +109,7 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.items[0].scoreDelta").value(0))
             } finally { fixture.close() }
         }
-        then("시각 누락·역전과 다른 기수·소속 요청은 상태 및 감사 이력을 부분 저장하지 않는다") {
+        then("제공 시각 범위·역전과 다른 기수·소속 요청은 상태 및 감사 이력을 부분 저장하지 않는다") {
             val fixture = EarlyLeaveHttpFixture(jdbc, staffAuth)
             try {
                 val path = "${fixture.path}/${fixture.membership}"
@@ -119,8 +117,8 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
                 mvc.perform(patch(path).contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_ONE_HOUR"}"""))
                     .andExpect(status().isUnauthorized)
                 listOf(
-                    """{"status":"EARLY_LEAVE_ONE_HOUR"}""",
-                    """{"status":"EARLY_LEAVE_THREE_HOUR","checkedInAt":"${fixture.start}"}""",
+                    """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.end}"}""",
+                    """{"status":"EARLY_LEAVE_THREE_HOUR","earlyLeaveAt":"${fixture.start}"}""",
                     """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.start.plusSeconds(120)}","earlyLeaveAt":"${fixture.start.plusSeconds(60)}"}""",
                 ).forEach { body ->
                     mvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content(body))
