@@ -498,6 +498,27 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("운영진 공지 목록·상세·수정의 정상 DTO와 안전한 조회 오류가 OpenAPI에 공존한다") {
+        val document=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas=document.path("components").path("schemas")
+        check(schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
+            .containsAll(listOf("POST_QUERY_UNAVAILABLE","POST_QUERY_FAILED")))
+        listOf(Triple("/api/admin/generations/{generationId}/posts","get","AdminPostListResponse"),
+            Triple("/api/admin/generations/{generationId}/posts/{postId}","get","AdminPostDetailResponse"),
+            Triple("/api/admin/generations/{generationId}/posts/{postId}","patch","AdminPostDetailResponse")).forEach { (path,method,model) ->
+            val operation=document.path("paths").path(path).path(method)
+            check(operation.path("responses").path("200").path("content").path("application/json").path("schema").path("\$ref").asText()=="#/components/schemas/$model")
+            check(operation.path("responses").path("500").path("description").asText().contains("POST_QUERY_FAILED"))
+            check(operation.path("responses").path("503").path("description").asText().contains("POST_QUERY_UNAVAILABLE"))
+            listOf("500","503").forEach { code ->
+                check(operation.path("responses").path(code).path("content").path("application/json").path("schema").path("\$ref").asText()=="#/components/schemas/ErrorResponse")
+            }
+            check(!operation.path("responses").path("503").path("headers").has("Retry-After"))
+        }
+        check(document.path("paths").path("/api/admin/generations/{generationId}/posts/{postId}").path("patch")
+            .path("responses").path("503").path("description").asText().contains("POST_IMAGE_STORAGE_FAILED"))
+    }
+
     test("공지 읽음 처리 OpenAPI는 204 무본문과 인증·권한 오류를 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val operation = document.path("paths").path("/api/posts/{postId}/read").path("put")

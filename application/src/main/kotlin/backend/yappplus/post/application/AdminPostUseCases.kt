@@ -460,3 +460,7 @@ class PostImageStorageException(message: String, cause: Throwable? = null) : Run
 class PostIdempotencyConflictException : RuntimeException("The Idempotency-Key was already used with a different request.")
 class InvalidCursorException : RuntimeException("The cursor is invalid.")
 class EmptyPostAudienceException : RuntimeException("The post audience is empty.")
+
+/** 공지 조회 포트가 일시적인 DB 리소스 장애를 안전하게 전달한다. */
+class PostQueryUnavailableException(cause: Throwable) : RuntimeException("Post query is temporarily unavailable.", cause)
+class PostQueryFailedException(cause: Throwable) : RuntimeException("Post query could not be completed.", cause)

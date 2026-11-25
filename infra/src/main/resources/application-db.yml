@@ -4,6 +4,7 @@ spring:
       data-source-properties:
         prepareThreshold: 0
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
   flyway:

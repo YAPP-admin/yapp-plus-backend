@@ -11,6 +11,8 @@ import backend.yappplus.post.application.CreateAdminPostCommand
 import backend.yappplus.post.application.EmptyPostAudienceException
 import backend.yappplus.post.application.InvalidCursorException
 import backend.yappplus.post.application.InvalidPostImageException
+import backend.yappplus.post.application.PostQueryUnavailableException
+import backend.yappplus.post.application.PostQueryFailedException
 import backend.yappplus.post.application.PostIdempotencyConflictException
 import backend.yappplus.post.application.PostGenerationNotFoundException
 import backend.yappplus.post.application.PostImageStorageException
@@ -196,6 +198,9 @@ internal class AdminPostController(private val service: AdminPostService) {
 
     @GetMapping("/posts")
     @Operation(summary = "공지 목록 조회", description = "20개 고정 크기로 최신 공지를 cursor 조회한다. 수신자·읽음 수는 현재 열람 가능한 회원 기준이다.")
+    @ApiResponses(ApiResponse(responseCode = "200", description = "공지 조회 성공"),
+        ApiResponse(responseCode = "500", description = "POST_QUERY_FAILED: 공지 조회 처리 실패"),
+        ApiResponse(responseCode = "503", description = "POST_QUERY_UNAVAILABLE: 공지 조회 리소스 일시 장애"))
     fun list(
         @PathVariable generationId: Long,
         @RequestParam(defaultValue = "ALL") type: String,
@@ -213,6 +218,9 @@ internal class AdminPostController(private val service: AdminPostService) {
 
     @GetMapping("/posts/{postId}")
     @Operation(summary = "공지 일반 상세 조회", description = "수신자·읽음 수는 현재 열람 가능한 회원 기준이다.")
+    @ApiResponses(ApiResponse(responseCode = "200", description = "공지 조회 성공"),
+        ApiResponse(responseCode = "500", description = "POST_QUERY_FAILED: 공지 조회 처리 실패"),
+        ApiResponse(responseCode = "503", description = "POST_QUERY_UNAVAILABLE: 공지 조회 리소스 일시 장애"))
     fun detail(@PathVariable generationId: Long, @PathVariable postId: Long): AdminPostDetailResponse =
         service.findDetail(generationId, postId).toResponse(service)
 
@@ -231,6 +239,9 @@ internal class AdminPostController(private val service: AdminPostService) {
 
     @PatchMapping("/posts/{postId}")
     @Operation(summary = "공지 제목·본문·이미지 수정", description = "수정 때 앱 푸시를 다시 보내지 않고 최초 발행 푸시 제목도 바꾸지 않는다.")
+    @ApiResponses(ApiResponse(responseCode = "200", description = "공지 조회 성공"),
+        ApiResponse(responseCode = "500", description = "POST_QUERY_FAILED: 공지 조회 처리 실패"),
+        ApiResponse(responseCode = "503", description = "POST_QUERY_UNAVAILABLE: 공지 조회 리소스 일시 장애"))
     fun update(
         @PathVariable generationId: Long,
         @PathVariable postId: Long,
@@ -252,6 +263,14 @@ internal class AdminPostController(private val service: AdminPostService) {
         service.delete(generationId, postId, actorStaffId)
         return ResponseEntity.noContent().build()
     }
+
+    @ExceptionHandler(PostQueryUnavailableException::class)
+    fun queryUnavailable(): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .body(ErrorResponse("POST_QUERY_UNAVAILABLE", "공지 조회를 일시적으로 처리할 수 없습니다."))
+
+    @ExceptionHandler(PostQueryFailedException::class)
+    fun queryFailed(): ResponseEntity<ErrorResponse> = ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(ErrorResponse("POST_QUERY_FAILED", "공지 조회 처리 중 오류가 발생했습니다."))
 
     @ExceptionHandler(AdminPostNotFoundException::class)
     fun notFound(exception: AdminPostNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("POST_NOT_FOUND", exception.message))
