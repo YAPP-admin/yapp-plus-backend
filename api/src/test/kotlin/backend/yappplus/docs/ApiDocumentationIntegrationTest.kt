@@ -1128,4 +1128,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(!profile.path("403").toString().contains("MEMBER_APPROVAL_REQUIRED"))
     }
 
+    test("STAFF 정정 시각은 선택이며 단일 상태와 실제 시각 없는 보고 기준을 OpenAPI에 명시한다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
+        check("status" in request.path("required").map { it.asText() })
+        listOf("checkedInAt", "earlyLeaveAt").forEach { name ->
+            check(name !in request.path("required").map { it.asText() })
+            check(request.path("properties").path(name).path("description").asText().contains("선택"))
+        }
+        val path = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("patch")
+        check(path.path("description").asText().contains("상태만 정정"))
+        check(path.path("description").asText().contains("한 종류"))
+        check(path.path("responses").has("200"))
+        check(path.path("responses").path("400").path("description").asText().contains("INVALID_ATTENDANCE_REQUEST"))
+        check(path.path("responses").path("503").path("description").asText().contains("ATTENDANCE_UNAVAILABLE"))
+        check(doc.path("paths").path("/api/sessions/current-week").path("get").path("description").asText().contains("결석·공결"))
+    }
+
 })

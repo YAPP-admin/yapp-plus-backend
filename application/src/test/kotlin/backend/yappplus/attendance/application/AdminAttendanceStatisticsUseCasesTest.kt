@@ -73,4 +73,25 @@ class AdminAttendanceStatisticsUseCasesTest : BehaviorSpec({
             }
         }
     }
+    given("기존 마감과 새 수동 정정이 섞인 기수") {
+        then("각 저장 버전으로 감점과 사건 횟수를 복원하고 저장 합계 검사를 유지한다") {
+            val legacy = AttendanceScoreInput(start, end, AttendancePresenceStatus.LATE_ONE_HOUR,
+                start.plusSeconds(10801), end.minusSeconds(60), closed = true,
+                staffOverrideStatus = AttendancePresenceStatus.LATE_ONE_HOUR)
+            val selected = legacy.copy(staffOverridePolicyVersion = backend.yappplus.attendance.AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS)
+            val snapshot = AdminConfirmedAttendanceSnapshot(true, listOf(
+                AdminConfirmedAttendanceSession(1, "기존 복합", start, legacy, -24),
+                AdminConfirmedAttendanceSession(2, "새 단독", start, selected, -10)))
+            AdminConfirmedAttendanceCalculator.calculate(snapshot).let {
+                it.totalScore shouldBe 66
+                it.lateCount shouldBe 2
+                it.earlyLeaveCount shouldBe 1
+                it.deductions.size shouldBe 3
+            }
+            shouldThrow<AttendanceScoreInconsistentException> {
+                AdminConfirmedAttendanceCalculator.calculate(snapshot.copy(sessions = listOf(
+                    AdminConfirmedAttendanceSession(2, "불일치", start, selected, -24))))
+            }
+        }
+    }
 })

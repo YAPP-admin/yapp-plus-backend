@@ -59,15 +59,15 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
             admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
                 AttendancePresenceStatus.LATE_ONE_HOUR, "시각 확인", Instant.parse("2026-10-17T05:01:00Z"),
                 Instant.parse("2026-10-17T05:59:59Z"), StaffId(fixture.staffId))
-            then("수동 상태와 두 사건 점수·횟수를 함께 조회한다") {
+            then("새 수동 상태의 지각만 집계하고 보존된 조퇴 시각은 추가 감점하지 않는다") {
                 val result = service.getMine(UserId(fixture.userId))
-                result.totalScore shouldBe 76
+                result.totalScore shouldBe 90
                 result.attendanceCount shouldBe 1
                 result.lateCount shouldBe 1
-                result.earlyLeaveCount shouldBe 1
+                result.earlyLeaveCount shouldBe 0
                 result.absentCount shouldBe 0
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?",
-                    Int::class.java, fixture.sessionId, fixture.membershipId) shouldBe -24
+                    Int::class.java, fixture.sessionId, fixture.membershipId) shouldBe -10
             }
         }
 

@@ -309,7 +309,13 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 이 상세 GET의 오류는 미인증·앱 토큰·무효 Staff 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
 
-사건 기록 저장에 실패하면 원본 출결·보고·TEAM 판단·명찰 변경도 같은 트랜잭션에서 취소된다. 이 저장소 실패에 한해 기존 `POST /api/attendance-reports`, `POST /api/attendance-verifications`, 운영진 출결 정정 `PATCH .../attendance/{membershipId}`, 명찰 `PATCH .../attendance/{membershipId}/badge`, TEAM 사진 판단 `POST .../team-attendance-photos/{photoId}/decision`은 `503 ATTENDANCE_UNAVAILABLE`을 반환한다. 기존 정상 결과와 비즈니스 오류 상태는 유지한다.
+사건 기록 저장에 실패하면 원본 출결·보고·TEAM 판단·명찰 변경도 같은 트랜잭션에서 취소된다. 이 저장소 실패에 한해 기존 `POST /api/attendance-reports`, `POST /api/attendance-verifications`, 운영진 출결 정정 `PATCH .../attendance/{membershipId}`는 기존 `200` 빈 본문을 유지한다. `status`는 `UNDECIDED|PRESENT|LATE_ONE_HOUR|LATE_THREE_HOUR|EARLY_LEAVE|EARLY_LEAVE_ONE_HOUR|EARLY_LEAVE_THREE_HOUR|ABSENT|EXCUSED_ABSENCE`다. JSON `{ "status", "reason?", "checkedInAt?", "earlyLeaveAt?" }`에서 실제 시각은 모두 선택이며, null·생략은 기존 시각과 인증 방법을 유지한다. 서버는 현재 시각이나 구간 역산으로 실제 도착·퇴장 시각을 만들지 않는다. 제공된 시각은 기존 세션 범위·적용 사건의 시간 순서를 검증하며 잘못된 값, 공결 사유 누락, 마감 후 UNDECIDED는 `400 INVALID_ATTENDANCE_REQUEST`다.
+
+새 STAFF 정정은 **선택한 상태 한 종류만** 반영한다. PRESENT·공결은 0점/출석 1회, 지각 또는 조퇴의 ONE_HOUR는 일반 -4/무단 -10점, THREE_HOUR는 일반 -8/무단 -14점이다. 실제 시각이 선택 구간과 달라도 선택 구간이 우선하고, 보존된 다른 사건은 추가 감점하지 않는다. 지각·조퇴는 같은 종류의 최신 보고가 실제 사건 시각보다 엄격히 앞서면 일반 감점이며, 그 실제 시각이 없으면 세션 시작보다 엄격히 앞선 보고만 인정한다. 다른 종류 보고는 대신하지 않는다. ABSENT는 시작 48시간 전까지의 결석 보고가 있으면 -12점, 아니면 -20점이며 결석 1회만 센다. 기존 EARLY_LEAVE 별칭은 실제 퇴장 시각이 없으면 1시간, 있으면 기존 실제 조퇴 구간(최소 1분·최대 3시간)이다. 일반 앱 자동 인증의 지각·조퇴 합산과 3시간 초과 결석 정책은 유지한다.
+
+기존 기록은 내부 규칙 버전 1로 기존 감점·복합 사건을 보존하며 일괄 재계산하지 않는다. 새 STAFF 정정만 버전 2로 전환하고, 이전 상태·실제 시각·규칙 버전은 감사 이력에 남긴다. 마감 전 `scoreDelta`는 예상값이고 마감 후 새 정정은 같은 트랜잭션에서 해당 기록의 확정 점수와 이력을 갱신한다. 기존 확정 점수와 조회 재평가의 일치 검사는 유지한다. 규칙 버전은 공개 응답 필드로 추가하지 않는다. 마감 전 UNDECIDED reset의 기존 원시각 초기화 및 앱 쓰기 경계는 변경하지 않으며, 기존 override가 남는 경계는 별도 후속 사항이다. 이후 TEAM 승인과 앱 인증은 확정된 STAFF 상태를 덮어쓰지 않는다. 사용자 히스토리의 조퇴 표시는 EARLY_LEAVE, 감점 사건 종류도 EARLY_LEAVE다.
+
+홈 `GET /api/sessions/current-week`는 PLAYER 자격을 먼저 검사하고 STAFF가 출석·지각·조퇴로 확정하면 실제 인증 시각 없이도 CHECKED_IN을 반환한다. STAFF가 결석·공결로 확정하면 보존된 실제 시각과 무관하게 NOT_OPEN으로 추가 인증을 억제한다. UNDECIDED와 STAFF 정정 없음의 기존 체크인·팀 심사 대기·인증 시간창 순서는 유지한다.
 
 ### 출결 보고·점수·TEAM 사진 계약
 
@@ -460,17 +466,17 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 }
 ```
 
-`attendanceStatus`는 현재 기수 자격 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 대기 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
+`attendanceStatus`는 현재 기수 자격 → 운영진의 최종 인정·결석·공결 상태 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 대기 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
 
 | 값 | 의미 |
 | --- | --- |
 | `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
-| `NOT_OPEN` | 현재 기수 `PLAYER`이며 미인증이고, 세션 시작 20분 전보다 이르거나 세션 종료 시각 이후 |
+| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증이며 세션 시작 20분 전보다 이르거나 종료 시각 이후 |
 | `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
-| `CHECKED_IN` | 현재 기수 `PLAYER`의 해당 세션·소속에 현재 `checked_in_at`이 있음. 시간창보다 우선하며 종료 후에도 유지 |
+| `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·공결은 제외하고 종료 후에도 유지 |
 | `PENDING_APPROVAL` | TEAM에서 본인이 참석자로 선택된 유효한 최종 제출 사진이 `PENDING`이고 개인 STAFF 정정이 없음. 시간창보다 우선하며 종료 후에도 유지 |
 
-TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 승인 등으로 현재 체크인 기록이 생성된 뒤 반영된다. STAFF 정정의 현재 기록을 따르고, 시각이 제거된 경우 과거 감사 이력으로 완료를 복원하지 않는다. 자동 지각·결석 판정이어도 인증 시각이 남아 있으면 `CHECKED_IN`이다. 현재 PLAYER가 아니면 인증 이력보다 `NOT_ELIGIBLE`이 우선한다. 사진의 `PENDING`은 사진 한 건의 심사 상태이고 `PENDING_APPROVAL`은 선택된 사용자별 UI 상태다. 업로드 URL 발급·S3 업로드만 완료한 경우나 미선택자, 거절·교체·삭제된 사진은 대기 근거가 아니다. 제출 당시 회원 명단을 기준으로 하며, 현재 팀 이동으로 아직 심사 중인 제출 명단을 무효화하지 않는다. 승인으로 현재 체크인이 생성되면 `CHECKED_IN`으로 전환한다. `REGULAR`에서는 공통 enum에 값이 있어도 `PENDING_APPROVAL`을 반환하지 않는다. 개인 STAFF 정정과 현재 체크인은 대기보다 우선한다. OpenAPI로 코드를 생성하는 클라이언트는 enum에 `CHECKED_IN`과 `PENDING_APPROVAL`을 반영해야 한다.
+TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 승인 등으로 현재 체크인 기록이 생성된 뒤 반영된다. STAFF 정정의 현재 최종 상태를 따르며, 출석 계열 인정은 실제 시각 없이도 완료다. 과거 감사 이력만으로 완료를 복원하지 않는다. 자동 지각·결석 판정이어도 인증 시각이 남아 있으면 `CHECKED_IN`이다. 현재 PLAYER가 아니면 인증 이력보다 `NOT_ELIGIBLE`이 우선한다. 사진의 `PENDING`은 사진 한 건의 심사 상태이고 `PENDING_APPROVAL`은 선택된 사용자별 UI 상태다. 업로드 URL 발급·S3 업로드만 완료한 경우나 미선택자, 거절·교체·삭제된 사진은 대기 근거가 아니다. 제출 당시 회원 명단을 기준으로 하며, 현재 팀 이동으로 아직 심사 중인 제출 명단을 무효화하지 않는다. 승인으로 현재 체크인이 생성되면 `CHECKED_IN`으로 전환한다. `REGULAR`에서는 공통 enum에 값이 있어도 `PENDING_APPROVAL`을 반환하지 않는다. 개인 STAFF 정정과 현재 체크인은 대기보다 우선한다. OpenAPI로 코드를 생성하는 클라이언트는 enum에 `CHECKED_IN`과 `PENDING_APPROVAL`을 반영해야 한다.
 
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token

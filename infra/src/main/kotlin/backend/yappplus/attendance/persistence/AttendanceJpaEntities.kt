@@ -60,6 +60,9 @@ internal class AttendanceRecordJpaEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long? = null,
+
+    @Column(name = "staff_override_policy_version", nullable = false)
+    var staffOverridePolicyVersion: Short = 1,
 )
 
 @Entity
@@ -129,6 +132,13 @@ internal class AttendanceRecordHistoryJpaEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long? = null,
+
+    @Column(name = "staff_override_policy_version", nullable = false, updatable = false)
+    var staffOverridePolicyVersion: Short = 1,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "staff_override_status", length = 30, updatable = false)
+    var staffOverrideStatus: AttendancePresenceStatus? = null,
 )
 
 @Entity
