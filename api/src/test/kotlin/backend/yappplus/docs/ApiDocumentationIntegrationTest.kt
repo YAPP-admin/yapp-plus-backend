@@ -765,12 +765,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("PENDING_APPROVAL" in description && "TEAM" in description && "선택" in description)
     }
 
-    test("사전 보고의 시작 전 접수와 마감 거절 및 결석 48시간 기준을 OpenAPI에 명시한다") {
+    test("홈과 같은 보고 대상 및 시작 전 접수·마감 거절·결석 48시간 기준을 OpenAPI에 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val report = document.path("paths").path("/api/attendance-reports").path("post")
         val description = report.path("description").asText()
-        listOf("세션 시작 시각보다 이전", "출석 미마감", "시작 정각", "48시간", "종료 후에만").forEach { check(it in description) }
+        listOf("GET /api/sessions/current-week", "진행 중·예정·종료", "세션 시작 시각보다 이전", "출석 미마감", "시작 정각", "48시간", "다음 세션으로 건너뛰지 않는다").forEach { check(it in description) }
         check("ATTENDANCE_REPORT_UNAVAILABLE" in report.path("responses").path("409").path("description").asText())
+        check("ATTENDANCE_REPORT_NOT_ELIGIBLE" in report.path("responses").path("403").path("description").asText())
+        check("ATTENDANCE_SESSION_NOT_FOUND" in report.path("responses").path("404").path("description").asText())
     }
 
     test("세션 생성과 수정의 전역 비활성 503 및 오류 코드를 OpenAPI에서 제거한다") {
