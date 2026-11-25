@@ -53,9 +53,9 @@ internal fun devCascadeEnabled(environment: String?, flag: String?): Boolean {
 }
 
 internal fun verifyDevCascadeActions(connection: Connection) {
-    check(expectedDevPersonalFks.size == 36 && expectedDevProtectedFks.size == 12)
+    check(expectedDevPersonalFks.size == 32 && expectedDevProtectedFks.size == 12)
     val expected = expectedDevPersonalFks + expectedDevProtectedFks
-    check(expected.map { it.childTable to it.name }.toSet().size == 48)
+    check(expected.map { it.childTable to it.name }.toSet().size == 44)
     connection.createStatement().use { it.execute("SET search_path TO public, pg_catalog") }
     connection.prepareStatement(
         """

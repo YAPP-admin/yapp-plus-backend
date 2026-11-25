@@ -1,0 +1,129 @@
+-- Dev-only repeatable migration. Flyway's default .sql suffix never discovers this file.
+-- Use only through ENVIRONMENT=dev + FLYWAY_DEV_PERSONAL_CASCADE_ENABLED=true.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL search_path = public, pg_catalog;
+
+CREATE TEMP TABLE dev_personal_fk_manifest (
+    child_table text NOT NULL,
+    constraint_name text NOT NULL,
+    original_definition text NOT NULL,
+    target_definition text NOT NULL
+) ON COMMIT DROP;
+
+INSERT INTO dev_personal_fk_manifest VALUES
+    ('afterparty_response_histories', 'afterparty_response_histories_recipient_id_fkey', 'FOREIGN KEY (recipient_id) REFERENCES afterparty_recipients(id)', 'FOREIGN KEY (recipient_id) REFERENCES afterparty_recipients(id) ON DELETE CASCADE'),
+    ('attendance_event_log', 'fk_attendance_events_history', 'FOREIGN KEY (attendance_history_id, attendance_record_id, generation_id) REFERENCES attendance_record_histories(id, attendance_record_id, generation_id) ON DELETE RESTRICT', 'FOREIGN KEY (attendance_history_id, attendance_record_id, generation_id) REFERENCES attendance_record_histories(id, attendance_record_id, generation_id) ON DELETE CASCADE'),
+    ('attendance_record_history_incidents', 'fk_attendance_record_history_incidents_history', 'FOREIGN KEY (attendance_record_history_id) REFERENCES attendance_record_histories(id)', 'FOREIGN KEY (attendance_record_history_id) REFERENCES attendance_record_histories(id) ON DELETE CASCADE'),
+    ('attendance_event_log', 'fk_attendance_events_record', 'FOREIGN KEY (attendance_record_id, generation_id, session_id, membership_id) REFERENCES attendance_records(id, generation_id, session_id, membership_id) ON DELETE RESTRICT', 'FOREIGN KEY (attendance_record_id, generation_id, session_id, membership_id) REFERENCES attendance_records(id, generation_id, session_id, membership_id) ON DELETE CASCADE'),
+    ('attendance_incidents', 'fk_attendance_incidents_record', 'FOREIGN KEY (attendance_record_id) REFERENCES attendance_records(id)', 'FOREIGN KEY (attendance_record_id) REFERENCES attendance_records(id) ON DELETE CASCADE'),
+    ('attendance_record_histories', 'fk_attendance_record_histories_record', 'FOREIGN KEY (attendance_record_id, generation_id) REFERENCES attendance_records(id, generation_id)', 'FOREIGN KEY (attendance_record_id, generation_id) REFERENCES attendance_records(id, generation_id) ON DELETE CASCADE'),
+    ('attendance_report_history_items', 'fk_attendance_report_history_items_history', 'FOREIGN KEY (attendance_report_history_id) REFERENCES attendance_report_histories(id)', 'FOREIGN KEY (attendance_report_history_id) REFERENCES attendance_report_histories(id) ON DELETE CASCADE'),
+    ('attendance_event_log', 'fk_attendance_events_report', 'FOREIGN KEY (report_submission_id, generation_id, session_id, membership_id) REFERENCES attendance_report_submissions(id, generation_id, session_id, membership_id) ON DELETE RESTRICT', 'FOREIGN KEY (report_submission_id, generation_id, session_id, membership_id) REFERENCES attendance_report_submissions(id, generation_id, session_id, membership_id) ON DELETE CASCADE'),
+    ('attendance_report_histories', 'fk_attendance_report_histories_report', 'FOREIGN KEY (attendance_report_id, generation_id) REFERENCES attendance_reports(id, generation_id)', 'FOREIGN KEY (attendance_report_id, generation_id) REFERENCES attendance_reports(id, generation_id) ON DELETE CASCADE'),
+    ('attendance_report_items', 'fk_attendance_report_items_report', 'FOREIGN KEY (attendance_report_id) REFERENCES attendance_reports(id)', 'FOREIGN KEY (attendance_report_id) REFERENCES attendance_reports(id) ON DELETE CASCADE'),
+    ('notification_device_registrations', 'notification_device_registrations_session_id_fkey', 'FOREIGN KEY (session_id) REFERENCES auth_sessions(session_id)', 'FOREIGN KEY (session_id) REFERENCES auth_sessions(session_id) ON DELETE CASCADE'),
+    ('member_review_histories', 'fk_member_review_histories_member', 'FOREIGN KEY (member_id) REFERENCES members(id)', 'FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE'),
+    ('memberships', 'fk_memberships_member', 'FOREIGN KEY (member_id) REFERENCES members(id)', 'FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE'),
+    ('afterparty_recipients', 'afterparty_recipients_membership_id_user_id_generation_id_fkey', 'FOREIGN KEY (membership_id, user_id, generation_id) REFERENCES memberships(id, user_id, generation_id)', 'FOREIGN KEY (membership_id, user_id, generation_id) REFERENCES memberships(id, user_id, generation_id) ON DELETE CASCADE'),
+    ('attendance_event_log', 'fk_attendance_events_membership', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id) ON DELETE RESTRICT', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id) ON DELETE CASCADE'),
+    ('attendance_records', 'fk_attendance_records_membership', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id)', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id) ON DELETE CASCADE'),
+    ('attendance_report_submissions', 'attendance_report_submissions_membership_id_fkey', 'FOREIGN KEY (membership_id) REFERENCES memberships(id)', 'FOREIGN KEY (membership_id) REFERENCES memberships(id) ON DELETE CASCADE'),
+    ('attendance_reports', 'fk_attendance_reports_membership', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id)', 'FOREIGN KEY (membership_id, generation_id) REFERENCES memberships(id, generation_id) ON DELETE CASCADE'),
+    ('membership_admin_changes', 'membership_admin_changes_membership_id_fkey', 'FOREIGN KEY (membership_id) REFERENCES memberships(id)', 'FOREIGN KEY (membership_id) REFERENCES memberships(id) ON DELETE CASCADE'),
+    ('membership_applications', 'fk_membership_applications_approved_membership', 'FOREIGN KEY (approved_membership_id, user_id, generation_id) REFERENCES memberships(id, user_id, generation_id)', 'FOREIGN KEY (approved_membership_id, user_id, generation_id) REFERENCES memberships(id, user_id, generation_id) ON DELETE CASCADE'),
+    ('membership_status_histories', 'fk_membership_status_histories_membership', 'FOREIGN KEY (membership_id) REFERENCES memberships(id)', 'FOREIGN KEY (membership_id) REFERENCES memberships(id) ON DELETE CASCADE'),
+    ('notification_delivery_attempts', 'notification_delivery_attempts_delivery_id_fkey', 'FOREIGN KEY (delivery_id) REFERENCES notification_deliveries(id)', 'FOREIGN KEY (delivery_id) REFERENCES notification_deliveries(id) ON DELETE CASCADE'),
+    ('notification_deliveries', 'notification_deliveries_recipient_id_fkey', 'FOREIGN KEY (recipient_id) REFERENCES notification_recipients(id)', 'FOREIGN KEY (recipient_id) REFERENCES notification_recipients(id) ON DELETE CASCADE'),
+    ('post_push_delivery_attempts', 'post_push_delivery_attempts_delivery_id_fkey', 'FOREIGN KEY (delivery_id) REFERENCES post_push_deliveries(id)', 'FOREIGN KEY (delivery_id) REFERENCES post_push_deliveries(id) ON DELETE CASCADE'),
+    ('post_push_deliveries', 'post_push_deliveries_job_id_user_id_fkey', 'FOREIGN KEY (job_id, user_id) REFERENCES post_push_recipients(job_id, user_id)', 'FOREIGN KEY (job_id, user_id) REFERENCES post_push_recipients(job_id, user_id) ON DELETE CASCADE'),
+    ('audience_user_targets', 'fk_audience_user_targets_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('auth_sessions', 'auth_sessions_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('members', 'fk_members_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('membership_applications', 'fk_membership_applications_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('memberships', 'fk_memberships_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('notification_device_registrations', 'notification_device_registrations_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('notification_recipients', 'notification_recipients_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('post_acknowledgements', 'fk_post_acknowledgements_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('post_push_recipients', 'post_push_recipients_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('post_recipients', 'fk_post_recipients_user', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE'),
+    ('user_admin_name_changes', 'user_admin_name_changes_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id)', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE');
+
+CREATE TEMP TABLE dev_protected_fk_manifest (
+    child_table text NOT NULL,
+    constraint_name text NOT NULL,
+    expected_definition text NOT NULL,
+    expected_action char(1) NOT NULL
+) ON COMMIT DROP;
+
+INSERT INTO dev_protected_fk_manifest VALUES
+    ('afterparty_settlement_recipients', 'afterparty_settlement_recipie_afterparty_recipient_id_afte_fkey', 'FOREIGN KEY (afterparty_recipient_id, afterparty_id, user_id, membership_id) REFERENCES afterparty_recipients(id, afterparty_id, user_id, membership_id)', 'a'),
+    ('afterparty_settlements', 'afterparty_settlements_creator_recipient_id_afterparty_id__fkey', 'FOREIGN KEY (creator_recipient_id, afterparty_id, creator_user_id, creator_membership_id) REFERENCES afterparty_recipients(id, afterparty_id, user_id, membership_id)', 'a'),
+    ('team_attendance_photo_members', 'team_attendance_photo_members_membership_id_fkey', 'FOREIGN KEY (membership_id) REFERENCES memberships(id)', 'a'),
+    ('team_attendance_photo_uploads', 'team_attendance_photo_uploads_uploader_membership_id_fkey', 'FOREIGN KEY (uploader_membership_id) REFERENCES memberships(id)', 'a'),
+    ('team_attendance_photos', 'team_attendance_photos_uploader_membership_id_fkey', 'FOREIGN KEY (uploader_membership_id) REFERENCES memberships(id)', 'a'),
+    ('afterparty_settlement_change_histories', 'afterparty_settlement_change_histories_actor_user_id_fkey', 'FOREIGN KEY (actor_user_id) REFERENCES users(id)', 'a'),
+    ('afterparty_settlement_payment_histories', 'afterparty_settlement_payment_histories_actor_user_id_fkey', 'FOREIGN KEY (actor_user_id) REFERENCES users(id)', 'a'),
+    ('settlement_image_uploads', 'settlement_image_uploads_owner_user_id_fkey', 'FOREIGN KEY (owner_user_id) REFERENCES users(id)', 'a'),
+    ('attendance_event_log', 'fk_attendance_events_photo_member', 'FOREIGN KEY (photo_id, membership_id) REFERENCES team_attendance_photo_members(photo_id, membership_id) ON DELETE RESTRICT', 'r'),
+    ('attendance_event_log', 'fk_attendance_events_photo', 'FOREIGN KEY (photo_id, generation_id, session_id) REFERENCES team_attendance_photos(id, generation_id, session_id) ON DELETE RESTRICT', 'r'),
+    ('apple_credentials', 'apple_credentials_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL', 'n'),
+    ('apple_identity_states', 'apple_identity_states_user_id_fkey', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL', 'n');
+
+DO $dev_personal_cascade$
+DECLARE
+    entry record;
+    current_fk record;
+BEGIN
+    -- All 36 personal and 12 protected definitions are checked before any DDL.
+    FOR entry IN SELECT * FROM dev_personal_fk_manifest LOOP
+        SELECT c.oid, c.convalidated, c.condeferrable, c.condeferred,
+               c.confmatchtype, c.confupdtype, c.confdeltype, pg_get_constraintdef(c.oid) AS definition
+          INTO current_fk
+          FROM pg_constraint c
+         WHERE c.conrelid = to_regclass(format('public.%I', entry.child_table))
+           AND c.conname = entry.constraint_name;
+        IF NOT FOUND OR current_fk.convalidated IS NOT TRUE
+           OR current_fk.condeferrable IS NOT FALSE OR current_fk.condeferred IS NOT FALSE
+           OR current_fk.confmatchtype <> 's' OR current_fk.confupdtype <> 'a'
+           OR current_fk.definition NOT IN (entry.original_definition, entry.target_definition)
+           OR (current_fk.definition = entry.original_definition AND current_fk.confdeltype NOT IN ('a', 'r'))
+           OR (current_fk.definition = entry.target_definition AND current_fk.confdeltype <> 'c') THEN
+            RAISE EXCEPTION 'Unexpected personal FK definition: %.%', entry.child_table, entry.constraint_name;
+        END IF;
+    END LOOP;
+    FOR entry IN SELECT * FROM dev_protected_fk_manifest LOOP
+        SELECT c.oid, c.convalidated, c.condeferrable, c.condeferred,
+               c.confmatchtype, c.confupdtype, c.confdeltype, pg_get_constraintdef(c.oid) AS definition
+          INTO current_fk
+          FROM pg_constraint c
+         WHERE c.conrelid = to_regclass(format('public.%I', entry.child_table))
+           AND c.conname = entry.constraint_name;
+        IF NOT FOUND OR current_fk.convalidated IS NOT TRUE
+           OR current_fk.condeferrable IS NOT FALSE OR current_fk.condeferred IS NOT FALSE
+           OR current_fk.confmatchtype <> 's' OR current_fk.confupdtype <> 'a'
+           OR current_fk.confdeltype <> entry.expected_action
+           OR current_fk.definition <> entry.expected_definition THEN
+            RAISE EXCEPTION 'Unexpected protected FK definition: %.%', entry.child_table, entry.constraint_name;
+        END IF;
+    END LOOP;
+    FOR entry IN SELECT * FROM dev_personal_fk_manifest LOOP
+        SELECT pg_get_constraintdef(c.oid) AS definition INTO current_fk
+          FROM pg_constraint c
+         WHERE c.conrelid = to_regclass(format('public.%I', entry.child_table))
+           AND c.conname = entry.constraint_name;
+        IF current_fk.definition = entry.original_definition THEN
+            EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I, ADD CONSTRAINT %I %s',
+                           entry.child_table, entry.constraint_name, entry.constraint_name, entry.target_definition);
+        END IF;
+    END LOOP;
+    FOR entry IN SELECT * FROM dev_personal_fk_manifest LOOP
+        SELECT pg_get_constraintdef(c.oid) AS definition INTO current_fk
+          FROM pg_constraint c
+         WHERE c.conrelid = to_regclass(format('public.%I', entry.child_table))
+           AND c.conname = entry.constraint_name;
+        IF NOT FOUND OR current_fk.definition <> entry.target_definition THEN
+            RAISE EXCEPTION 'Dev personal FK was not updated: %.%', entry.child_table, entry.constraint_name;
+        END IF;
+    END LOOP;
+END
+$dev_personal_cascade$;

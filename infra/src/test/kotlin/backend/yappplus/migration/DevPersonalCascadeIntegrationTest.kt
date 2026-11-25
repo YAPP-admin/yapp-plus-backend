@@ -184,14 +184,6 @@ internal class DevPersonalCascadeIntegrationTest : FunSpec({
         val membership = membership(jdbc, generation, user, member)
         val session = jdbc.queryForObject("""INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at)
             VALUES (?,'복합 세션','TEAM',clock_timestamp(),clock_timestamp()+interval '1 hour') RETURNING id""", Long::class.java, generation)!!
-        val report = jdbc.queryForObject("""INSERT INTO attendance_reports
-            (generation_id,membership_id,reporting_week_start,resolution_status,submitted_at)
-            VALUES (?,?,DATE '2026-11-21','PENDING',clock_timestamp()) RETURNING id""", Long::class.java, generation, membership)!!
-        jdbc.update("INSERT INTO attendance_report_items(attendance_report_id,report_type,reason) VALUES (?,'LATE','검증')", report)
-        val history = jdbc.queryForObject("""INSERT INTO attendance_report_histories
-            (attendance_report_id,generation_id,resolution_status,change_reason,changed_by_staff_id,changed_at)
-            VALUES (?,?,'PENDING','검증',?,clock_timestamp()) RETURNING id""", Long::class.java, report, generation, staff)!!
-        jdbc.update("INSERT INTO attendance_report_history_items(attendance_report_history_id,report_type,reason) VALUES (?,'LATE','검증')", history)
         val submission = jdbc.queryForObject("""INSERT INTO attendance_report_submissions
             (generation_id,session_id,membership_id,report_type,reason)
             VALUES (?,?,?,'LATE','검증') RETURNING id""", Long::class.java, generation, session, membership)!!
@@ -244,10 +236,6 @@ internal class DevPersonalCascadeIntegrationTest : FunSpec({
             appleAttempt, user)
         jdbc.update("DELETE FROM users WHERE id=?", user) shouldBe 1
         listOf(
-            "attendance_reports" to "id = $report",
-            "attendance_report_items" to "attendance_report_id = $report",
-            "attendance_report_histories" to "id = $history",
-            "attendance_report_history_items" to "attendance_report_history_id = $history",
             "attendance_report_submissions" to "id = $submission",
             "attendance_event_log" to "report_submission_id = $submission",
             "auth_sessions" to "session_id = '$sessionId'",
@@ -285,7 +273,7 @@ internal class DevPersonalCascadeIntegrationTest : FunSpec({
         jdbc.queryForObject("SELECT COUNT(*) FROM apple_identity_states WHERE user_id=?", Int::class.java, user) shouldBe 1
     }
 
-    test("예상과 다른 개인 FK 정의는 36개 변경 전에 dev migration 전체를 중단한다") {
+    test("예상과 다른 개인 FK 정의는 32개 변경 전에 dev migration 전체를 중단한다") {
         val (url, jdbc) = database()
         defaultFlyway(url).migrate()
         jdbc.execute("ALTER TABLE members DROP CONSTRAINT fk_members_user, ADD CONSTRAINT fk_members_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL")

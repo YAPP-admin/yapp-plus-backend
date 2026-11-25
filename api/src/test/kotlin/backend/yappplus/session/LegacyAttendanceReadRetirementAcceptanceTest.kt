@@ -30,7 +30,7 @@ import java.util.UUID
 internal class LegacyAttendanceReadRetirementAcceptanceTest @Autowired constructor(
     private val mvc: MockMvc, private val jdbc: JdbcTemplate, private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
-    given("구형 보고 구조를 읽지 않는 1차 호환 코드") {
+    given("구형 보고 네 테이블이 제거된 현행 보고 API") {
         then("현행 보고만 있으면 삭제·시각·유형 변경은 409이며 이름 변경과 보존 이력은 유지된다") {
             val marker = UUID.randomUUID().toString()
             val login = "retire-http-$marker"
@@ -39,8 +39,6 @@ internal class LegacyAttendanceReadRetirementAcceptanceTest @Autowired construct
             val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('보고 회원',?,'GOOGLE',?) RETURNING id", Long::class.java, "+8210" + (10000000 + staff), marker)!!
             val member = jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',now(),now()) RETURNING id", Long::class.java, user, generation)!!
             val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name) VALUES (?,'보고 보호','REGULAR','2650-01-05T05:00:00Z','2650-01-05T09:00:00Z','장소') RETURNING id", Long::class.java, generation)!!
-            val legacy = listOf("attendance_report_history_items", "attendance_report_items", "attendance_report_histories", "attendance_reports")
-            val renamed = mutableListOf<String>()
             try {
                 val token = staffAuth.login(StaffLoginCommand(login, "test-password")).accessToken
                 val path = "/api/admin/generations/$generation/sessions/$session"
@@ -50,8 +48,7 @@ internal class LegacyAttendanceReadRetirementAcceptanceTest @Autowired construct
                 fun body(type: String = "REGULAR", end: String = "18:00", name: String = "보고 보호") =
                     if (type == "TEAM") """{"name":"$name","location":null,"date":"2650-01-05","startTime":"14:00","endTime":"$end","type":"TEAM"}"""
                     else """{"name":"$name","location":"장소","date":"2650-01-05","startTime":"14:00","endTime":"$end","type":"REGULAR","roadAddress":"테스트 도로","latitude":37.5,"longitude":127.0}"""
-                // No schema is dropped: temporarily hide only the legacy names in this isolated Testcontainers DB.
-                legacy.forEach { table -> jdbc.execute("ALTER TABLE $table RENAME TO retired_test_$table"); renamed += table }
+                jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('attendance_reports','attendance_report_items','attendance_report_histories','attendance_report_history_items')", Int::class.java) shouldBe 0
                 mvc.perform(delete(path).header("Authorization", "Bearer $token"))
                     .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("SESSION_DELETE_CONFLICT"))
                 mvc.perform(put(path).header("Authorization", "Bearer $token").contentType("application/json").content(body(end = "19:00")))
@@ -71,13 +68,12 @@ internal class LegacyAttendanceReadRetirementAcceptanceTest @Autowired construct
                 jdbc.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id=?", Long::class.java, session) shouldBe 1L
                 jdbc.queryForObject("SELECT COUNT(*) FROM attendance_records WHERE session_id=?", Long::class.java, session) shouldBe 0L
                 jdbc.queryForObject("SELECT deleted_at FROM sessions WHERE id=?", java.sql.Timestamp::class.java, session) shouldBe null
-                // With no current report, deletion still succeeds without any legacy relation name available.
+                // With no current report, deletion still succeeds after the old schema is gone.
                 jdbc.update("DELETE FROM attendance_report_submissions WHERE session_id=?", session)
                 mvc.perform(delete(path).header("Authorization", "Bearer $token")).andExpect(status().isNoContent)
                 mvc.perform(get(retained).header("Authorization", "Bearer $token"))
                     .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
             } finally {
-                renamed.asReversed().forEach { table -> jdbc.execute("ALTER TABLE retired_test_$table RENAME TO $table") }
                 jdbc.update("DELETE FROM attendance_report_submissions WHERE session_id=?", session)
                 jdbc.update("DELETE FROM membership_status_histories WHERE membership_id=?", member)
                 jdbc.update("DELETE FROM sessions WHERE id=?", session)
