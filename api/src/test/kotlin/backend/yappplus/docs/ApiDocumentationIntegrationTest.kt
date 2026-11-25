@@ -940,4 +940,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(get.path("parameters").any{it.path("name").asText()=="cursor" && !it.path("required").asBoolean()})
     }
 
+    test("어드민 세션 목록은 마감 상태와 nullable 마감 시각을 필수 필드로 제공한다") {
+        val doc=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas=doc.path("components").path("schemas")
+        val item=schemas.path("AdminSessionResponse")
+        check(item.path("required").map{it.asText()}.containsAll(listOf("attendancePhase","attendanceClosedAt")))
+        fun resolve(node:com.fasterxml.jackson.databind.JsonNode):com.fasterxml.jackson.databind.JsonNode {
+            val ref=node.path("\$ref").asText()
+            return if(ref.startsWith("#/components/schemas/"))schemas.path(ref.substringAfterLast('/'))else node
+        }
+        val phase=resolve(item.path("properties").path("attendancePhase"))
+        check(phase.path("type").asText()=="string")
+        check(phase.path("enum").map{it.asText()}.toSet()==setOf("OPEN","CLOSED"))
+        check(!phase.path("nullable").asBoolean() && !phase.toString().contains("\"null\""))
+        val closedAt=item.path("properties").path("attendanceClosedAt")
+        check(closedAt.findValues("format").any{it.asText()=="date-time"})
+        check(closedAt.path("nullable").asBoolean() || closedAt.toString().contains("\"null\""))
+        val summary=resolve(schemas.path("AttendanceSummaryResponse").path("properties").path("status"))
+        check(summary.path("enum").map{it.asText()}.toSet()==setOf("NOT_STARTED","STARTED"))
+        check(schemas.path("SessionListResponse").at("/properties/sessions/items/\$ref").asText()=="#/components/schemas/AdminSessionResponse")
+    }
+
 })

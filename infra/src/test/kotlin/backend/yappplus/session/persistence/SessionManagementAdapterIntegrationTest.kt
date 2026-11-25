@@ -67,6 +67,26 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     private val photos: TeamPhotoPort,
     private val transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
+    given("마감 시각이 저장된 정규·팀 세션") {
+        then("저장된 마이크로초 시각과 NULL을 목록 projection에서 그대로 복원한다") {
+            TransactionTemplate(transactionManager).executeWithoutResult { tx ->
+                try {
+                    val generation=jdbcTemplate.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (6152,'마감 projection','2800-01-01','2800-12-31') RETURNING id",Long::class.java)!!
+                    val closedAt=Instant.parse("2026-11-25T01:02:03.123456Z")
+                    SessionType.entries.forEachIndexed { index,type ->
+                        val at=Instant.parse("2800-01-01T05:00:00Z").plusSeconds(index*604800L)
+                        val session=port.insert(GenerationSession(null,GenerationId(generation),"마감 projection",type,at,at.plusSeconds(14400),if(type==SessionType.REGULAR)SessionLocation("장소")else null))
+                        port.findActive(GenerationId(generation)).single{it.session.id==session}.session.attendanceClosedAt shouldBe null
+                        jdbcTemplate.update("UPDATE sessions SET attendance_closed_at=? WHERE id=?",java.sql.Timestamp.from(closedAt),session.value)
+                        port.findActive(GenerationId(generation)).single{it.session.id==session}.session.attendanceClosedAt shouldBe closedAt
+                        jdbcTemplate.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?",session.value)
+                        port.findActive(GenerationId(generation)).single{it.session.id==session}.session.attendanceClosedAt shouldBe null
+                    }
+                } finally { tx.setRollbackOnly() }
+            }
+        }
+    }
+
     given("도로명주소와 좌표가 있는 REGULAR 세션") {
         val generationId = insertGeneration(jdbcTemplate, 250)
         val original = GenerationSession(

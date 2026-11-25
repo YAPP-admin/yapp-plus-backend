@@ -40,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.HttpMediaTypeNotSupportedException
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.math.BigDecimal
@@ -77,6 +78,8 @@ data class SessionListResponse(
     val sessions: List<AdminSessionResponse>,
 )
 
+enum class AdminSessionAttendancePhase { OPEN, CLOSED }
+
 data class AdminSessionResponse(
     val sessionId: Long,
     val name: String,
@@ -94,6 +97,10 @@ data class AdminSessionResponse(
     val longitude: BigDecimal?,
     @field:Schema(description = "상세주소. 미입력/legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
     val detailAddress: String?,
+    @field:Schema(description = "저장된 마감 시각이 없으면 OPEN(미마감), 있으면 CLOSED. OPEN은 출석 인증 가능 시간이나 세션 진행 중을 뜻하지 않는다.", requiredMode = Schema.RequiredMode.REQUIRED)
+    val attendancePhase: AdminSessionAttendancePhase,
+    @field:Schema(description = "DB에 저장된 실제 출석 마감 시각(UTC). 미마감/종료 전 취소 성공 시 null, 반복 마감은 최초 시각 유지, 취소 후 재마감은 새 시각.", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val attendanceClosedAt: Instant?,
 )
 
 data class AttendanceSummaryResponse(
@@ -295,6 +302,8 @@ private fun SessionListView.toResponse(): SessionListResponse = SessionListRespo
             startTime = it.startTime,
             endTime = it.endTime,
             type = it.type,
+            attendancePhase = if (it.attendanceClosedAt == null) AdminSessionAttendancePhase.OPEN else AdminSessionAttendancePhase.CLOSED,
+            attendanceClosedAt = it.attendanceClosedAt,
             attendanceSummary = AttendanceSummaryResponse(
                 status = AttendanceSummaryStatus.valueOf(it.attendanceSummary.status.name),
                 totalCount = it.attendanceSummary.totalCount,

@@ -5,6 +5,7 @@ import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.DayOfWeek
@@ -74,6 +75,7 @@ data class SessionView(
     val latitude: BigDecimal? = null,
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
+    val attendanceClosedAt: Instant? = null,
 )
 
 data class SessionListView(
@@ -187,6 +189,7 @@ class SessionManagementService(
             startTime = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             endTime = session.endsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             type = session.type,
+            attendanceClosedAt = session.attendanceClosedAt,
             attendanceSummary = SessionAttendanceSummary(
                 status = status,
                 totalCount = record.totalCount,

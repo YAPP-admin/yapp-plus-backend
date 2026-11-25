@@ -221,6 +221,7 @@ internal class JdbcSessionManagementAdapter(
                    s.location_latitude,
                    s.location_longitude,
                    s.location_detail_address,
+                   s.attendance_closed_at,
                    (code_state.session_id IS NOT NULL) AS attendance_code_issued,
                    (COUNT(attendance.id) FILTER (WHERE attendance.presence_status <> 'UNDECIDED') > 0) AS has_processed_attendance,
                    COUNT(attendance.id)::int AS total_count,
@@ -242,7 +243,7 @@ internal class JdbcSessionManagementAdapter(
               AND s.deleted_at IS NULL
             GROUP BY s.id, s.generation_id, s.name, s.session_type, s.starts_at, s.ends_at,
                      s.location_name, s.location_url, s.location_road_address,
-                     s.location_latitude, s.location_longitude, s.location_detail_address,
+                     s.location_latitude, s.location_longitude, s.location_detail_address, s.attendance_closed_at,
                      code_state.session_id
             ORDER BY s.starts_at, s.id
             """.trimIndent(),
@@ -304,6 +305,7 @@ internal class JdbcSessionManagementAdapter(
                     type = SessionType.valueOf(resultSet.getString("session_type")),
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
+                    attendanceClosedAt = resultSet.getTimestamp("attendance_closed_at")?.toInstant(),
                     location = resultSet.getString("location_name")?.let {
                         SessionLocation(
                             name = it,

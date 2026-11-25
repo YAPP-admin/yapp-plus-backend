@@ -13,6 +13,22 @@ import java.time.LocalTime
 import java.math.BigDecimal
 
 class SessionManagementServiceTest : FunSpec({
+    test("마감 시각을 그대로 전달하고 유형별 출석 시작 여부와 독립적으로 유지한다") {
+        val closedAt=java.time.Instant.parse("2026-11-25T01:02:03.123456Z")
+        SessionType.entries.forEach { type ->
+            listOf(false,true).forEach { started ->
+                listOf(null,closedAt).forEach { at ->
+                    val stored=record(type, attendanceCodeIssued=started, hasProcessedAttendance=started,
+                        presentCount=if(started)1 else 0,undecidedCount=if(started)0 else 1).let { it.copy(session=it.session.copy(attendanceClosedAt=at)) }
+                    val result=SessionManagementService(FakeSessionPort(sessions=listOf(stored)),ImmediateSessionTransactionRunner())
+                        .find(SessionListQuery(GenerationId(1))).sessions.single()
+                    result.attendanceClosedAt shouldBe at
+                    result.attendanceSummary.status shouldBe if(started)SessionAttendanceStatus.STARTED else SessionAttendanceStatus.NOT_STARTED
+                }
+            }
+        }
+    }
+
     test("기수의 전체 세션을 유형별로 필터링하고 출결 요약을 반환한다") {
         val port = FakeSessionPort(
             sessions = listOf(

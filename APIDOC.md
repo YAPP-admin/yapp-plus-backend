@@ -1046,6 +1046,8 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
       "startTime": "14:00:00",
       "endTime": "18:00:00",
       "type": "REGULAR",
+      "attendancePhase": "OPEN",
+      "attendanceClosedAt": null,
       "attendanceSummary": {
         "status": "NOT_STARTED",
         "totalCount": 0,
@@ -1060,7 +1062,7 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 }
 ```
 
-`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 인원 집계와 독립적으로 판정한다. `REGULAR`은 출석 코드가 발급되면 `STARTED`, 아니면 `NOT_STARTED`다. `TEAM`은 현재 `UNDECIDED`가 아닌 실제 출결 판정이 하나라도 있으면 `STARTED`이며, 미정 행만 있거나 사진만 심사 중이면 `NOT_STARTED`다. 모든 count는 `NOT_STARTED`여도 실제 집계값을 반환한다. `TEAM`의 장소 필드 다섯 개는 모두 null이다. 기존 REGULAR 세션은 `location`을 유지하고 미등록된 신규 네 필드는 null이다. 신규 네 응답 필드는 항상 존재하지만 null일 수 있다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
+`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 인원 집계와 독립적으로 판정한다. `REGULAR`은 출석 코드가 발급되면 `STARTED`, 아니면 `NOT_STARTED`다. `TEAM`은 현재 `UNDECIDED`가 아닌 실제 출결 판정이 하나라도 있으면 `STARTED`이며, 미정 행만 있거나 사진만 심사 중이면 `NOT_STARTED`다. 모든 count는 `NOT_STARTED`여도 실제 집계값을 반환한다. `TEAM`의 장소 필드 다섯 개는 모두 null이다. 기존 REGULAR 세션은 `location`을 유지하고 미등록된 신규 네 필드는 null이다. 장소 관련 네 응답 필드는 항상 존재하지만 null일 수 있다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
 
 `attendanceSummary`의 모든 count는 필수 non-null 정수이며 빈 집계는 `0`이다.
 
@@ -1081,6 +1083,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 - `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `400 INVALID_SESSION_REQUEST`: 지원하지 않는 `type` query 값
+
+`attendancePhase`와 `attendanceClosedAt`은 REGULAR/TEAM 모두 항상 존재한다. `attendancePhase`는 non-null `OPEN|CLOSED`이며 DB `attendance_closed_at`이 null이면 OPEN(미마감), 값이 있으면 CLOSED(마감)다. OPEN은 출석 인증 가능 시간이나 세션 진행 중이라는 의미가 아니다. `attendanceClosedAt`은 저장된 UTC ISO-8601 date-time을 그대로 반환하고, 미마감이면 null이다. 현재 시각이나 종료 시각에서 마감을 추정하지 않는다.
+
+기존 마감 정책을 그대로 반영한다. 반복 마감 요청은 최초 마감 시각을 유지한다. 종료 전 마감 취소가 실제 성공하면 OPEN/null로 돌아가며 다시 마감하면 새 저장 시각을 반환한다. 종료 후 취소 요청은 기존 정책상 상태를 바꾸지 않아 CLOSED/기존 시각을 유지한다. `attendanceSummary.status`의 STARTED/NOT_STARTED는 출석 시작 판정이며 마감 여부와 독립적이다(예: 코드가 없는 빈 세션은 마감되어도 NOT_STARTED일 수 있음). 목록의 인증·type 필터·정렬·카운트·기존 오류 응답은 그대로다.
 
 ### 세션 삭제
 
