@@ -101,9 +101,30 @@ internal class PostPushPersistenceAdapterIntegrationTest : BehaviorSpec({
             sent.size shouldBe 2
             sent.map { it.postId }.toSet() shouldBe setOf(post)
             sent.map { it.title }.toSet() shouldBe setOf("공지 제목")
+            sent.map { it.payload }.toSet() shouldBe setOf(null)
             sent.map { it.registrationToken }.toSet() shouldBe setOf("fresh-token", "fcm-token-2")
             jdbc.queryForObject("SELECT status FROM post_push_jobs WHERE id=?", String::class.java, job) shouldBe "COMPLETED"
             jdbc.queryForObject("SELECT COUNT(*) FROM notification_jobs", Long::class.java) shouldBe 0
+        }
+    }
+
+    given("새 발행 snapshot이 저장된 공지") {
+        then("본문 수정 후에도 최초 push heading·body를 전송하고 완료 작업을 재발송하지 않는다") {
+            val (post, job, user) = createPost("g7")
+            jdbc.update("UPDATE post_push_jobs SET push_heading_at_publish='새 세션 공지가 올라왔어요',push_body_at_publish='발행 제목' WHERE id=?", job)
+            jdbc.update("UPDATE posts SET title='수정 제목',content_markdown='수정 본문' WHERE id=?", post)
+            val session = UUID.randomUUID()
+            jdbc.update("INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at) VALUES (?,?,?,?,?,?)", session, user, "7".repeat(64), "8".repeat(64), Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(7200)))
+            jdbc.update("INSERT INTO notification_device_registrations(user_id,session_id,installation_digest,token_digest,installation_ciphertext,token_ciphertext,platform,updated_at) VALUES (?,?,?,?,?,?,?,?)", user, session, "7".repeat(64), "8".repeat(64), "fid".toByteArray(), "token".toByteArray(), "IOS", Timestamp.from(now))
+            val sent = mutableListOf<PostPushMessage>()
+            val sender = PostPushSenderPort { sent += it; PushSendOutcome(PushResult.ACCEPTED) }
+            adapter.dispatchDue(now.plusSeconds(1), 100, sender) { true }
+            adapter.dispatchDue(now.plusSeconds(2), 100, sender) { true }
+            sent.size shouldBe 1
+            sent.single().title shouldBe "공지 제목"
+            sent.single().payload?.title shouldBe "새 세션 공지가 올라왔어요"
+            sent.single().payload?.body shouldBe "발행 제목"
+            sent.single().payload?.navigationTarget?.name shouldBe "POST_DETAIL"
         }
     }
 

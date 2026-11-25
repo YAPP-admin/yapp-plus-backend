@@ -7,6 +7,14 @@ import java.time.Instant
 
 class SessionReminderPolicyTest : FunSpec({
     val start = Instant.parse("2026-11-21T05:00:00Z")
+    test("푸시 전용 문구는 KST 날짜·요일·장소와 종류별 목적지를 사용한다") {
+        val day = SessionReminderPolicy.pushContent(SessionReminderKind.DAY_BEFORE_REGULAR, start, "정기 모임", "강남")
+        day.title shouldBe "내일 세션이 있어요"
+        day.body shouldBe "2026.11.21(토) 14:00 · 강남"
+        day.navigationTarget shouldBe "SESSION_SCHEDULE"
+        SessionReminderPolicy.pushContent(SessionReminderKind.AFTER_REGULAR_START, start, "정기 모임", "강남").navigationTarget shouldBe "HOME"
+        SessionReminderPolicy.pushContent(SessionReminderKind.BEFORE_ATTENDANCE_END, start, "정기 모임", "강남").body shouldBe "정기 모임 · 아직 출석 전이에요"
+    }
     test("전날 18시와 한국 날짜 자정을 기준으로 원문 줄바꿈과 시작 시각을 보존한다") {
         val day = SessionReminderPolicy.plans(SessionType.REGULAR, start, start.plusSeconds(14400)).first()
         day.dueAt shouldBe Instant.parse("2026-11-20T09:00:00Z")

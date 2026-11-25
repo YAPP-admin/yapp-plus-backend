@@ -85,6 +85,9 @@ internal class AdminPostPushAcceptanceTest @Autowired constructor(
                 .contentType("application/json").content("""{"title":"수정 공지","contentMarkdown":"본문","imageKeys":[]}"""))
                 .andExpect(status().isOk)
             jdbc.queryForObject("SELECT title_at_publish FROM post_push_jobs WHERE post_id=?", String::class.java, postId) shouldBe "첫 공지"
+            jdbc.queryForObject("SELECT push_heading_at_publish FROM post_push_jobs WHERE post_id=?", String::class.java, postId) shouldBe "새 세션 공지가 올라왔어요"
+            jdbc.queryForObject("SELECT push_body_at_publish FROM post_push_jobs WHERE post_id=?", String::class.java, postId) shouldBe "첫 공지"
+            notification.path("navigationTarget").asText() shouldBe "POST_DETAIL"
             mvc.perform(delete("$path/$postId").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                 .andExpect(status().isNoContent)
             jdbc.queryForObject("SELECT status FROM post_push_jobs WHERE post_id=?", String::class.java, postId) shouldBe "CANCELED"

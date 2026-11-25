@@ -139,7 +139,9 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
             if(creator==userId) {
                 jdbc.update("UPDATE afterparty_settlements SET disabled_at=COALESCE(disabled_at,?),encrypted_account_payload=NULL,revision=revision+1,updated_at=? WHERE id=?",ts(now),ts(now),id)
                 jdbc.update("UPDATE afterparty_settlement_recipients SET next_reminder_at=NULL,reminder_generation=reminder_generation+1 WHERE settlement_id=?",id)
-                jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=?,title='사용할 수 없는 정산',content='탈퇴한 사용자의 정산입니다.'
+                jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=?,title='사용할 수 없는 정산',content='탈퇴한 사용자의 정산입니다.',
+                    push_title=CASE WHEN push_title IS NOT NULL THEN '사용할 수 없는 정산' ELSE NULL END,
+                    push_body=CASE WHEN push_body IS NOT NULL THEN '탈퇴한 사용자의 정산입니다.' ELSE NULL END
                     WHERE source='SETTLEMENT' AND settlement_id=?""",ts(now),id)
             } else {
                 jdbc.update("UPDATE afterparty_settlements SET revision=revision+1,updated_at=? WHERE id=?",ts(now),id)

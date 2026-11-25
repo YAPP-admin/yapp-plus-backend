@@ -48,10 +48,11 @@ class NotificationPersistenceAdapter(
                 if (prior.second != fingerprint) throw NotificationIdempotencyConflictException()
                 return@execute prior.third
             }
-            val id = jdbc.queryForObject("""INSERT INTO notification_jobs(staff_id,idempotency_key,request_fingerprint,content,target_role,target_position,status,scheduled_at,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?) RETURNING id""".trimIndent(), Long::class.java,
+            val push = NotificationPushPolicy.general(draft.content.value)
+            val id = jdbc.queryForObject("""INSERT INTO notification_jobs(staff_id,idempotency_key,request_fingerprint,content,target_role,target_position,status,scheduled_at,created_at,push_title,push_body,navigation_target)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""".trimIndent(), Long::class.java,
                 staffId, idempotencyKey, fingerprint, draft.content.value, draft.audience.role.name,
-                draft.audience.position?.name, draft.initialStatus.name, draft.scheduledAt?.let(Timestamp::from), Timestamp.from(draft.createdAt))!!
+                draft.audience.position?.name, draft.initialStatus.name, draft.scheduledAt?.let(Timestamp::from), Timestamp.from(draft.createdAt), push.title, push.body, push.navigationTarget.name)!!
             history(id, draft.initialStatus, draft.createdAt)
             CreatedNotification(id, draft.initialStatus, draft.scheduledAt)
         })
@@ -173,7 +174,7 @@ class NotificationPersistenceAdapter(
             }
             val result = runCatching {
                 sender.sendWithRetryAfter(PushMessage(delivery.jobId, delivery.content, registrationToken, delivery.sessionId, delivery.reminderKind, delivery.validUntil,
-                    delivery.title, delivery.settlementId, delivery.afterpartyId, delivery.settlementKind))
+                    delivery.title, delivery.settlementId, delivery.afterpartyId, delivery.settlementKind, delivery.payload))
             }.getOrDefault(PushSendOutcome(PushResult.RETRYABLE_FAILURE))
             if (saveResult(delivery, result, clock.instant())) finalFailures++
         }
@@ -194,7 +195,7 @@ class NotificationPersistenceAdapter(
     private fun resolveOneDue(now: Instant, preparedSafety: NotificationSendSafetyPort): Resolution? = transactions.execute {
             NotificationMutationGate.worker(jdbc)
         val job = jdbc.query("""SELECT id,target_role,target_position,source FROM notification_jobs
-            WHERE status IN ('SCHEDULED','QUEUED') AND COALESCE(scheduled_at,created_at) <= ?
+            WHERE ${NotificationJobSupport.sql()} AND status IN ('SCHEDULED','QUEUED') AND COALESCE(scheduled_at,created_at) <= ?
             ORDER BY COALESCE(scheduled_at,created_at),id FOR UPDATE SKIP LOCKED LIMIT 1""".trimIndent(),
             { rs, _ -> DueJob(rs.getLong(1), NotificationTargetRole.valueOf(rs.getString(2)), rs.getString(3), rs.getString(4)) }, Timestamp.from(now)).singleOrNull()
             ?: return@execute null
@@ -216,7 +217,7 @@ class NotificationPersistenceAdapter(
             reminders.eligibleUsers(jobId, resolvedAt).forEach { userId ->
                 jdbc.update("INSERT INTO notification_recipients(job_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT(job_id,user_id) DO NOTHING", jobId, userId, Timestamp.from(resolvedAt))
             }
-        } else {
+        } else if (source == "GENERAL") {
         jdbc.update("""INSERT INTO notification_recipients(job_id,user_id,created_at)
             SELECT DISTINCT ?::bigint,u.id,?::timestamptz FROM users u JOIN members member ON member.user_id=u.id
             WHERE u.deleted_at IS NULL AND member.review_status='APPROVED'
@@ -262,20 +263,20 @@ class NotificationPersistenceAdapter(
                                        val owner: UUID, val attempts: Int, val firstAttemptAt: Instant, val recovered: Boolean,
                                        val registrationId: Long, val tokenDigest: String, val registrationVersion: Long,
                                        val userId: Long, val sessionId: Long?, val reminderKind: SessionReminderKind?, val validUntil: Instant?,
-                                       val title: String?, val settlementId: Long?, val afterpartyId: Long?, val settlementKind: String?, val financialVersion: Long?)
+                                       val title: String?, val settlementId: Long?, val afterpartyId: Long?, val settlementKind: String?, val financialVersion: Long?, val payload: NotificationPushPayload?)
 
     private fun isClaimStillValid(delivery: ClaimedDelivery): Boolean = jdbc.query("""SELECT d.id FROM notification_deliveries d
         JOIN notification_jobs j ON j.id=d.job_id
         JOIN notification_recipients recipient ON recipient.id=d.recipient_id
         JOIN notification_device_registrations r ON r.id=d.registration_id
         JOIN auth_sessions s ON s.session_id=r.session_id AND s.revoked_at IS NULL AND s.refresh_expires_at>?
-        WHERE d.id=? AND d.status='CLAIMED' AND d.lease_owner=? AND j.status IN ('SENDING','RETRY_PENDING')
+        WHERE ${NotificationJobSupport.sql("j")} AND d.id=? AND d.status='CLAIMED' AND d.lease_owner=? AND j.status IN ('SENDING','RETRY_PENDING')
           AND recipient.user_id=r.user_id AND r.token_digest=? AND r.registration_version=?""".trimIndent(), { rs, _ -> rs.getLong(1) },
         Timestamp.from(clock.instant()), delivery.id, delivery.owner, delivery.tokenDigest, delivery.registrationVersion).isNotEmpty()
 
     private fun blockClaimedJobForSafety(jobId: Long): Boolean = requireNotNull(transactions.execute {
             NotificationMutationGate.worker(jdbc)
-        val status = jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=? FOR UPDATE", String::class.java, jobId)
+        val status = jdbc.query("SELECT status FROM notification_jobs WHERE id=? AND ${NotificationJobSupport.sql()} FOR UPDATE", { rs, _ -> rs.getString(1) }, jobId).singleOrNull() ?: return@execute false
         if (status !in setOf("SENDING", "RETRY_PENDING")) return@execute false
         val blockedAt = clock.instant()
         jdbc.update("""UPDATE notification_deliveries SET status='FAILED',failed_at=?,last_error_code='DEV_SEND_SAFETY_BLOCKED',
@@ -301,7 +302,8 @@ class NotificationPersistenceAdapter(
         jdbc.query("SELECT singleton FROM session_reminder_dispatch_state WHERE singleton=TRUE FOR SHARE", { _, _ -> Unit })
         jdbc.update("""UPDATE notification_deliveries d SET status='FAILED',failed_at=?,last_error_code='DEVICE_UNAVAILABLE',
             next_attempt_at=NULL,lease_owner=NULL,lease_until=NULL
-            WHERE d.status IN ('PENDING','RETRY_PENDING','CLAIMED') AND (d.status<>'CLAIMED' OR d.lease_until<=?)
+            WHERE EXISTS (SELECT 1 FROM notification_jobs j WHERE j.id=d.job_id AND ${NotificationJobSupport.sql("j")})
+              AND d.status IN ('PENDING','RETRY_PENDING','CLAIMED') AND (d.status<>'CLAIMED' OR d.lease_until<=?)
               AND NOT EXISTS (SELECT 1 FROM notification_device_registrations r JOIN notification_recipients recipient
                 ON recipient.id=d.recipient_id AND recipient.user_id=r.user_id JOIN auth_sessions s
                 ON s.session_id=r.session_id AND s.revoked_at IS NULL AND s.refresh_expires_at>?
@@ -309,18 +311,18 @@ class NotificationPersistenceAdapter(
         val owner = UUID.randomUUID()
         val claimedAt = clock.instant()
         val picked = jdbc.query("""SELECT d.id,d.job_id,j.content,r.token_ciphertext,d.attempts,j.first_attempt_at,d.status,
-            r.id,r.token_digest,r.registration_version,recipient.user_id,j.session_id,j.reminder_kind,j.valid_until,j.title,j.settlement_id,settlement.afterparty_id,j.settlement_kind,j.settlement_financial_version FROM notification_deliveries d
+            r.id,r.token_digest,r.registration_version,recipient.user_id,j.session_id,j.reminder_kind,j.valid_until,j.title,j.settlement_id,settlement.afterparty_id,j.settlement_kind,j.settlement_financial_version,j.push_title,j.push_body,j.navigation_target FROM notification_deliveries d
             JOIN notification_jobs j ON j.id=d.job_id
             LEFT JOIN afterparty_settlements settlement ON settlement.id=j.settlement_id
             JOIN notification_recipients recipient ON recipient.id=d.recipient_id
             JOIN notification_device_registrations r ON r.id=d.registration_id AND r.user_id=recipient.user_id
             JOIN auth_sessions s ON s.session_id=r.session_id AND s.revoked_at IS NULL AND s.refresh_expires_at>?
-            WHERE ((d.status IN ('PENDING','RETRY_PENDING') AND (d.next_attempt_at<=? OR (j.source='SESSION_REMINDER' AND j.valid_until<=?))) OR (d.status='CLAIMED' AND d.lease_until<=?))
+            WHERE ${NotificationJobSupport.sql("j")} AND ((d.status IN ('PENDING','RETRY_PENDING') AND (d.next_attempt_at<=? OR (j.source='SESSION_REMINDER' AND j.valid_until<=?))) OR (d.status='CLAIMED' AND d.lease_until<=?))
             ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT ?""".trimIndent(),
             { rs, _ -> ClaimedDelivery(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getBytes(4), owner, rs.getInt(5) + 1,
                 rs.getTimestamp(6)?.toInstant() ?: claimedAt, rs.getString(7) == "CLAIMED", rs.getLong(8), rs.getString(9), rs.getLong(10),
                 rs.getLong(11), (rs.getObject(12) as? Number)?.toLong(), rs.getString(13)?.let(SessionReminderKind::valueOf), rs.getTimestamp(14)?.toInstant(), rs.getString(15),
-                (rs.getObject(16) as? Number)?.toLong(), (rs.getObject(17) as? Number)?.toLong(), rs.getString(18), (rs.getObject(19) as? Number)?.toLong()) },
+                (rs.getObject(16) as? Number)?.toLong(), (rs.getObject(17) as? Number)?.toLong(), rs.getString(18), (rs.getObject(19) as? Number)?.toLong(), rs.getString(20)?.let { NotificationPushPayload(it, rs.getString(21), NotificationNavigationTarget.valueOf(rs.getString(22))) }) },
             Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), limit)
         val eligible = picked.filter { delivery ->
             if (delivery.reminderKind == null || reminders.eligibleUsers(delivery.jobId, claimedAt, delivery.userId).isNotEmpty()) true
@@ -343,6 +345,7 @@ class NotificationPersistenceAdapter(
     private fun saveResult(delivery: ClaimedDelivery, outcome: PushSendOutcome, now: Instant): Boolean =
         requireNotNull(transactions.execute {
             NotificationMutationGate.worker(jdbc)
+            if (!supportedJob(delivery.jobId)) return@execute false
             val retryDelay = maxOf(
                 (10L shl (delivery.attempts - 1)).coerceAtMost(600) + ThreadLocalRandom.current().nextLong(6),
                 outcome.retryAfterSeconds ?: 0,
@@ -357,7 +360,7 @@ class NotificationPersistenceAdapter(
                     "FAILED" to null else "RETRY_PENDING" to Timestamp.from(now.plusSeconds(retryDelay))
             }
             val updated = jdbc.update("""UPDATE notification_deliveries SET status=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,
-                accepted_at=?,failed_at=?,last_error_code=? WHERE id=? AND lease_owner=?""".trimIndent(), status, next,
+                accepted_at=?,failed_at=?,last_error_code=? WHERE id=? AND lease_owner=? AND EXISTS (SELECT 1 FROM notification_jobs j WHERE j.id=notification_deliveries.job_id AND ${NotificationJobSupport.sql("j")})""".trimIndent(), status, next,
                 if (status == "ACCEPTED") Timestamp.from(now) else null,
                 if (status == "FAILED") Timestamp.from(now) else null, outcome.result.name, delivery.id, delivery.owner)
             if (updated != 1) return@execute false
@@ -375,7 +378,7 @@ class NotificationPersistenceAdapter(
     private fun releaseStaleSettlementClaim(delivery: ClaimedDelivery) = transactions.executeWithoutResult {
             NotificationMutationGate.worker(jdbc)
         val at = clock.instant()
-        val changed = jdbc.update("UPDATE notification_deliveries SET status='PENDING',next_attempt_at=?,lease_owner=NULL,lease_until=NULL WHERE id=? AND lease_owner=?",
+        val changed = jdbc.update("UPDATE notification_deliveries SET status='PENDING',next_attempt_at=?,lease_owner=NULL,lease_until=NULL WHERE id=? AND lease_owner=? AND EXISTS (SELECT 1 FROM notification_jobs j WHERE j.id=notification_deliveries.job_id AND ${NotificationJobSupport.sql("j")})",
             Timestamp.from(at),delivery.id,delivery.owner)
         if (changed == 1) jdbc.update("UPDATE notification_delivery_attempts SET result_at=?,result='SKIPPED' WHERE delivery_id=? AND lease_owner=? AND result_at IS NULL",Timestamp.from(at),delivery.id,delivery.owner)
     }
@@ -385,7 +388,7 @@ class NotificationPersistenceAdapter(
         val at = clock.instant()
         val changed = jdbc.update("""UPDATE notification_deliveries SET status='SKIPPED',next_attempt_at=NULL,
             lease_owner=NULL,lease_until=NULL,last_error_code='REMINDER_UNAVAILABLE'
-            WHERE id=? AND status='CLAIMED' AND lease_owner=?""", delivery.id, delivery.owner)
+            WHERE id=? AND status='CLAIMED' AND lease_owner=? AND EXISTS (SELECT 1 FROM notification_jobs j WHERE j.id=notification_deliveries.job_id AND ${NotificationJobSupport.sql("j")})""", delivery.id, delivery.owner)
         if (changed == 1) jdbc.update("""UPDATE notification_delivery_attempts SET result_at=?,result='SKIPPED'
             WHERE delivery_id=? AND attempt_number=? AND lease_owner=?""", Timestamp.from(at), delivery.id, delivery.attempts, delivery.owner)
     }
@@ -393,11 +396,11 @@ class NotificationPersistenceAdapter(
     private data class DeliveryCounts(val total: Int, val accepted: Int, val failed: Int, val skipped: Int)
 
     private fun finalizeJobs(now: Instant) {
-        val ids = jdbc.query("SELECT id FROM notification_jobs WHERE status IN ('SENDING','RETRY_PENDING') ORDER BY id", { rs, _ -> rs.getLong(1) })
+        val ids = jdbc.query("SELECT id FROM notification_jobs WHERE ${NotificationJobSupport.sql()} AND status IN ('SENDING','RETRY_PENDING') ORDER BY id", { rs, _ -> rs.getLong(1) })
         ids.forEach { id ->
             transactions.execute {
             NotificationMutationGate.worker(jdbc)
-                val old = jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=? FOR UPDATE", String::class.java, id)
+                val old = jdbc.query("SELECT status FROM notification_jobs WHERE id=? AND ${NotificationJobSupport.sql()} FOR UPDATE", { rs, _ -> rs.getString(1) }, id).singleOrNull() ?: return@execute
                 if (old !in setOf("SENDING", "RETRY_PENDING")) return@execute
                 val counts = jdbc.query("""SELECT COUNT(*),COUNT(*) FILTER (WHERE status='ACCEPTED'),COUNT(*) FILTER (WHERE status='FAILED'),COUNT(*) FILTER (WHERE status='SKIPPED')
                     FROM notification_deliveries WHERE job_id=?""".trimIndent(), { rs, _ -> DeliveryCounts(rs.getInt(1), rs.getInt(2), rs.getInt(3), rs.getInt(4)) }, id).single()
@@ -416,6 +419,11 @@ class NotificationPersistenceAdapter(
             }
         }
     }
+
+    private fun supportedJob(jobId: Long): Boolean = jdbc.query(
+        "SELECT id FROM notification_jobs WHERE id=? AND ${NotificationJobSupport.sql()}",
+        { rs, _ -> rs.getLong(1) }, jobId,
+    ).isNotEmpty()
 
     private fun preflightSession(userId:Long,sessionId:UUID,now:Instant) {
         val count=jdbc.queryForObject("""SELECT count(*) FROM auth_sessions s JOIN users u ON u.id=s.user_id
