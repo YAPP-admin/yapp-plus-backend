@@ -64,7 +64,7 @@ class AdminAttendanceGenerationBoundaryIntegrationTest @Autowired constructor(
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAdminAttendanceAdapter::class)
+@Import(PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
 internal class AdminAttendanceGenerationBoundaryTestApplication {
     @Bean
     @ServiceConnection

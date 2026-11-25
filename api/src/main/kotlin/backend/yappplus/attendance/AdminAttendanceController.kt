@@ -4,6 +4,7 @@ import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
 import backend.yappplus.attendance.application.TeamPhotoPendingException
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.staff.StaffId
@@ -76,4 +77,8 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     @ExceptionHandler(IllegalArgumentException::class)
     fun invalid(exception: IllegalArgumentException): ResponseEntity<ErrorResponse> =
         ResponseEntity.badRequest().body(ErrorResponse("INVALID_ATTENDANCE_REQUEST", exception.message))
+
+    @ExceptionHandler(AttendancePersistenceException::class)
+    fun persistence(exception: AttendancePersistenceException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
 }

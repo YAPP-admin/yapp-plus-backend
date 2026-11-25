@@ -4,6 +4,7 @@ import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
@@ -188,6 +189,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                     executor.shutdownNow()
                     check(executor.awaitTermination(10, TimeUnit.SECONDS))
                     tx.executeWithoutResult {
+                        jdbc.update("DELETE FROM attendance_event_log WHERE membership_id = ?", fixture.membership)
                         jdbc.update("DELETE FROM attendance_report_submissions WHERE membership_id = ?", fixture.membership)
                         jdbc.update("DELETE FROM attendance_records WHERE membership_id = ?", fixture.membership)
                         jdbc.update("DELETE FROM memberships WHERE id = ?", fixture.membership)
@@ -196,6 +198,31 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                         jdbc.update("DELETE FROM generations WHERE id = ?", fixture.generation)
                     }
                 }
+            }
+        }
+    }
+
+    given("보고 원본 저장 뒤 사건 로그 삽입이 실패하면") {
+        then("포트를 직접 호출해도 기존 서비스 외부에서 보고 원본과 사건이 함께 롤백된다") {
+            val fixture = tx.execute { seed() }!!
+            try {
+                time.at.set(start.minusSeconds(30))
+                jdbc.execute("CREATE FUNCTION reject_attendance_event_test() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'forced attendance event failure'; END \$\$")
+                jdbc.execute("CREATE TRIGGER reject_attendance_event_test BEFORE INSERT ON attendance_event_log FOR EACH ROW EXECUTE FUNCTION reject_attendance_event_test()")
+                shouldThrow<AttendancePersistenceException> {
+                    reports.submit(UserId(fixture.user), AttendanceReportType.LATE, "사전 보고")
+                }
+                count(fixture) shouldBe 0L
+                jdbc.queryForObject("SELECT count(*) FROM attendance_event_log WHERE membership_id=?", Long::class.java, fixture.membership) shouldBe 0L
+            } finally {
+                jdbc.execute("DROP TRIGGER IF EXISTS reject_attendance_event_test ON attendance_event_log")
+                jdbc.execute("DROP FUNCTION IF EXISTS reject_attendance_event_test()")
+                jdbc.update("DELETE FROM attendance_event_log WHERE membership_id=?", fixture.membership)
+                jdbc.update("DELETE FROM attendance_report_submissions WHERE membership_id=?", fixture.membership)
+                jdbc.update("DELETE FROM memberships WHERE id=?", fixture.membership)
+                jdbc.update("DELETE FROM users WHERE id=?", fixture.user)
+                jdbc.update("DELETE FROM sessions WHERE id=?", fixture.session)
+                jdbc.update("DELETE FROM generations WHERE id=?", fixture.generation)
             }
         }
     }
@@ -210,7 +237,7 @@ internal class MutableAttendanceReportTimeSource : AttendanceReportTimeSource {
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceReportCommandAdapter::class)
+@Import(PostgresAttendanceReportCommandAdapter::class, PostgresAttendanceEventAdapter::class)
 internal class AttendanceReportPolicyTestApp {
     @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
     @Bean fun timeSource() = MutableAttendanceReportTimeSource()

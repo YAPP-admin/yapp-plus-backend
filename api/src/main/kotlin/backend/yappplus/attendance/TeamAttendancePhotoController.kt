@@ -79,4 +79,7 @@ internal class AdminTeamAttendancePhotoController(private val service: TeamAtten
     fun missing(e: TeamPhotoNotFoundException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("TEAM_PHOTO_NOT_FOUND", e.message))
     @ExceptionHandler(TeamPhotoStorageException::class)
     fun storage(e: TeamPhotoStorageException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("TEAM_PHOTO_STORAGE_FAILED", e.message))
+    @ExceptionHandler(backend.yappplus.attendance.application.AttendancePersistenceException::class)
+    fun attendancePersistence(e: backend.yappplus.attendance.application.AttendancePersistenceException) =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("ATTENDANCE_UNAVAILABLE", e.message))
 }

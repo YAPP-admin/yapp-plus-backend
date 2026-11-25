@@ -20,7 +20,7 @@ import java.sql.Timestamp
 import java.time.Instant
 
 @Repository
-internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : AdminAttendancePort {
+internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate, private val events: PostgresAttendanceEventAdapter) : AdminAttendancePort {
     override fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList {
         val session = requireSession(generationId, sessionId)
         val rows = jdbc.query(
@@ -79,13 +79,13 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
         require(!presence || (earlyLeaveAt ?: previous.second)?.isAfter((checkedInAt ?: previous.first)!!) != false) {
             "Departure must follow check-in."
         }
-        jdbc.update("""INSERT INTO attendance_record_histories(
+        val historyId = jdbc.queryForObject("""INSERT INTO attendance_record_histories(
                 attendance_record_id, generation_id, presence_status, checked_in_at, verification_method,
                 early_leave_at, score_delta, change_reason, changed_by_staff_id, changed_at)
             SELECT id, generation_id, presence_status, checked_in_at, verification_method,
                 early_leave_at, score_delta, ?, ?, clock_timestamp()
-            FROM attendance_records WHERE session_id = ? AND membership_id = ?""",
-            reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, sessionId, membershipId.value)
+            FROM attendance_records WHERE session_id = ? AND membership_id = ? RETURNING id""", Long::class.java,
+            reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, sessionId, membershipId.value)!!
         val updated = jdbc.update("""
             UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
                 staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP,
@@ -97,12 +97,21 @@ internal class PostgresAdminAttendanceAdapter(private val jdbc: JdbcTemplate) : 
             presence, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
         if (updated != 1) throw IllegalArgumentException("Membership is not in this attendance roster.")
         if (session.closedAt != null) recalculateOne(session, membershipId.value)
+        events.staffCorrection(historyId)
     }
 
     @Transactional
     override fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
         requireSession(generationId, sessionId, forUpdate = true)
-        jdbc.update("UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?", if (enabled) actor.value else null, if (enabled) Timestamp.from(Instant.now()) else null, sessionId, membershipId.value)
+        val badgeRows = jdbc.query("SELECT badge_verified_at FROM attendance_records WHERE session_id=? AND membership_id=? FOR UPDATE",
+            { rs, _ -> rs.getTimestamp(1)?.toInstant() }, sessionId, membershipId.value)
+        if (badgeRows.isEmpty()) return
+        val issuedAt = badgeRows.single()
+        if ((issuedAt != null) == enabled) return
+        val now = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+        jdbc.update("UPDATE attendance_records SET badge_verified_by_staff_id = ?, badge_verified_at = ? WHERE session_id = ? AND membership_id = ?",
+            if (enabled) actor.value else null, if (enabled) Timestamp.from(now) else null, sessionId, membershipId.value)
+        events.badgeChanged(sessionId, membershipId.value, enabled, actor.value, now)
     }
 
     @Transactional

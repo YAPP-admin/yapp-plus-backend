@@ -4,6 +4,7 @@ import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
+import backend.yappplus.attendance.application.port.AttendanceEventWritePort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
@@ -23,12 +24,16 @@ import java.time.ZoneOffset
 class AttendanceCommandServiceTest : BehaviorSpec({
     val now = Instant.parse("2026-10-17T04:00:00Z")
     val fixedClock = Clock.fixed(now, ZoneOffset.UTC)
+    val events = object : AttendanceEventWritePort {
+        override fun codeCheckIn(sessionId: SessionId, membershipId: MembershipId, checkedInAt: Instant,
+                                 status: backend.yappplus.attendance.AttendancePresenceStatus, appUser: Boolean) = Unit
+    }
 
     given("시작되지 않은 정규 세션") {
         val port = FakeAttendanceCommandPort()
         val generator = RecordingCodeGenerator(AttendanceCode(1_234))
         val transactionRunner = RecordingTransactionRunner()
-        val service = AttendanceCommandService(port, transactionRunner, generator, fixedClock)
+        val service = AttendanceCommandService(port, transactionRunner, generator, events, fixedClock)
 
         `when`("운영진이 출석을 시작하면") {
             val result = service.startAttendance(
@@ -55,7 +60,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
     given("이미 시작된 세션") {
         val port = FakeAttendanceCommandPort(codeState = issuedState())
         val generator = RecordingCodeGenerator(AttendanceCode(5_678))
-        val service = AttendanceCommandService(port, RecordingTransactionRunner(), generator, fixedClock)
+        val service = AttendanceCommandService(port, RecordingTransactionRunner(), generator, events, fixedClock)
 
         then("중복 시작을 거부하고 출석 대상 스냅샷을 다시 만들지 않는다") {
             shouldThrow<AttendanceAlreadyStartedException> {
@@ -70,7 +75,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
         val state = issuedState()
         val port = FakeAttendanceCommandPort(codeState = state)
         val generator = RecordingCodeGenerator(AttendanceCode(5_678))
-        val service = AttendanceCommandService(port, RecordingTransactionRunner(), generator, fixedClock)
+        val service = AttendanceCommandService(port, RecordingTransactionRunner(), generator, events, fixedClock)
 
         `when`("운영진이 코드를 재발급하면") {
             val result = service.reissueAttendanceCode(
@@ -98,6 +103,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
             port,
             RecordingTransactionRunner(),
             RecordingCodeGenerator(AttendanceCode(5_678)),
+            events,
             fixedClock,
         )
 
@@ -126,6 +132,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 port,
                 RecordingTransactionRunner(),
                 RecordingCodeGenerator(AttendanceCode(5_678)),
+                events,
                 fixedClock,
             )
 
@@ -144,6 +151,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
                 port,
                 RecordingTransactionRunner(),
                 RecordingCodeGenerator(AttendanceCode(5_678)),
+                events,
                 fixedClock,
             )
 
@@ -158,7 +166,7 @@ class AttendanceCommandServiceTest : BehaviorSpec({
     given("TEAM 세션은 사진으로 출석할 때") {
         val port = FakeAttendanceCommandPort(sessionType = SessionType.TEAM)
         val service = AttendanceCommandService(port, RecordingTransactionRunner(),
-            RecordingCodeGenerator(AttendanceCode(5_678)), fixedClock)
+            RecordingCodeGenerator(AttendanceCode(5_678)), events, fixedClock)
         then("출석 코드 발급을 거절하고 코드 상태를 만들지 않는다") {
             shouldThrow<AttendanceCodeNotSupportedException> {
                 service.startAttendance(StartAttendanceCommand(SESSION_ID, STAFF_ID))

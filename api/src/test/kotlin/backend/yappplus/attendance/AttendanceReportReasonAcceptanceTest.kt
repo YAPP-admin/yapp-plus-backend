@@ -60,6 +60,7 @@ internal class AttendanceReportReasonAcceptanceTest @Autowired constructor(
         jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES(?,?,?,'LATE',NULL,CURRENT_TIMESTAMP)",generation,session,membership)
     }
     afterSpec {
+        jdbc.update("DELETE FROM attendance_event_log WHERE membership_id=?",membership)
         jdbc.update("DELETE FROM attendance_report_submissions WHERE membership_id=?",membership)
         jdbc.update("DELETE FROM memberships WHERE id=?",membership)
         jdbc.update("DELETE FROM members WHERE user_id=?",user)

@@ -252,7 +252,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 staffActorColumnCount shouldBe 20
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 26
+                staffForeignKeyCount shouldBe 27
                 jdbcTemplate.queryForObject(
                     """SELECT count(*) FROM pg_constraint
                        WHERE contype='f' AND conrelid='user_admin_name_changes'::regclass

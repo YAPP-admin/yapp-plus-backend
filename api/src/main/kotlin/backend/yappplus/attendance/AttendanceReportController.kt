@@ -6,6 +6,7 @@ import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundEx
 import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
 import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
 import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
@@ -59,6 +60,7 @@ internal class AttendanceReportController(
             ApiResponse(responseCode = "200", description = "보고 제출 성공"),
             ApiResponse(responseCode = "400", description = "INVALID_ATTENDANCE_REPORT"),
             ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT 또는 ATTENDANCE_REPORT_SESSION_CHANGED"),
+            ApiResponse(responseCode = "503", description = "ATTENDANCE_UNAVAILABLE"),
         ],
     )
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
@@ -101,4 +103,8 @@ internal class AttendanceReportController(
     @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
     fun invalidRequest(exception: Exception) = ResponseEntity.badRequest()
         .body(ErrorResponse("INVALID_ATTENDANCE_REPORT", "출결 보고 요청이 올바르지 않습니다."))
+
+    @ExceptionHandler(AttendancePersistenceException::class)
+    fun persistence(exception: AttendancePersistenceException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
 }

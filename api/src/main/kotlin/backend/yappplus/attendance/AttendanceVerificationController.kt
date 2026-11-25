@@ -54,4 +54,8 @@ internal class AttendanceVerificationController(
     @ExceptionHandler(AttendanceUnavailableException::class, AttendanceVerificationWindowClosedException::class)
     fun unavailable(exception: RuntimeException) = ResponseEntity.status(HttpStatus.CONFLICT)
         .body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
+
+    @ExceptionHandler(backend.yappplus.attendance.application.AttendancePersistenceException::class)
+    fun persistence(exception: backend.yappplus.attendance.application.AttendancePersistenceException) =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
 }

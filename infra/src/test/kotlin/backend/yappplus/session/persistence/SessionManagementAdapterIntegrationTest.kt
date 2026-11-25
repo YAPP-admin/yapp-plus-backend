@@ -551,6 +551,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     backend.yappplus.attendance.persistence.PostgresAttendanceReportCommandAdapter::class,
     backend.yappplus.attendance.persistence.PostgresAttendanceReportTimeSource::class,
     backend.yappplus.attendance.persistence.PostgresTeamAttendancePhotoAdapter::class,
+    backend.yappplus.attendance.persistence.PostgresAttendanceEventAdapter::class,
 )
 internal class SessionManagementAdapterIntegrationTestApplication {
     @Bean

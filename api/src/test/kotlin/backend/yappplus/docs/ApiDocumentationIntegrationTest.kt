@@ -409,6 +409,53 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("회원 출결 상세 OpenAPI는 Staff 권한·커서·nullable 요약·사건과 정확한 오류 코드를 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+            .andReturn().response.contentAsString)
+        val operation = document.path("paths")
+            .path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("get")
+        check(operation.path("security").any { it.has("staffBearerAuth") })
+        check(operation.path("parameters").any { it.path("name").asText() == "cursor" &&
+            it.path("schema").path("maxLength").asInt() == 512 })
+        mapOf("400" to "INVALID_ATTENDANCE_DETAIL_CURSOR|INVALID_ATTENDANCE_REQUEST", "401" to "STAFF_AUTHENTICATION_FAILED",
+            "404" to "ATTENDANCE_DETAIL_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE").forEach { (status, code) ->
+            val response = operation.path("responses").path(status)
+            check(response.path("description").asText() == code)
+            check(response.at("/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+        }
+        val schemas = document.path("components").path("schemas")
+        val codes = schemas.at("/ErrorResponse/properties/code/enum").map { it.asText() }.toSet()
+        check(codes.containsAll(setOf("INVALID_ATTENDANCE_DETAIL_CURSOR", "ATTENDANCE_DETAIL_NOT_FOUND")))
+        val summary = schemas.path("AdminAttendanceDetailSummaryResponse")
+        check(summary.path("required").map { it.asText() }.containsAll(listOf("latestReport", "rawAttendanceStatus", "badgeDistributed", "badgeDistributedAt")))
+        val events = schemas.path("AdminAttendanceDetailEventResponse")
+        check(events.path("required").map { it.asText() }.containsAll(listOf("eventId", "type", "occurredAt", "legacy")))
+        var eventType = events.path("properties").path("type")
+        if (eventType.has("\$ref")) eventType = document.at(eventType.path("\$ref").asText().removePrefix("#"))
+        check(eventType.path("enum").map { it.asText() }.containsAll(
+            listOf("REPORT_SUBMITTED", "APP_CHECK_IN", "CODE_CHECK_IN", "BADGE_DISTRIBUTED", "BADGE_CANCELLED", "STAFF_CORRECTION", "TEAM_PHOTO_DECISION")))
+        fun enumValues(schema: com.fasterxml.jackson.databind.JsonNode): Set<String> {
+            val direct = schema.path("enum").map { it.asText() }.toSet()
+            if (direct.isNotEmpty()) return direct
+            val ref = schema.path("\$ref").asText()
+            if (ref.isNotEmpty()) return document.at(ref.removePrefix("#")).path("enum").map { it.asText() }.toSet()
+            return schema.path("oneOf").flatMap { enumValues(it) }.toSet()
+        }
+        check(enumValues(schemas.path("AdminAttendanceDetailLatestReportResponse").at("/properties/type")) ==
+            setOf("LATE", "EARLY_LEAVE", "ABSENT"))
+        check(enumValues(events.at("/properties/reportType")) == setOf("LATE", "EARLY_LEAVE", "ABSENT"))
+        check(enumValues(events.at("/properties/photoDecision")) == setOf("APPROVED", "REJECTED"))
+        listOf(
+            "/api/attendance-reports" to "post",
+            "/api/attendance-verifications" to "post",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to "patch",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to "patch",
+            "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision" to "post",
+        ).forEach { (path, method) ->
+            check(document.path("paths").path(path).path(method).at("/responses/503/description").asText() == "ATTENDANCE_UNAVAILABLE")
+        }
+    }
+
     test("공지 읽음 처리 OpenAPI는 204 무본문과 인증·권한 오류를 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val operation = document.path("paths").path("/api/posts/{postId}/read").path("put")

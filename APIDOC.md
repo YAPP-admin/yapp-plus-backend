@@ -218,6 +218,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos/presign` | TEAM 출석 사진 업로드 URL 발급 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos` | TEAM 출석 사진 최종 제출 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance` | 어드민 세션 출석 현황 조회 |
+| `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 회원별 출결 상세·사건 이력 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 출결 상태 강제 변경 |
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 확인 토글 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
@@ -263,6 +264,14 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue` | 세션 출석 코드 재발급 |
 
 어드민 출석 조회와 네 변경 API의 `generationId`와 `sessionId`는 모두 필수 path parameter다. 세션이 해당 기수에 속하지 않거나 삭제됐다면 `404 ATTENDANCE_SESSION_NOT_FOUND`를 반환하며, 다른 기수의 출석 데이터는 조회·변경하지 않는다. 이 API는 `staffBearerAuth`가 필요하고 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}`는 독립 Staff의 `Authorization: Bearer <staff-access-token>`과 양의 정수 path ID 세 개를 요구한다. 선택 query `cursor`(최대 512자)는 이전 응답의 `nextCursor`이며 body·cookie는 없다. 앱 회원의 `STAFF` 소속도 조회 대상에 포함되지만 앱 토큰은 이 운영진 API의 인증 수단이 아니다. 같은 기수의 비삭제 세션과 현재 `PLAYER|OB|COMPLETED_MEMBER|DEFERRED|STAFF` 소속만 조회한다. `WITHDRAWN`·soft delete 계정은 이 일반 조회에서 제외한다. `200`은 `{ "summary": { "membershipId", "name", "position": null, "latestReport": null, "rawAttendanceStatus": null, "badgeDistributed": false, "badgeDistributedAt": null }, "items": [], "nextCursor": null }` 형태다. `position`은 직군 또는 null이고, `latestReport`가 있으면 `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": null|string, "submittedAt": "ISO-8601 UTC" }`이다. 출결 행이 없으면 `rawAttendanceStatus`는 null이며 저장된 `UNDECIDED`만 그 값으로 표시한다. 한 응답의 요약과 이력은 같은 DB 읽기 스냅샷이다.
+
+이력은 최근 발생 시각·eventId 역순, 고정 20건이다. 각 `items[]`에는 필수 `eventId`, `type`, `occurredAt`, `legacy`와 종류별 nullable 필드 `reportType`, `reason`, `checkedInAt`, `earlyLeaveAt`, `previousStatus`, `nextStatus`, `badgeDistributed`, `photoId`, `photoDecision`, `photoSelected`, `applied`, `actorStaffId`가 있다. `type`은 `REPORT_SUBMITTED|APP_CHECK_IN|CODE_CHECK_IN|BADGE_DISTRIBUTED|BADGE_CANCELLED|STAFF_CORRECTION|TEAM_PHOTO_DECISION`. 기존 CODE 출석의 앱 주체를 증명할 수 없으면 `CODE_CHECK_IN`, `legacy=true`이며 알 수 없는 상태·TEAM 적용 여부는 null이다. TEAM 미선택자도 판단 사건이 남고 운영진 선행 정정으로 출결에 반영되지 않았다면 `applied=false`다. 보고 사유는 원본 자료에서 가져오며 사진 URL·다른 팀원 이름은 제공하지 않는다. 다음 페이지가 있으면 `nextCursor`를 그대로 전달한다. 페이지 사이 새 사건에 대한 전체 시점 고정은 없다. 같은 값의 명찰 PATCH 재시도는 기존 배부 시각을 보존하며 이력 사건을 추가하지 않는다.
+
+이 상세 GET의 오류는 미인증·앱 토큰·무효 Staff 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
+
+사건 기록 저장에 실패하면 원본 출결·보고·TEAM 판단·명찰 변경도 같은 트랜잭션에서 취소된다. 이 저장소 실패에 한해 기존 `POST /api/attendance-reports`, `POST /api/attendance-verifications`, 운영진 출결 정정 `PATCH .../attendance/{membershipId}`, 명찰 `PATCH .../attendance/{membershipId}/badge`, TEAM 사진 판단 `POST .../team-attendance-photos/{photoId}/decision`은 `503 ATTENDANCE_UNAVAILABLE`을 반환한다. 기존 정상 결과와 비즈니스 오류 상태는 유지한다.
 
 ### 출결 보고·점수·TEAM 사진 계약
 

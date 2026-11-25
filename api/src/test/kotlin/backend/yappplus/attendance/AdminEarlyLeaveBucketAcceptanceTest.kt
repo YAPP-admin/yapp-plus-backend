@@ -200,6 +200,7 @@ private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: S
         return photo
     }
     override fun close() {
+        jdbc.update("DELETE FROM attendance_event_log WHERE session_id=?", session)
         jdbc.update("DELETE FROM team_attendance_photo_members WHERE photo_id IN (SELECT id FROM team_attendance_photos WHERE session_id=?)", session)
         jdbc.update("DELETE FROM team_attendance_photos WHERE session_id=?", session)
         jdbc.update("DELETE FROM team_attendance_photo_uploads WHERE session_id=?", session)

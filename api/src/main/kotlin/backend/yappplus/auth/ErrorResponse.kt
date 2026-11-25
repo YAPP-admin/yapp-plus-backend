@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 /** Public error codes returned by API exception handlers and authentication filters. */
 enum class ApiErrorCode {
+    ATTENDANCE_DETAIL_NOT_FOUND,
     INVALID_SETTLEMENT_REQUEST,
     SETTLEMENT_NOT_FOUND,
     SETTLEMENT_FORBIDDEN,
@@ -42,6 +43,7 @@ enum class ApiErrorCode {
     GENERATION_NOT_FOUND,
     GENERATION_QUERY_FAILED,
     INVALID_ATTENDANCE_CODE,
+    INVALID_ATTENDANCE_DETAIL_CURSOR,
     INVALID_ATTENDANCE_HISTORY_CURSOR,
     INVALID_ATTENDANCE_REPORT,
     INVALID_ATTENDANCE_REQUEST,

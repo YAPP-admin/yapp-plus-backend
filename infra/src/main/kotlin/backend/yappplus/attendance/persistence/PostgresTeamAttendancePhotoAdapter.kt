@@ -9,7 +9,7 @@ import java.sql.Timestamp
 import java.time.Instant
 
 @Repository
-internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate) : TeamPhotoPort {
+internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate, private val events: PostgresAttendanceEventAdapter) : TeamPhotoPort {
     override fun reserve(command: TeamPhotoPresignCommand, imageKey: String, expiresAt: Instant) {
         requireActiveUser(command.userId.value)
         val session = session(command.sessionId, lock = true)
@@ -127,6 +127,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
             """UPDATE team_attendance_photos SET status = ?, decision_by_staff_id = ?, decision_at = ?, decision_reason = ? WHERE id = ?""",
             command.decision.name, command.actor.value, Timestamp.from(now), command.reason, command.photoId,
         )
+        events.photoDecision(command.photoId)
         return TeamPhotoDecided(command.photoId, command.decision.name, now)
     }
 

@@ -3,17 +3,22 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.application.AttendanceAlreadyStartedException
 import backend.yappplus.attendance.application.AttendanceCommandService
+import backend.yappplus.attendance.application.AdminAttendancePort
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AttendanceUnavailableException
+import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.InvalidAttendanceCodeException
 import backend.yappplus.attendance.application.ReissueAttendanceCodeCommand
 import backend.yappplus.attendance.application.StartAttendanceCommand
 import backend.yappplus.attendance.application.VerifyAttendanceCodeCommand
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
+import backend.yappplus.attendance.application.port.AttendanceEventWritePort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.session.SessionId
 import backend.yappplus.transaction.SpringTransactionRunner
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
@@ -54,6 +59,8 @@ import java.util.concurrent.atomic.AtomicLong
 @ApplyExtension(SpringExtension::class)
 class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     private val attendanceCommandPort: AttendanceCommandPort,
+    private val attendanceEventWritePort: AttendanceEventWritePort,
+    private val adminAttendance: AdminAttendancePort,
     private val transactionRunner: TransactionRunner,
     private val jdbcTemplate: JdbcTemplate,
 ) : BehaviorSpec({
@@ -64,7 +71,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "snapshot-player", "PLAYER")
         insertMember(jdbcTemplate, fixture.generationId, "snapshot-deferred", "DEFERRED")
         insertMember(jdbcTemplate, fixture.generationId, "snapshot-ob", "OB", joinedAs = "OB")
-        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(1_234), clock)
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(1_234), clock)
 
         `when`("출석을 시작한 뒤 새 PLAYER를 추가하고 코드를 재발급하면") {
             val started = service.startAttendance(
@@ -89,7 +96,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
     given("장소 URL이 없는 text-only 정규 세션") {
         val fixture = createFixture(jdbcTemplate, generationNumber = 105, subjectPrefix = "text-location", locationUrl = null)
         insertMember(jdbcTemplate, fixture.generationId, "text-location-player", "PLAYER")
-        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_678), clock)
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(5_678), clock)
 
         `when`("출석을 시작하면") {
             val started = service.startAttendance(
@@ -110,7 +117,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
             fixture.sessionId,
         )
         insertMember(jdbcTemplate, fixture.generationId, "address-location-player", "PLAYER")
-        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(5_679), clock)
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(5_679), clock)
 
         then("출석 잠금 조회가 새 장소 필드를 포함한 세션을 복원한다") {
             service.startAttendance(StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)))
@@ -129,7 +136,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                 VALUES (?, ?, ?, 'PRESENT', ?, 'STAFF', 'PRESENT')""",
             fixture.generationId, fixture.sessionId, playerId, java.sql.Timestamp.from(checkedInAt),
         )
-        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(2_345), clock)
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(2_345), clock)
 
         then("기존 수동 판정을 보존하고 없는 행만 생성하며 전체 PLAYER 수를 반환한다") {
             val started = service.startAttendance(
@@ -157,7 +164,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
             fixture.sessionId,
         )
         val playerId = insertMember(jdbcTemplate, fixture.generationId, "verify-player", "PLAYER")
-        val service = serviceWithCode(attendanceCommandPort, transactionRunner, AttendanceCode(3_456), clock)
+        val playerUserId = jdbcTemplate.queryForObject("SELECT user_id FROM memberships WHERE id=?", Long::class.java, playerId)!!
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(3_456), clock)
         service.startAttendance(
             StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)),
         )
@@ -179,9 +187,14 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                     SessionId(fixture.sessionId),
                     MembershipId(playerId),
                     AttendanceCode(3_456),
+                    UserId(playerUserId),
                 ),
             )
             attendanceStatus(jdbcTemplate, fixture.sessionId, playerId) shouldBe "PRESENT"
+            val original = jdbcTemplate.queryForMap("SELECT event_type,checked_in_at,next_status FROM attendance_event_log WHERE session_id=? AND membership_id=?",
+                fixture.sessionId, playerId)
+            original["event_type"] shouldBe "APP_CHECK_IN"
+            original["next_status"] shouldBe "PRESENT"
 
             shouldThrow<AttendanceUnavailableException> {
                 service.verifyAttendanceCode(
@@ -189,9 +202,46 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                         SessionId(fixture.sessionId),
                         MembershipId(playerId),
                         AttendanceCode(3_456),
+                        UserId(playerUserId),
                     ),
                 )
             }
+            adminAttendance.overrideStatus(backend.yappplus.user.GenerationId(fixture.generationId), fixture.sessionId,
+                MembershipId(playerId), AttendancePresenceStatus.LATE_ONE_HOUR, "현장 정정", null, null, StaffId(fixture.staffId))
+            jdbcTemplate.queryForObject("SELECT count(*) FROM attendance_event_log WHERE session_id=? AND membership_id=? AND event_type='APP_CHECK_IN'",
+                Long::class.java, fixture.sessionId, playerId) shouldBe 1L
+            val after = jdbcTemplate.queryForMap("SELECT event_type,checked_in_at,next_status FROM attendance_event_log WHERE session_id=? AND membership_id=? AND event_type='APP_CHECK_IN'",
+                fixture.sessionId, playerId)
+            after shouldBe original
+        }
+    }
+
+    given("앱 출석 시 이력 저장이 실패하면") {
+        val fixture = createFixture(jdbcTemplate, generationNumber = 107, subjectPrefix = "event-rollback")
+        jdbcTemplate.update("UPDATE sessions SET starts_at=clock_timestamp() - INTERVAL '30 seconds', ends_at=clock_timestamp() + INTERVAL '4 hours' WHERE id=?", fixture.sessionId)
+        val membership = insertMember(jdbcTemplate, fixture.generationId, "event-rollback-player", "PLAYER")
+        val user = jdbcTemplate.queryForObject("SELECT user_id FROM memberships WHERE id=?", Long::class.java, membership)!!
+        val service = serviceWithCode(attendanceCommandPort, attendanceEventWritePort, transactionRunner, AttendanceCode(4_321), clock)
+        service.startAttendance(StartAttendanceCommand(SessionId(fixture.sessionId), StaffId(fixture.staffId)))
+
+        then("실제 출결과 사건이 함께 롤백되어 재인증할 수 있다") {
+            jdbcTemplate.execute("CREATE FUNCTION reject_code_event_test() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''event rejected''; END'")
+            jdbcTemplate.execute("CREATE TRIGGER reject_code_event_test BEFORE INSERT ON attendance_event_log FOR EACH ROW EXECUTE FUNCTION reject_code_event_test()")
+            try {
+                shouldThrow<AttendancePersistenceException> {
+                    service.verifyAttendanceCode(VerifyAttendanceCodeCommand(SessionId(fixture.sessionId), MembershipId(membership),
+                        AttendanceCode(4_321), UserId(user)))
+                }
+                attendanceStatus(jdbcTemplate, fixture.sessionId, membership) shouldBe "UNDECIDED"
+                jdbcTemplate.queryForObject("SELECT count(*) FROM attendance_event_log WHERE session_id=? AND membership_id=?",
+                    Long::class.java, fixture.sessionId, membership) shouldBe 0L
+            } finally {
+                jdbcTemplate.execute("DROP TRIGGER IF EXISTS reject_code_event_test ON attendance_event_log")
+                jdbcTemplate.execute("DROP FUNCTION IF EXISTS reject_code_event_test()")
+            }
+            service.verifyAttendanceCode(VerifyAttendanceCodeCommand(SessionId(fixture.sessionId), MembershipId(membership),
+                AttendanceCode(4_321), UserId(user)))
+            attendanceStatus(jdbcTemplate, fixture.sessionId, membership) shouldBe "PRESENT"
         }
     }
 
@@ -209,6 +259,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
             attendanceCommandPort,
             recordingRunner,
             FixedCodeGenerator(AttendanceCode(4_567)),
+            attendanceEventWritePort,
             clock,
         )
         val startBarrier = CountDownLatch(1)
@@ -257,6 +308,8 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
 @EnableAutoConfiguration
 @Import(
     PostgresAttendanceCommandAdapter::class,
+    PostgresAttendanceEventAdapter::class,
+    PostgresAdminAttendanceAdapter::class,
     SpringTransactionRunner::class,
 )
 internal class AttendanceCommandAdapterTestApplication {
@@ -276,6 +329,7 @@ private class FixedCodeGenerator(private val code: AttendanceCode) : AttendanceC
 
 private fun serviceWithCode(
     attendanceCommandPort: AttendanceCommandPort,
+    attendanceEventWritePort: AttendanceEventWritePort,
     transactionRunner: TransactionRunner,
     code: AttendanceCode,
     clock: Clock,
@@ -283,6 +337,7 @@ private fun serviceWithCode(
     attendanceCommandPort,
     transactionRunner,
     FixedCodeGenerator(code),
+    attendanceEventWritePort,
     clock,
 )
 

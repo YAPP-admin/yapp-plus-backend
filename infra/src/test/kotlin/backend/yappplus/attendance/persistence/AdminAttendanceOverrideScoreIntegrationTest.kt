@@ -104,7 +104,7 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAdminAttendanceAdapter::class)
+@Import(PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
 internal class AdminAttendanceOverrideScoreTestApp {
     @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
 }

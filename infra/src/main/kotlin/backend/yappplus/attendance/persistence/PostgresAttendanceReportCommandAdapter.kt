@@ -16,6 +16,7 @@ import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import java.sql.Timestamp
 import java.time.DayOfWeek
 import java.time.Instant
@@ -27,7 +28,9 @@ import java.time.temporal.TemporalAdjusters
 internal class PostgresAttendanceReportCommandAdapter(
     private val jdbc: JdbcTemplate,
     private val timeSource: AttendanceReportTimeSource,
+    private val events: PostgresAttendanceEventAdapter,
 ) : AttendanceReportCommandPort {
+    @Transactional
     override fun submit(userId: UserId, type: AttendanceReportType, reason: String?): AttendanceReportSubmitted = translate {
         if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = ? AND status = 'PLAYER')", Boolean::class.java, userId.value) != true) throw AttendanceReportNotEligibleException()
         val target = targetAt(userId, databaseNow())
@@ -60,11 +63,12 @@ internal class PostgresAttendanceReportCommandAdapter(
         if (type == AttendanceReportType.EARLY_LEAVE && actual?.earlyLeaveAt != null) {
             throw AttendanceReportWindowClosedException()
         }
-        jdbc.update(
+        val submissionId = jdbc.queryForObject(
             """INSERT INTO attendance_report_submissions(generation_id, session_id, membership_id, report_type, reason, submitted_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?) RETURNING id""", Long::class.java,
             target.generationId, target.sessionId, membershipId, type.name, reason, Timestamp.from(submittedAt),
-        )
+        )!!
+        events.reportSubmitted(submissionId)
         AttendanceReportSubmitted(SessionId(target.sessionId), submittedAt)
     }
 

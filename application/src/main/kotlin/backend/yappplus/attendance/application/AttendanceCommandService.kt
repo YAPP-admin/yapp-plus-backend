@@ -4,6 +4,7 @@ import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
+import backend.yappplus.attendance.application.port.AttendanceEventWritePort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.session.SessionType
 import java.time.Clock
@@ -12,6 +13,7 @@ class AttendanceCommandService(
     private val attendanceCommandPort: AttendanceCommandPort,
     private val transactionRunner: TransactionRunner,
     private val attendanceCodeGenerator: AttendanceCodeGenerator,
+    private val attendanceEventWritePort: AttendanceEventWritePort,
     private val clock: Clock,
 ) : StartAttendanceUseCase, ReissueAttendanceCodeUseCase, GetAttendanceCodeUseCase, VerifyAttendanceCodeUseCase {
     override fun startAttendance(command: StartAttendanceCommand): AttendanceStarted = transactionRunner.required {
@@ -113,6 +115,8 @@ class AttendanceCommandService(
             ) {
                 throw AttendanceUnavailableException()
             }
+
+            attendanceEventWritePort.codeCheckIn(command.sessionId, membershipId, checkedInAt, status, command.userId != null)
 
             AttendanceVerified(checkedInAt)
         }

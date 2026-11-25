@@ -3,6 +3,7 @@ package backend.yappplus.config
 import backend.yappplus.attendance.application.AttendanceCommandService
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
+import backend.yappplus.attendance.application.port.AttendanceEventWritePort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.attendance.application.AttendanceReportCommandService
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
@@ -17,6 +18,8 @@ import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
 import backend.yappplus.attendance.application.AttendanceHistoryService
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsQueryPort
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsService
+import backend.yappplus.attendance.application.AdminAttendanceDetailQueryPort
+import backend.yappplus.attendance.application.AdminAttendanceDetailService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import backend.yappplus.attendance.application.UserTeamPhotoQueryPort
@@ -32,10 +35,12 @@ class AttendanceConfiguration {
         attendanceCommandPort: AttendanceCommandPort,
         transactionRunner: TransactionRunner,
         attendanceCodeGenerator: AttendanceCodeGenerator,
+        attendanceEventWritePort: AttendanceEventWritePort,
     ): AttendanceCommandService = AttendanceCommandService(
         attendanceCommandPort = attendanceCommandPort,
         transactionRunner = transactionRunner,
         attendanceCodeGenerator = attendanceCodeGenerator,
+        attendanceEventWritePort = attendanceEventWritePort,
         clock = Clock.systemUTC(),
     )
 
@@ -71,4 +76,8 @@ class AttendanceConfiguration {
     @Bean
     fun adminAttendanceStatisticsService(port: AdminAttendanceStatisticsQueryPort): AdminAttendanceStatisticsService =
         AdminAttendanceStatisticsService(port)
+
+    @Bean
+    fun adminAttendanceDetailService(port: AdminAttendanceDetailQueryPort): AdminAttendanceDetailService =
+        AdminAttendanceDetailService(port)
 }

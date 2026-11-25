@@ -180,7 +180,7 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceAdapter::class)
+@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
 internal class AttendanceScoreQueryTestApplication {
     @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
     @Bean @Primary fun jdbc(dataSource: DataSource) = BarrierJdbcTemplate(dataSource)
