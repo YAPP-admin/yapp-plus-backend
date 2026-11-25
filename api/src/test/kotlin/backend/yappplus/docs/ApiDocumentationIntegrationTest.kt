@@ -226,6 +226,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
     }
 
+    test("TEAM 사진 두 POST의 OpenAPI 문서는 시작 20분 전 허용과 종료 직전 마감 및 기존 409 오류를 명시한다") {
+        val doc = JsonMapper.builder().build().readTree(
+            mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString,
+        )
+        listOf("/api/sessions/{sessionId}/team-attendance-photos/presign",
+            "/api/sessions/{sessionId}/team-attendance-photos").forEach { path ->
+            val operation = doc.path("paths").path(path).path("post")
+            check(operation.path("description").asText().contains("시작 20분 전 정각"))
+            check(operation.path("description").asText().contains("종료 직전"))
+            check(operation.path("responses").path("409").path("description").asText().contains("TEAM_PHOTO_UNAVAILABLE"))
+        }
+    }
+
     test("통합 탈퇴와 보존 사유 조회는 각각 사용자·운영진 인증을 요구한다") {
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/users/me"))
             .andExpect(status().isUnauthorized)

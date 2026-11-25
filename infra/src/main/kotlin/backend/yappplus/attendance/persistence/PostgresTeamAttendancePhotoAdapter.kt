@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.AttendanceVerificationWindow
 import backend.yappplus.attendance.application.*
 import backend.yappplus.user.GenerationId
 import org.springframework.jdbc.core.JdbcTemplate
@@ -65,7 +66,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         if (current?.second == "APPROVED") throw TeamPhotoUnavailableException("Approved photo cannot be replaced.")
         if (current != null) jdbc.update("UPDATE team_attendance_photos SET status = 'REPLACED' WHERE id = ?", current.first)
         ensureRecords(session)
-        val now = dbNow()
+        val now = requireOpenTeam(session)
         val photoId = jdbc.queryForObject(
             """INSERT INTO team_attendance_photos(upload_id, generation_id, session_id, team_id, uploader_membership_id,
                 image_key, object_version_id, content_type, size_bytes, checksum_sha256, uploaded_at, submitted_at)
@@ -187,11 +188,13 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         )
     }
 
-    private fun requireOpenTeam(session: Session) {
+    private fun requireOpenTeam(session: Session): Instant {
         val now = dbNow()
-        if (session.type != "TEAM" || session.closedAt != null || now.isBefore(session.startsAt) || !now.isBefore(session.endsAt)) {
+        if (session.type != "TEAM" || session.closedAt != null ||
+            !AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, now)) {
             throw TeamPhotoUnavailableException("TEAM attendance photo submission is unavailable.")
         }
+        return now
     }
 
     private fun session(id: Long, lock: Boolean = false): Session = jdbc.query(

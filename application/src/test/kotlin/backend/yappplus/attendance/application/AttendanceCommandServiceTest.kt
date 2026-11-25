@@ -13,6 +13,7 @@ import backend.yappplus.session.SessionType
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.staff.StaffId
+import backend.yappplus.user.UserId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -125,6 +126,35 @@ class AttendanceCommandServiceTest : BehaviorSpec({
         }
     }
 
+    given("현재 REGULAR 세션을 앱 사용자가 코드로 인증할 때") {
+        mapOf(
+            "2026-10-17T04:39:59Z" to false,
+            "2026-10-17T04:40:00Z" to true,
+            "2026-10-17T07:59:59Z" to true,
+            "2026-10-17T08:00:00Z" to false,
+        ).forEach { (time, allowed) ->
+            then("서버 시각 $time 에 시간창 허용 여부 $allowed 를 적용한다") {
+                val port = FakeAttendanceCommandPort(codeState = issuedState(), currentTime = Instant.parse(time))
+                val service = AttendanceCommandService(port, RecordingTransactionRunner(),
+                    RecordingCodeGenerator(AttendanceCode(5_678)), events, fixedClock)
+                val command = VerifyAttendanceCodeCommand(SESSION_ID, PLAYER_MEMBERSHIP_ID, AttendanceCode(1_234), UserId(1))
+                if (allowed) {
+                    service.verifyAttendanceCode(command).checkedInAt shouldBe Instant.parse(time)
+                } else {
+                    shouldThrow<AttendanceVerificationWindowClosedException> { service.verifyAttendanceCode(command) }
+                    port.checkedInAt shouldBe null
+                }
+            }
+        }
+        then("legacy 호출은 기존처럼 사용자 시간창을 적용하지 않는다") {
+            val port = FakeAttendanceCommandPort(codeState = issuedState())
+            val service = AttendanceCommandService(port, RecordingTransactionRunner(),
+                RecordingCodeGenerator(AttendanceCode(5_678)), events, fixedClock)
+            service.verifyAttendanceCode(VerifyAttendanceCodeCommand(SESSION_ID, PLAYER_MEMBERSHIP_ID, AttendanceCode(1_234)))
+                .checkedInAt shouldBe Instant.parse("2026-10-17T04:00:00Z")
+        }
+    }
+
     given("잘못된 코드 또는 이미 결정된 출석") {
         then("잘못된 코드 값을 오류 메시지에 노출하지 않고 거부한다") {
             val port = FakeAttendanceCommandPort(codeState = issuedState())
@@ -207,10 +237,11 @@ private class FakeAttendanceCommandPort(
     var codeState: SessionAttendanceCodeState? = null,
     private val checkInSucceeds: Boolean = true,
     private val sessionType: SessionType = SessionType.REGULAR,
+    private val currentTime: Instant = Instant.parse("2026-10-17T04:00:00Z"),
 ) : AttendanceCommandPort {
     override fun currentInstant(): Instant {
         calls += "clock:now"
-        return Instant.parse("2026-10-17T04:00:00Z")
+        return currentTime
     }
     val calls = mutableListOf<String>()
     var snapshotCallCount: Int = 0
@@ -266,6 +297,8 @@ private class FakeAttendanceCommandPort(
         }
         return checkInSucceeds
     }
+
+    override fun findPlayerMembershipId(sessionId: SessionId, userId: UserId): MembershipId? = PLAYER_MEMBERSHIP_ID
 }
 
 private fun session(type: SessionType = SessionType.REGULAR): GenerationSession = GenerationSession(

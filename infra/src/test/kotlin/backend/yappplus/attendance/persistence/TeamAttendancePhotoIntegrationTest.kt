@@ -27,6 +27,10 @@ import java.time.Instant
 import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(classes = [TeamAttendancePhotoTestApp::class], properties = [
     "spring.config.import=classpath:application-db.yml",
@@ -166,3 +170,155 @@ private class UnusedTeamPhotoStorage : TeamPhotoStoragePort {
     override fun presignGet(imageKey: String, versionId: String, ttl: java.time.Duration): String = error("unused")
     override fun deleteAllVersions(imageKey: String): Unit = error("unused")
 }
+
+@SpringBootTest(classes = [TeamAttendancePhotoTestApp::class], properties = [
+    "spring.config.import=classpath:application-db.yml",
+    "spring.autoconfigure.exclude=org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
+])
+@ApplyExtension(SpringExtension::class)
+internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
+    private val photos: TeamPhotoPort,
+    private val jdbc: JdbcTemplate,
+    private val transactions: SpringTransactionRunner,
+) : BehaviorSpec({
+    fun dbNow() = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+
+    given("TEAM 세션 사진 예약과 최종 제출의 DB 시간창") {
+        then("시작 전 20분 안에는 제출하고 그 전·종료 후·마감 후에는 예약과 제출을 거절한다") {
+            val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (979,'창테스트','2500-01-01','2500-12-31') RETURNING id", Long::class.java)!!
+            val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'창 팀') RETURNING id", Long::class.java, generation)!!
+            val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('창회원',?,'APPLE',?) RETURNING id",
+                Long::class.java, "+8210${UUID.randomUUID().toString().filter(Char::isDigit).padEnd(8, '0').take(8)}", UUID.randomUUID().toString())!!
+            val member = jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,team_id,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',?,clock_timestamp(),clock_timestamp()) RETURNING id",
+                Long::class.java, user, generation, team)!!
+            val sessions = mutableListOf<Long>()
+            fun session(start: String, end: String): Long = jdbc.queryForObject(
+                "INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'창 세션','TEAM',clock_timestamp() + (? || ' minutes')::interval,clock_timestamp() + (? || ' minutes')::interval) RETURNING id",
+                Long::class.java, generation, start, end)!!.also(sessions::add)
+            fun reserve(id: Long, key: String) = photos.reserve(
+                TeamPhotoPresignCommand(id, UserId(user), "team.png", "image/png", 100, "checksum"), key, dbNow().plusSeconds(900))
+            fun submit(id: Long, key: String) = transactions.required {
+                photos.submit(TeamPhotoSubmitCommand(id, UserId(user), key, setOf(member)),
+                    TeamPhotoInspect("image/png", 100, "checksum", "version-1", dbNow()))
+            }
+            try {
+                val early = session("10", "70")
+                val earlyKey = "attendance/team/${UUID.randomUUID()}"
+                reserve(early, earlyKey)
+                val submitted = submit(early, earlyKey)
+                (submitted.submittedAt < jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, early)!!.toInstant()) shouldBe true
+                jdbc.queryForObject("SELECT submitted_at FROM team_attendance_photo_uploads WHERE image_key=?", Timestamp::class.java, earlyKey)!!.toInstant() shouldBe submitted.submittedAt
+
+                val tooEarly = session("30", "90")
+                shouldThrow<TeamPhotoUnavailableException> { reserve(tooEarly, "attendance/team/${UUID.randomUUID()}") }
+                val reservedBeforeChange = session("10", "70")
+                val changedKey = "attendance/team/${UUID.randomUUID()}"
+                reserve(reservedBeforeChange, changedKey)
+                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '30 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", reservedBeforeChange)
+                shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
+                val ended = session("-90", "-30")
+                shouldThrow<TeamPhotoUnavailableException> { reserve(ended, "attendance/team/${UUID.randomUUID()}") }
+                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '90 minutes', ends_at=clock_timestamp()-INTERVAL '30 minutes' WHERE id=?", reservedBeforeChange)
+                shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
+                val closed = session("-10", "50")
+                val closedKey = "attendance/team/${UUID.randomUUID()}"
+                reserve(closed, closedKey)
+                jdbc.update("UPDATE sessions SET attendance_closed_at=clock_timestamp() WHERE id=?", closed)
+                shouldThrow<TeamPhotoUnavailableException> { reserve(closed, "attendance/team/${UUID.randomUUID()}") }
+                shouldThrow<TeamPhotoUnavailableException> { submit(closed, closedKey) }
+                jdbc.queryForObject("SELECT COUNT(*) FROM team_attendance_photos WHERE session_id=?", Long::class.java, tooEarly) shouldBe 0L
+            } finally {
+                sessions.forEach { id ->
+                    jdbc.update("DELETE FROM attendance_event_log WHERE session_id=?", id)
+                    jdbc.update("DELETE FROM team_attendance_photo_members WHERE photo_id IN (SELECT id FROM team_attendance_photos WHERE session_id=?)", id)
+                    jdbc.update("DELETE FROM team_attendance_photos WHERE session_id=?", id)
+                    jdbc.update("DELETE FROM team_attendance_photo_uploads WHERE session_id=?", id)
+                    jdbc.update("DELETE FROM attendance_records WHERE session_id=?", id)
+                    jdbc.update("DELETE FROM sessions WHERE id=?", id)
+                }
+                jdbc.update("DELETE FROM memberships WHERE id=?", member)
+                jdbc.update("DELETE FROM users WHERE id=?", user)
+                jdbc.update("DELETE FROM teams WHERE id=?", team)
+                jdbc.update("DELETE FROM generations WHERE id=?", generation)
+            }
+        }
+
+        then("업로드 예약 잠금 대기 중 종료되면 기존 사진과 예약 및 새 출결을 모두 보존한다") {
+            val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (980,'잠금창테스트','2501-01-01','2501-12-31') RETURNING id", Long::class.java)!!
+            val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'잠금 팀') RETURNING id", Long::class.java, generation)!!
+            val users = mutableListOf<Long>()
+            fun newMember(name: String): Pair<Long, Long> {
+                val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES (?,?,'APPLE',?) RETURNING id",
+                    Long::class.java, name, "+8210${UUID.randomUUID().toString().filter(Char::isDigit).padEnd(8, '0').take(8)}", UUID.randomUUID().toString())!!
+                users += user
+                val member = jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,team_id,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',?,clock_timestamp(),clock_timestamp()) RETURNING id",
+                    Long::class.java, user, generation, team)!!
+                return user to member
+            }
+            val (user, member) = newMember("잠금 업로더")
+            val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'잠금 세션','TEAM',clock_timestamp()-INTERVAL '10 minutes',clock_timestamp()+INTERVAL '60 minutes') RETURNING id",
+                Long::class.java, generation)!!
+            val oldKey = "attendance/team/${UUID.randomUUID()}"
+            val newKey = "attendance/team/${UUID.randomUUID()}"
+            val pool = Executors.newFixedThreadPool(2)
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            try {
+                photos.reserve(TeamPhotoPresignCommand(session, UserId(user), "team.png", "image/png", 100, "checksum"), oldKey, dbNow().plusSeconds(900))
+                val old = transactions.required {
+                    photos.submit(TeamPhotoSubmitCommand(session, UserId(user), oldKey, setOf(member)),
+                        TeamPhotoInspect("image/png", 100, "checksum", "version-old", dbNow()))
+                }
+                val (_, newMember) = newMember("잠금 신규팀원")
+                photos.reserve(TeamPhotoPresignCommand(session, UserId(user), "team.png", "image/png", 100, "checksum"), newKey, dbNow().plusSeconds(900))
+                val blocker = pool.submit {
+                    transactions.required {
+                        jdbc.queryForObject("SELECT id FROM team_attendance_photo_uploads WHERE image_key=? FOR UPDATE", Long::class.java, newKey)
+                        locked.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                    }
+                }
+                check(locked.await(5, TimeUnit.SECONDS))
+                jdbc.update("UPDATE sessions SET ends_at=clock_timestamp()+INTERVAL '6 seconds' WHERE id=?", session)
+                val worker = pool.submit {
+                    transactions.required {
+                        jdbc.execute("SET LOCAL application_name = 'team-window-submit'")
+                        photos.submit(TeamPhotoSubmitCommand(session, UserId(user), newKey, setOf(member)),
+                            TeamPhotoInspect("image/png", 100, "checksum", "version-new", dbNow()))
+                    }
+                }
+                val endsAt = jdbc.queryForObject("SELECT ends_at FROM sessions WHERE id=?", Timestamp::class.java, session)!!.toInstant()
+                var waiting = false
+                while (dbNow().isBefore(endsAt.minusMillis(250))) {
+                    waiting = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='team-window-submit' AND wait_event_type='Lock')", Boolean::class.java) == true
+                    if (waiting) break
+                    Thread.sleep(25)
+                }
+                waiting shouldBe true
+                while (dbNow().isBefore(endsAt.plusMillis(50))) Thread.sleep(25)
+                release.countDown()
+                val failure = shouldThrow<ExecutionException> { worker.get(10, TimeUnit.SECONDS) }
+                (failure.cause is TeamPhotoUnavailableException) shouldBe true
+                blocker.get(10, TimeUnit.SECONDS)
+                jdbc.queryForObject("SELECT status FROM team_attendance_photos WHERE id=?", String::class.java, old.photoId) shouldBe "PENDING"
+                jdbc.queryForObject("SELECT COUNT(*) FROM team_attendance_photos WHERE session_id=?", Long::class.java, session) shouldBe 1L
+                jdbc.queryForObject("SELECT submitted_at FROM team_attendance_photo_uploads WHERE image_key=?", Timestamp::class.java, newKey) shouldBe null
+                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_records WHERE session_id=? AND membership_id=?", Long::class.java, session, newMember) shouldBe 0L
+            } finally {
+                release.countDown()
+                pool.shutdown()
+                pool.awaitTermination(15, TimeUnit.SECONDS)
+                jdbc.update("DELETE FROM attendance_event_log WHERE session_id=?", session)
+                jdbc.update("DELETE FROM team_attendance_photo_members WHERE photo_id IN (SELECT id FROM team_attendance_photos WHERE session_id=?)", session)
+                jdbc.update("DELETE FROM team_attendance_photos WHERE session_id=?", session)
+                jdbc.update("DELETE FROM team_attendance_photo_uploads WHERE session_id=?", session)
+                jdbc.update("DELETE FROM attendance_records WHERE session_id=?", session)
+                jdbc.update("DELETE FROM sessions WHERE id=?", session)
+                jdbc.update("DELETE FROM memberships WHERE generation_id=?", generation)
+                users.forEach { jdbc.update("DELETE FROM users WHERE id=?", it) }
+                jdbc.update("DELETE FROM teams WHERE id=?", team)
+                jdbc.update("DELETE FROM generations WHERE id=?", generation)
+            }
+        }
+    }
+})

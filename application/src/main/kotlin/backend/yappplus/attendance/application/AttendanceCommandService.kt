@@ -2,6 +2,7 @@ package backend.yappplus.attendance.application
 
 import backend.yappplus.attendance.SessionAttendanceCodeState
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceVerificationWindow
 import backend.yappplus.attendance.application.port.AttendanceCodeGenerator
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.AttendanceEventWritePort
@@ -84,9 +85,7 @@ class AttendanceCommandService(
                 ?: throw AttendanceSessionNotFoundException(command.sessionId)
             if (session.type == SessionType.TEAM) throw AttendanceUnavailableException()
             val checkedInAt = attendanceCommandPort.currentInstant()
-            if (command.userId != null &&
-                (checkedInAt < session.startsAt.minusSeconds(20 * 60) || !checkedInAt.isBefore(session.endsAt))
-            ) {
+            if (command.userId != null && !AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, checkedInAt)) {
                 throw AttendanceVerificationWindowClosedException()
             }
             val state = attendanceCommandPort.findCodeStateForShare(command.sessionId)

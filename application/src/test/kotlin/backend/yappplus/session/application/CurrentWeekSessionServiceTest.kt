@@ -123,6 +123,22 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
+    given("TEAM 세션도 공통 출석 시간창을 표시할 때") {
+        val session = sessionOn("2026-10-24T05:00:00Z", "2026-10-24T09:00:00Z", type = SessionType.TEAM)
+        val port = FakeCurrentWeekSessionPort(generationIds = listOf(GenerationId(33)),
+            sessions = listOf(session), membershipStatus = MembershipStatus.PLAYER)
+        mapOf(
+            "2026-10-24T04:39:59Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+            "2026-10-24T04:40:00Z" to CurrentWeekAttendanceStatus.AVAILABLE,
+            "2026-10-24T08:59:59Z" to CurrentWeekAttendanceStatus.AVAILABLE,
+            "2026-10-24T09:00:00Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+        ).forEach { (now, expected) ->
+            then("TEAM 서버 시각 $now 에 $expected 상태를 반환한다") {
+                serviceAt(now, port).find(userId).session?.attendanceStatus shouldBe expected
+            }
+        }
+    }
+
     given("현재 PLAYER에게 본인 세션의 체크인 기록이 있으면") {
         listOf("2026-10-24T04:00:00Z", "2026-10-24T04:40:00Z", "2026-10-24T06:00:00Z",
             "2026-10-24T09:00:00Z", "2026-10-24T12:00:00Z").forEach { now ->

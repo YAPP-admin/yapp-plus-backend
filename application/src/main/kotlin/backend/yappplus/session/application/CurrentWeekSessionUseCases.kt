@@ -1,5 +1,6 @@
 package backend.yappplus.session.application
 
+import backend.yappplus.attendance.AttendanceVerificationWindow
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionType
@@ -124,13 +125,12 @@ class CurrentWeekSessionService(
         !eligible -> CurrentWeekAttendanceStatus.NOT_ELIGIBLE
         checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
         session.type == SessionType.TEAM && pendingTeamApproval -> CurrentWeekAttendanceStatus.PENDING_APPROVAL
-        now >= session.startsAt.minusSeconds(ATTENDANCE_OPEN_BEFORE_SECONDS) && now < session.endsAt ->
+        AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, now) ->
             CurrentWeekAttendanceStatus.AVAILABLE
         else -> CurrentWeekAttendanceStatus.NOT_OPEN
     }
 
     private companion object {
         val SESSION_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
-        const val ATTENDANCE_OPEN_BEFORE_SECONDS = 20L * 60L
     }
 }
