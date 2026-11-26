@@ -43,11 +43,17 @@ data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.t
 
 data class CurrentWeekAttendanceReportResponse(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
-        description = "전체 종류 중 가장 최근 제출한 보고 종류. 미제출이면 null. 레거시 지각은 LATE로 반환한다.")
+        description = "레거시 클라이언트용 최신 단일 유형. 복수 선택은 types를 사용한다. 미제출이면 null.")
     val type: AttendanceReportRequestType?,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
         description = "최신 보고의 사유 원문. 미제출 또는 사유가 없는 과거 보고이면 null.")
     val reason: String?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, description = "활성 보고 ID. 미제출이면 null.")
+    val reportId: Long?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "활성 보고 유형 전체. 미제출이면 빈 배열.")
+    val types: List<AttendanceReportRequestType>,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, description = "최종 보고 시각. 미제출이면 null.")
+    val submittedAt: java.time.Instant?,
 )
 
 @RestController
@@ -62,8 +68,8 @@ internal class AttendanceReportController(
     @Operation(
         summary = "홈 선택 세션의 본인 사전 출결 보고 조회",
         description = "승인된 현재 기수 PLAYER 본인의 보고를 조회한다. 대상은 같은 시각 홈 GET /api/sessions/current-week 및 보고 POST가 선택하는 세션이다. " +
-            "종류 전체에서 submitted_at 내림차순, 동률이면 id 내림차순의 최신 한 건을 반환한다. " +
-            "미제출이면 type과 reason은 모두 null이고, 과거 보고는 type이 있어도 reason이 null일 수 있다. " +
+            "활성 보고 아이디·전체 유형·최종 제출 시각을 반환하며, 구형 필드 type과 reason을 함께 제공한다. " +
+            "미제출이면 types는 빈 배열이고 나머지 필드는 null이다. 과거 보고는 reason이 null일 수 있다. " +
             "세션 시작·출석 마감·당일 종료 후에도 홈 대상 보고를 읽을 수 있다. 제출 이력·출결·감점은 변경하지 않는다.",
     )
     @ApiResponses(value = [
@@ -76,7 +82,13 @@ internal class AttendanceReportController(
     ])
     fun currentWeek(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long): CurrentWeekAttendanceReportResponse =
         query.getCurrentWeekAttendanceReport(UserId(userId)).let {
-            CurrentWeekAttendanceReportResponse(it.type?.let { type -> AttendanceReportRequestType.valueOf(type.name) }, it.reason)
+            CurrentWeekAttendanceReportResponse(
+                it.type?.let { type -> AttendanceReportRequestType.valueOf(type.name) },
+                it.reason,
+                it.reportId,
+                it.types.map { type -> AttendanceReportRequestType.valueOf(type.name) },
+                it.submittedAt,
+            )
         }
 
     @PostMapping
