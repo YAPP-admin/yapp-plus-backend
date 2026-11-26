@@ -6,6 +6,8 @@ import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.attendance.application.port.AttendanceEventWritePort
 import backend.yappplus.attendance.application.port.TransactionRunner
 import backend.yappplus.attendance.application.AttendanceReportCommandService
+import backend.yappplus.attendance.application.AttendanceReportQueryPort
+import backend.yappplus.attendance.application.AttendanceReportQueryService
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceService
@@ -49,6 +51,10 @@ class AttendanceConfiguration {
         port: AttendanceReportCommandPort,
         transactionRunner: TransactionRunner,
     ): AttendanceReportCommandService = AttendanceReportCommandService(port, transactionRunner)
+
+    @Bean
+    fun attendanceReportQueryService(port: AttendanceReportQueryPort): AttendanceReportQueryService =
+        AttendanceReportQueryService(port)
 
     @Bean
     fun adminAttendanceService(port: AdminAttendancePort): AdminAttendanceService = AdminAttendanceService(port)
