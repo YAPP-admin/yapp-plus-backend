@@ -280,14 +280,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.path("security").toString().contains("staffBearerAuth"))
     }
 
-    test("TEAM 사진 두 POST의 OpenAPI 문서는 시작 20분 전 허용과 종료 직전 마감 및 기존 409 오류를 명시한다") {
+    test("TEAM 사진 두 POST의 OpenAPI 문서는 시작 정각 허용과 종료 직전 마감 및 기존 409 오류를 명시한다") {
         val doc = JsonMapper.builder().build().readTree(
             mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString,
         )
         listOf("/api/sessions/{sessionId}/team-attendance-photos/presign",
             "/api/sessions/{sessionId}/team-attendance-photos").forEach { path ->
             val operation = doc.path("paths").path(path).path("post")
-            check(operation.path("description").asText().contains("시작 20분 전 정각"))
+            check(operation.path("description").asText().contains("시작 정각"))
             check(operation.path("description").asText().contains("종료 직전"))
             check(operation.path("responses").path("409").path("description").asText().contains("TEAM_PHOTO_UNAVAILABLE"))
         }

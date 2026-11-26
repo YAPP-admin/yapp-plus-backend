@@ -64,28 +64,28 @@ internal class TeamAttendancePhotoWindowAcceptanceTest @Autowired constructor(
         .content("""{"imageKey":"$key","selectedMembershipIds":[${f.members[0]}]}"""))
 
     given("인증된 TEAM PLAYER가 공개 사진 POST를 호출할 때") {
-        then("시작 10분 전에도 URL을 발급하고 사진을 최종 제출하여 공통 출석 시각을 남긴다") {
+        then("시작 후 URL을 발급하고 사진을 최종 제출하여 공통 출석 시각을 남긴다") {
             isolated { f ->
-                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '10 minutes', ends_at=clock_timestamp()+INTERVAL '70 minutes' WHERE id=?", f.session)
+                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '10 minutes', ends_at=clock_timestamp()+INTERVAL '70 minutes' WHERE id=?", f.session)
                 val presignResult = presign(f).andExpect(status().isOk).andReturn()
                 val key = mapper.readTree(presignResult.response.contentAsString).path("imageKey").asText()
                 val submitted = submit(f, key).andExpect(status().isCreated)
                     .andExpect(jsonPath("$.status").value("PENDING")).andReturn()
                 val responseTime = Instant.parse(mapper.readTree(submitted.response.contentAsString).path("submittedAt").asText())
                 val startsAt = jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, f.session)!!.toInstant()
-                check(responseTime.isBefore(startsAt))
+                check(!responseTime.isBefore(startsAt))
                 jdbc.queryForObject("SELECT submitted_at FROM team_attendance_photos WHERE session_id=?", Timestamp::class.java, f.session)!!.toInstant() shouldBe responseTime
             }
         }
-        then("시작 20분 전보다 이르면 기존 409를 반환한다") {
+        then("시작 10분 전에는 기존 409를 반환한다") {
             isolated { f ->
-                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '30 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", f.session)
+                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '10 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", f.session)
                 presign(f).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("TEAM_PHOTO_UNAVAILABLE"))
             }
         }
         then("URL을 먼저 발급받아도 최종 제출 시 종료되면 기존 409를 반환하고 예약을 유지한다") {
             isolated { f ->
-                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '10 minutes', ends_at=clock_timestamp()+INTERVAL '70 minutes' WHERE id=?", f.session)
+                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '10 minutes', ends_at=clock_timestamp()+INTERVAL '70 minutes' WHERE id=?", f.session)
                 val key = mapper.readTree(presign(f).andExpect(status().isOk).andReturn().response.contentAsString).path("imageKey").asText()
                 jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '70 minutes', ends_at=clock_timestamp()-INTERVAL '10 minutes' WHERE id=?", f.session)
                 submit(f, key).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("TEAM_PHOTO_UNAVAILABLE"))
