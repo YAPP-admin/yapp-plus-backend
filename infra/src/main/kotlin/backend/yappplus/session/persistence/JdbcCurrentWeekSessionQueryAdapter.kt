@@ -1,6 +1,7 @@
 package backend.yappplus.session.persistence
 
 import backend.yappplus.session.GenerationSession
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
@@ -108,7 +109,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
     ): CurrentWeekAttendanceSnapshot = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in,
+            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in, ar.staff_override_status,
                    ar.staff_override_status IS NULL AND EXISTS (
                        SELECT 1 FROM team_attendance_photos p
                        JOIN team_attendance_photo_members pm ON pm.photo_id = p.id
@@ -124,6 +125,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
             { resultSet, _ -> CurrentWeekAttendanceSnapshot(
                 MembershipStatus.valueOf(resultSet.getString("status")), resultSet.getBoolean("checked_in"),
                 resultSet.getBoolean("pending_team_approval"),
+                resultSet.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf),
             ) },
             sessionId.value, sessionId.value, userId.value, generationId.value,
         ).singleOrNull() ?: CurrentWeekAttendanceSnapshot(null, false)

@@ -32,13 +32,84 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class SettlementNotificationIntegrationTest @Autowired constructor(
     port:SettlementPort,parties:AfterpartyPort,jdbc:JdbcTemplate,clock:SettlementTestClock,manager:PlatformTransactionManager,planner:SettlementNotificationPlanner,
 ):BehaviorSpec({
-    fun fixture():Pair<SettlementFixture,SettlementRecord>{
+    fun fixture(ownerName: String? = null):Pair<SettlementFixture,SettlementRecord>{
         // Dispatcher and planner resolve globally; stop prior synthetic fixtures' future cycles as well.
         jdbc.update("UPDATE afterparty_settlement_recipients SET next_reminder_at=NULL")
         jdbc.update("UPDATE notification_jobs SET status='CANCELED',finalized_at=now() WHERE source='SETTLEMENT' AND status IN ('QUEUED','SENDING','SCHEDULED','RETRY_PENDING')")
-        val f=settlementFixture(jdbc,parties,clock);val r=port.create(SettlementCreateCommand(f.afterpartyId,f.users[0],f.input(f.recipients.drop(1).take(2).toSet()),byteArrayOf(1),emptyList()));f.users.drop(1).take(2).forEach{device(jdbc,it,clock.instant())};return f to r}
+        val f=settlementFixture(jdbc,parties,clock);if(ownerName != null) jdbc.update("UPDATE users SET name=? WHERE id=?", ownerName, f.users[0]);val r=port.create(SettlementCreateCommand(f.afterpartyId,f.users[0],f.input(f.recipients.drop(1).take(2).toSet()),byteArrayOf(1),emptyList()));f.users.drop(1).take(2).forEach{device(jdbc,it,clock.instant())};return f to r}
     fun dispatcher(crypto:GateTestProtector=GateTestProtector())=NotificationPersistenceAdapter(jdbc,crypto,NotificationSendSafetyPort{NotificationSafetyDecision.ALLOWED},manager,clock)
     fun withdraw(userId:Long)=JdbcUserWithdrawalAdapter(jdbc,manager,settlementCleanup=port as PostgresSettlementAdapter).withdraw(UserId(userId),clock.instant())
+    given("정산 푸시 전용 snapshot과 기존 목록 개인정보 경계") {
+        then("요청·미송금 문구를 분리하고 정산자 탈퇴 때 새 snapshot도 비식별화한다") {
+            val (f,r) = fixture()
+            val oldContent = jdbc.queryForList("SELECT content FROM notification_jobs WHERE settlement_id=? ORDER BY id", String::class.java, r.settlementId)
+            val sent = mutableListOf<PushMessage>()
+            dispatcher().dispatchDue(clock.instant(), 100, PushSenderPort { sent += it; PushResult.ACCEPTED })
+            sent.filter { it.settlementId == r.settlementId }.forEach {
+                it.payload?.navigationTarget shouldBe NotificationNavigationTarget.SETTLEMENT
+                (it.payload?.title?.endsWith("님이 정산을 요청했어요")) shouldBe true
+                (it.payload?.body?.contains(" · ")) shouldBe true
+            }
+            jdbc.queryForList("SELECT content FROM notification_jobs WHERE settlement_id=? ORDER BY id", String::class.java, r.settlementId) shouldBe oldContent
+            clock.time.set(clock.instant().plusSeconds(86400))
+            planner.reconcile(clock.instant())
+            val reminder = jdbc.queryForObject("SELECT push_title FROM notification_jobs WHERE settlement_id=? AND settlement_kind='REMINDER' LIMIT 1", String::class.java, r.settlementId)
+            reminder shouldBe "보내지 않은 정산이 있어요"
+            withdraw(f.users[0])
+            jdbc.queryForList("SELECT push_title FROM notification_jobs WHERE settlement_id=?", String::class.java, r.settlementId).toSet() shouldBe setOf("사용할 수 없는 정산")
+            jdbc.queryForList("SELECT push_body FROM notification_jobs WHERE settlement_id=?", String::class.java, r.settlementId).toSet() shouldBe setOf("탈퇴한 사용자의 정산입니다.")
+            val count = sent.size
+            dispatcher().dispatchDue(clock.instant(), 100, PushSenderPort { sent += it; PushResult.ACCEPTED })
+            sent.size shouldBe count
+        }
+    }
+    given("최대 길이의 유효 정산자 이름") {
+        then("100자 이름으로 생성·금융수정 후에도 푸시 제목을 저장하고 전송한다") {
+            val name = "가".repeat(100)
+            val (f,r) = fixture(name)
+            port.update(SettlementUpdateCommand(f.afterpartyId,r.settlementId,f.users[0],0,f.input(r.recipientIds).copy(amounts=SettlementAmounts(3,777)),byteArrayOf(1),false,emptyList()))
+            val sent = mutableListOf<PushMessage>()
+            dispatcher().dispatchDue(clock.instant(),100,PushSenderPort {
+                backend.yappplus.notification.fcm.buildNotificationMessage(it)
+                sent += it
+                PushResult.ACCEPTED
+            })
+            val messages = sent.filter { it.settlementId == r.settlementId }
+            messages.size shouldBe 2
+            messages.forEach {
+                it.payload?.title shouldBe "${name}님이 정산을 요청했어요"
+                (it.payload?.body?.contains("777원")) shouldBe true
+            }
+        }
+    }
+    given("미래 정산 kind와 기존 운영 정리의 구분") {
+        then("기존 금융 갱신·납부 정리는 미래 작업을 보존하지만 정산자 탈퇴는 비식별화한다") {
+            val (f,r) = fixture()
+            val definition = jdbc.queryForObject("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='notification_jobs'::regclass AND conname='ck_notification_jobs_source'", String::class.java)!!
+            var future: Long? = null
+            jdbc.execute("ALTER TABLE notification_jobs DROP CONSTRAINT ck_notification_jobs_source")
+            try {
+                future = jdbc.queryForObject("""INSERT INTO notification_jobs(staff_id,idempotency_key,request_fingerprint,title,content,target_role,status,created_at,source,
+                    settlement_id,settlement_recipient_id,settlement_kind,settlement_activation_generation,settlement_reminder_generation,settlement_financial_version,push_title,push_body,navigation_target)
+                    SELECT staff_id,idempotency_key||':future',request_fingerprint,title,content,target_role,'QUEUED',created_at,source,
+                    settlement_id,settlement_recipient_id,'FUTURE_KIND',settlement_activation_generation,settlement_reminder_generation,settlement_financial_version,push_title,push_body,navigation_target
+                    FROM notification_jobs WHERE settlement_id=? ORDER BY id LIMIT 1 RETURNING id""", Long::class.java, r.settlementId)!!
+                fun snapshot() = jdbc.queryForObject("SELECT to_jsonb(j)::text FROM notification_jobs j WHERE id=?", String::class.java, future)
+                val before = snapshot()
+                port.update(SettlementUpdateCommand(f.afterpartyId,r.settlementId,f.users[0],0,f.input(r.recipientIds).copy(amounts=SettlementAmounts(3,888)),byteArrayOf(1),false,emptyList()))
+                val recipient = jdbc.queryForObject("SELECT settlement_recipient_id FROM notification_jobs WHERE id=?", Long::class.java, future)!!
+                planner.paymentChanged(r.settlementId,recipient,clock.instant())
+                planner.current(requireNotNull(future)) shouldBe false
+                snapshot() shouldBe before
+                withdraw(f.users[0])
+                jdbc.queryForObject("SELECT push_title FROM notification_jobs WHERE id=?", String::class.java, future) shouldBe "사용할 수 없는 정산"
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, future) shouldBe "CANCELED"
+            } finally {
+                future?.let { jdbc.update("DELETE FROM notification_jobs WHERE id=?", it) }
+                jdbc.execute("ALTER TABLE notification_jobs ADD CONSTRAINT ck_notification_jobs_source $definition")
+            }
+        }
+    }
     given("KMS복호화이후최종정산상태검사"){
         then("복호화대기중납부하면이미claim한푸시도보내지않는다"){
             val (f,r)=fixture();val started=CountDownLatch(1);val release=CountDownLatch(1);val once=AtomicBoolean()

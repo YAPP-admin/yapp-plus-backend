@@ -1,4 +1,4 @@
-"""Verify the dev live version without reading credentials or changing AWS resources."""
+"""Verify the environment-scoped live version without reading credentials or changing AWS resources."""
 import json
 import os
 import re
@@ -50,19 +50,23 @@ def probe(api_id, region):
 
 
 def verify(env, read=aws_json, http_probe=probe):
-    if env.get("GITHUB_REF") != "refs/heads/dev" or env.get("STACK_NAME") != "yappplus-dev":
-        raise RuntimeError("This verifier only accepts the dev deployment.")
+    targets = {("refs/heads/dev", "yappplus-dev"): "dev",
+               ("refs/heads/main", "yappplus-prod"): "prod"}
+    environment = targets.get((env.get("GITHUB_REF"), env.get("STACK_NAME")))
+    if environment is None:
+        raise RuntimeError("Unexpected deployment environment and branch pairing.")
+    stack = "yappplus-" + environment
     enabled = env.get("ENABLE_API_SNAPSTART", "false")
     if enabled not in {"true", "false"}:
         raise RuntimeError("ENABLE_API_SNAPSTART must be true or false.")
     region = env.get("AWS_REGION")
     if region != "ap-northeast-2":
         raise RuntimeError("Unexpected AWS region.")
-    outputs = read("cloudformation", "describe-stacks", "--stack-name", "yappplus-dev", "--region", region,
+    outputs = read("cloudformation", "describe-stacks", "--stack-name", stack, "--region", region,
                    "--query", "Stacks[0].Outputs[?OutputKey=='ApplicationFunctionName'||OutputKey=='HttpApiId']")
     outputs = {row["OutputKey"]: row["OutputValue"] for row in outputs}
     name = outputs.get("ApplicationFunctionName")
-    if name != "yappplus-dev-lambda":
+    if name != stack + "-lambda":
         raise RuntimeError("Unexpected function target.")
     alias = read("lambda", "get-alias", "--function-name", name, "--name", "live", "--region", region,
                  "--query", "{version:FunctionVersion}")
@@ -95,5 +99,5 @@ if __name__ == "__main__":
         print(json.dumps(verify(os.environ)))
     except Exception:
         # AWS responses/environment can contain secrets: never dump them or request bodies.
-        print("Dev API SnapStart/database verification failed. Inspect scoped deployment metadata.", file=sys.stderr)
+        print("API SnapStart/database verification failed. Inspect scoped deployment metadata.", file=sys.stderr)
         sys.exit(1)

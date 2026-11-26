@@ -774,6 +774,14 @@ Resources:
                   - s3:GetObject
                   - s3:GetObjectVersion
                 Resource: !Sub "${ArtifactBucket.Arn}/artifacts/*"
+              - Sid: ReadProdApiSnapStartMetadata
+                Effect: Allow
+                Action:
+                  - lambda:GetAlias
+                  - lambda:GetFunctionConfiguration
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-lambda"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-lambda:*"
       Tags:
         - Key: Project
           Value: yappplus

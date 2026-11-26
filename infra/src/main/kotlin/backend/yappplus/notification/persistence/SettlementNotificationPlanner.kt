@@ -1,6 +1,7 @@
 package backend.yappplus.notification.persistence
 
 import org.springframework.jdbc.core.JdbcTemplate
+import backend.yappplus.notification.application.NotificationPushPolicy
 import org.springframework.stereotype.Component
 import java.security.MessageDigest
 import org.springframework.transaction.PlatformTransactionManager
@@ -19,16 +20,19 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
     }
     fun paymentChanged(settlementId:Long,recipientId:Long,now:Instant) {
         // A PAID toggle invalidates reminder generations, not an unrelated user's first notice.
-        jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=? WHERE source='SETTLEMENT' AND settlement_id=?
+        jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=? WHERE ${NotificationJobSupport.sql()} AND source='SETTLEMENT' AND settlement_id=?
             AND settlement_recipient_id=? AND status NOT IN ('COMPLETED','PARTIALLY_FAILED','CANCELED')""",ts(now),settlementId,recipientId)
     }
     fun refresh(settlementId:Long,now:Instant) {
-        val jobs=jdbc.query("SELECT id FROM notification_jobs WHERE source='SETTLEMENT' AND settlement_id=? ORDER BY id FOR UPDATE",{rs,_->rs.getLong(1)},settlementId)
+        val jobs=jdbc.query("SELECT id FROM notification_jobs WHERE ${NotificationJobSupport.sql()} AND source='SETTLEMENT' AND settlement_id=? ORDER BY id FOR UPDATE",{rs,_->rs.getLong(1)},settlementId)
         jobs.forEach { id ->
             val data=data(id)
             if(data==null || !data.active) jdbc.update("UPDATE notification_jobs SET status='CANCELED',finalized_at=? WHERE id=?",ts(now),id)
             else {
                 val text=messages(data.title,data.name,data.amount,data.kind)
+                val push=NotificationPushPolicy.settlement(data.title,data.name,data.amount,data.kind)
+                jdbc.update("""UPDATE notification_jobs SET push_title=?,push_body=? WHERE id=? AND push_title IS NOT NULL
+                    AND status IN ('SCHEDULED','QUEUED','SENDING','RETRY_PENDING')""",push.title,push.body,id)
                 jdbc.update("UPDATE notification_jobs SET title=?,content=?,settlement_financial_version=? WHERE id=?",text.first,text.second,data.financialVersion,id)
             }
         }
@@ -79,9 +83,10 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
         val key="settlement:$settlementId:$recipientId:${seed.activation}:$kind:${if(kind=="REMINDER") "${seed.reminder}:$dueAt" else "0"}"
         val digest=MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString(""){"%02x".format(it)}
         val text=messages(seed.title,seed.name,seed.amount,kind)
+        val push=NotificationPushPolicy.settlement(seed.title,seed.name,seed.amount,kind)
         val job=jdbc.query("""INSERT INTO notification_jobs(staff_id,idempotency_key,request_fingerprint,title,content,target_role,status,created_at,source,
-            settlement_id,settlement_recipient_id,settlement_kind,settlement_activation_generation,settlement_reminder_generation,settlement_financial_version)
-            VALUES (NULL,?,?,?,?,'ALL_USERS','QUEUED',?,'SETTLEMENT',?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",{rs,_->rs.getLong(1)},"settlement:$digest",digest,text.first,text.second,ts(now),settlementId,recipientId,kind,seed.activation,seed.reminder,seed.financial).singleOrNull()?:return
+            settlement_id,settlement_recipient_id,settlement_kind,settlement_activation_generation,settlement_reminder_generation,settlement_financial_version,push_title,push_body,navigation_target)
+            VALUES (NULL,?,?,?,?,'ALL_USERS','QUEUED',?,'SETTLEMENT',?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",{rs,_->rs.getLong(1)},"settlement:$digest",digest,text.first,text.second,ts(now),settlementId,recipientId,kind,seed.activation,seed.reminder,seed.financial,push.title,push.body,push.navigationTarget.name).singleOrNull()?:return
         // Inbox insertion belongs to the creating transaction, not the later FCM result.
         jdbc.update("INSERT INTO notification_recipients(job_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",job,seed.userId,ts(now))
         jdbc.update("INSERT INTO notification_status_history(job_id,status,changed_at) VALUES (?,'QUEUED',?)",job,ts(now))
@@ -93,7 +98,7 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
         FROM notification_jobs j JOIN afterparty_settlements s ON s.id=j.settlement_id JOIN afterparties p ON p.id=s.afterparty_id
         JOIN afterparty_settlement_recipients r ON r.id=j.settlement_recipient_id JOIN users u ON u.id=r.user_id
         JOIN memberships ms ON ms.id=r.membership_id JOIN users owner ON owner.id=s.creator_user_id JOIN memberships oms ON oms.id=s.creator_membership_id
-        WHERE j.id=? AND j.source='SETTLEMENT'""",{rs,_->Data(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getString(5),rs.getLong(6),rs.getBoolean(7))},jobId).singleOrNull()
+        WHERE ${NotificationJobSupport.sql("j")} AND j.id=? AND j.source='SETTLEMENT'""",{rs,_->Data(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getString(5),rs.getLong(6),rs.getBoolean(7))},jobId).singleOrNull()
     private fun messages(title:String,name:String,amount:Long,kind:String):Pair<String,String> =
         (if(kind=="CREATED") "$title 정산이 등록됐어요." else "${title}에 정산을 완료하지 않았어요.") to
         (if(kind=="CREATED") "${name}에게 ${amount}원을 정산해 주세요." else "${name}에게 ${amount}원을 정산해야해요.")

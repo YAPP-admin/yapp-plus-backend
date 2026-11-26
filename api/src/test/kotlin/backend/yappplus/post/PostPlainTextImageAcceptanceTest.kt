@@ -83,6 +83,64 @@ internal class PostPlainTextImageAcceptanceTest @Autowired constructor(
         detail.path("images").iterator().asSequence().map { it.path("imageKey").asText() }.toList() shouldBe keys
         detail.path("images").iterator().asSequence().map { it.path("displayOrder").asInt() }.toList() shouldBe keys.indices.toList()
     }
+    given("과제 공지의 전체 직군과 개별 직군 선택") {
+        then("ALL·생략·빈 배열·명시 전체는 같은 공지로 재시도되며 승인된 PLAYER만 수신한다") {
+            isolated { gen, staff, _ ->
+                val marker = UUID.randomUUID().toString()
+                fun recipient(position: String, memberStatus: String = "APPROVED", role: String = "PLAYER") {
+                    val user = jdbc.queryForObject(
+                        "INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('과제 독자',?,'GOOGLE',?) RETURNING id",
+                        Long::class.java, "+8210" + (20000000..89999999).random(), "assignment-$marker-$position-$role-$memberStatus",
+                    )!!
+                    jdbc.update("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,?,?, ?,?)", user, memberStatus, if (memberStatus == "APPROVED") "AUTOMATIC" else null, if (memberStatus == "APPROVED") role else null, if (memberStatus == "APPROVED") Timestamp.from(Instant.now()) else null)
+                    jdbc.update("INSERT INTO memberships(user_id,generation_id,joined_as,status,position,joined_at,status_changed_at) VALUES (?,?,?,?,?,now(),now())", user, gen, role, role, position)
+                }
+                val positions = backend.yappplus.user.Position.entries.map { it.name }
+                positions.forEach { recipient(it) }
+                recipient("WEB", role = "OB")
+                recipient("PM", memberStatus = "PENDING")
+                val path = "/api/admin/generations/$gen/posts"
+                fun create(choices: List<String>?, key: String) = mvc.perform(post(path)
+                    .header("Authorization", "Bearer $staff").header("Idempotency-Key", key)
+                    .contentType("application/json").content(mapper.writeValueAsString(mapOf(
+                        "type" to "ASSIGNMENT", "audience" to buildMap<String, Any> {
+                            put("type", "POSITION"); if (choices != null) put("positions", choices)
+                        }, "title" to "전체 직군 과제", "contentMarkdown" to "과제 본문", "imageKeys" to emptyList<String>(),
+                        "assignment" to mapOf("deadlineDate" to "2350-05-01", "submissionUrl" to "https://example.test/submit", "submissionLinkText" to "제출"),
+                    ))))
+                val id = mapper.readTree(create(listOf("ALL"), "all-$marker").andExpect(status().isCreated).andReturn().response.contentAsString).path("postId").asLong()
+                listOf(null, emptyList(), positions, listOf("ALL", "WEB")).forEach { choices ->
+                    create(choices, "all-$marker").andExpect(status().isCreated).andExpect(jsonPath("$.postId").value(id))
+                }
+                jdbc.queryForObject("SELECT count(*) FROM post_recipients WHERE post_id=?", Long::class.java, id) shouldBe 8
+                jdbc.queryForList("SELECT position FROM post_audience_positions WHERE post_id=?", String::class.java, id).toSet() shouldBe positions.toSet()
+                val detail = mvc.perform(get("$path/$id").header("Authorization", "Bearer $staff")).andExpect(status().isOk).andReturn().response.contentAsString
+                mapper.readTree(detail).path("audience").path("positions").iterator().asSequence().map { it.asText() }.toSet() shouldBe positions.toSet()
+                val webId = mapper.readTree(create(listOf("WEB"), "web-$marker").andExpect(status().isCreated).andReturn().response.contentAsString).path("postId").asLong()
+                jdbc.queryForObject("SELECT count(*) FROM post_recipients WHERE post_id=?", Long::class.java, webId) shouldBe 1
+            }
+        }
+        then("null·숫자·객체·미지원 직군과 GROUP의 ALL은 400으로 거절한다") {
+            isolated { gen, staff, _ ->
+                val path = "/api/admin/generations/$gen/posts"
+                val invalidAudiences = listOf(
+                    """{"type":"POSITION","positions":null}""",
+                    """{"type":"POSITION","positions":[null]}""",
+                    """{"type":"POSITION","positions":[0]}""",
+                    """{"type":"POSITION","positions":[{}]}""",
+                    """{"type":"POSITION","positions":["UNKNOWN"]}""",
+                    """{"type":"GROUP","target":"ALL_USERS","positions":["ALL"]}""",
+                )
+                invalidAudiences.forEachIndexed { index, audience ->
+                    val body = """{"type":"ASSIGNMENT","audience":$audience,"title":"과제","contentMarkdown":"본문","assignment":{"deadlineDate":"2350-05-01","submissionUrl":"https://example.test/submit","submissionLinkText":"제출"}}"""
+                    mvc.perform(post(path).header("Authorization", "Bearer $staff").header("Idempotency-Key", "invalid-$index")
+                        .contentType("application/json").content(body)).andExpect(status().isBadRequest)
+                        .andExpect(jsonPath("$.code").value("INVALID_POST_REQUEST"))
+                }
+                jdbc.queryForObject("SELECT count(*) FROM posts WHERE generation_id=?", Long::class.java, gen) shouldBe 0
+            }
+        }
+    }
     given("본문 참조가 없는 공지와 별도 첨부 이미지") {
         then("생성·사용자 상세·운영진 상세·수정에서 원문과 요청 배열 순서를 유지한다") {
             isolated { gen,staff,user ->

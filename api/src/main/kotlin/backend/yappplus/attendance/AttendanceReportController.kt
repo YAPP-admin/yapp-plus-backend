@@ -7,6 +7,7 @@ import backend.yappplus.attendance.application.AttendanceReportSessionConflictEx
 import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.AttendancePersistenceException
+import backend.yappplus.attendance.application.GetCurrentWeekAttendanceReportUseCase
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
 import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
@@ -23,6 +24,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RequestBody
@@ -39,19 +41,52 @@ data class SubmitAttendanceReportRequest(
 )
 data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant)
 
+data class CurrentWeekAttendanceReportResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
+        description = "전체 종류 중 가장 최근 제출한 보고 종류. 미제출이면 null. 레거시 지각은 LATE로 반환한다.")
+    val type: AttendanceReportRequestType?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
+        description = "최신 보고의 사유 원문. 미제출 또는 사유가 없는 과거 보고이면 null.")
+    val reason: String?,
+)
+
 @RestController
 @RequestMapping("/api/attendance-reports")
 @Tag(name = "User Attendance Reports", description = "사용자 사전 출결 보고")
 @SecurityRequirement(name = "userBearerAuth")
 internal class AttendanceReportController(
     private val submit: SubmitAttendanceReportUseCase,
+    private val query: GetCurrentWeekAttendanceReportUseCase,
 ) {
+    @GetMapping("/current-week")
+    @Operation(
+        summary = "홈 선택 세션의 본인 사전 출결 보고 조회",
+        description = "승인된 현재 기수 PLAYER 본인의 보고를 조회한다. 대상은 같은 시각 홈 GET /api/sessions/current-week 및 보고 POST가 선택하는 세션이다. " +
+            "종류 전체에서 submitted_at 내림차순, 동률이면 id 내림차순의 최신 한 건을 반환한다. " +
+            "미제출이면 type과 reason은 모두 null이고, 과거 보고는 type이 있어도 reason이 null일 수 있다. " +
+            "세션 시작·출석 마감·당일 종료 후에도 홈 대상 보고를 읽을 수 있다. 제출 이력·출결·감점은 변경하지 않는다.",
+    )
+    @ApiResponses(value = [
+        ApiResponse(responseCode = "200", description = "최신 보고 또는 미제출 null 필드 응답"),
+        ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED"),
+        ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 ATTENDANCE_REPORT_NOT_ELIGIBLE"),
+        ApiResponse(responseCode = "404", description = "ATTENDANCE_SESSION_NOT_FOUND"),
+        ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_SESSION_CONFLICT"),
+        ApiResponse(responseCode = "503", description = "MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 ATTENDANCE_UNAVAILABLE"),
+    ])
+    fun currentWeek(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long): CurrentWeekAttendanceReportResponse =
+        query.getCurrentWeekAttendanceReport(UserId(userId)).let {
+            CurrentWeekAttendanceReportResponse(it.type?.let { type -> AttendanceReportRequestType.valueOf(type.name) }, it.reason)
+        }
+
     @PostMapping
     @Operation(
-        summary = "이번 주 세션 사전 출결 보고",
-        description = "지각·조퇴·결석 보고는 서버 DB 시각이 세션 시작 시각보다 이전이고 출석 미마감일 때만 접수한다. " +
+        summary = "홈 선택 세션 사전 출결 보고",
+        description = "대상은 GET /api/sessions/current-week가 같은 시각에 보여주는 현재 기수의 세션이다. " +
+            "오늘 진행 중·예정·종료 세션을 우선하며 오늘 세션이 없으면 가장 가까운 미래 세션을 선택한다. " +
+            "지각·조퇴·결석 보고는 서버 DB 시각이 세션 시작 시각보다 이전이고 출석 미마감일 때만 접수한다. " +
             "시작 정각부터 또는 조기 마감 후에는 409 ATTENDANCE_REPORT_UNAVAILABLE이다. " +
-            "토요일 종료 시각까지는 당일 세션을 대상으로 하므로 시작 이후 요청을 다음 주로 넘기지 않는다. 종료 후에만 다음 토요일로 연결한다. " +
+            "홈이 오늘 종료한 세션을 보여주면 그 세션을 대상으로 판정하고 다음 세션으로 건너뛰지 않는다. " +
             "결석 보고 접수 기한과 감점 인정은 별개이며, 일반 결석 감점은 시작 48시간 전까지 제출한 보고만 인정한다. " +
             "reason은 필수 JSON 문자열이며 공백만 불가, 2~30 Unicode 코드포인트의 원문을 보존한다.",
     )
@@ -59,6 +94,8 @@ internal class AttendanceReportController(
         value = [
             ApiResponse(responseCode = "200", description = "보고 제출 성공"),
             ApiResponse(responseCode = "400", description = "INVALID_ATTENDANCE_REPORT"),
+            ApiResponse(responseCode = "403", description = "ATTENDANCE_REPORT_NOT_ELIGIBLE"),
+            ApiResponse(responseCode = "404", description = "ATTENDANCE_SESSION_NOT_FOUND"),
             ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT 또는 ATTENDANCE_REPORT_SESSION_CHANGED"),
             ApiResponse(responseCode = "503", description = "ATTENDANCE_UNAVAILABLE"),
         ],

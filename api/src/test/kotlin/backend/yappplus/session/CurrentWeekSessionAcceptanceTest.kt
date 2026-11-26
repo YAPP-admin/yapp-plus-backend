@@ -166,7 +166,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .content("""{"status":"ABSENT","reason":"현장 재정정"}"""))
                     .andExpect(status().isOk)
                 mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
             }
         }
     }
@@ -264,9 +264,9 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .header(HttpHeaders.AUTHORIZATION, "Bearer pending-staff-token").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("""{"status":"ABSENT","reason":"현장 수동 정정"}"""))
                     .andExpect(status().isOk)
-                expectState("AVAILABLE")
+                expectState("NOT_OPEN")
                 decide(photo, "APPROVED")
-                expectState("AVAILABLE")
+                expectState("NOT_OPEN")
             }
         }
     }

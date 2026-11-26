@@ -42,7 +42,14 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         self.assertLess(verify, sync)
         self.assertLess(sync, deploy)
         self.assertEqual(dev.count("APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}"), 1)
-        self.assertNotIn("APPLE_PRIVATE_KEY_P8:", workflow.split("  deploy-prod:\n", 1)[1])
+        prod = workflow.split("  deploy-prod:\n", 1)[1]
+        self.assertLess(prod.index("Reverify the exact artifact version"), prod.index("Sync production Apple signing key"))
+        self.assertLess(prod.index("Sync production Apple signing key"), prod.index("Deploy the production stack"))
+        self.assertEqual(prod.count("APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}"), 1)
+        for job in (dev, prod):
+            job_env = job.split("    env:\n", 1)[1].split("    steps:\n", 1)[0]
+            self.assertNotRegex(job_env, r"(?m)^\s+APPLE_PRIVATE_KEY_P8:")
+            self.assertNotRegex(job_env, r"(?m)^\s+NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON:")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ import backend.yappplus.post.application.PostImageConflictException
 import backend.yappplus.post.application.PresignPostImageCommand
 import backend.yappplus.post.application.UpdateAdminPostCommand
 import backend.yappplus.user.Position
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.ArraySchema
@@ -30,6 +32,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
@@ -65,7 +68,9 @@ enum class PostAudienceRequestType { GROUP, POSITION }
 data class PostAudienceRequest(
     val type: PostAudienceRequestType,
     val target: AudienceGroup? = null,
-    val positions: Set<Position> = emptySet(),
+    @field:JsonSetter(nulls = Nulls.FAIL, contentNulls = Nulls.FAIL)
+    @field:ArraySchema(arraySchema = Schema(description = "POSITION 대상 직군. 생략·빈 배열·ALL은 전체 직군이다. ALL과 개별 직군을 함께 보내도 전체로 처리하며 저장·응답은 실제 직군 목록으로 정규화한다. GROUP은 생략 또는 빈 배열만 허용한다."))
+    val positions: Set<PostAudiencePosition> = emptySet(),
 ) {
     fun toDomain(): PostAudience = when (type) {
         PostAudienceRequestType.GROUP -> {
@@ -74,7 +79,10 @@ data class PostAudienceRequest(
         }
         PostAudienceRequestType.POSITION -> {
             require(target == null) { "POSITION audience must not contain a group target." }
-            AssignmentAudience(positions)
+            AssignmentAudience(
+                if (positions.isEmpty() || PostAudiencePosition.ALL in positions) Position.entries.toSet()
+                else positions.map { Position.valueOf(it.name) }.toSet(),
+            )
         }
     }
 }
@@ -298,6 +306,9 @@ internal class AdminPostController(private val service: AdminPostService) {
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun invalidRequest(exception: IllegalArgumentException) = ResponseEntity.badRequest().body(ErrorResponse("INVALID_POST_REQUEST", exception.message))
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun unreadableRequest() = ResponseEntity.badRequest().body(ErrorResponse("INVALID_POST_REQUEST", "Invalid post request body."))
 }
 
 private fun PostAudience.toResponse() = when (this) {
