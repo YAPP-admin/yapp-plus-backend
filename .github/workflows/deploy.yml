@@ -213,11 +213,68 @@ jobs:
           FLYWAY_OPERATION: MIGRATE
         run: ./scripts/flyway/migrate.sh
 
+  preflight-prod:
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: prod
+      deployment: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
+      AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
+      CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      GOOGLE_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+      GOOGLE_REDIRECT_URI: ${{ vars.GOOGLE_REDIRECT_URI }}
+      WEB_APP_ORIGIN: ${{ vars.WEB_APP_ORIGIN }}
+      ENABLE_APPLE_LOGIN: ${{ vars.ENABLE_APPLE_LOGIN || 'false' }}
+      ENABLE_APPLE_BROWSER_LOGIN: ${{ vars.ENABLE_APPLE_BROWSER_LOGIN || 'false' }}
+      ENABLE_APPLE_NOTIFICATIONS: ${{ vars.ENABLE_APPLE_NOTIFICATIONS || 'false' }}
+      ENABLE_APPLE_REVOKE_WORKER: ${{ vars.ENABLE_APPLE_REVOKE_WORKER || 'false' }}
+      APPLE_IOS_CLIENT_ID: ${{ vars.APPLE_IOS_CLIENT_ID }}
+      APPLE_SERVICE_ID: ${{ vars.APPLE_SERVICE_ID }}
+      APPLE_REDIRECT_URI: ${{ vars.APPLE_REDIRECT_URI }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+      APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
+      APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      ENABLE_NOTIFICATION_SEND: ${{ vars.ENABLE_NOTIFICATION_SEND || 'false' }}
+      NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: ${{ vars.NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS || 'false' }}
+      NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: ${{ vars.NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID }}
+      NOTIFICATION_KMS_KEY_ARN: ${{ secrets.NOTIFICATION_KMS_KEY_ARN }}
+      NOTIFICATION_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_HMAC_SECRET_ARN }}
+      NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN }}
+      NOTIFICATION_FIREBASE_SECRET_ARN: ${{ secrets.NOTIFICATION_FIREBASE_SECRET_ARN }}
+      NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: ${{ secrets.NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+      - name: Validate production configuration before database changes
+        run: python3 scripts/aws/validate_production_deploy.py
+
   migrate-prod:
     if: github.ref == 'refs/heads/main'
     needs:
       - build
       - publish
+      - preflight-prod
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -486,6 +543,11 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       STACK_NAME: ${{ vars.STACK_NAME }}
       ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
+      AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
+      CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
       ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
       ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
       ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
@@ -536,55 +598,11 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Validate production configuration
-        env:
-          CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
         shell: bash
         run: |
           set -euo pipefail
-          test "${GITHUB_REF}" = "refs/heads/main"
-          test "${STACK_NAME}" = "yappplus-prod"
-          test "${ENABLE_PUBLIC_API}" = "true"
-          test -n "${AWS_REGION}"
-          test -n "${ARTIFACT_BUCKET}"
-          test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
-          test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
-          [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ ^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/yappplus-lambda-boundary$ ]] || exit 1
-          test -n "${DB_JDBC_URL}"
-          test -n "${DB_USERNAME}"
-          test -n "${DB_PASSWORD}"
-          test -n "${GOOGLE_WEB_CLIENT_ID}"
-          test -n "${GOOGLE_WEB_CLIENT_SECRET}"
-          test -n "${GOOGLE_REDIRECT_URI}"
-          test -n "${WEB_APP_ORIGIN}"
-          for flag in ENABLE_APPLE_LOGIN ENABLE_APPLE_BROWSER_LOGIN ENABLE_APPLE_NOTIFICATIONS ENABLE_APPLE_REVOKE_WORKER; do
-            case "${!flag}" in true|false) ;; *) exit 1 ;; esac
-          done
-          if [ -n "${APPLE_REDIRECT_URI}" ]; then
-            [[ "${APPLE_REDIRECT_URI}" =~ ^https://[A-Za-z0-9.-]+/[^?#]+$ ]] || exit 1
-          fi
-          if [ "${ENABLE_APPLE_LOGIN}" = "true" ]; then
-            test "${ENABLE_APPLE_NOTIFICATIONS}" = "true" || exit 1
-            test "${ENABLE_APPLE_REVOKE_WORKER}" = "true" || exit 1
-          fi
-          if [ "${ENABLE_APPLE_BROWSER_LOGIN}" = "true" ]; then
-            test "${ENABLE_APPLE_LOGIN}" = "true" || exit 1
-            test -n "${APPLE_SERVICE_ID}" || exit 1
-            test -n "${APPLE_REDIRECT_URI}" || exit 1
-          fi
-          if [ "${ENABLE_APPLE_NOTIFICATIONS}" = "true" ]; then
-            test "${ENABLE_APPLE_REVOKE_WORKER}" = "true" || exit 1
-          fi
-          if [ "${ENABLE_APPLE_REVOKE_WORKER}" = "true" ]; then
-            test -n "${APPLE_IOS_CLIENT_ID}" || exit 1
-            test -n "${APPLE_TEAM_ID}" || exit 1
-            test -n "${APPLE_KEY_ID}" || exit 1
-            test -n "${APPLE_PRIVATE_KEY_SECRET_ARN}" || exit 1
-            test -n "${APPLE_CREDENTIAL_KMS_KEY_ARN}" || exit 1
-          fi
-          python3 scripts/aws/validate_notification_deploy.py
-          CORS_ALLOWED_ORIGINS="${CONFIGURED_CORS_ALLOWED_ORIGINS}"
-          test "${CORS_ALLOWED_ORIGINS}" = "https://yapp-plus-web.vercel.app,https://yapp-plus-admin.vercel.app"
-          printf 'CORS_ALLOWED_ORIGINS=%s\n' "${CORS_ALLOWED_ORIGINS}" >> "${GITHUB_ENV}"
+          python3 scripts/aws/validate_production_deploy.py
+          printf 'CORS_ALLOWED_ORIGINS=%s\n' "${CONFIGURED_CORS_ALLOWED_ORIGINS}" >> "${GITHUB_ENV}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -606,6 +624,19 @@ jobs:
           verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
 
+      - name: Verify production Firebase runtime Secret
+        if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}
+        env:
+          NOTIFICATION_ENVIRONMENT: prod
+          NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python3 scripts/aws/verify_notification_firebase.py
+
+      - name: Sync production Apple signing key to runtime Secret
+        if: ${{ env.ENABLE_APPLE_LOGIN == 'true' || env.ENABLE_APPLE_NOTIFICATIONS == 'true' || env.ENABLE_APPLE_REVOKE_WORKER == 'true' }}
+        env:
+          APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}
+        run: python3 scripts/aws/sync_apple_signing_key.py
+
       - name: Deploy the production stack
         shell: bash
         run: |
@@ -618,6 +649,7 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides \
               Environment=prod \
+              EnableApiSnapStart="${ENABLE_API_SNAPSTART}" \
               ArtifactBucketName="${ARTIFACT_BUCKET}" \
               ArtifactKey="${ARTIFACT_KEY}" \
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
@@ -653,6 +685,9 @@ jobs:
               WebAppOrigin="${WEB_APP_ORIGIN}" \
               EnablePublicApi="${ENABLE_PUBLIC_API}" \
               CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
+
+      - name: Verify production API SnapStart and database restore
+        run: python3 scripts/aws/verify_dev_snapstart.py
 
       - name: Verify the public production API and browser CORS
         run: ./scripts/aws/verify_browser_cors.sh

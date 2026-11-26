@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the GitHub dev Environment Apple signing key into its dev runtime Secret."""
+"""Copy the approved Environment Apple signing key into its matching runtime Secret."""
 
 import hashlib
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 SECRET_NAME = "yappplus-dev-apple-private-key"
 SECRET_ARN = re.compile(
     r"^arn:(?:aws|aws-us-gov|aws-cn):secretsmanager:([a-z0-9-]+):[0-9]{12}:"
-    r"secret:yappplus-dev-apple-private-key-[A-Za-z0-9]{6}$"
+    r"secret:yappplus-(dev|prod)-apple-private-key-[A-Za-z0-9]{6}$"
 )
 
 
@@ -75,22 +75,25 @@ def _validate_private_key(path):
 
 
 def _context(env):
-    if env.get("STACK_NAME") != "yappplus-dev" or env.get("GITHUB_REF") != "refs/heads/dev":
-        raise SyncError("INVALID_DEV_CONTEXT")
+    targets = {("refs/heads/dev", "yappplus-dev"): "dev",
+               ("refs/heads/main", "yappplus-prod"): "prod"}
+    environment = targets.get((env.get("GITHUB_REF"), env.get("STACK_NAME")))
+    if environment is None:
+        raise SyncError("INVALID_ENVIRONMENT_CONTEXT")
     region = env.get("AWS_REGION", "")
     arn = env.get("APPLE_PRIVATE_KEY_SECRET_ARN", "")
     match = SECRET_ARN.fullmatch(arn)
-    if not region or not match or match.group(1) != region:
+    if not region or not match or match.group(1) != region or match.group(2) != environment:
         raise SyncError("INVALID_SECRET_TARGET")
     return arn, region
 
 
 def _describe(aws, arn, region):
     data = aws.call("describe-secret", "--secret-id", arn, "--region", region)
-    if not isinstance(data, dict) or data.get("ARN") != arn or data.get("Name") != SECRET_NAME:
+    if not isinstance(data, dict) or data.get("ARN") != arn or data.get("Name") != arn.split(":secret:", 1)[1].rsplit("-", 1)[0]:
         raise SyncError("INVALID_SECRET_TARGET")
     tags = {tag.get("Key"): tag.get("Value") for tag in data.get("Tags", []) if isinstance(tag, dict)}
-    if tags.get("Project") != "yappplus" or tags.get("Environment") != "dev":
+    if tags.get("Project") != "yappplus" or tags.get("Environment") != SECRET_ARN.fullmatch(arn).group(2):
         raise SyncError("INVALID_SECRET_TARGET")
     versions = data.get("VersionIdsToStages", {})
     if not isinstance(versions, dict):

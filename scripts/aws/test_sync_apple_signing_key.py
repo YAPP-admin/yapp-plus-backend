@@ -38,6 +38,7 @@ class FakeAws:
         self.versions = {}
         self.calls = []
         self.name = module.SECRET_NAME
+        self.arn = ARN
         self.tags = {"Project": "yappplus", "Environment": "dev"}
         self.fail_action = None
         self.private_path = None
@@ -50,7 +51,7 @@ class FakeAws:
             raise module.SyncError("AWS_COMMAND_FAILED")
         if action == "describe-secret":
             return {
-                "ARN": ARN,
+                "ARN": self.arn,
                 "Name": self.name,
                 "Tags": [{"Key": key, "Value": value} for key, value in self.tags.items()],
                 "VersionIdsToStages": self.versions.copy(),
@@ -89,6 +90,20 @@ class AppleSigningKeySyncTest(unittest.TestCase):
         self.assertEqual(aws.private_modes, (0o600, 0o700))
         token = hashlib.sha256(module._source_key(self.first)).hexdigest()
         self.assertEqual(aws.versions[token], ["AWSCURRENT"])
+
+    def test_prod_publish_and_repeat_are_isolated_and_idempotent(self):
+        env = environment(self.first) | {"STACK_NAME": "yappplus-prod", "GITHUB_REF": "refs/heads/main",
+                                         "APPLE_PRIVATE_KEY_SECRET_ARN": ARN.replace("-dev-", "-prod-")}
+        aws = FakeAws()
+        aws.name = "yappplus-prod-apple-private-key"
+        aws.arn = env["APPLE_PRIVATE_KEY_SECRET_ARN"]
+        aws.tags["Environment"] = "prod"
+        self.assertEqual(module.sync(env, aws), "published")
+        self.assertEqual(module.sync(env, aws), "unchanged")
+        self.assertEqual(aws.private_modes, (0o600, 0o700))
+        self.assertFalse(Path(aws.private_path).exists())
+        with self.assertRaises(module.SyncError):
+            module.sync(env | {"APPLE_PRIVATE_KEY_SECRET_ARN": ARN}, aws)
 
     def test_new_key_then_rollback_promotes_old_version(self):
         aws = FakeAws()
