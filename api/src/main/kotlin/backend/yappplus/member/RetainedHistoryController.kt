@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController
 @SecurityRequirement(name = "staffBearerAuth")
 class RetainedHistoryController(private val service: RetainedHistoryService) {
     @GetMapping
-    @Operation(summary = "탈퇴 사용자 보존 사유 이력 조회", description = "인증된 운영진이 심사·가입 신청·출결·팀 사진 판단의 원문 사유를 시간순으로 조회한다. 이름·전화번호·OIDC 식별자는 제공하지 않는다.")
+    @Operation(summary = "탈퇴 사용자 보존 사유 이력 조회", description = "인증된 운영진이 현행 ATTENDANCE_SUBMISSION 사전보고·심사·가입 신청·출결·팀 사진 판단의 원문 사유를 시간순으로 조회한다. 구형 출결 보고 구조는 조회하지 않는다. 이름·전화번호·OIDC 식별자는 제공하지 않는다.")
     @ApiResponses(value = [
         ApiResponse(responseCode = "200", description = "조회 성공; 이력이 없으면 빈 목록"),
         ApiResponse(responseCode = "401", description = "운영진 인증 실패"),

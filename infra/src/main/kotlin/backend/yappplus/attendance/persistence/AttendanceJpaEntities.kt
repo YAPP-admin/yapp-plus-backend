@@ -2,8 +2,6 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceIncidentType
 import backend.yappplus.attendance.AttendancePresenceStatus
-import backend.yappplus.attendance.AttendanceReportResolutionStatus
-import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.AttendanceVerificationMethod
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -15,7 +13,6 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import jakarta.persistence.UniqueConstraint
 import java.time.Instant
-import java.time.LocalDate
 
 @Entity
 @Table(
@@ -161,135 +158,6 @@ internal class AttendanceRecordHistoryIncidentJpaEntity(
 
     @Column(name = "occurred_at", nullable = false, updatable = false)
     var occurredAt: Instant,
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-)
-
-@Entity
-@Table(
-    name = "attendance_reports",
-    uniqueConstraints = [
-        UniqueConstraint(
-            name = "uk_attendance_reports_member_week",
-            columnNames = ["membership_id", "generation_id", "reporting_week_start"],
-        ),
-    ],
-)
-internal class AttendanceReportJpaEntity(
-    @Column(name = "generation_id", nullable = false, updatable = false)
-    var generationId: Long,
-
-    @Column(name = "membership_id", nullable = false, updatable = false)
-    var membershipId: Long,
-
-    @Column(name = "reporting_week_start", nullable = false, updatable = false)
-    var reportingWeekStart: LocalDate,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "resolution_status", nullable = false, length = 30)
-    var resolutionStatus: AttendanceReportResolutionStatus = AttendanceReportResolutionStatus.PENDING,
-
-    @Column(name = "target_session_id")
-    var targetSessionId: Long? = null,
-
-    @Column(name = "submitted_at", nullable = false, updatable = false)
-    var submittedAt: Instant,
-
-    @Column(name = "resolved_by_staff_id")
-    var resolvedByStaffId: Long? = null,
-
-    @Column(name = "resolved_at")
-    var resolvedAt: Instant? = null,
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-)
-
-@Entity
-@Table(
-    name = "attendance_report_items",
-    uniqueConstraints = [
-        UniqueConstraint(
-            name = "uk_attendance_report_items_report_type",
-            columnNames = ["attendance_report_id", "report_type"],
-        ),
-    ],
-)
-internal class AttendanceReportItemJpaEntity(
-    @Column(name = "attendance_report_id", nullable = false, updatable = false)
-    var attendanceReportId: Long,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "report_type", nullable = false, length = 20)
-    var reportType: AttendanceReportType,
-
-    @Column(name = "reason", nullable = false, columnDefinition = "TEXT")
-    var reason: String,
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-)
-
-@Entity
-@Table(name = "attendance_report_histories")
-internal class AttendanceReportHistoryJpaEntity(
-    @Column(name = "attendance_report_id", nullable = false, updatable = false)
-    var attendanceReportId: Long,
-
-    @Column(name = "generation_id", nullable = false, updatable = false)
-    var generationId: Long,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "resolution_status", nullable = false, updatable = false, length = 30)
-    var resolutionStatus: AttendanceReportResolutionStatus,
-
-    @Column(name = "target_session_id", updatable = false)
-    var targetSessionId: Long? = null,
-
-    @Column(name = "resolved_by_staff_id", updatable = false)
-    var resolvedByStaffId: Long? = null,
-
-    @Column(name = "resolved_at", updatable = false)
-    var resolvedAt: Instant? = null,
-
-    @Column(name = "change_reason", nullable = false, updatable = false, length = 500)
-    var changeReason: String,
-
-    @Column(name = "changed_by_staff_id", nullable = false, updatable = false)
-    var changedByStaffId: Long,
-
-    @Column(name = "changed_at", nullable = false, updatable = false)
-    var changedAt: Instant,
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-)
-
-@Entity
-@Table(
-    name = "attendance_report_history_items",
-    uniqueConstraints = [
-        UniqueConstraint(
-            name = "uk_attendance_report_history_items_type",
-            columnNames = ["attendance_report_history_id", "report_type"],
-        ),
-    ],
-)
-internal class AttendanceReportHistoryItemJpaEntity(
-    @Column(name = "attendance_report_history_id", nullable = false, updatable = false)
-    var attendanceReportHistoryId: Long,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "report_type", nullable = false, updatable = false, length = 20)
-    var reportType: AttendanceReportType,
-
-    @Column(name = "reason", nullable = false, updatable = false, columnDefinition = "TEXT")
-    var reason: String,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -54,21 +54,6 @@ internal class JdbcRetainedHistoryAdapter(
                   FROM attendance_report_submissions s JOIN memberships m ON m.id = s.membership_id
                  WHERE m.user_id = :userId AND s.reason IS NOT NULL
                 UNION ALL
-                SELECT 'ATTENDANCE_REPORT', i.id, r.submitted_at, i.reason
-                  FROM attendance_report_items i JOIN attendance_reports r ON r.id = i.attendance_report_id
-                  JOIN memberships m ON m.id = r.membership_id
-                 WHERE m.user_id = :userId
-                UNION ALL
-                SELECT 'ATTENDANCE_REPORT_CHANGE', h.id, h.changed_at, h.change_reason
-                  FROM attendance_report_histories h JOIN attendance_reports r ON r.id = h.attendance_report_id
-                  JOIN memberships m ON m.id = r.membership_id
-                 WHERE m.user_id = :userId
-                UNION ALL
-                SELECT 'ATTENDANCE_REPORT_HISTORY_ITEM', i.id, h.changed_at, i.reason
-                  FROM attendance_report_history_items i JOIN attendance_report_histories h ON h.id = i.attendance_report_history_id
-                  JOIN attendance_reports r ON r.id = h.attendance_report_id JOIN memberships m ON m.id = r.membership_id
-                 WHERE m.user_id = :userId
-                UNION ALL
                 SELECT 'ATTENDANCE_EXCUSE', r.id, r.updated_at, r.excused_absence_reason
                   FROM attendance_records r JOIN memberships m ON m.id = r.membership_id
                  WHERE m.user_id = :userId AND r.excused_absence_reason IS NOT NULL

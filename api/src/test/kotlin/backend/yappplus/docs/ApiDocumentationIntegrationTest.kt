@@ -215,6 +215,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("현행 보고 보호와 보존 이력 원천을 OpenAPI에 명시하고 기존 응답을 유지한다") {
+        val doc = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val session = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}")
+        check(session.path("delete").path("description").asText().contains("현행 사전보고"))
+        check(session.path("delete").path("responses").has("204"))
+        check(session.path("delete").path("responses").path("409").path("description").asText().contains("SESSION_DELETE_CONFLICT"))
+        check(session.path("put").path("description").asText().contains("현행 사전보고"))
+        check(session.path("put").path("responses").has("204"))
+        val history = doc.path("paths").path("/api/admin/users/{userId}/retained-history").path("get")
+        check(history.path("description").asText().contains("ATTENDANCE_SUBMISSION"))
+        check(history.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/RetainedHistoryPage")
+    }
+
     test("새 알림 목적지와 PENDING 기기 관리만 허용하는 계약을 문서화한다") {
         val doc = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val item = doc.path("components").path("schemas").path("UserNotificationListItemResponse")

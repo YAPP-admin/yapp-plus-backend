@@ -371,6 +371,12 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
         )
         val stored = original.copy(id = sessionId)
 
+        then("현행 보고만 존재해도 세션 삭제를 거절하고 보고와 세션을 보존한다") {
+            transactionRunner.required { port.delete(GenerationId(generationId), sessionId) } shouldBe DeleteSessionResult.CONFLICT
+            jdbcTemplate.queryForObject("SELECT deleted_at FROM sessions WHERE id=?", Timestamp::class.java, sessionId.value) shouldBe null
+            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_report_submissions WHERE session_id=?", Long::class.java, sessionId.value) shouldBe 1L
+        }
+
         then("보고 이후에는 시간 변경을 막고 같은 값과 이름 변경은 허용한다") {
             transactionRunner.required { port.update(stored.copy(startsAt = stored.startsAt.plusSeconds(60))) } shouldBe UpdateSessionResult.CONFLICT
             transactionRunner.required { port.update(stored) } shouldBe UpdateSessionResult.UPDATED
