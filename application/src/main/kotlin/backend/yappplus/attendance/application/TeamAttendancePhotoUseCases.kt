@@ -12,7 +12,6 @@ class TeamPhotoInvalidException(message: String) : AttendanceApplicationExceptio
 class TeamPhotoUnavailableException(message: String) : AttendanceApplicationException(message)
 class TeamPhotoNotEligibleException : AttendanceApplicationException("Current team player membership is required.")
 class TeamPhotoNotFoundException : AttendanceApplicationException("Team attendance photo was not found.")
-class TeamPhotoPendingException : AttendanceApplicationException("아직 판단되지 않은 팀 출석 정보가 남아 있다")
 class TeamPhotoStorageException(cause: Throwable? = null) : AttendanceApplicationException("Team attendance photo storage failed.", cause)
 
 data class TeamPhotoPresignCommand(val sessionId: Long, val userId: UserId, val filename: String, val contentType: String, val sizeBytes: Long, val checksumSha256: String)

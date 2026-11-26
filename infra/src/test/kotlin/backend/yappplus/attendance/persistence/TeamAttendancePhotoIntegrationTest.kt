@@ -1,5 +1,7 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.StaffAttendanceSelection
+import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.*
 import backend.yappplus.staff.StaffId
@@ -61,7 +63,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
         }
         val session = jdbc.queryForObject(
             "INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '팀 모임', 'TEAM', ?, ?) RETURNING id",
-            Long::class.java, generation, Timestamp.from(Instant.now().minusSeconds(1800)), Timestamp.from(Instant.now().plusSeconds(1800)))!!
+            Long::class.java, generation, Timestamp.from(Instant.now().minusSeconds(4 * 3600)), Timestamp.from(Instant.now().plusSeconds(1800)))!!
         val staff = StaffId(jdbc.queryForObject(
             "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
             Long::class.java, "attendance-${UUID.randomUUID()}")!!)
@@ -71,14 +73,13 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
         val submit = TeamPhotoSubmitCommand(session, UserId(users.first()), key, setOf(members.first()))
         val inspected = TeamPhotoInspect("image/png", 100, "checksum", "version-1", Instant.now())
 
-        `when`("사진을 제출하고 운영진이 판단하기 전 마감을 시도하면") {
+        `when`("사진을 제출하고 운영진 승인으로 출석을 적용하면") {
             val pending = photos.submit(submit, inspected)
-            then("전체 팀원 기록을 만들고 미판단 마감을 거절한다") {
+            then("판단 대기 사진과 전체 팀원 기록이 저장된다") {
                 pending.status shouldBe "PENDING"
                 jdbc.queryForObject("SELECT COUNT(*) FROM attendance_records WHERE session_id = ?", Long::class.java, session) shouldBe 2L
-                shouldThrow<TeamPhotoPendingException> { attendance.close(GenerationId(generation), session, staff) }
             }
-            then("운영진 승인 시 선택한 팀원만 제출 시각으로 출석 처리한다") {
+            then("운영진 승인 시 시작 후 3시간이 지나도 선택된 팀원은 정상 출석 처리한다") {
                 val service = TeamAttendancePhotoService(photos, UnusedTeamPhotoStorage(), transactionRunner, Clock.systemUTC())
                 service.decide(TeamPhotoDecisionCommand(GenerationId(generation), session, pending.photoId, TeamPhotoDecision.APPROVED, null, staff)).status shouldBe "APPROVED"
                 val decisions = jdbc.query("SELECT membership_id,photo_selected,applied,next_status FROM attendance_event_log WHERE photo_id=? ORDER BY membership_id",
@@ -87,14 +88,29 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 photos.list(GenerationId(generation), session).single().members.map { it.selected } shouldBe listOf(true, false)
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.first()) shouldBe "PRESENT"
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.last()) shouldBe "ABSENT"
+                val staffGeneration = GenerationId(generation)
+                val attending = MembershipId(members.first())
+                attendance.list(staffGeneration, session, null, 20).items.first().let {
+                    it.scoreDelta shouldBe 0
+                    it.checkedInAt shouldBe pending.submittedAt
+                }
+                attendance.overrideStatus(staffGeneration, session, attending, setOf(StaffAttendanceSelection.UNEXCUSED_LATE_THREE_HOUR), "운영진 우선", staff)
+                attendance.list(staffGeneration, session, null, 20).items.first().scoreDelta shouldBe -14
+                attendance.overrideStatus(staffGeneration, session, attending, emptySet(), null, staff)
+                attendance.list(staffGeneration, session, null, 20).items.first().scoreDelta shouldBe 0
+                // An older running version may have recorded the approval without the new score flag.
+                jdbc.update("""UPDATE attendance_records SET presence_status='LATE_THREE_HOUR',normal_present_from_team_photo=FALSE
+                    WHERE session_id=? AND membership_id=?""", session, members.first())
                 attendance.close(GenerationId(generation), session, staff)
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe -10
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.last()) shouldBe -20
-                val correctedAt = jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id = ?", Timestamp::class.java, session)!!.toInstant().plusSeconds(30)
-                attendance.overrideStatus(GenerationId(generation), session, MembershipId(members.first()),
-                    AttendancePresenceStatus.PRESENT, "도착 시각 정정", correctedAt, null, staff)
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe 0
-                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first()) shouldBe 1L
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.last()) shouldBe -20
+                val historyCount = jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first())
+                shouldThrow<ClosedAttendanceCorrectionException> {
+                    attendance.overrideStatus(GenerationId(generation), session, MembershipId(members.first()),
+                        setOf(StaffAttendanceSelection.PRESENT), "도착 시각 정정", staff)
+                }
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe 0
+                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first()) shouldBe historyCount
                 jdbc.update("UPDATE team_attendance_photos SET uploaded_at = clock_timestamp() - INTERVAL '7 months' WHERE id = ?", pending.photoId)
                 photos.cleanupCandidates(Instant.now(), 10).map { it.imageKey } shouldBe listOf(key)
                 photos.countOverdue(Instant.now()) shouldBe 1L
@@ -142,7 +158,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
 
         then("이미 운영진 정정을 받은 팀원과 출결 레코드가 없는 비PLAYER도 판단 사건에 포함하되 적용하지 않는다") {
             attendance.overrideStatus(GenerationId(generation), session, MembershipId(members[1]),
-                AttendancePresenceStatus.ABSENT, "현장 확인", null, null, staff)
+                setOf(StaffAttendanceSelection.ABSENT), "현장 확인", staff)
             jdbc.update("UPDATE memberships SET status='OB', status_changed_at=clock_timestamp() WHERE id=?", members[2])
             jdbc.update("DELETE FROM attendance_records WHERE session_id=? AND membership_id=?", session, members[2])
             service.decide(TeamPhotoDecisionCommand(GenerationId(generation), session, pending.photoId, TeamPhotoDecision.APPROVED, null, staff))

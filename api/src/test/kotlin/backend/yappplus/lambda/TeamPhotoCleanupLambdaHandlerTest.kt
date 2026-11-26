@@ -15,6 +15,31 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 internal class TeamPhotoCleanupLambdaHandlerTest : FunSpec({
+    test("분 단위 예약은 사진 삭제 없이 FCM과 별도로 출석을 마감한다") {
+        val teams = mock(TeamAttendancePhotoService::class.java)
+        val port = mock(AttendanceAutoClosePort::class.java)
+        val target = DueAttendanceClose(GenerationId(1), 2)
+        org.mockito.Mockito.`when`(port.findDueAttendanceCloses(100)).thenReturn(listOf(target))
+        org.mockito.Mockito.`when`(port.closeIfDue(target)).thenReturn(true)
+        val input = ByteArrayInputStream("""{"scheduledAt":"2026-10-26T00:13:00Z"}""".toByteArray())
+        val output = ByteArrayOutputStream()
+        TeamPhotoCleanupLambdaHandler(teams, autoClose = AttendanceAutoCloseService(port))
+            .handleRequest(input, output, budgetContext())
+        output.toString(Charsets.UTF_8) shouldBe """{"closedSessionCount":1}"""
+        org.mockito.Mockito.verifyNoInteractions(teams)
+    }
+
+    test("시간 시작 예약은 출석 마감과 사진 삭제를 함께 수행한다") {
+        val teams = mock(TeamAttendancePhotoService::class.java)
+        val port = mock(AttendanceAutoClosePort::class.java)
+        org.mockito.Mockito.`when`(port.findDueAttendanceCloses(100)).thenReturn(emptyList())
+        TeamPhotoCleanupLambdaHandler(teams, autoClose = AttendanceAutoCloseService(port))
+            .handleRequest(ByteArrayInputStream("""{"scheduledAt":"2026-10-26T01:00:00Z"}""".toByteArray()),
+                ByteArrayOutputStream(), budgetContext())
+        org.mockito.Mockito.verify(teams).cleanup(10)
+        org.mockito.Mockito.verify(port).findDueAttendanceCloses(100)
+    }
+
     test("예약 만료 객체의 모든 S3 버전을 삭제하고 기한 초과 지표를 반환한다") {
         val port = CleanupPort()
         val storage = CleanupStorage()

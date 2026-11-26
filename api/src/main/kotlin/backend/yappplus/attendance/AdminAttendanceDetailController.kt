@@ -38,6 +38,9 @@ data class AdminAttendanceDetailSummaryResponse(
     val rawAttendanceStatus: AttendancePresenceStatus?,
     val badgeDistributed: Boolean,
     val badgeDistributedAt: Instant?,
+    val selectedStatuses: Set<StaffAttendanceSelection>,
+    val effectiveStatus: AttendanceDisplayStatus?,
+    val correctedAt: Instant?,
 )
 data class AdminAttendanceDetailEventResponse(
     val eventId: Long,
@@ -58,6 +61,9 @@ data class AdminAttendanceDetailEventResponse(
     val photoSelected: Boolean?,
     val applied: Boolean?,
     val actorStaffId: Long?,
+    val previousSelectedStatuses: Set<StaffAttendanceSelection>,
+    val nextSelectedStatuses: Set<StaffAttendanceSelection>,
+    val automaticPhotoDecision: Boolean,
 )
 data class AdminAttendanceDetailResponse(
     val summary: AdminAttendanceDetailSummaryResponse,
@@ -108,9 +114,9 @@ private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLat
     AttendanceReportRequestType.valueOf(type), reason, submittedAt, types.map(AttendanceReportRequestType::valueOf),
 )
 private fun AttendanceDetailSummary.toResponse() = AdminAttendanceDetailSummaryResponse(
-    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt,
+    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt, selectedStatuses, effectiveStatus, correctedAt,
 )
 private fun AttendanceDetailEvent.toResponse() = AdminAttendanceDetailEventResponse(
     eventId, type, occurredAt, legacy, reportType?.let(AttendanceReportRequestType::valueOf), reason, checkedInAt, earlyLeaveAt,
-    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId,
+    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId, previousSelectedStatuses, nextSelectedStatuses, automaticPhotoDecision,
 )

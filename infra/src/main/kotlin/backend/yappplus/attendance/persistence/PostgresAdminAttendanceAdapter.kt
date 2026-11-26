@@ -1,6 +1,10 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceVerificationMethod
+import backend.yappplus.attendance.StaffAttendanceSelection
+import backend.yappplus.attendance.StaffAttendanceOverride
+import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.AttendanceReportTimes
 import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.AttendanceScoreInput
@@ -10,8 +14,10 @@ import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
-import backend.yappplus.attendance.application.TeamPhotoPendingException
+import backend.yappplus.attendance.application.AttendanceAutoClosePort
+import backend.yappplus.attendance.application.DueAttendanceClose
 import backend.yappplus.session.SessionId
+import backend.yappplus.session.SessionType
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
@@ -31,7 +37,7 @@ internal class PostgresAdminAttendanceAdapter(
     private val jdbc: JdbcTemplate,
     private val events: PostgresAttendanceEventAdapter,
     transactionManager: PlatformTransactionManager,
-) : AdminAttendancePort {
+) : AdminAttendancePort, AttendanceAutoClosePort {
     private val readTransaction = TransactionTemplate(transactionManager).apply {
         isReadOnly = true
         isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
@@ -44,7 +50,7 @@ internal class PostgresAdminAttendanceAdapter(
             val rows = jdbc.query(
                 """
                 SELECT m.id AS membership_id, u.name, m.position, r.report_type, r.reason, r.submitted_at, r.report_types, ar.checked_in_at,
-                       ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta, ar.badge_verified_at, ar.early_leave_at
+                       ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta, ar.badge_verified_at, ar.early_leave_at, ar.staff_selected_statuses, ar.staff_override_at, ar.normal_present_from_team_photo
                 FROM memberships m
                 JOIN users u ON u.id = m.user_id
                 LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
@@ -81,6 +87,8 @@ internal class PostgresAdminAttendanceAdapter(
                         ),
                         staffOverrideStatus = override,
                         policyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
+                        explicitOverride = rs.explicitStaffOverride(),
+                        normalPresentFromTeamPhoto = rs.getBoolean("normal_present_from_team_photo"),
                     )
                 },
                 sessionId, sessionId, generationId.value, cursor, cursor, size.toLong() + 1,
@@ -91,22 +99,25 @@ internal class PostgresAdminAttendanceAdapter(
             val reports = findReportTimes(sessionId, calculationIds)
             val items = page.map { row ->
                 val item = row.item
-                val delta = if (session.closedAt != null && item.scoreDelta != null) {
-                    item.scoreDelta
-                } else {
-                    AttendanceScore.delta(AttendanceScoreInput(
-                        startsAt = session.startsAt,
-                        endsAt = session.endsAt,
-                        status = item.status,
-                        checkedInAt = item.checkedInAt,
-                        earlyLeaveAt = item.earlyLeaveAt,
-                        reports = reports[item.membershipId] ?: AttendanceReportTimes(),
-                        closed = false,
-                        staffOverrideStatus = row.staffOverrideStatus,
-                        staffOverridePolicyVersion = row.policyVersion,
-                    ))
-                }
-                item.copy(scoreDelta = delta)
+                val input = AttendanceScoreInput(
+                    startsAt = session.startsAt,
+                    endsAt = session.endsAt,
+                    status = item.status,
+                    checkedInAt = item.checkedInAt,
+                    earlyLeaveAt = item.earlyLeaveAt,
+                    reports = reports[item.membershipId] ?: AttendanceReportTimes(),
+                    closed = session.closedAt != null,
+                    staffOverrideStatus = row.staffOverrideStatus,
+                    staffOverridePolicyVersion = row.policyVersion,
+                    explicitStaffOverride = row.explicitOverride,
+                    normalPresentFromTeamPhoto = row.normalPresentFromTeamPhoto,
+                )
+                item.copy(
+                    scoreDelta = if (session.closedAt != null) item.scoreDelta else AttendanceScore.delta(input),
+                    selectedStatuses = row.explicitOverride?.statuses.orEmpty(),
+                    effectiveStatus = AttendanceScore.displayStatus(input),
+                    correctedAt = row.explicitOverride?.changedAt,
+                )
             }
             AdminAttendanceList(items, items.lastOrNull()?.membershipId?.takeIf { rows.size > size })
         })
@@ -138,51 +149,135 @@ internal class PostgresAdminAttendanceAdapter(
         }
     }
 
-    private data class AttendanceListRow(val item: AdminAttendanceRow, val staffOverrideStatus: AttendancePresenceStatus?, val policyVersion: AttendanceScorePolicyVersion)
+    private data class AttendanceListRow(
+        val item: AdminAttendanceRow,
+        val staffOverrideStatus: AttendancePresenceStatus?,
+        val policyVersion: AttendanceScorePolicyVersion,
+        val explicitOverride: StaffAttendanceOverride?,
+        val normalPresentFromTeamPhoto: Boolean,
+    )
 
     @Transactional
-    override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) = try {
-        val session = requireSession(generationId, sessionId, forUpdate = true)
-        ensureRecords(session)
-        val previous = jdbc.query(
-            "SELECT checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE",
-            { rs, _ -> rs.getTimestamp(1)?.toInstant() to rs.getTimestamp(2)?.toInstant() }, sessionId, membershipId.value,
-        ).singleOrNull() ?: throw IllegalArgumentException("Membership is not in this attendance roster.")
-        require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
-        require(status != AttendancePresenceStatus.EXCUSED_ABSENCE || !reason.isNullOrBlank()) { "Excused absence reason is required." }
-        require(session.closedAt == null || status != AttendancePresenceStatus.UNDECIDED) { "Closed attendance cannot be undecided." }
-        require(checkedInAt == null || checkedInAt.isBefore(session.endsAt)) { "Actual check-in must be before session end." }
-        require(earlyLeaveAt == null || (earlyLeaveAt.isAfter(session.startsAt) && earlyLeaveAt.isBefore(session.endsAt))) { "Actual departure must be within the session." }
-        // A preserved timestamp for an unselected incident is audit data, not a reason to reject a status-only correction.
-        val effectiveArrival = checkedInAt ?: previous.first
-        val effectiveDeparture = earlyLeaveAt ?: previous.second
-        val earlyStatus = status in setOf(AttendancePresenceStatus.EARLY_LEAVE, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR)
-        val compareTimes = checkedInAt != null && earlyLeaveAt != null || earlyStatus && (checkedInAt != null || earlyLeaveAt != null)
-        require(!compareTimes || effectiveArrival == null || effectiveDeparture == null || effectiveDeparture.isAfter(effectiveArrival)) {
-            "Departure must follow check-in."
+    override fun overrideStatus(
+        generationId: GenerationId,
+        sessionId: Long,
+        membershipId: MembershipId,
+        statuses: Set<StaffAttendanceSelection>,
+        reason: String?,
+        actor: StaffId,
+    ) {
+        try {
+            val session = requireSession(generationId, sessionId, forUpdate = true)
+            if (session.closedAt != null) throw ClosedAttendanceCorrectionException()
+            require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
+            ensureRecords(session)
+            val previous = requireNotNull(jdbc.query(
+                """SELECT id, presence_status, staff_override_status, staff_auto_presence_status,
+                          checked_in_at, early_leave_at, verification_method, normal_present_from_team_photo
+                   FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE""",
+                { rs, _ ->
+                    val current = AutomaticAttendance(
+                        AttendancePresenceStatus.valueOf(rs.getString("presence_status")),
+                        rs.getTimestamp("checked_in_at"), rs.getTimestamp("early_leave_at"), rs.getString("verification_method"),
+                        rs.getBoolean("normal_present_from_team_photo"),
+                    )
+                    val baseline = rs.getString("staff_auto_presence_status")
+                        ?.let { current.copy(status = AttendancePresenceStatus.valueOf(it)) }
+                    PriorAttendance(rs.getLong("id"), current, rs.getString("staff_override_status") != null, baseline)
+                }, sessionId, membershipId.value,
+            ).singleOrNull()) { "Membership is not in this attendance roster." }
+            if (statuses.isEmpty() && !previous.hasOverride) return
+            val changedAt = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java))
+            val override = statuses.takeIf { it.isNotEmpty() }?.let { StaffAttendanceOverride(it, changedAt.toInstant()) }
+            val baseline = previous.baseline ?: if (previous.hasOverride) legacyAutomaticAttendance(previous, session) else previous.current
+            val automatic = if (override == null && session.type == SessionType.TEAM) {
+                approvedTeamAttendance(sessionId, membershipId.value, baseline) ?: baseline
+            } else baseline
+            val status = override?.presence ?: automatic.status
+            val historyId = jdbc.queryForObject("""INSERT INTO attendance_record_histories(
+                    attendance_record_id, generation_id, presence_status, checked_in_at, verification_method,
+                    early_leave_at, score_delta, staff_override_status, staff_override_policy_version,
+                    previous_staff_selected_statuses, next_staff_selected_statuses, change_reason, changed_by_staff_id, changed_at)
+                SELECT id, generation_id, presence_status, checked_in_at, verification_method,
+                    early_leave_at, score_delta, staff_override_status, staff_override_policy_version, staff_selected_statuses, ?, ?, ?, ?
+                FROM attendance_records WHERE id = ? RETURNING id""", Long::class.java,
+                override?.toStoredSelection(), reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정",
+                actor.value, changedAt, previous.recordId)!!
+            val updated = jdbc.update("""
+                UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
+                    staff_override_by_staff_id = ?, staff_override_at = ?, staff_override_policy_version = ?, staff_selected_statuses = ?,
+                    staff_auto_presence_status = ?, checked_in_at = ?, verification_method = ?, early_leave_at = ?,
+                    normal_present_from_team_photo = ?
+                WHERE id = ?
+            """.trimIndent(), status.name, override?.presence?.name, reason.takeIf { override != null },
+                actor.value.takeIf { override != null }, changedAt.takeIf { override != null },
+                if (override == null) AttendanceScorePolicyVersion.LEGACY.value else AttendanceScorePolicyVersion.STAFF_EXPLICIT_SELECTION.value,
+                override?.toStoredSelection(), baseline.status.name.takeIf { override != null },
+                automatic.checkedInAt, automatic.verificationMethod, automatic.earlyLeaveAt,
+                automatic.normalPresentFromTeamPhoto, previous.recordId)
+            check(updated == 1) { "Locked attendance record was not updated." }
+            events.staffCorrection(historyId)
+        } catch (exception: DataAccessException) {
+            throw AttendancePersistenceException(exception)
         }
-        val historyId = jdbc.queryForObject("""INSERT INTO attendance_record_histories(
-                attendance_record_id, generation_id, presence_status, checked_in_at, verification_method,
-                early_leave_at, score_delta, staff_override_status, staff_override_policy_version, change_reason, changed_by_staff_id, changed_at)
-            SELECT id, generation_id, presence_status, checked_in_at, verification_method,
-                early_leave_at, score_delta, staff_override_status, staff_override_policy_version, ?, ?, clock_timestamp()
-            FROM attendance_records WHERE session_id = ? AND membership_id = ? RETURNING id""", Long::class.java,
-            reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, sessionId, membershipId.value)!!
-        val updated = jdbc.update("""
-            UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
-                staff_override_by_staff_id = ?, staff_override_at = CURRENT_TIMESTAMP, staff_override_policy_version = 2,
-                checked_in_at = CASE WHEN ? THEN NULL ELSE COALESCE(?::timestamptz, checked_in_at) END,
-                verification_method = CASE WHEN ? THEN NULL WHEN ? THEN 'STAFF' ELSE verification_method END,
-                early_leave_at = CASE WHEN ? THEN NULL ELSE COALESCE(?::timestamptz, early_leave_at) END
-            WHERE session_id = ? AND membership_id = ?
-        """.trimIndent(), status.name, status.name, reason, actor.value, status == AttendancePresenceStatus.UNDECIDED, checkedInAt?.let(Timestamp::from), status == AttendancePresenceStatus.UNDECIDED, checkedInAt != null,
-            status == AttendancePresenceStatus.UNDECIDED, earlyLeaveAt?.let(Timestamp::from), sessionId, membershipId.value)
-        if (updated != 1) throw IllegalArgumentException("Membership is not in this attendance roster.")
-        if (session.closedAt != null) recalculateOne(session, membershipId.value)
-        events.staffCorrection(historyId)
-    } catch (exception: DataAccessException) {
-        throw AttendancePersistenceException(exception)
     }
+
+    private fun legacyAutomaticAttendance(previous: PriorAttendance, session: SessionRow): AutomaticAttendance {
+        val recorded = jdbc.query(
+            """SELECT presence_status, checked_in_at, early_leave_at, verification_method FROM attendance_record_histories
+               WHERE attendance_record_id = ? AND staff_override_status IS NULL AND staff_override_policy_version = 1
+                 AND checked_in_at IS NOT NULL AND verification_method IN ('CODE', 'TEAM')
+               ORDER BY changed_at, id LIMIT 1""",
+            { rs, _ ->
+                AutomaticAttendance(AttendancePresenceStatus.valueOf(rs.getString("presence_status")),
+                    rs.getTimestamp("checked_in_at"), rs.getTimestamp("early_leave_at"), rs.getString("verification_method"))
+            }, previous.recordId,
+        ).singleOrNull()
+        val verified = previous.current
+        val checkedInAt = verified.checkedInAt?.toInstant()
+        if (checkedInAt != null && verified.verificationMethod in setOf(AttendanceVerificationMethod.CODE.name, AttendanceVerificationMethod.TEAM.name)) {
+            val status = when {
+                checkedInAt < session.startsAt.plusSeconds(60) -> AttendancePresenceStatus.PRESENT
+                checkedInAt <= session.startsAt.plusSeconds(3600) -> AttendancePresenceStatus.LATE_ONE_HOUR
+                checkedInAt <= session.startsAt.plusSeconds(10800) -> AttendancePresenceStatus.LATE_THREE_HOUR
+                else -> AttendancePresenceStatus.ABSENT
+            }
+            return verified.copy(status = status, earlyLeaveAt = recorded?.earlyLeaveAt)
+        }
+        if (recorded != null) return recorded
+        return AutomaticAttendance(AttendancePresenceStatus.UNDECIDED, null, null, null)
+    }
+
+    private fun approvedTeamAttendance(sessionId: Long, membershipId: Long, baseline: AutomaticAttendance): AutomaticAttendance? =
+        jdbc.query(
+            """SELECT p.submitted_at, pm.selected FROM team_attendance_photos p
+               JOIN team_attendance_photo_members pm ON pm.photo_id = p.id
+               WHERE p.session_id = ? AND pm.membership_id = ? AND p.status = 'APPROVED'
+               ORDER BY p.decision_at DESC NULLS LAST, pm.selected DESC, p.submitted_at DESC, p.id DESC LIMIT 1""",
+            { rs, _ ->
+                if (rs.getBoolean("selected")) baseline.copy(
+                    status = AttendancePresenceStatus.PRESENT, checkedInAt = rs.getTimestamp("submitted_at"),
+                    verificationMethod = AttendanceVerificationMethod.TEAM.name,
+                    normalPresentFromTeamPhoto = true,
+                ) else baseline.copy(status = AttendancePresenceStatus.ABSENT, checkedInAt = null, verificationMethod = null,
+                    normalPresentFromTeamPhoto = false)
+            }, sessionId, membershipId,
+        ).singleOrNull()
+
+    private data class AutomaticAttendance(
+        val status: AttendancePresenceStatus,
+        val checkedInAt: Timestamp?,
+        val earlyLeaveAt: Timestamp?,
+        val verificationMethod: String?,
+        val normalPresentFromTeamPhoto: Boolean = false,
+    )
+
+    private data class PriorAttendance(
+        val recordId: Long,
+        val current: AutomaticAttendance,
+        val hasOverride: Boolean,
+        val baseline: AutomaticAttendance?,
+    )
 
     @Transactional
     override fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) {
@@ -200,33 +295,123 @@ internal class PostgresAdminAttendanceAdapter(
 
     @Transactional
     override fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) {
-        val session = requireSession(generationId, sessionId, forUpdate = true)
-        if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM team_attendance_photos WHERE session_id = ? AND status = 'PENDING')", Boolean::class.java, sessionId) == true) {
-            throw TeamPhotoPendingException()
+        try {
+            val session = requireSession(generationId, sessionId, forUpdate = true)
+            if (session.closedAt == null) closeLocked(session, databaseTimestamp())
+        } catch (exception: DataAccessException) {
+            throw AttendancePersistenceException(exception)
         }
+    }
+
+    override fun findDueAttendanceCloses(limit: Int): List<DueAttendanceClose> = try {
+        jdbc.query(
+            """SELECT s.generation_id, s.id FROM sessions s CROSS JOIN attendance_auto_close_activation activation
+               WHERE s.deleted_at IS NULL AND s.attendance_closed_at IS NULL
+                 AND s.ends_at >= activation.activated_at AND s.ends_at <= CURRENT_TIMESTAMP
+               ORDER BY s.ends_at, s.id LIMIT ?""",
+            { rs, _ -> DueAttendanceClose(GenerationId(rs.getLong(1)), rs.getLong(2)) }, limit,
+        )
+    } catch (exception: DataAccessException) {
+        throw AttendancePersistenceException(exception)
+    }
+
+    @Transactional
+    override fun closeIfDue(target: DueAttendanceClose): Boolean = try {
+        val session = requireSession(target.generationId, target.sessionId, skipLocked = true)
+        val closedAt = databaseTimestamp()
+        val activation = requireNotNull(jdbc.queryForObject("SELECT activated_at FROM attendance_auto_close_activation", Timestamp::class.java))
+        if (session.closedAt != null || session.endsAt.isAfter(closedAt.toInstant()) ||
+            session.endsAt.isBefore(activation.toInstant())
+        ) false else {
+            closeLocked(session, closedAt)
+            true
+        }
+    } catch (_: AttendanceSessionNotFoundException) {
+        false
+    } catch (exception: DataAccessException) {
+        throw AttendancePersistenceException(exception)
+    }
+
+    private fun databaseTimestamp(): Timestamp =
+        requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java))
+
+    private fun closeLocked(session: SessionRow, closedAt: Timestamp) {
         ensureRecords(session)
-        jdbc.update("UPDATE sessions SET attendance_closed_at = CURRENT_TIMESTAMP WHERE id = ? AND attendance_closed_at IS NULL", sessionId)
-        jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND presence_status = 'UNDECIDED'", sessionId)
-        val membershipIds = jdbc.query("SELECT membership_id FROM attendance_records WHERE session_id = ? ORDER BY membership_id FOR UPDATE", { rs, _ -> rs.getLong(1) }, sessionId)
-        membershipIds.forEach { recalculateOne(session, it) }
+        if (session.type == SessionType.TEAM) {
+            approvePendingPhotos(session.id, closedAt)
+            normalizeApprovedTeamAttendance(session.id)
+        }
+        jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", closedAt, session.id)
+        jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = ? WHERE session_id = ? AND presence_status = 'UNDECIDED'", closedAt, session.id)
+        val membershipIds = jdbc.query("SELECT membership_id FROM attendance_records WHERE session_id = ? ORDER BY membership_id FOR UPDATE", { rs, _ -> rs.getLong(1) }, session.id)
+        membershipIds.forEach { recalculateOne(session, it, closedAt) }
+    }
+
+    private fun approvePendingPhotos(sessionId: Long, closedAt: Timestamp) {
+        val photos = jdbc.query(
+            """UPDATE team_attendance_photos
+               SET status = 'APPROVED', automatically_approved = TRUE, decision_at = ?,
+                   decision_reason = '출석 마감 자동 승인'
+               WHERE session_id = ? AND status = 'PENDING' RETURNING id""",
+            { rs, _ -> rs.getLong(1) }, closedAt, sessionId,
+        )
+        if (photos.isEmpty()) return
+        val anchoredPhotos = photos.joinToString(", ") { "?" }
+        val applied = jdbc.query(
+            """WITH photo_outcomes AS (
+                   SELECT DISTINCT ON (pm.membership_id) p.id, pm.membership_id, pm.selected, p.submitted_at
+                   FROM team_attendance_photo_members pm
+                   JOIN team_attendance_photos p ON p.id = pm.photo_id
+                   WHERE p.id IN ($anchoredPhotos)
+                   ORDER BY pm.membership_id, pm.selected DESC, p.submitted_at DESC, p.id DESC
+               )
+               UPDATE attendance_records ar
+               SET presence_status = CASE WHEN outcome.selected THEN 'PRESENT' ELSE 'ABSENT' END,
+                   checked_in_at = CASE WHEN outcome.selected THEN outcome.submitted_at ELSE NULL END,
+                   verification_method = CASE WHEN outcome.selected THEN 'TEAM' ELSE NULL END,
+                   normal_present_from_team_photo = outcome.selected,
+                   updated_at = ?
+               FROM photo_outcomes outcome
+               WHERE ar.session_id = ? AND ar.membership_id = outcome.membership_id AND ar.staff_override_status IS NULL
+               RETURNING outcome.id, ar.membership_id""",
+            { rs, _ -> rs.getLong(1) to rs.getLong(2) }, *photos.toTypedArray(), closedAt, sessionId,
+        ).groupBy({ it.first }, { it.second })
+        photos.sorted().forEach { photoId -> events.photoDecision(photoId, applied[photoId].orEmpty().toSet()) }
+    }
+
+    private fun normalizeApprovedTeamAttendance(sessionId: Long) {
+        // Also covers an approval from the previous API version during the rolling deployment.
+        jdbc.update(
+            """UPDATE attendance_records ar SET normal_present_from_team_photo = TRUE, presence_status = 'PRESENT'
+               WHERE ar.session_id = ? AND ar.presence_status NOT IN ('UNDECIDED', 'EXCUSED_ABSENCE')
+                 AND ar.staff_override_status IS NULL AND ar.verification_method = 'TEAM'
+                 AND NOT ar.normal_present_from_team_photo
+                 AND EXISTS (
+                    SELECT 1 FROM team_attendance_photos p
+                    JOIN team_attendance_photo_members pm ON pm.photo_id = p.id
+                    WHERE p.session_id = ar.session_id AND p.status = 'APPROVED'
+                      AND p.submitted_at = ar.checked_in_at AND pm.membership_id = ar.membership_id AND pm.selected
+                 )""", sessionId,
+        )
     }
 
     @Transactional
     override fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) {
-        requireSession(generationId, sessionId, forUpdate = true)
+        val session = requireSession(generationId, sessionId, forUpdate = true)
         val reopened = jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ? AND attendance_closed_at IS NOT NULL AND clock_timestamp() < (SELECT ends_at FROM sessions WHERE id = ?)", sessionId, sessionId)
         if (reopened == 1) {
+            if (session.type == SessionType.TEAM) normalizeApprovedTeamAttendance(sessionId)
             jdbc.update("UPDATE attendance_records SET presence_status = 'UNDECIDED', close_generated_at = NULL, score_delta = NULL, score_calculated_at = NULL WHERE session_id = ? AND close_generated_at IS NOT NULL", sessionId)
         }
     }
 
-    private fun recalculateOne(session: SessionRow, membershipId: Long) {
-        val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at, staff_override_status, staff_override_policy_version FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ ->
-            ScoreRecord(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant(), rs.getString(4)?.let(AttendancePresenceStatus::valueOf), attendanceScorePolicyVersion(rs.getInt(5)))
+    private fun recalculateOne(session: SessionRow, membershipId: Long, closedAt: Timestamp) {
+        val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at, staff_override_status, staff_override_policy_version, staff_selected_statuses, staff_override_at, normal_present_from_team_photo FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ ->
+            ScoreRecord(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant(), rs.getString(4)?.let(AttendancePresenceStatus::valueOf), attendanceScorePolicyVersion(rs.getInt(5)), rs.explicitStaffOverride(), rs.getBoolean("normal_present_from_team_photo"))
         }, session.id, membershipId).singleOrNull() ?: return
-        val delta = score(session, membershipId, record.status, record.checkedInAt, record.earlyLeaveAt, true, record.override, record.policyVersion)
-        check(delta != null) { "Actual attendance time is required to calculate the final score." }
-        jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND membership_id = ?", delta, session.id, membershipId)
+        val delta = score(session, membershipId, record.status, record.checkedInAt, record.earlyLeaveAt, true, record.override, record.policyVersion, record.explicitOverride, record.normalPresentFromTeamPhoto)
+        if (delta == null) throw AttendancePersistenceException(IllegalStateException("Actual attendance time is required to calculate the final score."))
+        jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = ? WHERE session_id = ? AND membership_id = ?", delta, closedAt, session.id, membershipId)
     }
 
     private fun ensureRecords(session: SessionRow) {
@@ -237,7 +422,7 @@ internal class PostgresAdminAttendanceAdapter(
             session.generationId, session.id, session.generationId)
     }
 
-    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus? = null, policyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY): Int? {
+    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus?, policyVersion: AttendanceScorePolicyVersion, explicitOverride: StaffAttendanceOverride?, normalPresentFromTeamPhoto: Boolean): Int? {
         val reports = jdbc.query(
             """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
                       report_type, submitted_at FROM active_attendance_report_submissions
@@ -256,16 +441,23 @@ internal class PostgresAdminAttendanceAdapter(
             closed = closed,
             staffOverrideStatus = override,
             staffOverridePolicyVersion = policyVersion,
+            explicitStaffOverride = explicitOverride,
+            normalPresentFromTeamPhoto = normalPresentFromTeamPhoto,
         ))
     }
 
-    private fun requireSession(generationId: GenerationId, sessionId: Long, forUpdate: Boolean = false): SessionRow =
+    private fun requireSession(generationId: GenerationId, sessionId: Long, forUpdate: Boolean = false, skipLocked: Boolean = false): SessionRow =
         jdbc.query(
-            "SELECT id, generation_id, starts_at, ends_at, attendance_closed_at FROM sessions WHERE id = ? AND generation_id = ? AND deleted_at IS NULL ${if (forUpdate) "FOR UPDATE" else ""}",
-            { rs, _ -> SessionRow(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant(), rs.getTimestamp(5)?.toInstant()) },
+            "SELECT id, generation_id, starts_at, ends_at, attendance_closed_at, session_type FROM sessions WHERE id = ? AND generation_id = ? AND deleted_at IS NULL ${when {
+                skipLocked -> "FOR UPDATE SKIP LOCKED"
+                forUpdate -> "FOR UPDATE"
+                else -> ""
+            }}",
+            { rs, _ -> SessionRow(rs.getLong(1), rs.getLong(2), rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant(), rs.getTimestamp(5)?.toInstant(), SessionType.valueOf(rs.getString(6))) },
             sessionId, generationId.value,
         ).singleOrNull() ?: throw AttendanceSessionNotFoundException(SessionId(sessionId))
 
-    private data class SessionRow(val id: Long, val generationId: Long, val startsAt: Instant, val endsAt: Instant, val closedAt: Instant?)
-    private data class ScoreRecord(val status: AttendancePresenceStatus, val checkedInAt: Instant?, val earlyLeaveAt: Instant?, val override: AttendancePresenceStatus?, val policyVersion: AttendanceScorePolicyVersion)
+    private data class SessionRow(val id: Long, val generationId: Long, val startsAt: Instant, val endsAt: Instant, val closedAt: Instant?, val type: SessionType)
+    private data class ScoreRecord(val status: AttendancePresenceStatus, val checkedInAt: Instant?, val earlyLeaveAt: Instant?, val override: AttendancePresenceStatus?, val policyVersion: AttendanceScorePolicyVersion,
+        val explicitOverride: StaffAttendanceOverride?, val normalPresentFromTeamPhoto: Boolean)
 }

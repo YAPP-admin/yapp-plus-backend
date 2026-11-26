@@ -82,7 +82,7 @@ internal class SessionAttendanceSummaryAcceptanceTest @Autowired constructor(
             isolated { f ->
                 mvc.perform(patch("/api/admin/generations/${f.generation}/sessions/${f.regular}/attendance/${f.members[0]}")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.token}").contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"status":"PRESENT","checkedInAt":"2150-01-03T05:00:30Z","reason":"수동 처리"}"""))
+                    .content("""{"statuses":["PRESENT"],"reason":"수동 처리"}"""))
                     .andExpect(status().isOk)
                 list(f, "REGULAR").andExpect(jsonPath("$.sessions[0].attendanceSummary.status").value("NOT_STARTED"))
                     .andExpect(jsonPath("$.sessions[0].attendanceSummary.totalCount").value(6))

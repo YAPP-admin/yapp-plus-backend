@@ -614,10 +614,11 @@ Resources:
       Name: !Sub "yappplus-${Environment}-team-photo-cleanup"
       FlexibleTimeWindow:
         Mode: "OFF"
-      ScheduleExpression: "rate(1 hour)"
+      ScheduleExpression: "cron(* * * * ? *)"
       Target:
         Arn: !GetAtt TeamPhotoCleanupFunction.Arn
         RoleArn: !GetAtt TeamPhotoCleanupScheduleRole.Arn
+        Input: '{"scheduledAt":"<aws.scheduler.scheduled-time>"}'
         RetryPolicy:
           MaximumEventAgeInSeconds: 86400
           MaximumRetryAttempts: 3
