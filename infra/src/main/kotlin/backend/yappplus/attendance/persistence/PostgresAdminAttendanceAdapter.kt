@@ -135,10 +135,20 @@ internal class PostgresAdminAttendanceAdapter(
     @Transactional
     override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) = try {
         val session = requireSession(generationId, sessionId, forUpdate = true)
-        ensureRecords(session)
+        if (session.closedAt == null) {
+            jdbc.update(
+                """INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status)
+                   SELECT ?, ?, m.id, 'UNDECIDED' FROM memberships m
+                   WHERE m.generation_id = ? AND m.id = ? AND m.status = 'PLAYER'
+                   ON CONFLICT (session_id, membership_id) DO NOTHING""",
+                session.generationId, session.id, session.generationId, membershipId.value,
+            )
+        }
         val previous = jdbc.query(
-            "SELECT checked_in_at, early_leave_at FROM attendance_records WHERE session_id = ? AND membership_id = ? FOR UPDATE",
-            { rs, _ -> rs.getTimestamp(1)?.toInstant() to rs.getTimestamp(2)?.toInstant() }, sessionId, membershipId.value,
+            """SELECT ar.checked_in_at, ar.early_leave_at FROM attendance_records ar JOIN memberships m ON m.id = ar.membership_id
+               WHERE ar.session_id = ? AND ar.membership_id = ? AND (?::timestamptz IS NULL OR m.joined_at <= ?::timestamptz)
+               FOR UPDATE OF ar""",
+            { rs, _ -> rs.getTimestamp(1)?.toInstant() to rs.getTimestamp(2)?.toInstant() }, sessionId, membershipId.value, session.closedAt?.let(Timestamp::from), session.closedAt?.let(Timestamp::from),
         ).singleOrNull() ?: throw IllegalArgumentException("Membership is not in this attendance roster.")
         require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
         require(status != AttendancePresenceStatus.EXCUSED_ABSENCE || !reason.isNullOrBlank()) { "Excused absence reason is required." }
@@ -193,6 +203,7 @@ internal class PostgresAdminAttendanceAdapter(
     @Transactional
     override fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) {
         val session = requireSession(generationId, sessionId, forUpdate = true)
+        if (session.closedAt != null) return
         if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM team_attendance_photos WHERE session_id = ? AND status = 'PENDING')", Boolean::class.java, sessionId) == true) {
             throw TeamPhotoPendingException()
         }

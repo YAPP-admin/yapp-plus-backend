@@ -140,17 +140,29 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
             }
         }
         `when`("출석 마감 뒤에 PLAYER가 가입하면") {
-            then("가입 전 세션의 누락 기록을 제외한다") {
+            then("가입 전 마감 세션은 미확정 행이 있어도 총점과 횟수에서 제외한다") {
                 val suffix = scoreSequence.incrementAndGet()
                 val userId = jdbc.queryForObject("""
                     INSERT INTO users(name, phone_number, oidc_provider, oidc_subject)
                     VALUES ('후가입 회원', ?, 'APPLE', ?) RETURNING id
                 """.trimIndent(), Long::class.java, "+8210999$suffix", "late-join-score-$suffix")!!
-                jdbc.update("""
+                val memberId = jdbc.queryForObject("""
                     INSERT INTO memberships(user_id, generation_id, joined_as, status, joined_at, status_changed_at)
-                    VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                """.trimIndent(), userId, fixture.generationId)
-                service.getMine(UserId(userId)).totalScore shouldBe 100
+                    VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
+                """.trimIndent(), Long::class.java, userId, fixture.generationId)!!
+                admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
+                    AttendancePresenceStatus.PRESENT, "기존 회원 정정", null, null, StaffId(fixture.staffId))
+                admin.close(GenerationId(fixture.generationId), fixture.sessionId, StaffId(fixture.staffId))
+                jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=? AND membership_id=?",
+                    Int::class.java, fixture.sessionId, memberId) shouldBe 0
+                jdbc.update("INSERT INTO attendance_records(generation_id,session_id,membership_id) VALUES (?,?,?)",
+                    fixture.generationId, fixture.sessionId, memberId)
+                val score = service.getMine(UserId(userId))
+                score.totalScore shouldBe 100
+                score.absentCount shouldBe 0
+                score.attendanceCount shouldBe 0
+                query.adminScore(memberId, fixture.generationId) shouldBe 100
+                jdbc.update("DELETE FROM attendance_records WHERE session_id=? AND membership_id=?", fixture.sessionId, memberId)
             }
         }
         `when`("첫 조회 뒤 운영진 점수 정정이 커밋되면") {
