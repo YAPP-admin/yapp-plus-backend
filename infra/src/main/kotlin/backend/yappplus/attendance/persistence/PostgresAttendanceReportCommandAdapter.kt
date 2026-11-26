@@ -1,8 +1,10 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.AttendanceReportSelection
 import backend.yappplus.attendance.AttendanceReportSubmissionWindow
 import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendancePersistenceException
+import backend.yappplus.attendance.application.AttendanceReportAlreadyExistsException
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
@@ -22,20 +24,19 @@ import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
-import java.sql.Timestamp
 import java.time.Instant
 
 @Repository
 internal class PostgresAttendanceReportCommandAdapter(
     private val jdbc: JdbcTemplate,
     private val timeSource: AttendanceReportTimeSource,
-    private val events: PostgresAttendanceEventAdapter,
+    private val bundles: PostgresAttendanceReportBundleWriter,
     currentWeekSessions: CurrentWeekSessionQueryPort,
 ) : AttendanceReportCommandPort {
     private val selector = CurrentSessionSelector(currentWeekSessions)
 
     @Transactional
-    override fun submit(userId: UserId, type: AttendanceReportType, reason: String?): AttendanceReportSubmitted = translate {
+    override fun submit(userId: UserId, selection: AttendanceReportSelection): AttendanceReportSubmitted = translate {
         val target = targetAt(databaseNow())
         val window = lockSession(target.sessionId)
         val membershipId = jdbc.query(
@@ -60,19 +61,22 @@ internal class PostgresAttendanceReportCommandAdapter(
         if (!AttendanceReportSubmissionWindow.isOpen(window.startsAt, window.closedAt, submittedAt)) {
             throw AttendanceReportWindowClosedException()
         }
-        if ((type == AttendanceReportType.LATE || type == AttendanceReportType.ABSENT) && actual?.checkedInAt != null) {
+        if ((AttendanceReportType.LATE in selection.types || AttendanceReportType.ABSENT in selection.types) && actual?.checkedInAt != null) {
             throw AttendanceReportBlockedByCodeAuthenticationException()
         }
-        if (type == AttendanceReportType.EARLY_LEAVE && actual?.earlyLeaveAt != null) {
+        if (AttendanceReportType.EARLY_LEAVE in selection.types && actual?.earlyLeaveAt != null) {
             throw AttendanceReportWindowClosedException()
         }
-        val submissionId = jdbc.queryForObject(
-            """INSERT INTO attendance_report_submissions(generation_id, session_id, membership_id, report_type, reason, submitted_at)
-               VALUES (?, ?, ?, ?, ?, ?) RETURNING id""", Long::class.java,
-            target.generationId, target.sessionId, membershipId, type.name, reason, Timestamp.from(submittedAt),
-        )!!
-        events.reportSubmitted(submissionId)
-        AttendanceReportSubmitted(SessionId(target.sessionId), submittedAt)
+        val existingReport = jdbc.queryForObject(
+            """SELECT EXISTS (
+                   SELECT 1 FROM attendance_report_submissions
+                   WHERE generation_id = ? AND session_id = ? AND membership_id = ?
+               )""", Boolean::class.java, target.generationId, target.sessionId, membershipId,
+        ) == true
+        if (existingReport) throw AttendanceReportAlreadyExistsException()
+
+        val reportId = bundles.append(target.generationId, target.sessionId, membershipId, selection, submittedAt)
+        AttendanceReportSubmitted(SessionId(target.sessionId), submittedAt, reportId)
     }
 
     private fun databaseNow(): Instant = timeSource.now()

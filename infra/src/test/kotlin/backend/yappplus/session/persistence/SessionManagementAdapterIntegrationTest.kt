@@ -426,7 +426,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
                                     transactionRunner.required {
                                         workerReady.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!)
                                         check(workerMayProceed.await(15, TimeUnit.SECONDS)) { "보고 worker 진행 신호 대기 시간 초과" }
-                                        reports.submit(UserId(userId), AttendanceReportType.LATE, null)
+                                        reports.submit(UserId(userId), backend.yappplus.attendance.AttendanceReportSelection.of(listOf(AttendanceReportType.LATE), "테스트 사유"))
                                         Unit
                                     }
                                 }.onFailure { workerReady.completeExceptionally(it) }
@@ -555,6 +555,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
     JdbcSessionManagementAdapter::class,
     SpringSessionTransactionRunner::class,
     backend.yappplus.attendance.persistence.PostgresAttendanceReportCommandAdapter::class,
+    backend.yappplus.attendance.persistence.PostgresAttendanceReportBundleWriter::class,
     JdbcCurrentWeekSessionQueryAdapter::class,
     backend.yappplus.attendance.persistence.PostgresAttendanceReportTimeSource::class,
     backend.yappplus.attendance.persistence.PostgresTeamAttendancePhotoAdapter::class,

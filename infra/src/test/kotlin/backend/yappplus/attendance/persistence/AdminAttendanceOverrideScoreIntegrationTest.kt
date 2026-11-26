@@ -1,6 +1,8 @@
 package backend.yappplus.attendance.persistence
 
-import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceDisplayStatus
+import backend.yappplus.attendance.StaffAttendanceSelection
+import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
@@ -47,9 +49,9 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             Long::class.java, user, generation,
         )!!)
         // PostgreSQL은 마이크로초로 저장하므로 나노초 fixture를 DB 정밀도에 맞춘다.
-        val start = Instant.ofEpochSecond(Instant.now().minusSeconds(4 * 3600).epochSecond, 123_456_789)
+        val start = Instant.ofEpochSecond(Instant.now().minusSeconds(2 * 3600).epochSecond, 123_456_789)
             .truncatedTo(ChronoUnit.MICROS)
-        val end = start.plusSeconds(5 * 3600)
+        val end = start.plusSeconds(4 * 3600)
         val checkedInAt = start.plusSeconds(3 * 3600 + 60)
         val session = jdbc.queryForObject(
             "INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at, location_name) VALUES (?, '정정 세션', 'REGULAR', ?, ?, '장소') RETURNING id",
@@ -64,42 +66,23 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             Long::class.java, "override-${UUID.randomUUID()}",
         )!!)
 
-        `when`("운영진이 PRESENT로 정정하고 마감한 뒤 LATE로 다시 정정하면") {
-            attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.PRESENT, "현장 확인", null, null, staff)
-            then("보존된 사건 시각과 무관하게 예상 점수는 0이다") {
-                attendance.list(GenerationId(generation), session, null, 20).items.single().scoreDelta shouldBe 0
+        then("마지막 선택만 반영하고 마감 뒤 정정을 거절한다") {
+            val generationId = GenerationId(generation)
+            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR, StaffAttendanceSelection.UNEXCUSED_EARLY_LEAVE_THREE_HOUR), null, staff)
+            attendance.list(generationId, session, null, 20).items.single().let {
+                it.effectiveStatus shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
+                it.scoreDelta shouldBe -22
+                it.checkedInAt shouldBe checkedInAt
+                it.earlyLeaveAt shouldBe end.minusSeconds(3600)
             }
-            attendance.close(GenerationId(generation), session, staff)
-            then("마감 저장 점수도 0이다") {
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe 0
+            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR), null, staff)
+            attendance.close(generationId, session, staff)
+            shouldThrow<ClosedAttendanceCorrectionException> {
+                attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.PRESENT), null, staff)
             }
-            attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.LATE_THREE_HOUR, "지각 정정", null, null, staff)
-            then("운영진이 선택한 세 시간 지각만 감점한다") {
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ?", Int::class.java, session) shouldBe -14
-            }
-            then("긴 조퇴 상태를 현재와 감사 이력에 저장하고 마감 뒤 선택 구간을 재계산한다") {
-                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, "한 시간 구간", null, null, staff)
-                attendance.list(GenerationId(generation), session, null, 20).items.single().let {
-                    it.status shouldBe AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR
-                    it.checkedInAt shouldBe checkedInAt
-                    it.earlyLeaveAt shouldBe end.minusSeconds(3600)
-                    it.scoreDelta shouldBe -10
-                }
-                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR, "세 시간 구간", null, null, staff)
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe -14
-                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_ONE_HOUR"
-                attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.PRESENT, "현장 확인", null, null, staff)
-                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories WHERE attendance_record_id=(SELECT id FROM attendance_records WHERE session_id=?) ORDER BY id DESC LIMIT 1", String::class.java, session) shouldBe "EARLY_LEAVE_THREE_HOUR"
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id=?", Int::class.java, session) shouldBe 0
-                listOf("attendance_records", "attendance_record_histories").forEach { table ->
-                    jdbc.queryForObject("SELECT character_maximum_length FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='presence_status'", Int::class.java, table) shouldBe 30
-                }
-                val historyCount = jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE generation_id=?", Long::class.java, generation)
-                shouldThrow<IllegalArgumentException> {
-                    attendance.overrideStatus(GenerationId(generation), session, member, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR, "역전", null, checkedInAt.minusSeconds(1), staff)
-                }
-                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE generation_id=?", Long::class.java, generation) shouldBe historyCount
-                jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id=?", String::class.java, session) shouldBe "PRESENT"
+            attendance.list(generationId, session, null, 20).items.single().let {
+                it.scoreDelta shouldBe -8
+                it.selectedStatuses shouldBe setOf(StaffAttendanceSelection.LATE_THREE_HOUR)
             }
         }
     }

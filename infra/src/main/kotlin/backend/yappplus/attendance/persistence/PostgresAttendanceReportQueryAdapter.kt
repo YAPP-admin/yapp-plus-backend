@@ -1,6 +1,5 @@
 package backend.yappplus.attendance.persistence
 
-import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
 import backend.yappplus.attendance.application.AttendanceReportQueryPort
@@ -34,18 +33,15 @@ internal class PostgresAttendanceReportQueryAdapter(
             "SELECT id FROM memberships WHERE generation_id = ? AND user_id = ? AND status = 'PLAYER'",
             { rs, _ -> rs.getLong(1) }, selection.generationId.value, userId.value,
         ).singleOrNull() ?: throw AttendanceReportNotEligibleException()
-        jdbc.query(
-            """SELECT report_type, reason FROM attendance_report_submissions
-               WHERE generation_id = ? AND session_id = ? AND membership_id = ?
-               ORDER BY submitted_at DESC, id DESC LIMIT 1""",
-            { rs, _ ->
-                val type = when (val raw = rs.getString("report_type")) {
-                    "ONE_HOUR_LATE", "THREE_HOUR_LATE" -> AttendanceReportType.LATE
-                    else -> AttendanceReportType.valueOf(raw)
-                }
-                LatestAttendanceReport(type, rs.getString("reason"))
-            }, selection.generationId.value, sessionId, membershipId,
-        ).singleOrNull() ?: LatestAttendanceReport(null, null)
+        val active = jdbc.findActiveAttendanceReport(selection.generationId.value, sessionId, membershipId)
+        val latest = active.firstOrNull()
+        LatestAttendanceReport(
+            latest?.type,
+            latest?.reason,
+            latest?.reportId,
+            active.asReversed().map { it.type },
+            latest?.submittedAt,
+        )
     } catch (_: CurrentGenerationNotFoundException) {
         throw AttendanceReportSessionNotFoundException()
     } catch (_: ActiveGenerationConflictException) {

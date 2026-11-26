@@ -22,6 +22,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(classes = [YappplusApplication::class], properties = [
     "yappplus.client.web-app-origin=https://web.example.test",
@@ -34,140 +37,169 @@ import java.util.UUID
 internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
     private val mvc: MockMvc, private val jdbc: JdbcTemplate, private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
-    given("실제 출석 시각이 없는 마감된 결석 기록") {
-        then("운영진의 상태 단독 출석 정정은 시각 합성 없이 성공한다") {
+    given("운영진이 현재 세션의 지각·조퇴를 시각 없이 복수 정정하면") {
+        then("동일 정정 시각을 공유하고 선택을 교체하며 마감 후에는 변경을 막는다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
-                    .contentType("application/json").content("""{"status":"PRESENT"}"""))
-                    .andExpect(status().isOk)
+                val now = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
+                val start = now.minusSeconds(7200)
+                val end = now.plusSeconds(7200)
+                jdbc.update("UPDATE sessions SET starts_at=?,ends_at=?,attendance_closed_at=NULL WHERE id=?", Timestamp.from(start), Timestamp.from(end), f.session)
+                jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,'LATE','사전 보고',?)",
+                    f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(60)))
+                fun correct(body: String) = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                    .contentType("application/json").content(body))
+                correct("""{"statuses":["LATE_THREE_HOUR","UNEXCUSED_EARLY_LEAVE_THREE_HOUR"]}""").andExpect(status().isOk)
                 mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].status").value("PRESENT"))
-                    .andExpect(jsonPath("$.items[0].scoreDelta").value(0))
-                    .andExpect(jsonPath("$.items[0].checkedInAt").value(null as Any?))
-            }
-        }
-        then("모든 수동 구간은 시각 없이 확정되고 사용자 점수와 관리자 통계가 일치한다") {
-            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                val expected = mapOf("LATE_ONE_HOUR" to -10, "LATE_THREE_HOUR" to -14,
-                    "EARLY_LEAVE_ONE_HOUR" to -10, "EARLY_LEAVE_THREE_HOUR" to -14,
-                    "EARLY_LEAVE" to -10, "ABSENT" to -20, "EXCUSED_ABSENCE" to 0, "PRESENT" to 0)
-                expected.forEach { (selected, delta) ->
-                    mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
-                        .contentType("application/json").content("""{"status":"$selected","reason":"현장 확인"}"""))
-                        .andExpect(status().isOk)
-                    f.delta() shouldBe delta
-                    jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, f.record) shouldBe 2
-                    jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe null
-                    f.assertSummaries(mvc, 100 + delta)
-                    val home = if (selected in setOf("ABSENT", "EXCUSED_ABSENCE")) "NOT_OPEN" else "CHECKED_IN"
-                    mvc.perform(get("/api/sessions/current-week").header("Authorization", "Bearer ${f.userToken}"))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value(home))
-                }
-            }
-        }
-        then("동종 최신 보고의 시작 경계와 실제 사건 시각 경계로 일반 감점을 구분한다") {
-            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                fun report(type: String, at: Instant) = jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,?,'사전 사유',?)",
-                    f.generation, f.session, f.membership, type, Timestamp.from(at))
-                fun correct(selected: String, time: String = "") = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
-                    .contentType("application/json").content("""{"status":"$selected"$time}""")).andExpect(status().isOk)
-                report("EARLY_LEAVE", f.start.minusSeconds(10))
-                correct("LATE_ONE_HOUR"); f.delta() shouldBe -10
-                report("ONE_HOUR_LATE", f.start.minusSeconds(20))
-                correct("LATE_THREE_HOUR"); f.delta() shouldBe -8
-                report("LATE", f.start)
-                correct("LATE_THREE_HOUR"); f.delta() shouldBe -14
-                report("LATE", f.start.plusSeconds(30))
-                correct("LATE_ONE_HOUR", ""","checkedInAt":"${f.start.plusSeconds(60)}"""")
-                f.delta() shouldBe -4
-                f.assertSummaries(mvc, 96)
-                report("LATE", f.start.plusSeconds(60))
-                correct("LATE_ONE_HOUR"); f.delta() shouldBe -10
-                correct("EARLY_LEAVE_ONE_HOUR"); f.delta() shouldBe -4
-                report("ABSENT", f.start.minusSeconds(48 * 3600L))
-                correct("ABSENT"); f.delta() shouldBe -12
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].effectiveStatus").value("LATE_AND_EARLY_LEAVE"))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-22))
+                val sameTimestamp = jdbc.queryForObject("""SELECT r.staff_override_at=h.changed_at AND e.occurred_at=h.changed_at
+                    FROM attendance_records r JOIN attendance_record_histories h ON h.attendance_record_id=r.id
+                    JOIN attendance_event_log e ON e.attendance_history_id=h.id WHERE r.id=?""", Boolean::class.java, f.record)
+                sameTimestamp shouldBe true
+                correct("""{"statuses":["LATE_THREE_HOUR"]}""").andExpect(status().isOk)
+                mvc.perform(get(f.path).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.summary.effectiveStatus").value("LATE"))
+                    .andExpect(jsonPath("$.items[0].previousSelectedStatuses.length()").value(2))
+                    .andExpect(jsonPath("$.items[0].nextSelectedStatuses[0]").value("LATE_THREE_HOUR"))
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe -8
+                f.assertSummaries(mvc, 92)
+                correct("""{"statuses":["PRESENT"]}""").andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_CORRECTION_CLOSED"))
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe -8
+                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 2
             }
         }
     }
-    given("기존 규칙으로 마감된 STAFF 지각과 조퇴 복합 기록") {
-        then("기존 점수는 유지하고 새 정정만 규칙 2로 전환하며 원시각과 이전 버전을 보존한다") {
+    given("유효한 결석 보고가 있더라도") {
+        then("운영진이 선택한 무단 결석은 고정 -20점을 반영한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                val arrived = f.start.plusSeconds(10801)
-                val departed = f.end.minusSeconds(3600)
-                jdbc.update("UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',staff_override_status='LATE_ONE_HOUR',checked_in_at=?,early_leave_at=?,verification_method='CODE',score_delta=-18 WHERE id=?",
-                    Timestamp.from(arrived), Timestamp.from(departed), f.record)
-                jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,'LATE','최신 보고',?)",
-                    f.generation, f.session, f.membership, Timestamp.from(f.start.minusSeconds(60)))
-                f.assertSummaries(mvc, 82)
-                f.delta() shouldBe -18
-                jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, f.record) shouldBe 1
+                val now = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
+                val start = now.minusSeconds(4 * 3600)
+                jdbc.update("UPDATE sessions SET starts_at=?,ends_at=?,attendance_closed_at=NULL WHERE id=?",
+                    Timestamp.from(start), Timestamp.from(now.plusSeconds(3600)), f.session)
+                jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,'ABSENT','사전 보고',?)",
+                    f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(48 * 3600)))
                 mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
-                    .contentType("application/json").content("""{"status":"LATE_ONE_HOUR"}"""))
+                    .contentType("application/json").content("""{"statuses":["UNEXCUSED_ABSENT"]}"""))
                     .andExpect(status().isOk)
-                f.delta() shouldBe -4
-                f.assertSummaries(mvc, 96)
-                jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_record_histories WHERE attendance_record_id=? ORDER BY id DESC LIMIT 1", Int::class.java, f.record) shouldBe 1
-                jdbc.queryForObject("SELECT staff_override_status FROM attendance_record_histories WHERE attendance_record_id=? ORDER BY id DESC LIMIT 1", String::class.java, f.record) shouldBe "LATE_ONE_HOUR"
-                jdbc.queryForObject("SELECT checked_in_at FROM attendance_record_histories WHERE attendance_record_id=? ORDER BY id DESC LIMIT 1", Timestamp::class.java, f.record)!!.toInstant() shouldBe arrived
-                mvc.perform(get("/api/admin/generations/${f.generation}/memberships/${f.membership}/attendance-statistics").header("Authorization", "Bearer ${f.token}"))
+                mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].effectiveStatus").value("ABSENT"))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-20))
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe -20
+                mvc.perform(get("/api/admin/generations/${f.generation}/memberships/${f.membership}/attendance-statistics")
+                    .header("Authorization", "Bearer ${f.token}"))
                     .andExpect(status().isOk).andExpect(jsonPath("$.deductions.length()").value(1))
-                    .andExpect(jsonPath("$.deductions[0].status").value("LATE"))
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
-                    .contentType("application/json").content("""{"status":"ABSENT"}"""))
-                    .andExpect(status().isOk)
-                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record)!!.toInstant() shouldBe arrived
-                jdbc.queryForObject("SELECT early_leave_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record)!!.toInstant() shouldBe departed
-                jdbc.queryForObject("SELECT verification_method FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "CODE"
-                mvc.perform(get("/api/sessions/current-week").header("Authorization", "Bearer ${f.userToken}"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
-                mvc.perform(get("/api/attendance-history").header("Authorization", "Bearer ${f.userToken}"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].attendanceStatus").value("ABSENT"))
-                mvc.perform(get("${f.listPath}/${f.membership}").header("Authorization", "Bearer ${f.token}"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.summary.rawAttendanceStatus").value("ABSENT"))
-                    .andExpect(jsonPath("$.items[0].type").value("STAFF_CORRECTION"))
-                    .andExpect(jsonPath("$.items[0].nextStatus").value("ABSENT"))
+                    .andExpect(jsonPath("$.deductions[0].status").value("ABSENT"))
+            }
+        }
+    }
+    given("출석 마감과 운영진 정정이 동시에 들어오면") {
+        then("세션 잠금 순서대로 한 번 확정하며 마감 뒤 저장은 불가능하다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?", f.session)
+                val ready = CountDownLatch(2)
+                val fire = CountDownLatch(1)
+                val executor = Executors.newFixedThreadPool(2)
+                try {
+                    val patch = executor.submit<Int> {
+                        ready.countDown()
+                        check(fire.await(5, TimeUnit.SECONDS))
+                        mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                            .contentType("application/json").content("""{"statuses":["PRESENT"]}"""))
+                            .andReturn().response.status
+                    }
+                    val close = executor.submit<Int> {
+                        ready.countDown()
+                        check(fire.await(5, TimeUnit.SECONDS))
+                        mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}"))
+                            .andReturn().response.status
+                    }
+                    check(ready.await(5, TimeUnit.SECONDS))
+                    fire.countDown()
+                    close.get(10, TimeUnit.SECONDS) shouldBe 200
+                    val corrected = patch.get(10, TimeUnit.SECONDS)
+                    check(corrected == 200 || corrected == 409)
+                    val expected = if (corrected == 200) 0 else -20
+                    f.delta() shouldBe expected
+                    jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe
+                        if (corrected == 200) 1 else 0
+                } finally {
+                    executor.shutdownNow()
+                }
+            }
+        }
+    }
+    given("기존 규칙으로 마감된 STAFF 지각 기록") {
+        then("이전 점수와 버전을 보존하고 모든 새 정정을 거절한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',staff_override_status='LATE_ONE_HOUR',staff_override_policy_version=2,score_delta=-10 WHERE id=?", f.record)
+                f.assertSummaries(mvc, 90)
+                listOf("PRESENT", "ABSENT", "UNEXCUSED_ABSENT", "LATE_ONE_HOUR", "EARLY_LEAVE_ONE_HOUR").forEach { selected ->
+                    mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                        .contentType("application/json").content("""{"statuses":["$selected"]}"""))
+                        .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ATTENDANCE_CORRECTION_CLOSED"))
+                }
+                f.delta() shouldBe -10
+                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 0
+            }
+        }
+    }
+    given("과거 규칙의 수동 정정을 해제하면") {
+        then("마감 당시 자동 결석을 다시 살리지 않고 현재 자동 인증 기록만 복원한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?", f.session)
+                fun historical(status: String) = jdbc.update(
+                    """INSERT INTO attendance_record_histories(attendance_record_id,generation_id,presence_status,change_reason,changed_by_staff_id,changed_at)
+                       VALUES (?,?,?,'이전 정정',?,clock_timestamp())""", f.record, f.generation, status, f.staff,
+                )
+                fun clear() = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                    .contentType("application/json").content("""{"statuses":[]}""")).andExpect(status().isOk)
+                historical("ABSENT")
+                jdbc.update("""UPDATE attendance_records SET presence_status='UNDECIDED',
+                    staff_override_status='PRESENT',staff_override_policy_version=2 WHERE id=?""", f.record)
+                clear()
+                jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "UNDECIDED"
+                val checkedInAt = Timestamp.from(f.start.plusSeconds(60))
+                jdbc.update("""UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',
+                    staff_override_status='UNDECIDED',staff_override_policy_version=2,
+                    verification_method='CODE',checked_in_at=?,early_leave_at=? WHERE id=?""",
+                    checkedInAt, Timestamp.from(f.end.minusSeconds(3600)), f.record)
+                clear()
+                jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "LATE_ONE_HOUR"
+                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe checkedInAt
+                jdbc.queryForObject("SELECT early_leave_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe null
             }
         }
     }
     given("실패하는 STAFF 정정 요청") {
-        then("상태만 정정하면 과거 시각의 충돌은 허용하되 선택한 조퇴의 새 실제 시각은 순서를 검증한다") {
+        then("잘못된 조합·시각·사유를 거절하고 이벤트 저장 실패는 전부 롤백한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                jdbc.update("UPDATE attendance_records SET checked_in_at=?,early_leave_at=?,verification_method='CODE' WHERE id=?",
-                    Timestamp.from(f.start.plusSeconds(7200)), Timestamp.from(f.start.plusSeconds(3600)), f.record)
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json")
-                    .content("""{"status":"EARLY_LEAVE"}"""))
-                    .andExpect(status().isOk)
-                f.delta() shouldBe -14
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json")
-                    .content("""{"status":"EARLY_LEAVE","checkedInAt":"${f.start.plusSeconds(10800)}"}"""))
-                    .andExpect(status().isBadRequest)
-                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 1
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json")
-                    .content("""{"status":"LATE_ONE_HOUR","checkedInAt":"${f.start.plusSeconds(14400)}"}"""))
-                    .andExpect(status().isOk)
-                f.delta() shouldBe -10
-            }
-        }
-        then("잘못된 제공 시각과 공결 사유 및 마감 미출석은 거절하고 이벤트 저장 실패도 전부 롤백한다") {
-            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                listOf("""{"status":"PRESENT","checkedInAt":"${f.end}"}""",
-                    """{"status":"EARLY_LEAVE","earlyLeaveAt":"${f.start}"}""",
-                    """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${f.start.plusSeconds(60)}","earlyLeaveAt":"${f.start.plusSeconds(30)}"}""",
-                    """{"status":"EXCUSED_ABSENCE"}""", """{"status":"UNDECIDED"}""").forEach { body ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?", f.session)
+                listOf("""{"statuses":["PRESENT"],"checkedInAt":"${f.end}"}""",
+                    """{"statuses":["LATE","ABSENT"]}""",
+                    """{"statuses":["LATE_ONE_HOUR","UNEXCUSED_LATE_ONE_HOUR"]}""",
+                    """{"statuses":["ABSENT","PRESENT"]}""", """{"statuses":["PRESENT","PRESENT"]}""",
+                    """{"statuses":[0]}""", """{"status":0}""", """{"statuses":[null]}""",
+                    """{"statuses":["PRESENT"],"status":null}""", """{"statuses":null,"status":"PRESENT"}""").forEach { body ->
                     mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content(body))
                         .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REQUEST"))
                 }
                 val constraint = "ck_manual_event_${f.staff}"
                 jdbc.execute("ALTER TABLE attendance_event_log ADD CONSTRAINT $constraint CHECK (event_type <> 'STAFF_CORRECTION') NOT VALID")
                 try {
-                    mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"status":"PRESENT"}"""))
+                    mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"statuses":["PRESENT"]}"""))
                         .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("ATTENDANCE_UNAVAILABLE"))
                     f.delta() shouldBe -20
                     jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, f.record) shouldBe 1
                     jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 0
                     jdbc.queryForObject("SELECT count(*) FROM attendance_event_log WHERE session_id=?", Int::class.java, f.session) shouldBe 0
                 } finally { jdbc.execute("ALTER TABLE attendance_event_log DROP CONSTRAINT $constraint") }
-                mvc.perform(patch(f.path).contentType("application/json").content("""{"status":"PRESENT"}""")).andExpect(status().isUnauthorized)
+                mvc.perform(patch(f.path).contentType("application/json").content("""{"statuses":["PRESENT"]}""")).andExpect(status().isUnauthorized)
             }
         }
     }
@@ -176,7 +208,7 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
                 jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL WHERE id=?", f.session)
                 val photo = f.photo()
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"status":"PRESENT"}"""))
+                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"statuses":["PRESENT"]}"""))
                     .andExpect(status().isOk)
                 mvc.perform(post("/api/admin/generations/${f.generation}/sessions/${f.session}/team-attendance-photos/$photo/decision")
                     .header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"decision":"APPROVED"}"""))
@@ -185,21 +217,46 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                     .andExpect(status().isOk)
                 f.delta() shouldBe 0
                 jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe null
-                jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, f.record) shouldBe 2
+                jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, f.record) shouldBe 3
                 jdbc.queryForObject("SELECT applied FROM attendance_event_log WHERE session_id=? AND event_type='TEAM_PHOTO_DECISION'", Boolean::class.java, f.session) shouldBe false
                 f.assertSummaries(mvc, 100)
             }
         }
-        then("마감 전 UNDECIDED의 기존 reset은 원시각을 지우고 기존 앱 인증 가드 의미를 유지한다") {
+        then("수동 마감도 판단 대기 사진을 승인하고 늦은 사진의 원본 시각과 정상 출석 0점을 남긴다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL WHERE id=?", f.session)
+                val photo = f.photo()
+                val submittedAt = Timestamp.from(f.start.plusSeconds(1800))
+                jdbc.update("UPDATE team_attendance_photos SET submitted_at=? WHERE id=?", submittedAt, photo)
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe 0
+                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe submittedAt
+                f.assertSummaries(mvc, 100)
+                mvc.perform(get(f.path).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].automaticPhotoDecision").value(true))
+                    .andExpect(jsonPath("$.items[0].actorStaffId").value(null as Any?))
+            }
+        }
+        then("빈 선택은 자동 출석 상태와 원래 체크인·조퇴 시각을 복원한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
                 jdbc.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?", f.session)
-                jdbc.update("UPDATE attendance_records SET checked_in_at=?,early_leave_at=?,verification_method='CODE' WHERE id=?", Timestamp.from(f.start), Timestamp.from(f.end.minusSeconds(60)), f.record)
-                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"status":"UNDECIDED"}"""))
-                    .andExpect(status().isOk)
-                jdbc.queryForMap("SELECT presence_status,staff_override_status FROM attendance_records WHERE id=?", f.record).values.toSet() shouldBe setOf("UNDECIDED")
-                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe null
-                jdbc.queryForObject("SELECT early_leave_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe null
-                jdbc.queryForObject("SELECT verification_method FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe null
+                val original = Timestamp.from(f.start.plusSeconds(60))
+                val depart = Timestamp.from(f.end.minusSeconds(60))
+                jdbc.update("""UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',
+                    checked_in_at=?,early_leave_at=?,verification_method='CODE' WHERE id=?""", original, depart, f.record)
+                fun correct(body: String) = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                    .contentType("application/json").content(body)).andExpect(status().isOk)
+                correct("""{"statuses":["PRESENT"]}""")
+                correct("""{"statuses":[]}""")
+                jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "LATE_ONE_HOUR"
+                jdbc.queryForObject("SELECT staff_override_status FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe null
+                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe original
+                jdbc.queryForObject("SELECT early_leave_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe depart
+                jdbc.queryForObject("SELECT verification_method FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "CODE"
+                mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].effectiveStatus").value("LATE_AND_EARLY_LEAVE"))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-20))
             }
         }
     }

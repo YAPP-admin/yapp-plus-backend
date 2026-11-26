@@ -53,11 +53,11 @@ internal class TeamAttendancePhotoSingleConnectionIntegrationTest @Autowired con
                 val rows = adapter(recorded).list(GenerationId(f.generation), f.session)
                 rows.map { it.photoId } shouldBe listOf(pending, approved, rejected, old)
                 recorded.sql.size shouldBe 4
-                recorded.sql.count { it.contains("FROM attendance_report_submissions") } shouldBe 1
+                recorded.sql.count { it.contains("FROM active_attendance_report_submissions") } shouldBe 1
                 rows.forEach { row ->
                     row.members.map { it.membershipId } shouldBe f.members
-                    row.members[0].priorReports shouldBe listOf(TeamPhotoReportView("LATE", true, null), TeamPhotoReportView("EARLY_LEAVE", true, "조퇴 사유"), TeamPhotoReportView("ABSENT", false, null))
-                    row.members[1].priorReports.last() shouldBe TeamPhotoReportView("ABSENT", true, "")
+                    row.members[0].priorReports shouldBe listOf(TeamPhotoReportView("LATE", true, null, f.now), TeamPhotoReportView("EARLY_LEAVE", true, "조퇴 사유", f.now), TeamPhotoReportView("ABSENT", false, null))
+                    row.members[1].priorReports.last() shouldBe TeamPhotoReportView("ABSENT", true, "", f.now)
                     row.members[1].provisionalStatus shouldBe "LATE_ONE_HOUR"
                 }
                 rows.first().members[0].selected shouldBe false
@@ -89,7 +89,7 @@ internal class TeamAttendancePhotoSingleConnectionIntegrationTest @Autowired con
                 f.photo("PENDING", true, f.now)
                 val recorded = PhotoRecordingDataSource(dataSource)
                 val port = adapter(recorded)
-                listOf("FROM sessions", "FROM team_attendance_photos", "FROM team_attendance_photo_members", "FROM attendance_report_submissions").forEach { stage ->
+                listOf("FROM sessions", "FROM team_attendance_photos", "FROM team_attendance_photo_members", "FROM active_attendance_report_submissions").forEach { stage ->
                     recorded.failOn = stage
                     val error = shouldThrow<AttendancePersistenceException> { port.list(GenerationId(f.generation), f.session) }
                     error.message shouldBe "Attendance persistence operation failed."

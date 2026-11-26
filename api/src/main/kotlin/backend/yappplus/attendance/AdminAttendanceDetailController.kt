@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Instant
 
-data class AdminAttendanceDetailLatestReportResponse(val type: AttendanceReportRequestType, val reason: String?, val submittedAt: Instant)
+data class AdminAttendanceDetailLatestReportResponse(val type: AttendanceReportRequestType, val reason: String?, val submittedAt: Instant, val types: List<AttendanceReportRequestType>)
 data class AdminAttendanceDetailSummaryResponse(
     val membershipId: Long,
     val name: String,
@@ -38,6 +38,9 @@ data class AdminAttendanceDetailSummaryResponse(
     val rawAttendanceStatus: AttendancePresenceStatus?,
     val badgeDistributed: Boolean,
     val badgeDistributedAt: Instant?,
+    val selectedStatuses: Set<StaffAttendanceSelection>,
+    val effectiveStatus: AttendanceDisplayStatus?,
+    val correctedAt: Instant?,
 )
 data class AdminAttendanceDetailEventResponse(
     val eventId: Long,
@@ -58,6 +61,9 @@ data class AdminAttendanceDetailEventResponse(
     val photoSelected: Boolean?,
     val applied: Boolean?,
     val actorStaffId: Long?,
+    val previousSelectedStatuses: Set<StaffAttendanceSelection>,
+    val nextSelectedStatuses: Set<StaffAttendanceSelection>,
+    val automaticPhotoDecision: Boolean,
 )
 data class AdminAttendanceDetailResponse(
     val summary: AdminAttendanceDetailSummaryResponse,
@@ -104,11 +110,13 @@ internal class AdminAttendanceDetailController(private val service: AdminAttenda
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
 }
 
-private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLatestReportResponse(AttendanceReportRequestType.valueOf(type), reason, submittedAt)
+private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLatestReportResponse(
+    AttendanceReportRequestType.valueOf(type), reason, submittedAt, types.map(AttendanceReportRequestType::valueOf),
+)
 private fun AttendanceDetailSummary.toResponse() = AdminAttendanceDetailSummaryResponse(
-    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt,
+    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt, selectedStatuses, effectiveStatus, correctedAt,
 )
 private fun AttendanceDetailEvent.toResponse() = AdminAttendanceDetailEventResponse(
     eventId, type, occurredAt, legacy, reportType?.let(AttendanceReportRequestType::valueOf), reason, checkedInAt, earlyLeaveAt,
-    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId,
+    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId, previousSelectedStatuses, nextSelectedStatuses, automaticPhotoDecision,
 )

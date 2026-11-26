@@ -130,6 +130,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-reports/current-week",
+            "/api/attendance-reports/{reportId}",
             "/api/attendance-verifications",
             "/api/attendance-scores/me",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",
@@ -373,7 +374,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['500']").exists())
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.security[0].userBearerAuth").exists())
-            .andExpect(jsonPath("$.paths['/api/attendance-reports'].post.responses['409'].description").value("ATTENDANCE_REPORT_UNAVAILABLE|ATTENDANCE_REPORT_SESSION_CONFLICT|ATTENDANCE_REPORT_SESSION_CHANGED"))
+            .andExpect(jsonPath("$.paths['/api/attendance-reports'].post.responses['409'].description").value("ATTENDANCE_REPORT_UNAVAILABLE|ATTENDANCE_REPORT_SESSION_CONFLICT|ATTENDANCE_REPORT_SESSION_CHANGED|ATTENDANCE_REPORT_ALREADY_EXISTS"))
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentGenerationSessionItemResponse.properties.location").exists())
             .andExpect(jsonPath("$.components.securitySchemes.userBearerAuth").exists())
@@ -514,6 +515,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(enumValues(events.at("/properties/photoDecision")) == setOf("APPROVED", "REJECTED"))
         listOf(
             "/api/attendance-reports" to "post",
+            "/api/attendance-reports/{reportId}" to "put",
             "/api/attendance-verifications" to "post",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to "patch",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to "patch",
@@ -996,7 +998,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("출결 사유 OpenAPI는 필수 비nullable 문자열과 2~30자 및 400 코드를 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("SubmitAttendanceReportRequest")
-        check(schema.path("required").map { it.asText() }.toSet() == setOf("type", "reason")) { schema.toString() }
+        check(schema.path("required").map { it.asText() }.toSet() == setOf("types", "reason")) { schema.toString() }
         val reason = schema.path("properties").path("reason")
         check(reason.path("type").asText() == "string") { reason.toString() }
         check(!reason.path("nullable").asBoolean())
@@ -1171,17 +1173,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(!profile.path("403").toString().contains("MEMBER_APPROVAL_REQUIRED"))
     }
 
-    test("STAFF 정정 시각은 선택이며 단일 상태와 실제 시각 없는 보고 기준을 OpenAPI에 명시한다") {
+    test("STAFF 정정의 복수 선택 및 마감 이후 거절을 OpenAPI에 명시한다") {
         val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
-        check("status" in request.path("required").map { it.asText() })
-        listOf("checkedInAt", "earlyLeaveAt").forEach { name ->
-            check(name !in request.path("required").map { it.asText() })
-            check(request.path("properties").path(name).path("description").asText().contains("선택"))
-        }
+        check(request.path("properties").path("statuses").has("items"))
+        check("statuses" in request.path("required").map { it.asText() })
+        check(!request.path("properties").has("checkedInAt"))
+        check(!request.path("properties").has("earlyLeaveAt"))
         val path = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("patch")
-        check(path.path("description").asText().contains("상태만 정정"))
-        check(path.path("description").asText().contains("한 종류"))
+        check(path.path("description").asText().contains("전체 교체"))
+        check(path.path("responses").path("409").path("description").asText().contains("ATTENDANCE_CORRECTION_CLOSED"))
         check(path.path("responses").has("200"))
         check(path.path("responses").path("400").path("description").asText().contains("INVALID_ATTENDANCE_REQUEST"))
         check(path.path("responses").path("503").path("description").asText().contains("ATTENDANCE_UNAVAILABLE"))

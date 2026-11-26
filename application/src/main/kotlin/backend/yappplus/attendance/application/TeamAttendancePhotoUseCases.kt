@@ -12,7 +12,6 @@ class TeamPhotoInvalidException(message: String) : AttendanceApplicationExceptio
 class TeamPhotoUnavailableException(message: String) : AttendanceApplicationException(message)
 class TeamPhotoNotEligibleException : AttendanceApplicationException("Current team player membership is required.")
 class TeamPhotoNotFoundException : AttendanceApplicationException("Team attendance photo was not found.")
-class TeamPhotoPendingException : AttendanceApplicationException("아직 판단되지 않은 팀 출석 정보가 남아 있다")
 class TeamPhotoStorageException(cause: Throwable? = null) : AttendanceApplicationException("Team attendance photo storage failed.", cause)
 
 data class TeamPhotoPresignCommand(val sessionId: Long, val userId: UserId, val filename: String, val contentType: String, val sizeBytes: Long, val checksumSha256: String)
@@ -23,7 +22,12 @@ data class TeamPhotoDecisionCommand(val generationId: GenerationId, val sessionI
 enum class TeamPhotoDecision { APPROVED, REJECTED }
 data class TeamPhotoDecided(val photoId: Long, val status: String, val decidedAt: Instant)
 data class TeamPhotoMemberView(val membershipId: Long, val userName: String?, val selected: Boolean, val provisionalStatus: String, val priorReports: List<TeamPhotoReportView>)
-data class TeamPhotoReportView(val type: String, val reported: Boolean, val reason: String?)
+data class TeamPhotoReportView(
+    val type: String,
+    val reported: Boolean,
+    val reason: String?,
+    val submittedAt: Instant? = null,
+)
 data class TeamPhotoView(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val uploadedAt: Instant, val imageKey: String, val objectVersionId: String, val status: String, val members: List<TeamPhotoMemberView>)
 data class TeamPhotoWithUrl(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val status: String, val readUrl: String?, val members: List<TeamPhotoMemberView>)
 data class TeamPhotoInspect(val contentType: String, val sizeBytes: Long, val checksumSha256: String, val objectVersionId: String, val uploadedAt: Instant)

@@ -6,6 +6,8 @@ import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.staff.application.StaffAuthenticationService
+import backend.yappplus.staff.application.StaffLoginCommand
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -19,6 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -46,6 +50,7 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
     private val sessions: SessionPort,
     private val transactions: PlatformTransactionManager,
     private val json: ObjectMapper,
+    private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
     val zone = ZoneId.of("Asia/Seoul")
     val path = "/api/attendance-reports/current-week"
@@ -115,14 +120,18 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
     )
 
     given("승인된 현재 기수 PLAYER의 홈 선택 세션 보고 조회") {
-        then("보고가 없으면 두 키를 생략하지 않고 null로 반환하며 저장 상태를 바꾸지 않는다") {
+        then("보고가 없으면 전체 키를 생략하지 않고 null 및 빈 배열로 반환한다") {
             isolated {
                 val before = snapshot()
                 query().andExpect(status().isOk).andExpect(content().json("""{"type":null,"reason":null}"""))
                 val body = json.readTree(query().andReturn().response.contentAsString)
                 body.has("type") shouldBe true
                 body.has("reason") shouldBe true
-                body.size() shouldBe 2
+                body.size() shouldBe 5
+                body.path("reportId").isNull shouldBe true
+                body.path("submittedAt").isNull shouldBe true
+                body.path("types").isArray shouldBe true
+                body.path("types").size() shouldBe 0
                 snapshot() shouldBe before
             }
         }
@@ -140,6 +149,36 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.reason").value(" 사전 사유 "))
                 query(1).andExpect(status().isOk).andExpect(jsonPath("$.type").value("ABSENT"))
                     .andExpect(jsonPath("$.reason").value("타 회원"))
+                snapshot() shouldBe before
+            }
+        }
+        then("복수 보고 HTTP 등록은 두 사건 이력을 저장하고 같은 세션 재등록은 409다") {
+            isolated {
+                fun submit(body: String) = mvc.perform(post("/api/attendance-reports")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens[0]}")
+                    .contentType("application/json").content(body))
+                submit("""{"types":["LATE","ABSENT"],"reason":"공통 사유"}""")
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REPORT"))
+                val response = submit("""{"types":["LATE","EARLY_LEAVE"],"reason":"공통 사유"}""")
+                    .andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
+                    .andReturn().response.contentAsString
+                val reportId = json.readTree(response).path("reportId").asLong()
+                check(reportId > 0)
+                val counts = jdbc.queryForObject(
+                    "SELECT count(*) FROM attendance_report_submissions WHERE bundle_id = ?",
+                    Long::class.java, reportId,
+                )
+                counts shouldBe 2L
+                val eventCount = jdbc.queryForObject(
+                    """SELECT count(*) FROM attendance_event_log e JOIN attendance_report_submissions s
+                       ON s.id = e.report_submission_id WHERE s.bundle_id = ? AND e.event_type = 'REPORT_SUBMITTED'""",
+                    Long::class.java, reportId,
+                )
+                eventCount shouldBe 2L
+                val before = snapshot()
+                submit("""{"type":"ABSENT","reason":"재등록 사유"}""").andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_ALREADY_EXISTS"))
                 snapshot() shouldBe before
             }
         }
@@ -218,9 +257,137 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
             }
         }
     }
+    given("본인 세션의 사전 출결 보고 묶음 수정") {
+        val lateAndEarly = """{"types":["LATE","EARLY_LEAVE"],"reason":"처음 함께 제출"}"""
+        val lateOnly = """{"types":["LATE"],"reason":"지각만 제출"}"""
+        fun register() = mvc.perform(post("/api/attendance-reports")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens[0]}")
+            .contentType("application/json").content(lateAndEarly))
+            .andExpect(status().isOk).andReturn().response.contentAsString.let(json::readTree)
+        fun edit(id: Long, payload: String, user: Int = 0) = mvc.perform(
+            put("/api/attendance-reports/$id").header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens[user]}")
+                .contentType("application/json").content(payload),
+        )
+
+        then("복수 보고를 단일로 교체해 이전 조퇴가 감점 대상에서 빠지고 동일 요청은 기존 시각을 유지한다") {
+            isolated {
+                val registered = register()
+                val reportId = registered.path("reportId").asLong()
+                query().andExpect(status().isOk).andExpect(jsonPath("$.reportId").value(reportId))
+                    .andExpect(jsonPath("$.types.length()").value(2))
+                val amended = edit(reportId, lateOnly).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.reportId").value(reportId)).andReturn().response.contentAsString.let(json::readTree)
+                val firstAt = Instant.parse(registered.path("submittedAt").asText())
+                val finalAt = Instant.parse(amended.path("submittedAt").asText())
+                check(finalAt.isAfter(firstAt))
+                val after = snapshot()
+                edit(reportId, lateOnly).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.submittedAt").value(finalAt.toString()))
+                snapshot() shouldBe after
+                query().andExpect(status().isOk)
+                    .andExpect(jsonPath("$.type").value("LATE")).andExpect(jsonPath("$.types.length()").value(1))
+                    .andExpect(jsonPath("$.submittedAt").value(finalAt.toString()))
+                jdbc.queryForList(
+                    "SELECT report_type FROM active_attendance_report_submissions WHERE session_id=? AND membership_id=?",
+                    String::class.java, session, memberships[0],
+                ) shouldBe listOf("LATE")
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM attendance_report_submissions WHERE session_id=? AND membership_id=?",
+                    Long::class.java, session, memberships[0],
+                ) shouldBe 3L
+            }
+        }
+
+        then("타인의 보고 ID는 숨기며 시작 정각 이후 또는 조기 마감 뒤에는 변경을 거절한다") {
+            isolated {
+                val reportId = register().path("reportId").asLong()
+                edit(reportId, lateOnly, user = 1).andExpect(status().isNotFound)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_NOT_FOUND"))
+                edit(reportId, """{"types":["ABSENT","LATE"],"reason":"잘못된 선택"}""")
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REPORT"))
+                jdbc.update("UPDATE sessions SET attendance_closed_at=CURRENT_TIMESTAMP WHERE id=?", session)
+                edit(reportId, lateOnly).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_UNAVAILABLE"))
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL, starts_at=CURRENT_TIMESTAMP WHERE id=?", session)
+                edit(reportId, lateOnly).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_UNAVAILABLE"))
+            }
+        }
+
+        then("홈이 다른 세션을 가리켜도 보고 ID에 연결된 원래 세션에서 수정한다") {
+            isolated {
+                val reportId = register().path("reportId").asLong()
+                val today = LocalDate.now(zone).atStartOfDay(zone).toInstant()
+                jdbc.update("UPDATE sessions SET starts_at=?,ends_at=? WHERE id=?",
+                    Timestamp.from(today), Timestamp.from(today.plusSeconds(3600)), nextSession)
+                query().andExpect(status().isOk).andExpect(jsonPath("$.types.length()").value(0))
+                edit(reportId, lateOnly).andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
+                query().andExpect(status().isOk).andExpect(jsonPath("$.types.length()").value(0))
+            }
+        }
+
+        then("결석 사유를 바꿔 최종 시각이 48시간 경계를 넘으면 예상 및 확정 감점이 바뀐다") {
+            isolated {
+                val login = "report-edit-${UUID.randomUUID()}"
+                jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))", login)
+                val staff = staffAuth.login(StaffLoginCommand(login, "test-password")).accessToken
+                val route = "/api/admin/generations/$generation/sessions/$session/attendance"
+                val startsAt = jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, session)!!.toInstant()
+                report("ABSENT", "유효 시각", startsAt.minusSeconds(49L * 3600))
+                val reportId = query().andExpect(status().isOk).andReturn().response.contentAsString
+                    .let(json::readTree).path("reportId").asLong()
+                mvc.perform(patch("$route/${memberships[0]}").header(HttpHeaders.AUTHORIZATION, "Bearer $staff")
+                    .contentType("application/json").content("""{"status":"ABSENT"}""")).andExpect(status().isOk)
+                fun expectScore(delta: Int) = mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, "Bearer $staff"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].scoreDelta").value(delta))
+                expectScore(-12)
+                edit(reportId, """{"types":["ABSENT"],"reason":"기한 뒤 수정"}""").andExpect(status().isOk)
+                expectScore(-20)
+                mvc.perform(post("$route/close").header(HttpHeaders.AUTHORIZATION, "Bearer $staff")).andExpect(status().isOk)
+                jdbc.queryForObject(
+                    "SELECT score_delta FROM attendance_records WHERE session_id=? AND membership_id=?",
+                    Int::class.java, session, memberships[0],
+                ) shouldBe -20
+            }
+        }
+
+        then("구형 조회와 같은 요청도 다른 과거 활성 유형이 있으면 새 묶음으로 교체한다") {
+            isolated {
+                val oldAt = Instant.now().minusSeconds(120)
+                report("EARLY_LEAVE", "이전 조퇴", oldAt.minusSeconds(1))
+                report("THREE_HOUR_LATE", "지각만 제출", oldAt)
+                val reportId = query().andExpect(status().isOk).andReturn().response.contentAsString
+                    .let(json::readTree).path("reportId").asLong()
+                val amended = edit(reportId, lateOnly).andExpect(status().isOk)
+                    .andReturn().response.contentAsString.let(json::readTree)
+                check(Instant.parse(amended.path("submittedAt").asText()).isAfter(oldAt))
+                jdbc.queryForList(
+                    "SELECT report_type FROM active_attendance_report_submissions WHERE session_id=? AND membership_id=?",
+                    String::class.java, session, memberships[0],
+                ) shouldBe listOf("LATE")
+            }
+        }
+
+        then("구형 지각 보고의 활성 ID를 그대로 유지해 새 이력으로 수정한다") {
+            isolated {
+                report("ONE_HOUR_LATE", "과거 기록", Instant.now().minusSeconds(1))
+                val reportId = query().andExpect(status().isOk).andExpect(jsonPath("$.types[0]").value("LATE"))
+                    .andReturn().response.contentAsString.let(json::readTree).path("reportId").asLong()
+                edit(reportId, lateOnly).andExpect(status().isOk).andExpect(jsonPath("$.reportId").value(reportId))
+                query().andExpect(status().isOk).andExpect(jsonPath("$.reason").value("지각만 제출"))
+                jdbc.queryForObject("SELECT report_type FROM attendance_report_submissions WHERE id=?", String::class.java, reportId) shouldBe "ONE_HOUR_LATE"
+            }
+        }
+    }
+
     given("생성된 OpenAPI의 조회 계약") {
-        then("GET은 사용자 인증과 오류를 명시하고 두 응답 키는 required이면서 nullable이다") {
+        then("GET은 사용자 인증과 오류를 명시하고 확장 응답과 수정 요청 경계를 명시한다") {
             val document = com.fasterxml.jackson.databind.json.JsonMapper.builder().build().readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+            val putOperation = document.path("paths").path("/api/attendance-reports/{reportId}").path("put")
+            putOperation.path("security").toString().contains("userBearerAuth") shouldBe true
+            listOf("200", "400", "401", "403", "404", "409", "503").forEach { putOperation.path("responses").has(it) shouldBe true }
+            val pathParam = putOperation.path("parameters").first { it.path("name").asText() == "reportId" }
+            pathParam.path("required").asBoolean() shouldBe true
             val operation = document.path("paths").path(path).path("get")
             operation.path("security").toString().contains("userBearerAuth") shouldBe true
             listOf("200", "401", "403", "404", "409", "503").forEach { operation.path("responses").has(it) shouldBe true }
@@ -228,8 +395,8 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
             operation.at("/responses/503/description").asText().contains("ATTENDANCE_UNAVAILABLE") shouldBe true
             operation.at("/responses/200/content/application~1json/schema/\$ref").asText() shouldBe "#/components/schemas/CurrentWeekAttendanceReportResponse"
             val schema = document.path("components").path("schemas").path("CurrentWeekAttendanceReportResponse")
-            schema.path("required").map { it.asText() }.toSet() shouldBe setOf("type", "reason")
-            listOf("type", "reason").forEach { field ->
+            schema.path("required").map { it.asText() }.toSet() shouldBe setOf("type", "reason", "reportId", "types", "submittedAt")
+            listOf("type", "reason", "reportId", "submittedAt").forEach { field ->
                 val property = schema.path("properties").path(field)
                 check(property.path("nullable").asBoolean() || property.path("type").map { it.asText() }.contains("null") ||
                     property.path("oneOf").any { it.path("type").asText() == "null" }) { "Missing nullable schema for $field: $property" }

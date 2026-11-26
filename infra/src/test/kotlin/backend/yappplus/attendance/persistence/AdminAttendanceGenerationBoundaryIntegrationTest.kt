@@ -1,6 +1,6 @@
 package backend.yappplus.attendance.persistence
 
-import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
 import backend.yappplus.staff.StaffId
@@ -51,7 +51,7 @@ class AdminAttendanceGenerationBoundaryIntegrationTest @Autowired constructor(
         then("조회와 네 관리 작업 모두 세션 없음으로 거절하고 출석 마감 상태를 변경하지 않는다") {
             shouldThrow<AttendanceSessionNotFoundException> { port.list(wrongGeneration, sessionId, null, 20) }
             shouldThrow<AttendanceSessionNotFoundException> {
-                port.overrideStatus(wrongGeneration, sessionId, MembershipId(1), AttendancePresenceStatus.PRESENT, null, null, null, staff)
+                port.overrideStatus(wrongGeneration, sessionId, MembershipId(1), setOf(StaffAttendanceSelection.PRESENT), null, staff)
             }
             shouldThrow<AttendanceSessionNotFoundException> { port.toggleBadge(wrongGeneration, sessionId, MembershipId(1), true, staff) }
             shouldThrow<AttendanceSessionNotFoundException> { port.close(wrongGeneration, sessionId, staff) }

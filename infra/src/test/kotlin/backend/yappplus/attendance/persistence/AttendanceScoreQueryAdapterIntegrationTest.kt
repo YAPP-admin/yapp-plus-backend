@@ -1,5 +1,7 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.StaffAttendanceSelection
+import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
 import backend.yappplus.attendance.application.AttendanceScoreQueryService
@@ -56,9 +58,10 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
         admin.close(GenerationId(fixture.generationId), fixture.sessionId, StaffId(fixture.staffId))
 
         `when`("운영진이 지각과 조퇴 시각을 함께 정정하면") {
-            admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
-                AttendancePresenceStatus.LATE_ONE_HOUR, "시각 확인", Instant.parse("2026-10-17T05:01:00Z"),
-                Instant.parse("2026-10-17T05:59:59Z"), StaffId(fixture.staffId))
+            jdbc.update("""UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',
+                staff_override_status='LATE_ONE_HOUR',staff_override_policy_version=2,
+                checked_in_at='2026-10-17T05:01:00Z',early_leave_at='2026-10-17T05:59:59Z',score_delta=-10
+                WHERE session_id=? AND membership_id=?""", fixture.sessionId, fixture.membershipId)
             then("새 수동 상태의 지각만 집계하고 보존된 조퇴 시각은 추가 감점하지 않는다") {
                 val result = service.getMine(UserId(fixture.userId))
                 result.totalScore shouldBe 90
@@ -73,8 +76,9 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
 
         `when`("운영진이 보존된 두 시각을 둔 채 출석으로 다시 정정하면") {
             then("감점을 제거하고 출석 한 회만 센다") {
-                admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
-                    AttendancePresenceStatus.PRESENT, "출석 확인", null, null, StaffId(fixture.staffId))
+                jdbc.update("""UPDATE attendance_records SET presence_status='PRESENT',staff_override_status='PRESENT',
+                    staff_override_policy_version=2,score_delta=0 WHERE session_id=? AND membership_id=?""",
+                    fixture.sessionId, fixture.membershipId)
                 val result = service.getMine(UserId(fixture.userId))
                 result.totalScore shouldBe 100
                 result.attendanceCount shouldBe 1
@@ -150,8 +154,10 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
                     INSERT INTO memberships(user_id, generation_id, joined_as, status, joined_at, status_changed_at)
                     VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
                 """.trimIndent(), Long::class.java, userId, fixture.generationId)!!
-                admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
-                    AttendancePresenceStatus.PRESENT, "기존 회원 정정", null, null, StaffId(fixture.staffId))
+                shouldThrow<ClosedAttendanceCorrectionException> {
+                    admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
+                        setOf(StaffAttendanceSelection.PRESENT), "기존 회원 정정", StaffId(fixture.staffId))
+                }
                 admin.close(GenerationId(fixture.generationId), fixture.sessionId, StaffId(fixture.staffId))
                 jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=? AND membership_id=?",
                     Int::class.java, fixture.sessionId, memberId) shouldBe 0

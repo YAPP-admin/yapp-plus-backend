@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.AttendanceReportSelection
 import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.session.GenerationSession
@@ -27,10 +28,10 @@ internal class AttendanceReportTargetErrorMappingTest : FunSpec({
         }
         val adapter = PostgresAttendanceReportCommandAdapter(
             jdbc, AttendanceReportTimeSource { Instant.parse("2026-11-25T11:00:00Z") },
-            PostgresAttendanceEventAdapter(jdbc), selectorPort,
+            PostgresAttendanceReportBundleWriter(jdbc, PostgresAttendanceEventAdapter(jdbc)), selectorPort,
         )
         shouldThrow<AttendancePersistenceException> {
-            adapter.submit(UserId(7), AttendanceReportType.LATE, "보고")
+            adapter.submit(UserId(7), AttendanceReportSelection.of(listOf(AttendanceReportType.LATE), "보고"))
         }
     }
 })
