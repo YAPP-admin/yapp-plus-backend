@@ -41,8 +41,8 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
     private val jdbc: JdbcTemplate,
     private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
-    given("기존 명시 조퇴 구간과 새 정정 계약을 함께 사용하면") {
-        then("기존 마감 점수는 계속 조회되고 시간 구간을 직접 지정하는 새 요청은 거절된다") {
+    given("기존 명시 조퇴 구간을 조회하고 새 배열 요청으로 정정하면") {
+        then("이전 마감 점수는 보존되며 구형 단일 status 입력은 거절된다") {
             EarlyLeaveHttpFixture(jdbc, staffAuth).use { f ->
                 val auth = "Bearer ${f.token}"
                 jdbc.update("""INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status,
@@ -58,18 +58,22 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
                     .andExpect(status().isOk).andExpect(jsonPath("$.totalScore").value(86))
                 listOf("LATE_ONE_HOUR", "LATE_THREE_HOUR", "EARLY_LEAVE_ONE_HOUR", "EARLY_LEAVE_THREE_HOUR").forEach { value ->
                     mvc.perform(patch("${f.path}/${f.membership}").header(HttpHeaders.AUTHORIZATION, auth)
-                        .contentType(MediaType.APPLICATION_JSON).content("""{"statuses":["$value"]}"""))
+                        .contentType(MediaType.APPLICATION_JSON).content("""{"status":"$value"}"""))
                         .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REQUEST"))
                 }
             }
         }
     }
     given("실제 OpenAPI의 어드민 출결 정정 및 조회 스키마") {
-        then("새 입력 enum은 시간 구간을 제거하고 이전 응답 enum은 호환한다") {
+        then("새 입력 enum에는 일반·무단 구분을 포함한 열한 선택값을 반환한다") {
             val doc = JsonMapper.builder().build().readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
             val field = doc.path("components").path("schemas").path("OverrideAttendanceRequest").path("properties").path("statuses").path("items")
             val schema = if (field.has("\$ref")) doc.at(field.path("\$ref").asText().removePrefix("#")) else field
-            schema.path("enum").map { it.asText() }.toSet() shouldBe setOf("UNDECIDED", "PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "EXCUSED_ABSENCE")
+            schema.path("enum").map { it.asText() }.toSet() shouldBe setOf(
+                "PRESENT", "ABSENT", "UNEXCUSED_ABSENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR",
+                "UNEXCUSED_LATE_ONE_HOUR", "UNEXCUSED_LATE_THREE_HOUR", "EARLY_LEAVE_ONE_HOUR",
+                "EARLY_LEAVE_THREE_HOUR", "UNEXCUSED_EARLY_LEAVE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR",
+            )
             val response = doc.path("components").path("schemas").path("AdminAttendanceRow").path("properties").path("status")
             val responseSchema = if (response.has("\$ref")) doc.at(response.path("\$ref").asText().removePrefix("#")) else response
             check("EARLY_LEAVE_THREE_HOUR" in responseSchema.path("enum").map { it.asText() })

@@ -2,7 +2,7 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceScorePolicyVersion
 import backend.yappplus.attendance.StaffAttendanceSelection
-import backend.yappplus.attendance.TimedStaffAttendanceSelection
+import backend.yappplus.attendance.StaffAttendanceOverride
 import java.sql.ResultSet
 import backend.yappplus.attendance.application.AttendancePersistenceException
 
@@ -10,14 +10,14 @@ import backend.yappplus.attendance.application.AttendancePersistenceException
 internal fun attendanceScorePolicyVersion(value: Int?): AttendanceScorePolicyVersion = when (value) {
     null, 1 -> AttendanceScorePolicyVersion.LEGACY
     2 -> AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS
-    3 -> AttendanceScorePolicyVersion.STAFF_TIMED_SELECTION
+    3 -> AttendanceScorePolicyVersion.STAFF_EXPLICIT_SELECTION
     else -> throw AttendancePersistenceException(IllegalStateException("Unknown staff override score policy version."))
 }
 
 
-internal fun ResultSet.timedStaffSelection(): TimedStaffAttendanceSelection? {
-    val raw = getString("staff_timed_selection") ?: return null
-    return TimedStaffAttendanceSelection(
+internal fun ResultSet.explicitStaffOverride(): StaffAttendanceOverride? {
+    val raw = getString("staff_selected_statuses") ?: return null
+    return StaffAttendanceOverride(
         decodeStaffSelection(raw),
         getTimestamp("staff_override_at").toInstant(),
     )
@@ -26,5 +26,5 @@ internal fun ResultSet.timedStaffSelection(): TimedStaffAttendanceSelection? {
 internal fun decodeStaffSelection(raw: String?): Set<StaffAttendanceSelection> =
     raw?.split(',')?.map(StaffAttendanceSelection::valueOf)?.toSet().orEmpty()
 
-internal fun TimedStaffAttendanceSelection.toStoredSelection(): String =
+internal fun StaffAttendanceOverride.toStoredSelection(): String =
     statuses.sortedBy(StaffAttendanceSelection::ordinal).joinToString(",") { it.name }

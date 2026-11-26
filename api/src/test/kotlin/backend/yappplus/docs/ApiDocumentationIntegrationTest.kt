@@ -1175,10 +1175,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
         check(request.path("properties").path("statuses").has("items"))
-        listOf("checkedInAt", "earlyLeaveAt").forEach { name ->
-            check(name !in request.path("required").map { it.asText() })
-            check(request.path("properties").path(name).path("description").asText().contains("선택"))
-        }
+        check("statuses" in request.path("required").map { it.asText() })
+        check(!request.path("properties").has("checkedInAt"))
+        check(!request.path("properties").has("earlyLeaveAt"))
         val path = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("patch")
         check(path.path("description").asText().contains("전체 교체"))
         check(path.path("responses").path("409").path("description").asText().contains("ATTENDANCE_CORRECTION_CLOSED"))

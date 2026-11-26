@@ -11,7 +11,7 @@ data class AttendanceReportTimes(
 )
 
 enum class AttendanceScorePolicyVersion(val value: Int) {
-    LEGACY(1), STAFF_SELECTED_STATUS(2), STAFF_TIMED_SELECTION(3),
+    LEGACY(1), STAFF_SELECTED_STATUS(2), STAFF_EXPLICIT_SELECTION(3),
 }
 
 data class AttendanceScoreInput(
@@ -24,7 +24,7 @@ data class AttendanceScoreInput(
     val closed: Boolean = false,
     val staffOverrideStatus: AttendancePresenceStatus? = null,
     val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
-    val timedStaffSelection: TimedStaffAttendanceSelection? = null,
+    val explicitStaffOverride: StaffAttendanceOverride? = null,
 ) {
     init {
         require(endsAt.isAfter(startsAt)) { "Session end must be after start." }
@@ -63,7 +63,7 @@ object AttendanceScore {
     fun result(input: AttendanceScoreInput): AttendanceScoreResult = evaluate(input).result
 
     fun evaluate(input: AttendanceScoreInput): AttendanceScoreEvaluation {
-        input.timedStaffSelection?.let { return evaluateTimedStaffSelection(input, it) }
+        input.explicitStaffOverride?.let { return evaluateStaffOverride(it) }
         if (input.staffOverrideStatus != null && input.staffOverridePolicyVersion == AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS) {
             return evaluateSelectedStaffStatus(input)
         }
@@ -118,31 +118,19 @@ object AttendanceScore {
         )
     }
 
-    private fun evaluateTimedStaffSelection(
-        input: AttendanceScoreInput,
-        selection: TimedStaffAttendanceSelection,
-    ): AttendanceScoreEvaluation {
-        val statuses = selection.statuses
-        if (StaffAttendanceSelection.ABSENT in statuses ||
-            (input.closed && StaffAttendanceSelection.UNDECIDED in statuses)
-        ) return selectedAbsence(input)
-        if (StaffAttendanceSelection.UNDECIDED in statuses) return evaluated(null, 0, 0, 0, 0)
-
-        val late = if (StaffAttendanceSelection.LATE in statuses) {
-            Duration.between(input.startsAt, selection.changedAt)
-        } else Duration.ZERO
-        val early = if (StaffAttendanceSelection.EARLY_LEAVE in statuses) {
-            Duration.between(selection.changedAt, input.endsAt)
-        } else Duration.ZERO
-        if (late > THREE_HOURS || early > THREE_HOURS) return selectedAbsence(input)
-
-        val lateDelta = incident(late, input.reports.late?.isBefore(selection.changedAt) == true)
-        val earlyDelta = incident(early, input.reports.earlyLeave?.isBefore(selection.changedAt) == true)
-        val incidents = buildList {
-            if (lateDelta < 0) add(AttendanceScoreIncident(AttendanceScoreIncidentType.LATE, lateDelta))
-            if (earlyDelta < 0) add(AttendanceScoreIncident(AttendanceScoreIncidentType.EARLY_LEAVE, earlyDelta))
+    private fun evaluateStaffOverride(selection: StaffAttendanceOverride): AttendanceScoreEvaluation {
+        val incidents = selection.statuses.sortedBy(StaffAttendanceSelection::ordinal).mapNotNull { status ->
+            status.incident?.let { AttendanceScoreIncident(it, status.deduction) }
         }
-        return evaluated(lateDelta + earlyDelta, 1, if (lateDelta < 0) 1 else 0, 0, if (earlyDelta < 0) 1 else 0, incidents)
+        val absence = incidents.any { it.type == AttendanceScoreIncidentType.ABSENT }
+        return evaluated(
+            incidents.sumOf { it.delta },
+            if (absence) 0 else 1,
+            incidents.count { it.type == AttendanceScoreIncidentType.LATE },
+            if (absence) 1 else 0,
+            incidents.count { it.type == AttendanceScoreIncidentType.EARLY_LEAVE },
+            incidents,
+        )
     }
 
     private fun evaluateSelectedStaffStatus(input: AttendanceScoreInput): AttendanceScoreEvaluation = when (val status = requireNotNull(input.staffOverrideStatus)) {
@@ -176,12 +164,10 @@ object AttendanceScore {
         AttendanceScoreEvaluation(AttendanceScoreResult(delta, attendance, late, absent, earlyLeave), incidents)
 
     fun displayStatus(input: AttendanceScoreInput): AttendanceDisplayStatus {
-        input.timedStaffSelection?.let { selection ->
-            val result = evaluateTimedStaffSelection(input, selection).result
+        input.explicitStaffOverride?.let { selection ->
+            val result = evaluateStaffOverride(selection).result
             return when {
-                result.delta == null -> AttendanceDisplayStatus.UNDECIDED
                 result.absentCount == 1 -> AttendanceDisplayStatus.ABSENT
-                StaffAttendanceSelection.EXCUSED_ABSENCE in selection.statuses -> AttendanceDisplayStatus.EXCUSED_ABSENCE
                 result.lateCount == 1 && result.earlyLeaveCount == 1 -> AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
                 result.lateCount == 1 -> AttendanceDisplayStatus.LATE
                 result.earlyLeaveCount == 1 -> AttendanceDisplayStatus.EARLY_LEAVE

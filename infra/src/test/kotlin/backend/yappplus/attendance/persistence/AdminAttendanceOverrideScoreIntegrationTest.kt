@@ -68,21 +68,21 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
 
         then("마지막 선택만 반영하고 마감 뒤 정정을 거절한다") {
             val generationId = GenerationId(generation)
-            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE, StaffAttendanceSelection.EARLY_LEAVE), null, null, null, staff)
+            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR, StaffAttendanceSelection.UNEXCUSED_EARLY_LEAVE_THREE_HOUR), null, staff)
             attendance.list(generationId, session, null, 20).items.single().let {
                 it.effectiveStatus shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
-                it.scoreDelta shouldBe -28
+                it.scoreDelta shouldBe -22
                 it.checkedInAt shouldBe checkedInAt
                 it.earlyLeaveAt shouldBe end.minusSeconds(3600)
             }
-            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE), null, null, null, staff)
+            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR), null, staff)
             attendance.close(generationId, session, staff)
             shouldThrow<ClosedAttendanceCorrectionException> {
-                attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.PRESENT), null, null, null, staff)
+                attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.PRESENT), null, staff)
             }
             attendance.list(generationId, session, null, 20).items.single().let {
-                it.scoreDelta shouldBe -14
-                it.selectedStatuses shouldBe setOf(StaffAttendanceSelection.LATE)
+                it.scoreDelta shouldBe -8
+                it.selectedStatuses shouldBe setOf(StaffAttendanceSelection.LATE_THREE_HOUR)
             }
         }
     }

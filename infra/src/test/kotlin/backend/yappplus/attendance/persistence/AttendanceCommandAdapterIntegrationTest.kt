@@ -208,7 +208,7 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
                 )
             }
             adminAttendance.overrideStatus(backend.yappplus.user.GenerationId(fixture.generationId), fixture.sessionId,
-                MembershipId(playerId), setOf(StaffAttendanceSelection.LATE), "현장 정정", null, null, StaffId(fixture.staffId))
+                MembershipId(playerId), setOf(StaffAttendanceSelection.LATE_THREE_HOUR), "현장 정정", StaffId(fixture.staffId))
             jdbcTemplate.queryForObject("SELECT count(*) FROM attendance_event_log WHERE session_id=? AND membership_id=? AND event_type='APP_CHECK_IN'",
                 Long::class.java, fixture.sessionId, playerId) shouldBe 1L
             val after = jdbcTemplate.queryForMap("SELECT event_type,checked_in_at,next_status FROM attendance_event_log WHERE session_id=? AND membership_id=? AND event_type='APP_CHECK_IN'",

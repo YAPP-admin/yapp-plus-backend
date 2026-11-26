@@ -55,7 +55,7 @@ internal class AdminAttendanceDetailAcceptanceTest @Autowired constructor(
 
                 mvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, fixture.auth)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"status":"PRESENT","reason":"현장 확인","checkedInAt":"${fixture.start}"}"""))
+                    .content("""{"statuses":["PRESENT"],"reason":"현장 확인"}"""))
                     .andExpect(status().isOk)
                 val badge = "$path/badge"
                 repeat(2) {
@@ -107,7 +107,7 @@ internal class AdminAttendanceDetailAcceptanceTest @Autowired constructor(
                 jdbc.execute("CREATE TRIGGER reject_detail_event_test BEFORE INSERT ON attendance_event_log FOR EACH ROW EXECUTE FUNCTION reject_detail_event_test()")
                 mvc.perform(patch(fixture.path).header(HttpHeaders.AUTHORIZATION, fixture.auth)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"status":"PRESENT","reason":"현장 확인","checkedInAt":"${fixture.start}"}"""))
+                    .content("""{"statuses":["PRESENT"],"reason":"현장 확인"}"""))
                     .andExpect(status().isServiceUnavailable)
                     .andExpect(jsonPath("$.code").value("ATTENDANCE_UNAVAILABLE"))
                 jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id IN (SELECT id FROM attendance_records WHERE membership_id=?)",
@@ -117,7 +117,7 @@ internal class AdminAttendanceDetailAcceptanceTest @Autowired constructor(
                 jdbc.execute("DROP TRIGGER reject_detail_event_test ON attendance_event_log")
                 mvc.perform(patch(fixture.path).header(HttpHeaders.AUTHORIZATION, fixture.auth)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"status":"PRESENT","reason":"현장 확인","checkedInAt":"${fixture.start}"}"""))
+                    .content("""{"statuses":["PRESENT"],"reason":"현장 확인"}"""))
                     .andExpect(status().isOk)
                 jdbc.execute("CREATE TRIGGER reject_detail_event_test BEFORE INSERT ON attendance_event_log FOR EACH ROW EXECUTE FUNCTION reject_detail_event_test()")
                 mvc.perform(patch("${fixture.path}/badge").header(HttpHeaders.AUTHORIZATION, fixture.auth)

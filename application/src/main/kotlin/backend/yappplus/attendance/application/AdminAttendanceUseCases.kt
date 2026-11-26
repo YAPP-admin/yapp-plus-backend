@@ -33,7 +33,7 @@ class ClosedAttendanceCorrectionException : RuntimeException("출석이 마감�
 
 interface AdminAttendancePort {
     fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList
-    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, statuses: Set<StaffAttendanceSelection>, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId)
+    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, statuses: Set<StaffAttendanceSelection>, reason: String?, actor: StaffId)
     fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId)
     fun close(generationId: GenerationId, sessionId: Long, actor: StaffId)
     fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId)
@@ -41,7 +41,7 @@ interface AdminAttendancePort {
 
 class AdminAttendanceService(private val port: AdminAttendancePort) {
     fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int = 20) = port.list(generationId, sessionId, cursor, size)
-    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, statuses: Set<StaffAttendanceSelection>, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) = port.overrideStatus(generationId, sessionId, membershipId, statuses, reason, checkedInAt, earlyLeaveAt, actor)
+    fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, statuses: Set<StaffAttendanceSelection>, reason: String?, actor: StaffId) = port.overrideStatus(generationId, sessionId, membershipId, statuses, reason, actor)
     fun toggleBadge(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, enabled: Boolean, actor: StaffId) = port.toggleBadge(generationId, sessionId, membershipId, enabled, actor)
     fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.close(generationId, sessionId, actor)
     fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.cancelClose(generationId, sessionId, actor)
