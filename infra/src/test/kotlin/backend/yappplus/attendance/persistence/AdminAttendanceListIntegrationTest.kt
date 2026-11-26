@@ -85,7 +85,8 @@ internal class AdminAttendanceListIntegrationTest @Autowired constructor(
                 jdbc.selectCount = 0
                 val closed = attendance.list(GenerationId(f.generation), f.session, null, 20).items
                 closed[0].scoreDelta shouldBe -99
-                closed[1].scoreDelta shouldBe -10
+                // A closed record exposes its stored score; missing snapshots are not replaced by estimates.
+                closed[1].scoreDelta shouldBe null
                 selectCount(jdbc) shouldBe 3
                 jdbc.update("UPDATE attendance_records SET score_delta=-7 WHERE session_id=?", f.session)
                 jdbc.selectCount = 0

@@ -118,7 +118,7 @@ private class PhotoRecordingDataSource(target: DataSource) : DelegatingDataSourc
 }
 
 private class PhotoSinglePoolFixture(private val jdbc: JdbcTemplate) : AutoCloseable {
-    val now: Instant = Instant.now()
+    val now: Instant = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
     private val marker = UUID.randomUUID().toString()
     val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'사진 단일 연결','2450-01-01','2450-06-30') RETURNING id", Long::class.java, 180000 + kotlin.math.abs(marker.hashCode() % 100000))!!
     private val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'사진 팀') RETURNING id", Long::class.java, generation)!!
