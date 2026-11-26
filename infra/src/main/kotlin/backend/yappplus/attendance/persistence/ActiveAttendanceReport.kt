@@ -9,6 +9,7 @@ internal data class ActiveAttendanceReportItem(
     val type: AttendanceReportType,
     val reason: String?,
     val submittedAt: Instant,
+    val legacy: Boolean,
 )
 
 /** Legacy clients saw the latest individual submission before bundled reports existed. */
@@ -25,7 +26,7 @@ internal fun JdbcTemplate.findActiveAttendanceReport(
     ), latest AS (
         SELECT id, bundle_revision_id FROM scoped ORDER BY submitted_at DESC, id DESC LIMIT 1
     )
-    SELECT COALESCE(r.bundle_id, r.id) AS report_id, r.report_type, r.reason, r.submitted_at
+    SELECT COALESCE(r.bundle_id, r.id) AS report_id, r.report_type, r.reason, r.submitted_at, r.bundle_id IS NULL AS legacy
     FROM scoped r CROSS JOIN latest l
     WHERE r.id = l.id OR r.bundle_revision_id = l.bundle_revision_id
     ORDER BY r.submitted_at DESC, r.id DESC
@@ -35,6 +36,9 @@ internal fun JdbcTemplate.findActiveAttendanceReport(
             "ONE_HOUR_LATE", "THREE_HOUR_LATE" -> AttendanceReportType.LATE
             else -> AttendanceReportType.valueOf(raw)
         }
-        ActiveAttendanceReportItem(rs.getLong("report_id"), type, rs.getString("reason"), rs.getTimestamp("submitted_at").toInstant())
+        ActiveAttendanceReportItem(
+            rs.getLong("report_id"), type, rs.getString("reason"),
+            rs.getTimestamp("submitted_at").toInstant(), rs.getBoolean("legacy"),
+        )
     }, generationId, sessionId, membershipId,
 )

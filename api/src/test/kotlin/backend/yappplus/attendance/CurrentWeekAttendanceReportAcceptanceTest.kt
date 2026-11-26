@@ -351,6 +351,23 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
             }
         }
 
+        then("구형 조회와 같은 요청도 다른 과거 활성 유형이 있으면 새 묶음으로 교체한다") {
+            isolated {
+                val oldAt = Instant.now().minusSeconds(120)
+                report("EARLY_LEAVE", "이전 조퇴", oldAt.minusSeconds(1))
+                report("THREE_HOUR_LATE", "지각만 제출", oldAt)
+                val reportId = query().andExpect(status().isOk).andReturn().response.contentAsString
+                    .let(json::readTree).path("reportId").asLong()
+                val amended = edit(reportId, lateOnly).andExpect(status().isOk)
+                    .andReturn().response.contentAsString.let(json::readTree)
+                check(Instant.parse(amended.path("submittedAt").asText()).isAfter(oldAt))
+                jdbc.queryForList(
+                    "SELECT report_type FROM active_attendance_report_submissions WHERE session_id=? AND membership_id=?",
+                    String::class.java, session, memberships[0],
+                ) shouldBe listOf("LATE")
+            }
+        }
+
         then("구형 지각 보고의 활성 ID를 그대로 유지해 새 이력으로 수정한다") {
             isolated {
                 report("ONE_HOUR_LATE", "과거 기록", Instant.now().minusSeconds(1))

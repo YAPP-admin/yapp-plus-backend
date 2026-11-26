@@ -66,7 +66,10 @@ internal class PostgresAttendanceReportEditAdapter(
         if (actual?.hasLeft == true && AttendanceReportType.EARLY_LEAVE in selected) {
             throw AttendanceReportWindowClosedException()
         }
-        if (latest.reason == command.selection.reason.value && current.map { it.type }.toSet() == selected) {
+        val sameSelection = latest.reason == command.selection.reason.value && current.map { it.type }.toSet() == selected
+        // A legacy GET displays one type, but older legacy types can still affect scores before adoption.
+        val unchanged = sameSelection && (!latest.legacy || !hasOtherLegacyTypes(scope, latest.type))
+        if (unchanged) {
             EditedAttendanceReport(command.reportId, scope.sessionId, latest.submittedAt)
         } else {
             writer.append(scope.generationId, scope.sessionId, scope.membershipId, command.selection, now, command.reportId)
@@ -75,6 +78,17 @@ internal class PostgresAttendanceReportEditAdapter(
     } catch (exception: DataAccessException) {
         throw AttendancePersistenceException(exception)
     }
+
+    private fun hasOtherLegacyTypes(scope: Scope, displayed: AttendanceReportType): Boolean = jdbc.queryForObject(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM attendance_report_submissions
+            WHERE generation_id = ? AND session_id = ? AND membership_id = ?
+              AND bundle_revision_id IS NULL
+              AND CASE WHEN report_type IN ('ONE_HOUR_LATE', 'THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END <> ?
+        )
+        """.trimIndent(), Boolean::class.java, scope.generationId, scope.sessionId, scope.membershipId, displayed.name,
+    ) == true
 
     private data class Scope(val generationId: Long, val sessionId: Long, val membershipId: Long)
     private data class Window(val startsAt: Instant, val closedAt: Instant?)
