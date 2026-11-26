@@ -42,128 +42,38 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
     private val jdbc: JdbcTemplate,
     private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
-    given("운영진이 실제 조퇴 시간과 다른 감점 구간을 선택하면") {
-        listOf("EARLY_LEAVE_ONE_HOUR" to -10, "EARLY_LEAVE_THREE_HOUR" to -14).forEach { (bucket, delta) ->
-            then("$bucket 선택값과 예상 감점을 HTTP 출석 목록에 그대로 반환한다") {
-                val fixture = EarlyLeaveHttpFixture(jdbc, staffAuth)
-                try {
-                    mvc.perform(patch("${fixture.path}/${fixture.membership}")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.token}")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{"status":"$bucket","checkedInAt":"${fixture.start}","earlyLeaveAt":"${fixture.end.minusSeconds(60)}"}"""))
-                        .andExpect(status().isOk)
-                    mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.token}"))
-                        .andExpect(status().isOk)
-                        .andExpect(jsonPath("$.items[0].status").value(bucket))
-                        .andExpect(jsonPath("$.items[0].scoreDelta").value(delta))
-                } finally { fixture.close() }
+    given("기존 명시 조퇴 구간과 새 정정 계약을 함께 사용하면") {
+        then("기존 마감 점수는 계속 조회되고 시간 구간을 직접 지정하는 새 요청은 거절된다") {
+            EarlyLeaveHttpFixture(jdbc, staffAuth).use { f ->
+                val auth = "Bearer ${f.token}"
+                jdbc.update("""INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status,
+                    staff_override_status,staff_override_policy_version,score_delta,score_calculated_at)
+                    VALUES (?,?,?,'EARLY_LEAVE_THREE_HOUR','EARLY_LEAVE_THREE_HOUR',2,-14,now())""",
+                    f.generation, f.session, f.membership)
+                jdbc.update("UPDATE sessions SET attendance_closed_at=now() WHERE id=?", f.session)
+                mvc.perform(get(f.path).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].status").value("EARLY_LEAVE_THREE_HOUR"))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-14))
+                mvc.perform(get("/api/attendance-scores/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.userToken}"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.totalScore").value(86))
+                listOf("LATE_ONE_HOUR", "LATE_THREE_HOUR", "EARLY_LEAVE_ONE_HOUR", "EARLY_LEAVE_THREE_HOUR").forEach { value ->
+                    mvc.perform(patch("${f.path}/${f.membership}").header(HttpHeaders.AUTHORIZATION, auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("""{"statuses":["$value"]}"""))
+                        .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REQUEST"))
+                }
             }
         }
     }
-    given("조퇴 구간을 정정하고 마감하는 공개 HTTP 흐름") {
-        then("실제 시각을 유지하고 확정 점수와 조퇴 사건을 사용자·운영진 조회에 함께 반영한다") {
-            val fixture = EarlyLeaveHttpFixture(jdbc, staffAuth)
-            try {
-                val auth = "Bearer ${fixture.token}"
-                val left = fixture.end.minusSeconds(10801)
-                jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,'EARLY_LEAVE','사전 보고',?)",
-                    fixture.generation, fixture.session, fixture.membership, Timestamp.from(fixture.start.minusSeconds(60)))
-                mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
-                    .contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.start.plusSeconds(60)}","earlyLeaveAt":"$left"}"""))
-                    .andExpect(status().isOk)
-                mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].scoreDelta").value(-4))
-                    .andExpect(jsonPath("$.items[0].earlyLeaveAt").value(left.toString()))
-                mvc.perform(post("${fixture.path}/close").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
-                fun assertSummaries(score: Int, earlyDelta: Int) {
-                    mvc.perform(get("/api/attendance-scores/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.userToken}"))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.totalScore").value(score))
-                        .andExpect(jsonPath("$.attendanceCount").value(1)).andExpect(jsonPath("$.lateCount").value(0))
-                        .andExpect(jsonPath("$.earlyLeaveCount").value(1)).andExpect(jsonPath("$.absentCount").value(0))
-                    mvc.perform(get("/api/attendance-history").header(HttpHeaders.AUTHORIZATION, "Bearer ${fixture.userToken}"))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.items[0].attendanceStatus").value("EARLY_LEAVE"))
-                    mvc.perform(get("/api/admin/generations/${fixture.generation}/attendance-statistics").header(HttpHeaders.AUTHORIZATION, auth))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.items[0].totalScore").value(score))
-                        .andExpect(jsonPath("$.items[0].lateCount").value(0)).andExpect(jsonPath("$.items[0].earlyLeaveCount").value(1))
-                    mvc.perform(get("/api/admin/generations/${fixture.generation}/memberships/${fixture.membership}/attendance-statistics").header(HttpHeaders.AUTHORIZATION, auth))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.deductions.length()").value(1))
-                        .andExpect(jsonPath("$.deductions[0].status").value("EARLY_LEAVE"))
-                        .andExpect(jsonPath("$.deductions[0].delta").value(earlyDelta))
-                }
-                assertSummaries(96, -4)
-                mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
-                    .contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_THREE_HOUR"}"""))
-                    .andExpect(status().isOk)
-                mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
-                    .andExpect(jsonPath("$.items[0].status").value("EARLY_LEAVE_THREE_HOUR"))
-                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-8))
-                    .andExpect(jsonPath("$.items[0].checkedInAt").value(fixture.start.plusSeconds(60).toString()))
-                    .andExpect(jsonPath("$.items[0].earlyLeaveAt").value(left.toString()))
-                assertSummaries(92, -8)
-                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories ORDER BY id DESC LIMIT 1", String::class.java) shouldBe "EARLY_LEAVE_ONE_HOUR"
-                mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
-                    .contentType(MediaType.APPLICATION_JSON).content("""{"status":"PRESENT"}"""))
-                    .andExpect(status().isOk)
-                jdbc.queryForObject("SELECT presence_status FROM attendance_record_histories ORDER BY id DESC LIMIT 1", String::class.java) shouldBe "EARLY_LEAVE_THREE_HOUR"
-                mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
-                    .andExpect(jsonPath("$.items[0].scoreDelta").value(0))
-            } finally { fixture.close() }
-        }
-        then("제공 시각 범위·역전과 다른 기수·소속 요청은 상태 및 감사 이력을 부분 저장하지 않는다") {
-            val fixture = EarlyLeaveHttpFixture(jdbc, staffAuth)
-            try {
-                val path = "${fixture.path}/${fixture.membership}"
-                val auth = "Bearer ${fixture.token}"
-                mvc.perform(patch(path).contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_ONE_HOUR"}"""))
-                    .andExpect(status().isUnauthorized)
-                listOf(
-                    """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.end}"}""",
-                    """{"status":"EARLY_LEAVE_THREE_HOUR","earlyLeaveAt":"${fixture.start}"}""",
-                    """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${fixture.start.plusSeconds(120)}","earlyLeaveAt":"${fixture.start.plusSeconds(60)}"}""",
-                ).forEach { body ->
-                    mvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content(body))
-                        .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REQUEST"))
-                }
-                mvc.perform(patch("/api/admin/generations/9223372036854775807/sessions/${fixture.session}/attendance/${fixture.membership}")
-                    .header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_ONE_HOUR"}"""))
-                    .andExpect(status().isNotFound)
-                mvc.perform(patch("${fixture.path}/9223372036854775807").header(HttpHeaders.AUTHORIZATION, auth)
-                    .contentType(MediaType.APPLICATION_JSON).content("""{"status":"EARLY_LEAVE_THREE_HOUR"}"""))
-                    .andExpect(status().isBadRequest)
-                jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=?", Long::class.java, fixture.session) shouldBe 0L
-                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE generation_id=?", Long::class.java, fixture.generation) shouldBe 0L
-            } finally { fixture.close() }
-        }
-        then("TEAM 사진을 승인해도 운영진 명시 조퇴 정정이 보존된다") {
-            val fixture = EarlyLeaveHttpFixture(jdbc, staffAuth, "TEAM")
-            try {
-                val photo = fixture.pendingPhoto()
-                val auth = "Bearer ${fixture.token}"
-                mvc.perform(patch("${fixture.path}/${fixture.membership}").header(HttpHeaders.AUTHORIZATION, auth)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"status":"EARLY_LEAVE_THREE_HOUR","checkedInAt":"${fixture.start}","earlyLeaveAt":"${fixture.end.minusSeconds(60)}"}"""))
-                    .andExpect(status().isOk)
-                mvc.perform(post("/api/admin/generations/${fixture.generation}/sessions/${fixture.session}/team-attendance-photos/$photo/decision")
-                    .header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content("""{"decision":"APPROVED"}"""))
-                    .andExpect(status().isOk)
-                mvc.perform(get(fixture.path).header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk)
-                    .andExpect(jsonPath("$.items[0].status").value("EARLY_LEAVE_THREE_HOUR"))
-                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-14))
-            } finally { fixture.close() }
-        }
-    }
-
     given("실제 OpenAPI의 어드민 출결 정정 및 조회 스키마") {
-        then("기존 조퇴와 명시 구간 두 값을 같은 원본 enum에 포함한다") {
+        then("새 입력 enum은 시간 구간을 제거하고 이전 응답 enum은 호환한다") {
             val doc = JsonMapper.builder().build().readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
-            var schema = doc.path("components").path("schemas").path("OverrideAttendanceRequest").path("properties").path("status")
-            if (schema.has("\$ref")) schema = doc.at(schema.path("\$ref").asText().removePrefix("#"))
-            val enumValues: Set<String> = schema.path("enum").map { it.asText() }.toSet()
-            enumValues shouldBe setOf("UNDECIDED", "PRESENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR", "EARLY_LEAVE",
-                "EARLY_LEAVE_ONE_HOUR", "EARLY_LEAVE_THREE_HOUR", "ABSENT", "EXCUSED_ABSENCE")
-            var responseStatus = doc.path("components").path("schemas").path("AdminAttendanceRow").path("properties").path("status")
-            if (responseStatus.has("\$ref")) responseStatus = doc.at(responseStatus.path("\$ref").asText().removePrefix("#"))
-            responseStatus.path("enum").map { it.asText() }.toSet() shouldBe enumValues
+            val field = doc.path("components").path("schemas").path("OverrideAttendanceRequest").path("properties").path("statuses").path("items")
+            val schema = if (field.has("\$ref")) doc.at(field.path("\$ref").asText().removePrefix("#")) else field
+            schema.path("enum").map { it.asText() }.toSet() shouldBe setOf("UNDECIDED", "PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "EXCUSED_ABSENCE")
+            val response = doc.path("components").path("schemas").path("AdminAttendanceRow").path("properties").path("status")
+            val responseSchema = if (response.has("\$ref")) doc.at(response.path("\$ref").asText().removePrefix("#")) else response
+            check("EARLY_LEAVE_THREE_HOUR" in responseSchema.path("enum").map { it.asText() })
         }
     }
 })

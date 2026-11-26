@@ -1,6 +1,8 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceScore
+import backend.yappplus.attendance.AttendanceScoreInput
 import backend.yappplus.attendance.application.AdminAttendanceDetailQueryPort
 import backend.yappplus.attendance.application.AttendanceDetailCursor
 import backend.yappplus.attendance.application.AttendanceDetailEvent
@@ -34,7 +36,8 @@ internal class PostgresAdminAttendanceDetailAdapter(
                       cursor: AttendanceDetailCursor?, limit: Int): AttendanceDetailSnapshot? = try {
         readTransaction.execute {
             val summary = jdbc.query(
-                """SELECT m.id AS membership_id,u.name,m.position,ar.presence_status,ar.badge_verified_at,
+                """SELECT m.id AS membership_id,u.name,m.position,ar.presence_status,ar.badge_verified_at,ar.staff_timed_selection,ar.staff_override_at,
+                          s.starts_at,s.ends_at,s.attendance_closed_at,
                           r.report_type,r.reason,r.submitted_at
                    FROM memberships m JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL
                    JOIN sessions s ON s.id=? AND s.generation_id=m.generation_id AND s.deleted_at IS NULL
@@ -53,7 +56,7 @@ internal class PostgresAdminAttendanceDetailAdapter(
                 """SELECT e.id,e.event_type,e.occurred_at,e.legacy,e.actor_staff_id,e.previous_status,e.next_status,
                           e.checked_in_at,e.early_leave_at,e.badge_distributed,e.photo_id,e.photo_decision,
                           e.photo_selected,e.applied,r.report_type,r.reason AS report_reason,
-                          h.change_reason,p.decision_reason
+                          h.change_reason,h.previous_staff_timed_selection,h.next_staff_timed_selection,p.decision_reason
                    FROM attendance_event_log e
                    LEFT JOIN attendance_report_submissions r ON r.id=e.report_submission_id
                    LEFT JOIN attendance_record_histories h ON h.id=e.attendance_history_id
@@ -71,12 +74,23 @@ internal class PostgresAdminAttendanceDetailAdapter(
 
     private fun summary(rs: ResultSet): AttendanceDetailSummary {
         val reportType = rs.getString("report_type")?.let(::normalizeReportType)
+        val selection = rs.timedStaffSelection()
+        val rawStatus = rs.getString("presence_status")?.let(AttendancePresenceStatus::valueOf)
         return AttendanceDetailSummary(
             membershipId = rs.getLong("membership_id"),
             name = rs.getString("name"),
             position = rs.getString("position")?.let(Position::valueOf),
             latestReport = reportType?.let { AttendanceDetailLatestReport(it, rs.getString("reason"), rs.getTimestamp("submitted_at").toInstant()) },
-            rawAttendanceStatus = rs.getString("presence_status")?.let(AttendancePresenceStatus::valueOf),
+            rawAttendanceStatus = rawStatus,
+            selectedStatuses = selection?.statuses.orEmpty(),
+            effectiveStatus = selection?.let {
+                AttendanceScore.displayStatus(AttendanceScoreInput(
+                    rs.getTimestamp("starts_at").toInstant(), rs.getTimestamp("ends_at").toInstant(),
+                    requireNotNull(rawStatus), null, null, closed = rs.getTimestamp("attendance_closed_at") != null,
+                    timedStaffSelection = it,
+                ))
+            },
+            correctedAt = selection?.changedAt,
             badgeDistributed = rs.getTimestamp("badge_verified_at") != null,
             badgeDistributedAt = rs.getTimestamp("badge_verified_at")?.toInstant(),
         )
@@ -99,6 +113,8 @@ internal class PostgresAdminAttendanceDetailAdapter(
             photoId = photoId, photoDecision = rs.getString("photo_decision"),
             photoSelected = rs.getBoolean("photo_selected").takeUnless { rs.wasNull() },
             applied = rs.getBoolean("applied").takeUnless { rs.wasNull() }, actorStaffId = actorId,
+            previousSelectedStatuses = decodeStaffSelection(rs.getString("previous_staff_timed_selection")),
+            nextSelectedStatuses = decodeStaffSelection(rs.getString("next_staff_timed_selection")),
         )
     }
 

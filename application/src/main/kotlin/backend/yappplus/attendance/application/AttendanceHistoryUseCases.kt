@@ -5,6 +5,7 @@ import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.AttendanceScorePolicyVersion
 import backend.yappplus.attendance.AttendanceScoreInput
+import backend.yappplus.attendance.TimedStaffAttendanceSelection
 import backend.yappplus.session.SessionType
 import backend.yappplus.user.UserId
 import java.nio.charset.StandardCharsets
@@ -42,6 +43,7 @@ data class AttendanceHistoryRow(
     val photoStatus: String?,
     val photoSelected: Boolean?,
     val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
+    val timedStaffSelection: TimedStaffAttendanceSelection? = null,
 )
 
 data class AttendanceHistoryQueryResult(
@@ -79,6 +81,7 @@ class AttendanceHistoryService(
                             row.startsAt, row.endsAt, row.presenceStatus, row.checkedInAt,
                             row.earlyLeaveAt, closed = row.closed, staffOverrideStatus = row.staffOverrideStatus,
                             staffOverridePolicyVersion = row.staffOverridePolicyVersion,
+                            timedStaffSelection = row.timedStaffSelection,
                         ),
                     ),
                     if (row.sessionType == SessionType.REGULAR) null else when {

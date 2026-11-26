@@ -63,7 +63,7 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
         params += limit
         val rows = jdbc.query(
             """SELECT s.id, s.name, s.session_type, s.starts_at, s.ends_at, s.attendance_closed_at,
-                      ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.checked_in_at, ar.early_leave_at,
+                      ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.staff_timed_selection, ar.staff_override_at, ar.checked_in_at, ar.early_leave_at,
                       photo.status AS photo_status, photo.selected AS photo_selected
                FROM sessions s
                LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = ?
@@ -89,6 +89,7 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
                 photoStatus = rs.getString("photo_status"),
                 photoSelected = rs.getObject("photo_selected") as? Boolean,
                 staffOverridePolicyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
+                timedStaffSelection = rs.timedStaffSelection(),
             ) },
             *params.toTypedArray(),
         )

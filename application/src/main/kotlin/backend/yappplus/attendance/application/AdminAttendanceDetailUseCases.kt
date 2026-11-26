@@ -1,6 +1,8 @@
 package backend.yappplus.attendance.application
 
+import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.user.Position
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -22,6 +24,9 @@ data class AttendanceDetailSummary(
     val rawAttendanceStatus: AttendancePresenceStatus?,
     val badgeDistributed: Boolean,
     val badgeDistributedAt: Instant?,
+    val selectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
+    val effectiveStatus: AttendanceDisplayStatus? = null,
+    val correctedAt: Instant? = null,
 )
 
 data class AttendanceDetailEvent(
@@ -41,6 +46,8 @@ data class AttendanceDetailEvent(
     val photoSelected: Boolean? = null,
     val applied: Boolean? = null,
     val actorStaffId: Long? = null,
+    val previousSelectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
+    val nextSelectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
 )
 
 data class AttendanceDetailCursor(val occurredAt: Instant, val eventId: Long)
