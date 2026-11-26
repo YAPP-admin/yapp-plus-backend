@@ -18,6 +18,8 @@ data class AdminAttendanceRow(
     val scoreDelta: Int?,
     val badgeVerified: Boolean,
     val badgeVerifiedAt: Instant?,
+    val latestReportTypes: List<String> = emptyList(),
+    val latestReportSubmittedAt: Instant? = null,
 )
 
 data class AdminAttendanceList(val items: List<AdminAttendanceRow>, val nextCursor: Long?)

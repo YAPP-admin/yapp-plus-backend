@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Instant
 
-data class AdminAttendanceDetailLatestReportResponse(val type: AttendanceReportRequestType, val reason: String?, val submittedAt: Instant)
+data class AdminAttendanceDetailLatestReportResponse(val type: AttendanceReportRequestType, val reason: String?, val submittedAt: Instant, val types: List<AttendanceReportRequestType>)
 data class AdminAttendanceDetailSummaryResponse(
     val membershipId: Long,
     val name: String,
@@ -104,7 +104,9 @@ internal class AdminAttendanceDetailController(private val service: AdminAttenda
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
 }
 
-private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLatestReportResponse(AttendanceReportRequestType.valueOf(type), reason, submittedAt)
+private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLatestReportResponse(
+    AttendanceReportRequestType.valueOf(type), reason, submittedAt, types.map(AttendanceReportRequestType::valueOf),
+)
 private fun AttendanceDetailSummary.toResponse() = AdminAttendanceDetailSummaryResponse(
     membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt,
 )
