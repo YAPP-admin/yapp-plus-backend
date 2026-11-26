@@ -29,7 +29,40 @@ class StaffAttendancePolicyMigrationIntegrationTest : FunSpec({
         val record = jdbc.queryForObject("INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status,staff_override_status,checked_in_at,early_leave_at,verification_method,score_delta) VALUES (?,?,?,'LATE_ONE_HOUR','LATE_ONE_HOUR',now()+interval '3 hours 1 minute',now()+interval '4 hours','CODE',-24) RETURNING id", Long::class.java, generation, session, membership)!!
         val history = jdbc.queryForObject("INSERT INTO attendance_record_histories(attendance_record_id,generation_id,presence_status,checked_in_at,verification_method,score_delta,change_reason,changed_by_staff_id,changed_at) SELECT id,generation_id,presence_status,checked_in_at,verification_method,score_delta,'이전 사실',?,now() FROM attendance_records WHERE id=? RETURNING id", Long::class.java, staff, record)!!
         val before = jdbc.queryForMap("SELECT checked_in_at,early_leave_at,score_delta,staff_override_status FROM attendance_records WHERE id=?", record)
+        val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'이전 사진 팀') RETURNING id", Long::class.java, generation)!!
+        fun previousApprovedPhoto(closed: Boolean): Long {
+            val teamSession = jdbc.queryForObject(
+                """INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,attendance_closed_at)
+                   VALUES (?,'이전 사진','TEAM',now()-interval '5 hours',now()+interval '1 hour',
+                       CASE WHEN ? THEN now() ELSE NULL END) RETURNING id""",
+                Long::class.java, generation, closed,
+            )!!
+            val key = "attendance/team/legacy-approved-$teamSession"
+            val upload = jdbc.queryForObject("""INSERT INTO team_attendance_photo_uploads(
+                    generation_id,session_id,team_id,uploader_membership_id,image_key,content_type,size_bytes,checksum_sha256,expires_at,submitted_at)
+                VALUES (?,?,?,?,?,'image/png',4,'checksum',now()+interval '1 hour',now()) RETURNING id""",
+                Long::class.java, generation, teamSession, team, membership, key)!!
+            val photo = jdbc.queryForObject("""INSERT INTO team_attendance_photos(
+                    upload_id,generation_id,session_id,team_id,uploader_membership_id,image_key,object_version_id,
+                    content_type,size_bytes,checksum_sha256,uploaded_at,submitted_at,status,decision_by_staff_id,decision_at)
+                VALUES (?,?,?,?,?,?,'legacy','image/png',4,'checksum',now(),now(),'APPROVED',?,now()) RETURNING id""",
+                Long::class.java, upload, generation, teamSession, team, membership, key, staff)!!
+            jdbc.update("INSERT INTO team_attendance_photo_members(photo_id,membership_id,user_name,selected) VALUES (?,?, '검증',TRUE)", photo, membership)
+            return jdbc.queryForObject("""INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status,
+                   checked_in_at,verification_method,score_delta)
+               SELECT generation_id,session_id,?,'LATE_THREE_HOUR',submitted_at,'TEAM',? FROM team_attendance_photos
+               WHERE id=? RETURNING id""", Long::class.java, membership, if (closed) -20 else null, photo)!!
+        }
+        val openApproved = previousApprovedPhoto(false)
+        val closedApproved = previousApprovedPhoto(true)
+        val priorPhotoTimes = jdbc.queryForMap("SELECT checked_in_at FROM attendance_records WHERE id=?", openApproved)
         flyway().migrate()
+        jdbc.queryForMap("SELECT checked_in_at FROM attendance_records WHERE id=?", openApproved) shouldBe priorPhotoTimes
+        jdbc.queryForObject("SELECT normal_present_from_team_photo FROM attendance_records WHERE id=?", Boolean::class.java, openApproved) shouldBe true
+        jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, openApproved) shouldBe "PRESENT"
+        jdbc.queryForObject("SELECT normal_present_from_team_photo FROM attendance_records WHERE id=?", Boolean::class.java, closedApproved) shouldBe false
+        jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, closedApproved) shouldBe "LATE_THREE_HOUR"
+        jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE id=?", Int::class.java, closedApproved) shouldBe -20
         jdbc.queryForMap("SELECT checked_in_at,early_leave_at,score_delta,staff_override_status FROM attendance_records WHERE id=?", record) shouldBe before
         jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_records WHERE id=?", Int::class.java, record) shouldBe 1
         jdbc.queryForObject("SELECT staff_override_policy_version FROM attendance_record_histories WHERE id=?", Int::class.java, history) shouldBe 1
@@ -39,7 +72,8 @@ class StaffAttendancePolicyMigrationIntegrationTest : FunSpec({
         shouldThrow<DataIntegrityViolationException> { jdbc.update("UPDATE attendance_record_histories SET staff_override_status='UNKNOWN' WHERE id=?", history) }
         attendanceScorePolicyVersion(1) shouldBe AttendanceScorePolicyVersion.LEGACY
         attendanceScorePolicyVersion(2) shouldBe AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS
-        shouldThrow<AttendancePersistenceException> { attendanceScorePolicyVersion(3) }
+        attendanceScorePolicyVersion(3) shouldBe AttendanceScorePolicyVersion.STAFF_EXPLICIT_SELECTION
+        shouldThrow<AttendancePersistenceException> { attendanceScorePolicyVersion(4) }
         flyway().validate()
     }
 })

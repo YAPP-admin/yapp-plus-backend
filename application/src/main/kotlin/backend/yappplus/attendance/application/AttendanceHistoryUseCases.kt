@@ -44,7 +44,7 @@ data class AttendanceHistoryRow(
     val photoSelected: Boolean?,
     val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
     val explicitStaffOverride: StaffAttendanceOverride? = null,
-    val normalPresentFromAutoPhoto: Boolean = false,
+    val normalPresentFromTeamPhoto: Boolean = false,
 )
 
 data class AttendanceHistoryQueryResult(
@@ -83,7 +83,7 @@ class AttendanceHistoryService(
                             row.earlyLeaveAt, closed = row.closed, staffOverrideStatus = row.staffOverrideStatus,
                             staffOverridePolicyVersion = row.staffOverridePolicyVersion,
                             explicitStaffOverride = row.explicitStaffOverride,
-                            normalPresentFromAutoPhoto = row.normalPresentFromAutoPhoto,
+                            normalPresentFromTeamPhoto = row.normalPresentFromTeamPhoto,
                         ),
                     ),
                     if (row.sessionType == SessionType.REGULAR) null else when {

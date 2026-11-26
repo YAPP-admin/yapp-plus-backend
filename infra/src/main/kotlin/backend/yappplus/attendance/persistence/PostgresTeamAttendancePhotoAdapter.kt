@@ -137,7 +137,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
                     presence_status = CASE WHEN pm.selected THEN 'PRESENT' ELSE 'ABSENT' END,
                     checked_in_at = CASE WHEN pm.selected THEN ?::timestamptz ELSE NULL END,
                     verification_method = CASE WHEN pm.selected THEN 'TEAM' ELSE NULL END,
-                    normal_present_from_auto_photo = FALSE,
+                    normal_present_from_team_photo = pm.selected,
                     updated_at = ?
                     FROM team_attendance_photo_members pm
                     WHERE pm.photo_id = ? AND pm.membership_id = ar.membership_id AND ar.session_id = ?
