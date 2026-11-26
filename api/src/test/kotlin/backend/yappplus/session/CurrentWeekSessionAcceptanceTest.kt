@@ -231,6 +231,17 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk)
         }
 
+        then("시작 정각에 AVAILABLE을 반환하고 조기 마감하면 NOT_OPEN을 반환한다") {
+            rollback {
+                jdbcTemplate.update("""UPDATE sessions SET session_type = 'TEAM', location_name = NULL, location_url = NULL, location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""", currentSessionId)
+                expectState("NOT_OPEN")
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), currentSessionId)
+                expectState("AVAILABLE")
+                jdbcTemplate.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), currentSessionId)
+                expectState("NOT_OPEN")
+            }
+        }
+
         then("PENDING 사진의 선택자만 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
             rollback {
                 submittedPhoto()
