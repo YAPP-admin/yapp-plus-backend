@@ -237,10 +237,11 @@ internal class PostgresAdminAttendanceAdapter(
             throw TeamPhotoPendingException()
         }
         ensureRecords(session)
-        jdbc.update("UPDATE sessions SET attendance_closed_at = CURRENT_TIMESTAMP WHERE id = ? AND attendance_closed_at IS NULL", sessionId)
-        jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND presence_status = 'UNDECIDED'", sessionId)
+        val closedAt = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java))
+        jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", closedAt, sessionId)
+        jdbc.update("UPDATE attendance_records SET presence_status = 'ABSENT', close_generated_at = ? WHERE session_id = ? AND presence_status = 'UNDECIDED'", closedAt, sessionId)
         val membershipIds = jdbc.query("SELECT membership_id FROM attendance_records WHERE session_id = ? ORDER BY membership_id FOR UPDATE", { rs, _ -> rs.getLong(1) }, sessionId)
-        membershipIds.forEach { recalculateOne(session, it) }
+        membershipIds.forEach { recalculateOne(session, it, closedAt) }
     }
 
     @Transactional
@@ -252,13 +253,13 @@ internal class PostgresAdminAttendanceAdapter(
         }
     }
 
-    private fun recalculateOne(session: SessionRow, membershipId: Long) {
+    private fun recalculateOne(session: SessionRow, membershipId: Long, closedAt: Timestamp) {
         val record = jdbc.query("SELECT presence_status, checked_in_at, early_leave_at, staff_override_status, staff_override_policy_version, staff_timed_selection, staff_override_at FROM attendance_records WHERE session_id = ? AND membership_id = ?", { rs, _ ->
             ScoreRecord(AttendancePresenceStatus.valueOf(rs.getString(1)), rs.getTimestamp(2)?.toInstant(), rs.getTimestamp(3)?.toInstant(), rs.getString(4)?.let(AttendancePresenceStatus::valueOf), attendanceScorePolicyVersion(rs.getInt(5)), rs.timedStaffSelection())
         }, session.id, membershipId).singleOrNull() ?: return
         val delta = score(session, membershipId, record.status, record.checkedInAt, record.earlyLeaveAt, true, record.override, record.policyVersion, record.timedSelection)
         check(delta != null) { "Actual attendance time is required to calculate the final score." }
-        jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND membership_id = ?", delta, session.id, membershipId)
+        jdbc.update("UPDATE attendance_records SET score_delta = ?, score_calculated_at = ? WHERE session_id = ? AND membership_id = ?", delta, closedAt, session.id, membershipId)
     }
 
     private fun ensureRecords(session: SessionRow) {
@@ -269,7 +270,7 @@ internal class PostgresAdminAttendanceAdapter(
             session.generationId, session.id, session.generationId)
     }
 
-    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus? = null, policyVersion: AttendanceScorePolicyVersion, timedSelection: TimedStaffAttendanceSelection?): Int? {
+    private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus?, policyVersion: AttendanceScorePolicyVersion, timedSelection: TimedStaffAttendanceSelection?): Int? {
         val reports = jdbc.query(
             """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
                       report_type, submitted_at FROM active_attendance_report_submissions

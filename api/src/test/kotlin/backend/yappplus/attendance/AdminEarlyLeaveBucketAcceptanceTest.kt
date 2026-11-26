@@ -19,7 +19,6 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import com.fasterxml.jackson.databind.json.JsonMapper
@@ -78,7 +77,7 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
     }
 })
 
-private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: StaffAuthenticationService, type: String = "REGULAR") : AutoCloseable {
+private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: StaffAuthenticationService) : AutoCloseable {
     private val marker = UUID.randomUUID().toString()
     private val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, "early-$marker")!!
     val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (84001,'조퇴 구간',CURRENT_DATE - 10,CURRENT_DATE + 10) RETURNING id", Long::class.java)!!
@@ -87,7 +86,7 @@ private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: S
     val membership = jdbc.queryForObject("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at) VALUES (?,?,?,'PLAYER','PLAYER','PM','2020-01-01','2020-01-01') RETURNING id", Long::class.java, user, member, generation)!!
     val start: Instant = Instant.now().minusSeconds(4 * 3600).truncatedTo(ChronoUnit.SECONDS)
     val end = start.plusSeconds(5 * 3600)
-    val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name) VALUES (?,'조퇴 구간 세션',?,?,?,?) RETURNING id", Long::class.java, generation, type, Timestamp.from(start), Timestamp.from(end), "장소".takeIf { type == "REGULAR" })!!
+    val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name) VALUES (?,'조퇴 구간 세션','REGULAR',?,?,'장소') RETURNING id", Long::class.java, generation, Timestamp.from(start), Timestamp.from(end))!!
     val path = "/api/admin/generations/$generation/sessions/$session/attendance"
     val token = staffAuth.login(StaffLoginCommand("early-$marker", "test-password")).accessToken
     val userToken = "early-user-$marker"
@@ -96,28 +95,12 @@ private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: S
         jdbc.update("INSERT INTO auth_sessions(session_id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at) VALUES (?,?,?,?,?,?)",
             UUID.randomUUID(), user, hash(userToken), hash("refresh-$marker"), Timestamp.from(end.plusSeconds(7200)), Timestamp.from(end.plusSeconds(86400)))
     }
-    fun pendingPhoto(): Long {
-        val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'조퇴팀') RETURNING id", Long::class.java, generation)!!
-        jdbc.update("UPDATE memberships SET team_id=? WHERE id=?", team, membership)
-        val key = "early-photo-$marker"
-        val upload = jdbc.queryForObject("""INSERT INTO team_attendance_photo_uploads(generation_id,session_id,team_id,uploader_membership_id,image_key,content_type,size_bytes,checksum_sha256,expires_at,submitted_at)
-            VALUES (?,?,?,?,?,'image/png',1,?,?,?) RETURNING id""", Long::class.java, generation, session, team, membership, key, "a".repeat(64), Timestamp.from(end), Timestamp.from(start))!!
-        val photo = jdbc.queryForObject("""INSERT INTO team_attendance_photos(upload_id,generation_id,session_id,team_id,uploader_membership_id,image_key,object_version_id,content_type,size_bytes,checksum_sha256,uploaded_at,submitted_at)
-            VALUES (?,?,?,?,?,?,'test-version','image/png',1,?,?,?) RETURNING id""", Long::class.java, upload, generation, session, team, membership, key, "a".repeat(64), Timestamp.from(start), Timestamp.from(start))!!
-        jdbc.update("INSERT INTO team_attendance_photo_members(photo_id,membership_id,user_name,selected) VALUES (?,?,'조퇴회원',TRUE)", photo, membership)
-        return photo
-    }
     override fun close() {
         jdbc.update("DELETE FROM attendance_event_log WHERE session_id=?", session)
-        jdbc.update("DELETE FROM team_attendance_photo_members WHERE photo_id IN (SELECT id FROM team_attendance_photos WHERE session_id=?)", session)
-        jdbc.update("DELETE FROM team_attendance_photos WHERE session_id=?", session)
-        jdbc.update("DELETE FROM team_attendance_photo_uploads WHERE session_id=?", session)
         jdbc.update("DELETE FROM attendance_record_histories WHERE attendance_record_id IN (SELECT id FROM attendance_records WHERE session_id=?)", session)
         jdbc.update("DELETE FROM attendance_records WHERE session_id=?", session)
-        jdbc.update("DELETE FROM attendance_report_submissions WHERE session_id=?", session)
         jdbc.update("DELETE FROM sessions WHERE id=?", session)
         jdbc.update("DELETE FROM memberships WHERE id=?", membership)
-        jdbc.update("DELETE FROM teams WHERE generation_id=?", generation)
         jdbc.update("DELETE FROM members WHERE id=?", member)
         jdbc.update("DELETE FROM auth_sessions WHERE user_id=?", user)
         jdbc.update("DELETE FROM users WHERE id=?", user)

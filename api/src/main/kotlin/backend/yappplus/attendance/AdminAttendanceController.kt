@@ -38,7 +38,7 @@ import java.time.Instant
 data class AdminAttendanceListResponse(val items: List<AdminAttendanceRow>, val nextCursor: Long?)
 data class OverrideAttendanceRequest(
     @field:Schema(description = "운영진 최종 상태 전체. 지각 LATE와 조퇴 EARLY_LEAVE만 함께 선택할 수 있다.")
-    val statuses: List<StaffAttendanceSelection>? = null,
+    val statuses: List<StaffAttendanceSelection?>? = null,
     @field:Schema(description = "단일 상태 호환 입력. statuses와 함께 보내지 않는다.", deprecated = true)
     val status: StaffAttendanceSelection? = null,
     val reason: String? = null,
@@ -79,8 +79,8 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) {
         require((request.status == null) != (request.statuses == null)) { "Send exactly one of statuses or status." }
         val selection = request.statuses ?: listOf(requireNotNull(request.status))
-        require(selection.isNotEmpty() && selection.distinct().size == selection.size) { "Select non-duplicate statuses." }
-        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), selection.toSet(), request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))
+        require(selection.isNotEmpty() && null !in selection && selection.distinct().size == selection.size) { "Select non-duplicate statuses." }
+        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), selection.filterNotNull().toSet(), request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))
     }
 
     @PatchMapping("/{membershipId}/badge")

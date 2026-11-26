@@ -88,7 +88,6 @@ internal class PostgresAdminAttendanceDetailAdapter(
                 val types = (rs.getArray("report_types").array as Array<*>).map { type -> normalizeReportType(type as String) }
                 AttendanceDetailLatestReport(it, rs.getString("reason"), rs.getTimestamp("submitted_at").toInstant(), types)
             },
-            rawAttendanceStatus = rs.getString("presence_status")?.let(AttendancePresenceStatus::valueOf),
             rawAttendanceStatus = rawStatus,
             selectedStatuses = selection?.statuses.orEmpty(),
             effectiveStatus = selection?.let {

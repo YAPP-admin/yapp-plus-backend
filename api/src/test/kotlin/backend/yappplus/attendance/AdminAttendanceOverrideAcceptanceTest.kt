@@ -73,6 +73,31 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
             }
         }
     }
+    given("복수 정정 중 지각 시간이 세 시간을 넘기면") {
+        then("유효한 결석 보고로 확정 결석 한 건과 감점 한 건만 저장한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                val now = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
+                val start = now.minusSeconds(4 * 3600)
+                jdbc.update("UPDATE sessions SET starts_at=?,ends_at=?,attendance_closed_at=NULL WHERE id=?",
+                    Timestamp.from(start), Timestamp.from(now.plusSeconds(3600)), f.session)
+                jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES (?,?,?,'ABSENT','사전 보고',?)",
+                    f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(48 * 3600)))
+                mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                    .contentType("application/json").content("""{"statuses":["LATE","EARLY_LEAVE"]}"""))
+                    .andExpect(status().isOk)
+                mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].effectiveStatus").value("ABSENT"))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-12))
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe -12
+                mvc.perform(get("/api/admin/generations/${f.generation}/memberships/${f.membership}/attendance-statistics")
+                    .header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.deductions.length()").value(1))
+                    .andExpect(jsonPath("$.deductions[0].status").value("ABSENT"))
+            }
+        }
+    }
     given("출석 마감과 운영진 정정이 동시에 들어오면") {
         then("세션 잠금 순서대로 한 번 확정하며 마감 뒤 저장은 불가능하다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->

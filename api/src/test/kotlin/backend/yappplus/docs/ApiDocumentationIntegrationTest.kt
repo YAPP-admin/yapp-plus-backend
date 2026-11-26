@@ -1174,7 +1174,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("STAFF 정정의 복수 선택 및 마감 이후 거절을 OpenAPI에 명시한다") {
         val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
-        check(request.path("properties").path("statuses").path("type").asText() == "array")
+        check(request.path("properties").path("statuses").has("items"))
         listOf("checkedInAt", "earlyLeaveAt").forEach { name ->
             check(name !in request.path("required").map { it.asText() })
             check(request.path("properties").path(name).path("description").asText().contains("선택"))

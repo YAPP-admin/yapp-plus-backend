@@ -1,7 +1,6 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.StaffAttendanceSelection
-import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
 import backend.yappplus.staff.StaffId
