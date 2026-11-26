@@ -40,6 +40,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     private val responseMapper: tools.jackson.databind.ObjectMapper,
 ) : FunSpec({
     val objectMapper = JsonMapper.builder().build()
+    test("과제 공지 생성 직군은 ALL을 제공하며 기본 전체 선택은 필수가 아니다") {
+        val document = responseMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        val positions = schemas.path("PostAudienceRequest").path("properties").path("positions")
+        val items = positions.path("items")
+        val values = if (items.has("$" + "ref")) schemas.path(items.path("$" + "ref").asText().substringAfterLast('/')).path("enum") else items.path("enum")
+        org.junit.jupiter.api.Assertions.assertEquals(
+            setOf("ALL", "PM", "DESIGN", "ANDROID", "IOS", "WEB", "MOBILE", "SERVER", "AI_NATIVE"), values.iterator().asSequence().map { it.asText() }.toSet(),
+        )
+        org.junit.jupiter.api.Assertions.assertFalse(schemas.path("PostAudienceRequest").path("required").iterator().asSequence().any { it.asText() == "positions" })
+        org.junit.jupiter.api.Assertions.assertTrue(positions.path("description").asText().contains("빈 배열"))
+    }
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",
