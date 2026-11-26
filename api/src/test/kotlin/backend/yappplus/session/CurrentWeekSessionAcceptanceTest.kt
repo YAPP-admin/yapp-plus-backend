@@ -125,6 +125,21 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("전날 시작해 오늘도 진행 중인 세션") {
+        then("홈에 그 세션과 서로 다른 시작일·종료일을 표시한다") {
+            rollback {
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ? WHERE id = ?",
+                    Timestamp.from(Instant.parse("2026-10-23T14:00:00Z")), currentSessionId)
+                mockMvc.perform(get("/api/sessions/current-week")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                    .andExpect(jsonPath("$.session.date").value("2026-10-23"))
+                    .andExpect(jsonPath("$.session.endDate").value("2026-10-24"))
+            }
+        }
+    }
+
     given("현재 PLAYER의 세션별 체크인 기록") {
         fun membership(): Long = jdbcTemplate.queryForObject(
             "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE u.oidc_subject = 'current-player' AND m.generation_id = ?",

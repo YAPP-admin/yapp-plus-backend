@@ -93,6 +93,30 @@ internal class SessionLocationAcceptanceTest @Autowired constructor(
             }
         }
 
+        then("팀 세션을 다음 날까지 등록하고 종료 날짜를 수정·조회한다") {
+            val body = """{"name":"숙박 세션","startDate":"2090-11-05","endDate":"2090-11-06","startTime":"19:00","endTime":"09:00","type":"TEAM"}"""
+            val result = mockMvc.perform(post(base).header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated).andReturn()
+            val id = objectMapper.readTree(result.response.contentAsString)["sessionId"].asLong()
+            val url = "$base/$id"
+            mockMvc.perform(put(url).header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("09:00", "10:00")))
+                .andExpect(status().isNoContent)
+            val list = mockMvc.perform(get(base).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk).andReturn()
+            val item = objectMapper.readTree(list.response.contentAsString)["sessions"].first { it["sessionId"].asLong() == id }
+            item["startDate"].asText() shouldBe "2090-11-05"
+            item["endDate"].asText() shouldBe "2090-11-06"
+            jdbcTemplate.queryForObject("SELECT ends_at FROM sessions WHERE id = ?", java.sql.Timestamp::class.java, id)?.toInstant() shouldBe
+                Instant.parse("2090-11-06T01:00:00Z")
+            listOf(body.replace("2090-11-06", "2090-11-05"), body.replace("\"endDate\":\"2090-11-06\",", "")).forEach { invalid ->
+                mockMvc.perform(put(url).header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                    .contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_SESSION_REQUEST"))
+            }
+        }
+
         then("REGULAR의 누락·범위 밖 좌표와 TEAM 장소 입력을 400으로 거절한다") {
             val regular = """{"name":"잘못된 세션","location":"장소명","roadAddress":"주소","latitude":90.000000001,"longitude":127,"date":"2090-10-19","startTime":"14:00","endTime":"18:00","type":"REGULAR"}"""
             listOf(regular, regular.replace("90.000000001", "37").replace("\"longitude\":127,", ""),
