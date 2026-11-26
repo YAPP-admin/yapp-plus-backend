@@ -60,9 +60,9 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             """
             SELECT m.id membership_id, s.id session_id, s.name session_name, s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
                    ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'ABSENT') AS absent_report_at
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'ABSENT') AS absent_report_at
             FROM memberships m JOIN sessions s ON s.generation_id = m.generation_id
             LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = m.id
             WHERE m.id IN ($placeholders) AND s.generation_id = ? AND s.deleted_at IS NULL AND s.attendance_closed_at IS NOT NULL
@@ -145,9 +145,9 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             """
             SELECT s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
                    ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'ABSENT') AS absent_report_at
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
+                   (SELECT max(x.submitted_at) FROM active_attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'ABSENT') AS absent_report_at
             FROM sessions s
             LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = ?
             WHERE s.generation_id = ? AND s.deleted_at IS NULL AND s.attendance_closed_at IS NOT NULL

@@ -35,7 +35,7 @@ internal class PostgresAttendanceReportQueryAdapter(
             { rs, _ -> rs.getLong(1) }, selection.generationId.value, userId.value,
         ).singleOrNull() ?: throw AttendanceReportNotEligibleException()
         jdbc.query(
-            """SELECT report_type, reason FROM attendance_report_submissions
+            """SELECT report_type, reason FROM active_attendance_report_submissions
                WHERE generation_id = ? AND session_id = ? AND membership_id = ?
                ORDER BY submitted_at DESC, id DESC LIMIT 1""",
             { rs, _ ->

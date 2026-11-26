@@ -17,9 +17,12 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.DayOfWeek
 import java.time.Instant
@@ -40,6 +43,7 @@ internal class AttendanceReportReasonAcceptanceTest @Autowired constructor(
     private val jdbc: JdbcTemplate,
     private val users: UserPort,
     private val sessions: SessionPort,
+    private val transactions: PlatformTransactionManager,
 ) : BehaviorSpec({
     var user = 0L
     var membership = 0L
@@ -56,8 +60,6 @@ internal class AttendanceReportReasonAcceptanceTest @Autowired constructor(
         membership = jdbc.queryForObject("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,joined_at,status_changed_at) SELECT user_id,id,?,'PLAYER','PLAYER',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM members WHERE user_id=? RETURNING id", Long::class.java, generation,user)!!
         session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES(?,'보고 대상','TEAM',?,?) RETURNING id", Long::class.java, generation,Timestamp.from(starts),Timestamp.from(starts.plusSeconds(10800)))!!
         token = sessions.issue(user, Instant.now()).accessToken
-        // Historical nullable reasons remain readable; the new public request does not rewrite them.
-        jdbc.update("INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at) VALUES(?,?,?,'LATE',NULL,CURRENT_TIMESTAMP)",generation,session,membership)
     }
     afterSpec {
         jdbc.update("DELETE FROM attendance_event_log WHERE membership_id=?",membership)
@@ -70,16 +72,41 @@ internal class AttendanceReportReasonAcceptanceTest @Autowired constructor(
         jdbc.update("DELETE FROM generations WHERE id=?",generation)
     }
     given("시작 전 PLAYER의 지각·조퇴·결석 사전 보고") {
-        then("2·30자와 30 이모지 및 앞뒤 공백을 원문 그대로 저장하고 기존 null 이력은 보존한다") {
+        then("2·30자와 30 이모지 및 앞뒤 공백을 원문 그대로 저장한다") {
             listOf("LATE","EARLY_LEAVE","ABSENT").forEach { type ->
                 listOf("사유","가".repeat(30),"😀".repeat(30)," 사유 ").forEach { reason ->
-                    mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION,"Bearer $token")
-                        .contentType("application/json").content("""{"type":"$type","reason":"$reason"}"""))
-                        .andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
-                    jdbc.queryForObject("SELECT reason FROM attendance_report_submissions WHERE membership_id=? ORDER BY id DESC LIMIT 1",String::class.java,membership) shouldBe reason
+                    TransactionTemplate(transactions).executeWithoutResult { tx ->
+                        tx.setRollbackOnly()
+                        mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                            .contentType("application/json").content("""{"type":"$type","reason":"$reason"}"""))
+                            .andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
+                        jdbc.queryForObject(
+                            "SELECT reason FROM active_attendance_report_submissions WHERE membership_id=?",
+                            String::class.java, membership,
+                        ) shouldBe reason
+                    }
                 }
             }
-            jdbc.queryForObject("SELECT count(*) FROM attendance_report_submissions WHERE membership_id=? AND reason IS NULL",Int::class.java,membership) shouldBe 1
+        }
+        then("기존 null 사유는 조회할 수 있고 새 등록이 원본을 수정하지 않는다") {
+            TransactionTemplate(transactions).executeWithoutResult { tx ->
+                tx.setRollbackOnly()
+                jdbc.update(
+                    """INSERT INTO attendance_report_submissions(generation_id,session_id,membership_id,report_type,reason,submitted_at)
+                       VALUES(?,?,?,'LATE',NULL,CURRENT_TIMESTAMP)""",
+                    generation, session, membership,
+                )
+                mvc.perform(get("/api/attendance-reports/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.type").value("LATE"))
+                    .andExpect(jsonPath("$.reason").value(null as Any?))
+                mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                    .contentType("application/json").content("""{"type":"LATE","reason":"사유"}"""))
+                    .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_ALREADY_EXISTS"))
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM attendance_report_submissions WHERE membership_id=? AND reason IS NULL",
+                    Int::class.java, membership,
+                ) shouldBe 1
+            }
         }
         then("누락·null·비문자열·범위·저장 불가 Unicode는 400이며 DB에 추가하지 않는다") {
             val before = jdbc.queryForObject("SELECT count(*) FROM attendance_report_submissions WHERE membership_id=?",Int::class.java,membership)

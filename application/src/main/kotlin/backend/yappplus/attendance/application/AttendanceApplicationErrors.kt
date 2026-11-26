@@ -54,3 +54,5 @@ class AttendanceReportSessionChangedException : AttendanceApplicationException("
 class AttendanceReportNotEligibleException : AttendanceApplicationException("Only PLAYER memberships can submit attendance reports.")
 class AttendanceReportBlockedByCodeAuthenticationException : AttendanceApplicationException("A successful attendance code authentication already exists.")
 class AttendanceReportWindowClosedException : AttendanceApplicationException("Attendance reports are outside the allowed time window.")
+
+class AttendanceReportAlreadyExistsException : AttendanceApplicationException("An active report already exists for this session.")

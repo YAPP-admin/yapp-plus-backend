@@ -87,6 +87,14 @@ internal class AttendanceReportControllerTest @Autowired constructor(
             .andExpect(jsonPath("$.submittedAt").value("2026-11-21T04:59:59Z"))
     }
 
+    test("지각과 조퇴를 공통 사유로 전달하고 등록 식별자를 반환한다") {
+        mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token")
+            .contentType(MediaType.APPLICATION_JSON).content("""{"types":["LATE","EARLY_LEAVE"],"reason":"공통 사유"}"""))
+            .andExpect(status().isOk).andExpect(jsonPath("$.reportId").value(128))
+        check(useCase.commands.single().selection.types == setOf(AttendanceReportType.LATE, AttendanceReportType.EARLY_LEAVE))
+        check(useCase.commands.single().selection.reason.value == "공통 사유")
+    }
+
     test("인증 없는 보고 요청은 401로 차단한다") {
         mvc.perform(post("/api/attendance-reports").contentType(MediaType.APPLICATION_JSON).content("""{"type":"LATE"}"""))
             .andExpect(status().isUnauthorized)
@@ -94,6 +102,12 @@ internal class AttendanceReportControllerTest @Autowired constructor(
     }
     test("누락·null·공백·길이·타입 오류는 원문 없는 고정 400이며 유스케이스를 호출하지 않는다") {
         val invalid = listOf(
+            """{"types":[],"reason":"사유"}""",
+            """{"types":["LATE","LATE"],"reason":"사유"}""",
+            """{"types":["LATE","ABSENT"],"reason":"사유"}""",
+            """{"types":["EARLY_LEAVE","ABSENT"],"reason":"사유"}""",
+            """{"types":[3],"reason":"사유"}""",
+            """{"types":["LATE"],"type":"LATE","reason":"사유"}""",
             """{"type":"LATE"}""", """{"type":"LATE","reason":null}""",
             """{"type":"LATE","reason":""}""", """{"type":"LATE","reason":"가"}""",
             """{"type":"LATE","reason":"  "}""", """{"type":"LATE","reason":"${"가".repeat(31)}"}""",
@@ -116,7 +130,7 @@ internal class AttendanceReportControllerTest @Autowired constructor(
             mvc.perform(post("/api/attendance-reports").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token")
                 .contentType(MediaType.APPLICATION_JSON).content("""{"type":"LATE","reason":"$reason"}"""))
                 .andExpect(status().isOk)
-            check(useCase.commands.last().reason == reason)
+            check(useCase.commands.last().selection.reason.value == reason)
         }
     }
 
@@ -137,7 +151,7 @@ internal class MutableReportUseCase : SubmitAttendanceReportUseCase {
     override fun submitAttendanceReport(command: SubmitAttendanceReportCommand): AttendanceReportSubmitted {
         commands += command
         failure?.let { throw it }
-        return AttendanceReportSubmitted(SessionId(42), Instant.parse("2026-11-21T04:59:59Z"))
+        return AttendanceReportSubmitted(SessionId(42), Instant.parse("2026-11-21T04:59:59Z"), 128)
     }
 }
 
