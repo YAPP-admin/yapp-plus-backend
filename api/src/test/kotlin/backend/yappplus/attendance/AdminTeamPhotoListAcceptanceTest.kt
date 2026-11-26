@@ -83,12 +83,12 @@ internal class AdminTeamPhotoListAcceptanceTest @Autowired constructor(
                     .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("TEAM_PHOTO_STORAGE_FAILED"))
                 storage.fail = false
                 // A real missing relation exercises adapter error translation, not an application mock.
-                jdbc.execute("ALTER TABLE attendance_report_submissions RENAME TO photo_list_reports_temporarily_hidden")
+                jdbc.execute("ALTER VIEW active_attendance_report_submissions RENAME TO photo_list_reports_temporarily_hidden")
                 try {
                     mvc.perform(get(path).header("Authorization", "Bearer $token"))
                         .andExpect(status().isServiceUnavailable).andExpect(jsonPath("$.code").value("ATTENDANCE_UNAVAILABLE"))
                         .andExpect(jsonPath("$.message").value("Attendance persistence operation failed."))
-                } finally { jdbc.execute("ALTER TABLE photo_list_reports_temporarily_hidden RENAME TO attendance_report_submissions") }
+                } finally { jdbc.execute("ALTER VIEW photo_list_reports_temporarily_hidden RENAME TO active_attendance_report_submissions") }
                 mvc.perform(get(path).header("Authorization", "Bearer $token")).andExpect(status().isOk)
                 jdbc.update("UPDATE team_attendance_photos SET uploaded_at=clock_timestamp()-INTERVAL '7 months' WHERE session_id=?", f.session)
                 val before = storage.calls
