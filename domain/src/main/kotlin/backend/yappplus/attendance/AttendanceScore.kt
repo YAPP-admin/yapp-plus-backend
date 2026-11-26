@@ -25,6 +25,7 @@ data class AttendanceScoreInput(
     val staffOverrideStatus: AttendancePresenceStatus? = null,
     val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
     val explicitStaffOverride: StaffAttendanceOverride? = null,
+    val normalPresentFromAutoPhoto: Boolean = false,
 ) {
     init {
         require(endsAt.isAfter(startsAt)) { "Session end must be after start." }
@@ -67,6 +68,7 @@ object AttendanceScore {
         if (input.staffOverrideStatus != null && input.staffOverridePolicyVersion == AttendanceScorePolicyVersion.STAFF_SELECTED_STATUS) {
             return evaluateSelectedStaffStatus(input)
         }
+        if (input.staffOverrideStatus == null && normalAttendanceFromAutoPhoto(input)) return evaluated(0, 1, 0, 0, 0)
         val status = input.staffOverrideStatus ?: input.status
         if (status == AttendancePresenceStatus.EXCUSED_ABSENCE) return evaluated(0, 1, 0, 0, 0)
         if (status == AttendancePresenceStatus.ABSENT || (input.closed && status == AttendancePresenceStatus.UNDECIDED)) {
@@ -186,6 +188,7 @@ object AttendanceScore {
                 AttendancePresenceStatus.EXCUSED_ABSENCE -> AttendanceDisplayStatus.EXCUSED_ABSENCE
             }
         }
+        if (normalAttendanceFromAutoPhoto(input)) return AttendanceDisplayStatus.PRESENT
         if (input.status == AttendancePresenceStatus.EXCUSED_ABSENCE) return AttendanceDisplayStatus.EXCUSED_ABSENCE
         if (input.status == AttendancePresenceStatus.ABSENT || (input.closed && input.status == AttendancePresenceStatus.UNDECIDED)) return AttendanceDisplayStatus.ABSENT
         if (input.status == AttendancePresenceStatus.UNDECIDED) return AttendanceDisplayStatus.UNDECIDED
@@ -201,6 +204,9 @@ object AttendanceScore {
             else -> AttendanceDisplayStatus.PRESENT
         }
     }
+
+    private fun normalAttendanceFromAutoPhoto(input: AttendanceScoreInput): Boolean =
+        input.normalPresentFromAutoPhoto && input.status == AttendancePresenceStatus.PRESENT
 
     private fun absence(input: AttendanceScoreInput): Int =
         if (input.reports.absent?.let { !it.isAfter(input.startsAt.minus(Duration.ofHours(48))) } == true) -12 else -20

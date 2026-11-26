@@ -63,6 +63,7 @@ data class AdminAttendanceDetailEventResponse(
     val actorStaffId: Long?,
     val previousSelectedStatuses: Set<StaffAttendanceSelection>,
     val nextSelectedStatuses: Set<StaffAttendanceSelection>,
+    val automaticPhotoDecision: Boolean,
 )
 data class AdminAttendanceDetailResponse(
     val summary: AdminAttendanceDetailSummaryResponse,
@@ -117,5 +118,5 @@ private fun AttendanceDetailSummary.toResponse() = AdminAttendanceDetailSummaryR
 )
 private fun AttendanceDetailEvent.toResponse() = AdminAttendanceDetailEventResponse(
     eventId, type, occurredAt, legacy, reportType?.let(AttendanceReportRequestType::valueOf), reason, checkedInAt, earlyLeaveAt,
-    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId, previousSelectedStatuses, nextSelectedStatuses,
+    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId, previousSelectedStatuses, nextSelectedStatuses, automaticPhotoDecision,
 )

@@ -59,7 +59,7 @@ internal class PostgresAdminAttendanceDetailAdapter(
             val rows = jdbc.query(
                 """SELECT e.id,e.event_type,e.occurred_at,e.legacy,e.actor_staff_id,e.previous_status,e.next_status,
                           e.checked_in_at,e.early_leave_at,e.badge_distributed,e.photo_id,e.photo_decision,
-                          e.photo_selected,e.applied,r.report_type,r.reason AS report_reason,
+                          e.photo_selected,e.applied,e.automatic_photo_decision,r.report_type,r.reason AS report_reason,
                           h.change_reason,h.previous_staff_selected_statuses,h.next_staff_selected_statuses,p.decision_reason
                    FROM attendance_event_log e
                    LEFT JOIN attendance_report_submissions r ON r.id=e.report_submission_id
@@ -122,6 +122,7 @@ internal class PostgresAdminAttendanceDetailAdapter(
             applied = rs.getBoolean("applied").takeUnless { rs.wasNull() }, actorStaffId = actorId,
             previousSelectedStatuses = decodeStaffSelection(rs.getString("previous_staff_selected_statuses")),
             nextSelectedStatuses = decodeStaffSelection(rs.getString("next_staff_selected_statuses")),
+            automaticPhotoDecision = rs.getBoolean("automatic_photo_decision"),
         )
     }
 

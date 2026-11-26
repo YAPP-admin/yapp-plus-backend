@@ -60,20 +60,26 @@ internal class PostgresAttendanceEventAdapter(private val jdbc: JdbcTemplate) : 
         )
     }
 
-    fun photoDecision(photoId: Long) {
+    fun photoDecision(photoId: Long, appliedMemberships: Set<Long>? = null) {
+        val affected = appliedMemberships?.toList().orEmpty()
+        val predicate = when {
+            appliedMemberships == null -> "p.status = 'APPROVED' AND ar.id IS NOT NULL AND ar.staff_override_status IS NULL"
+            affected.isEmpty() -> "FALSE"
+            else -> "pm.membership_id IN (${affected.joinToString(",") { "?" }})"
+        }
         try {
             jdbc.update(
                 """INSERT INTO attendance_event_log(generation_id,session_id,membership_id,event_type,occurred_at,
-                       photo_id,actor_staff_id,photo_decision,photo_selected,applied,next_status)
+                       photo_id,actor_staff_id,photo_decision,photo_selected,applied,next_status,automatic_photo_decision)
                    SELECT p.generation_id,p.session_id,pm.membership_id,'TEAM_PHOTO_DECISION',p.decision_at,
-                          p.id,p.decision_by_staff_id,p.status,pm.selected,
-                          CASE WHEN p.status='APPROVED' THEN ar.id IS NOT NULL AND ar.staff_override_status IS NULL ELSE FALSE END,
-                          CASE WHEN p.status='APPROVED' AND ar.id IS NOT NULL AND ar.staff_override_status IS NULL
-                               THEN CASE WHEN pm.selected THEN 'PRESENT' ELSE 'ABSENT' END ELSE NULL END
+                          p.id,p.decision_by_staff_id,p.status,pm.selected,result.applied,
+                          CASE WHEN result.applied THEN CASE WHEN pm.selected THEN 'PRESENT' ELSE 'ABSENT' END ELSE NULL END,
+                          p.automatically_approved
                    FROM team_attendance_photos p
                    JOIN team_attendance_photo_members pm ON pm.photo_id=p.id
                    LEFT JOIN attendance_records ar ON ar.session_id=p.session_id AND ar.membership_id=pm.membership_id
-                   WHERE p.id=? AND p.status IN ('APPROVED','REJECTED')""", photoId,
+                   CROSS JOIN LATERAL (SELECT ($predicate) AS applied) result
+                   WHERE p.id=? AND p.status IN ('APPROVED','REJECTED')""", *affected.toTypedArray(), photoId,
             )
         } catch (e: DataAccessException) { throw AttendancePersistenceException(e) }
     }

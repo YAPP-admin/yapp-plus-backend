@@ -53,6 +53,7 @@ data class AttendanceDetailEvent(
     val actorStaffId: Long? = null,
     val previousSelectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
     val nextSelectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
+    val automaticPhotoDecision: Boolean = false,
 )
 
 data class AttendanceDetailCursor(val occurredAt: Instant, val eventId: Long)

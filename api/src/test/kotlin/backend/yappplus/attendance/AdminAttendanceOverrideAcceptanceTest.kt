@@ -222,6 +222,22 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                 f.assertSummaries(mvc, 100)
             }
         }
+        then("수동 마감도 판단 대기 사진을 승인하고 늦은 사진의 원본 시각과 정상 출석 0점을 남긴다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL WHERE id=?", f.session)
+                val photo = f.photo()
+                val submittedAt = Timestamp.from(f.start.plusSeconds(1800))
+                jdbc.update("UPDATE team_attendance_photos SET submitted_at=? WHERE id=?", submittedAt, photo)
+                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                f.delta() shouldBe 0
+                jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe submittedAt
+                f.assertSummaries(mvc, 100)
+                mvc.perform(get(f.path).header("Authorization", "Bearer ${f.token}"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].automaticPhotoDecision").value(true))
+                    .andExpect(jsonPath("$.items[0].actorStaffId").value(null as Any?))
+            }
+        }
         then("빈 선택은 자동 출석 상태와 원래 체크인·조퇴 시각을 복원한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
                 jdbc.update("UPDATE sessions SET attendance_closed_at=NULL WHERE id=?", f.session)

@@ -73,12 +73,11 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
         val submit = TeamPhotoSubmitCommand(session, UserId(users.first()), key, setOf(members.first()))
         val inspected = TeamPhotoInspect("image/png", 100, "checksum", "version-1", Instant.now())
 
-        `when`("사진을 제출하고 운영진이 판단하기 전 마감을 시도하면") {
+        `when`("사진을 제출하고 운영진 승인으로 출석을 적용하면") {
             val pending = photos.submit(submit, inspected)
-            then("전체 팀원 기록을 만들고 미판단 마감을 거절한다") {
+            then("판단 대기 사진과 전체 팀원 기록이 저장된다") {
                 pending.status shouldBe "PENDING"
                 jdbc.queryForObject("SELECT COUNT(*) FROM attendance_records WHERE session_id = ?", Long::class.java, session) shouldBe 2L
-                shouldThrow<TeamPhotoPendingException> { attendance.close(GenerationId(generation), session, staff) }
             }
             then("운영진 승인 시 선택한 팀원만 제출 시각으로 출석 처리한다") {
                 val service = TeamAttendancePhotoService(photos, UnusedTeamPhotoStorage(), transactionRunner, Clock.systemUTC())

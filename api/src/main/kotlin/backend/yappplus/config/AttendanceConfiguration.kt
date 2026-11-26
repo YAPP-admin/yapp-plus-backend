@@ -9,6 +9,8 @@ import backend.yappplus.attendance.application.AttendanceReportCommandService
 import backend.yappplus.attendance.application.AttendanceReportQueryPort
 import backend.yappplus.attendance.application.AttendanceReportQueryService
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
+import backend.yappplus.attendance.application.AttendanceAutoClosePort
+import backend.yappplus.attendance.application.AttendanceAutoCloseService
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.TeamAttendancePhotoService
@@ -55,6 +57,9 @@ class AttendanceConfiguration {
     @Bean
     fun attendanceReportQueryService(port: AttendanceReportQueryPort): AttendanceReportQueryService =
         AttendanceReportQueryService(port)
+
+    @Bean
+    fun attendanceAutoCloseService(port: AttendanceAutoClosePort): AttendanceAutoCloseService = AttendanceAutoCloseService(port)
 
     @Bean
     fun adminAttendanceService(port: AdminAttendancePort): AdminAttendanceService = AdminAttendanceService(port)

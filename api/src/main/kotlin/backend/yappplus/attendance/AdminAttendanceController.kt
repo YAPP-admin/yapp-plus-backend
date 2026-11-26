@@ -4,7 +4,6 @@ import backend.yappplus.attendance.application.ClosedAttendanceCorrectionExcepti
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
-import backend.yappplus.attendance.application.TeamPhotoPendingException
 import backend.yappplus.attendance.application.AttendancePersistenceException
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
@@ -99,6 +98,7 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     fun badge(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: BadgeRequest) =
         service.toggleBadge(GenerationId(generationId), sessionId, MembershipId(membershipId), request.enabled, StaffId(actor))
 
+    @Operation(summary = "세션 출석 마감", description = "판단 대기 TEAM 사진을 자동 승인하며 선택된 참여자는 정상 출석으로 확정한다. 거부된 사진은 바꾸지 않고 운영진 수동 정정이 우선한다.")
     @PostMapping("/close")
     fun close(@PathVariable generationId: Long, @PathVariable sessionId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long) = service.close(GenerationId(generationId), sessionId, StaffId(actor))
 
@@ -108,10 +108,6 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     @ExceptionHandler(AttendanceSessionNotFoundException::class)
     fun sessionNotFound(exception: AttendanceSessionNotFoundException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("ATTENDANCE_SESSION_NOT_FOUND", exception.message))
-
-    @ExceptionHandler(TeamPhotoPendingException::class)
-    fun teamPhotoPending(exception: TeamPhotoPendingException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse("TEAM_ATTENDANCE_PENDING", exception.message))
 
     @ExceptionHandler(ClosedAttendanceCorrectionException::class)
     fun closed(exception: ClosedAttendanceCorrectionException): ResponseEntity<ErrorResponse> =
