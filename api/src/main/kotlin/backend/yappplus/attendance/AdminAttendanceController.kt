@@ -12,6 +12,9 @@ import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.attendance.AttendancePresenceStatus
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
@@ -34,13 +37,29 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
+import tools.jackson.databind.JsonNode
 
 data class AdminAttendanceListResponse(val items: List<AdminAttendanceRow>, val nextCursor: Long?)
+enum class AdminAttendanceSelectionRequest {
+    UNDECIDED, PRESENT, LATE, EARLY_LEAVE, ABSENT, EXCUSED_ABSENCE;
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun fromJson(value: JsonNode): AdminAttendanceSelectionRequest {
+            require(value.isString) { "Attendance status must be a string." }
+            return valueOf(value.stringValue())
+        }
+    }
+}
+
 data class OverrideAttendanceRequest(
     @field:Schema(description = "운영진 최종 상태 전체. 지각 LATE와 조퇴 EARLY_LEAVE만 함께 선택할 수 있다.")
-    val statuses: List<StaffAttendanceSelection?>? = null,
+    @field:JsonSetter(nulls = Nulls.FAIL, contentNulls = Nulls.FAIL)
+    val statuses: List<AdminAttendanceSelectionRequest>? = null,
     @field:Schema(description = "단일 상태 호환 입력. statuses와 함께 보내지 않는다.", deprecated = true)
-    val status: StaffAttendanceSelection? = null,
+    @field:JsonSetter(nulls = Nulls.FAIL)
+    val status: AdminAttendanceSelectionRequest? = null,
     val reason: String? = null,
     @field:Schema(description = "선택 입력 실제 도착 시각. null 또는 생략은 기존 시각을 유지하며, 시각 없이 상태만 정정할 수 있다. 서버가 시각을 합성하지 않는다.", nullable = true)
     val checkedInAt: Instant? = null,
@@ -82,8 +101,8 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) {
         require((request.status == null) != (request.statuses == null)) { "Send exactly one of statuses or status." }
         val selection = request.statuses ?: listOf(requireNotNull(request.status))
-        require(selection.isNotEmpty() && null !in selection && selection.distinct().size == selection.size) { "Select non-duplicate statuses." }
-        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), selection.filterNotNull().toSet(), request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))
+        require(selection.isNotEmpty() && selection.distinct().size == selection.size) { "Select non-duplicate statuses." }
+        service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), selection.map { StaffAttendanceSelection.valueOf(it.name) }.toSet(), request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))
     }
 
     @PatchMapping("/{membershipId}/badge")

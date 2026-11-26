@@ -173,7 +173,9 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                 listOf("""{"status":"PRESENT","checkedInAt":"${f.end}"}""",
                     """{"status":"EARLY_LEAVE","earlyLeaveAt":"${f.start}"}""",
                     """{"status":"EARLY_LEAVE_ONE_HOUR","checkedInAt":"${f.start.plusSeconds(60)}","earlyLeaveAt":"${f.start.plusSeconds(30)}"}""",
-                    """{"status":"EXCUSED_ABSENCE"}""", """{"statuses":["LATE","ABSENT"]}""", """{"statuses":["LATE","LATE"]}""", """{"statuses":[]}""").forEach { body ->
+                    """{"status":"EXCUSED_ABSENCE"}""", """{"statuses":["LATE","ABSENT"]}""", """{"statuses":["LATE","LATE"]}""", """{"statuses":[]}""",
+                    """{"statuses":[0]}""", """{"status":0}""", """{"statuses":[null]}""",
+                    """{"statuses":["PRESENT"],"status":null}""", """{"statuses":null,"status":"PRESENT"}""").forEach { body ->
                     mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content(body))
                         .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REQUEST"))
                 }
