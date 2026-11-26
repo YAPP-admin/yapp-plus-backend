@@ -120,14 +120,18 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
     )
 
     given("승인된 현재 기수 PLAYER의 홈 선택 세션 보고 조회") {
-        then("보고가 없으면 두 키를 생략하지 않고 null로 반환하며 저장 상태를 바꾸지 않는다") {
+        then("보고가 없으면 전체 키를 생략하지 않고 null 및 빈 배열로 반환한다") {
             isolated {
                 val before = snapshot()
                 query().andExpect(status().isOk).andExpect(content().json("""{"type":null,"reason":null}"""))
                 val body = json.readTree(query().andReturn().response.contentAsString)
                 body.has("type") shouldBe true
                 body.has("reason") shouldBe true
-                body.size() shouldBe 2
+                body.size() shouldBe 5
+                body.path("reportId").isNull shouldBe true
+                body.path("submittedAt").isNull shouldBe true
+                body.path("types").isArray shouldBe true
+                body.path("types").size() shouldBe 0
                 snapshot() shouldBe before
             }
         }
@@ -313,8 +317,9 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
         then("홈이 다른 세션을 가리켜도 보고 ID에 연결된 원래 세션에서 수정한다") {
             isolated {
                 val reportId = register().path("reportId").asLong()
-                jdbc.update("UPDATE sessions SET starts_at=(SELECT starts_at-interval '1 hour' FROM sessions WHERE id=?), ends_at=(SELECT ends_at-interval '1 hour' FROM sessions WHERE id=?) WHERE id=?",
-                    session, session, nextSession)
+                val today = LocalDate.now(zone).atStartOfDay(zone).toInstant()
+                jdbc.update("UPDATE sessions SET starts_at=?,ends_at=? WHERE id=?",
+                    Timestamp.from(today), Timestamp.from(today.plusSeconds(3600)), nextSession)
                 query().andExpect(status().isOk).andExpect(jsonPath("$.types.length()").value(0))
                 edit(reportId, lateOnly).andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
                 query().andExpect(status().isOk).andExpect(jsonPath("$.types.length()").value(0))
