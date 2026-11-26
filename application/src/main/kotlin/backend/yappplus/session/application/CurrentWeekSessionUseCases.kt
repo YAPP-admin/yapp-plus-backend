@@ -132,7 +132,7 @@ class CurrentWeekSessionService(
         staffOverrideStatus in setOf(AttendancePresenceStatus.ABSENT, AttendancePresenceStatus.EXCUSED_ABSENCE) -> CurrentWeekAttendanceStatus.NOT_OPEN
         checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
         session.type == SessionType.TEAM && pendingTeamApproval -> CurrentWeekAttendanceStatus.PENDING_APPROVAL
-        AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, now) ->
+        session.attendanceClosedAt == null && AttendanceVerificationWindow.isOpen(session.type, session.startsAt, session.endsAt, now) ->
             CurrentWeekAttendanceStatus.AVAILABLE
         else -> CurrentWeekAttendanceStatus.NOT_OPEN
     }

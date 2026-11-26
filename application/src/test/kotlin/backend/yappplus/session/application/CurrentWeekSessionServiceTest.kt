@@ -121,13 +121,14 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
         }
     }
 
-    given("TEAM 세션도 공통 출석 시간창을 표시할 때") {
+    given("TEAM 세션의 시작 정각 출석 시간창을 표시할 때") {
         val session = sessionOn("2026-10-24T05:00:00Z", "2026-10-24T09:00:00Z", type = SessionType.TEAM)
         val port = FakeCurrentWeekSessionPort(generationIds = listOf(GenerationId(33)),
             sessions = listOf(session), membershipStatus = MembershipStatus.PLAYER)
         mapOf(
             "2026-10-24T04:39:59Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
-            "2026-10-24T04:40:00Z" to CurrentWeekAttendanceStatus.AVAILABLE,
+            "2026-10-24T04:59:59Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
+            "2026-10-24T05:00:00Z" to CurrentWeekAttendanceStatus.AVAILABLE,
             "2026-10-24T08:59:59Z" to CurrentWeekAttendanceStatus.AVAILABLE,
             "2026-10-24T09:00:00Z" to CurrentWeekAttendanceStatus.NOT_OPEN,
         ).forEach { (now, expected) ->
@@ -204,10 +205,10 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
             membershipStatus = MembershipStatus.PLAYER,
         )
 
-        then("장소는 null이고 동일한 시간 정책으로 출석 가능 상태를 반환한다") {
+        then("장소는 null이고 시작 전에는 출석 불가 상태를 반환한다") {
             val session = serviceAt("2026-10-24T04:50:00Z", port).find(userId).session
             session?.location shouldBe null
-            session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.AVAILABLE
+            session?.attendanceStatus shouldBe CurrentWeekAttendanceStatus.NOT_OPEN
         }
     }
 
