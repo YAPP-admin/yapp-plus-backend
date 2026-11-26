@@ -11,7 +11,6 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.user.UserId
 import io.swagger.v3.oas.annotations.Operation
-import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -29,19 +28,6 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import tools.jackson.databind.JsonNode
-import java.time.Instant
-
-data class EditAttendanceReportRequest(
-    @field:ArraySchema(
-        arraySchema = Schema(description = "지각 및 조퇴만 함께 선택할 수 있다. 결석은 단독으로 제출한다.", requiredMode = Schema.RequiredMode.REQUIRED),
-        minItems = 1, maxItems = 2, uniqueItems = true,
-    )
-    val types: List<AttendanceReportRequestType>,
-    @field:Schema(minLength = 2, maxLength = 30, description = "모든 선택 항목에 적용되는 필수 사유 원문.")
-    val reason: String,
-)
-
-data class EditedAttendanceReportResponse(val reportId: Long, val sessionId: Long, val submittedAt: Instant)
 
 @RestController
 @Tag(name = "User Attendance Reports", description = "사용자 사전 출결 보고")
@@ -64,24 +50,15 @@ internal class AttendanceReportEditController(private val edit: EditAttendanceRe
         ApiResponse(responseCode = "503", description = "MEMBER_APPROVAL_CHECK_UNAVAILABLE|ATTENDANCE_UNAVAILABLE"),
     ])
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
-        content = [Content(schema = Schema(implementation = EditAttendanceReportRequest::class))])
+        content = [Content(schema = Schema(implementation = SubmitAttendanceReportRequest::class))])
     fun replace(
         @PathVariable reportId: Long,
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody body: JsonNode,
-    ): EditedAttendanceReportResponse {
-        require(body.isObject)
-        val types = body["types"]?.takeIf { it.isArray } ?: throw IllegalArgumentException("Report types must be an array.")
-        val selection = AttendanceReportSelection.of(
-            types.toList().map { node ->
-                require(node.isString) { "Report types must contain only strings." }
-                AttendanceReportType.valueOf(node.stringValue())
-            },
-            body["reason"]?.takeIf { it.isString }?.stringValue()
-                ?: throw IllegalArgumentException("Report reason must be a string."),
-        )
+    ): AttendanceReportResponse {
+        val selection = parseAttendanceReportSelection(body)
         return edit.edit(EditAttendanceReportCommand(UserId(userId), reportId, selection)).let {
-            EditedAttendanceReportResponse(it.reportId, it.sessionId, it.submittedAt)
+            AttendanceReportResponse(it.sessionId, it.submittedAt, it.reportId)
         }
     }
 

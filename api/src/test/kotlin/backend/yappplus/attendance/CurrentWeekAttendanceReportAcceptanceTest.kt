@@ -148,6 +148,36 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
                 snapshot() shouldBe before
             }
         }
+        then("복수 보고 HTTP 등록은 두 사건 이력을 저장하고 같은 세션 재등록은 409다") {
+            isolated {
+                fun submit(body: String) = mvc.perform(post("/api/attendance-reports")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens[0]}")
+                    .contentType("application/json").content(body))
+                submit("""{"types":["LATE","ABSENT"],"reason":"공통 사유"}""")
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_ATTENDANCE_REPORT"))
+                val response = submit("""{"types":["LATE","EARLY_LEAVE"],"reason":"공통 사유"}""")
+                    .andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(session))
+                    .andReturn().response.contentAsString
+                val reportId = json.readTree(response).path("reportId").asLong()
+                check(reportId > 0)
+                val counts = jdbc.queryForObject(
+                    "SELECT count(*) FROM attendance_report_submissions WHERE bundle_id = ?",
+                    Long::class.java, reportId,
+                )
+                counts shouldBe 2L
+                val eventCount = jdbc.queryForObject(
+                    """SELECT count(*) FROM attendance_event_log e JOIN attendance_report_submissions s
+                       ON s.id = e.report_submission_id WHERE s.bundle_id = ? AND e.event_type = 'REPORT_SUBMITTED'""",
+                    Long::class.java, reportId,
+                )
+                eventCount shouldBe 2L
+                val before = snapshot()
+                submit("""{"type":"ABSENT","reason":"재등록 사유"}""").andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("ATTENDANCE_REPORT_ALREADY_EXISTS"))
+                snapshot() shouldBe before
+            }
+        }
         then("종류 전체에서 제출 시각이 최신인 보고를 고르고 같은 시각이면 큰 id를 고른다") {
             isolated {
                 val at = Instant.now().minusSeconds(300)

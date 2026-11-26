@@ -1,22 +1,19 @@
 package backend.yappplus.attendance.application
 
-import backend.yappplus.attendance.AttendanceReportReason
-import backend.yappplus.attendance.AttendanceReportType
+import backend.yappplus.attendance.AttendanceReportSelection
 import backend.yappplus.session.SessionId
 import backend.yappplus.user.UserId
 import java.time.Instant
 
 data class SubmitAttendanceReportCommand(
     val userId: UserId,
-    val type: AttendanceReportType,
-    val reason: String,
-) {
-    init { AttendanceReportReason(reason) }
-}
+    val selection: AttendanceReportSelection,
+)
 
 data class AttendanceReportSubmitted(
     val sessionId: SessionId,
     val submittedAt: Instant,
+    val reportId: Long,
 )
 
 fun interface SubmitAttendanceReportUseCase {
@@ -26,7 +23,6 @@ fun interface SubmitAttendanceReportUseCase {
 interface AttendanceReportCommandPort {
     fun submit(
         userId: UserId,
-        type: AttendanceReportType,
-        reason: String?,
+        selection: AttendanceReportSelection,
     ): AttendanceReportSubmitted
 }

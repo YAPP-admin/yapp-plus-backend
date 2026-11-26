@@ -23,7 +23,12 @@ data class TeamPhotoDecisionCommand(val generationId: GenerationId, val sessionI
 enum class TeamPhotoDecision { APPROVED, REJECTED }
 data class TeamPhotoDecided(val photoId: Long, val status: String, val decidedAt: Instant)
 data class TeamPhotoMemberView(val membershipId: Long, val userName: String?, val selected: Boolean, val provisionalStatus: String, val priorReports: List<TeamPhotoReportView>)
-data class TeamPhotoReportView(val type: String, val reported: Boolean, val reason: String?)
+data class TeamPhotoReportView(
+    val type: String,
+    val reported: Boolean,
+    val reason: String?,
+    val submittedAt: Instant? = null,
+)
 data class TeamPhotoView(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val uploadedAt: Instant, val imageKey: String, val objectVersionId: String, val status: String, val members: List<TeamPhotoMemberView>)
 data class TeamPhotoWithUrl(val photoId: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?, val submittedAt: Instant, val status: String, val readUrl: String?, val members: List<TeamPhotoMemberView>)
 data class TeamPhotoInspect(val contentType: String, val sizeBytes: Long, val checksumSha256: String, val objectVersionId: String, val uploadedAt: Instant)

@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.attendance.application.AttendanceReportAlreadyExistsException
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
 import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
@@ -14,6 +15,7 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.user.UserId
 import tools.jackson.databind.JsonNode
+import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.Operation
@@ -34,12 +36,21 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 
 enum class AttendanceReportRequestType { LATE, EARLY_LEAVE, ABSENT }
 data class SubmitAttendanceReportRequest(
-    val type: AttendanceReportRequestType,
+    @field:ArraySchema(minItems = 1, maxItems = 2, uniqueItems = true,
+        arraySchema = Schema(description = "LATE와 EARLY_LEAVE만 함께 선택할 수 있으며 ABSENT는 단독으로 선택한다."))
+    val types: List<AttendanceReportRequestType>,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 2, maxLength = 30,
-        description = "필수 원문 문자열, 공백만 불가. 2~30 Unicode 코드포인트이며 trim하지 않는다. NUL·잘못된 Unicode는 거절한다.")
+        description = "필수 공통 사유 원문 문자열. 공백만 불가. 2~30 Unicode 코드포인트이며 trim하지 않는다.")
     val reason: String,
 )
-data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant)
+
+data class LegacySubmitAttendanceReportRequest(
+    val type: AttendanceReportRequestType,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 2, maxLength = 30)
+    val reason: String,
+)
+
+data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant, val reportId: Long)
 
 data class CurrentWeekAttendanceReportResponse(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
@@ -100,7 +111,9 @@ internal class AttendanceReportController(
             "시작 정각부터 또는 조기 마감 후에는 409 ATTENDANCE_REPORT_UNAVAILABLE이다. " +
             "홈이 오늘 종료한 세션을 보여주면 그 세션을 대상으로 판정하고 다음 세션으로 건너뛰지 않는다. " +
             "결석 보고 접수 기한과 감점 인정은 별개이며, 일반 결석 감점은 시작 48시간 전까지 제출한 보고만 인정한다. " +
-            "reason은 필수 JSON 문자열이며 공백만 불가, 2~30 Unicode 코드포인트의 원문을 보존한다.",
+            "types 배열은 지각과 조퇴의 복수 선택을 지원하며 결석은 단독이다. 기존 단건 type과 types를 함께 보낼 수 없다. " +
+            "reason은 공통 사유이며 공백만 불가, 2~30 Unicode 코드포인트의 원문을 보존한다. " +
+            "같은 세션에 본인의 등록이 이미 있으면 409 ATTENDANCE_REPORT_ALREADY_EXISTS이다.",
     )
     @ApiResponses(
         value = [
@@ -108,26 +121,24 @@ internal class AttendanceReportController(
             ApiResponse(responseCode = "400", description = "INVALID_ATTENDANCE_REPORT"),
             ApiResponse(responseCode = "403", description = "ATTENDANCE_REPORT_NOT_ELIGIBLE"),
             ApiResponse(responseCode = "404", description = "ATTENDANCE_SESSION_NOT_FOUND"),
-            ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT 또는 ATTENDANCE_REPORT_SESSION_CHANGED"),
+            ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_UNAVAILABLE, ATTENDANCE_REPORT_SESSION_CONFLICT, ATTENDANCE_REPORT_SESSION_CHANGED 또는 ATTENDANCE_REPORT_ALREADY_EXISTS"),
             ApiResponse(responseCode = "503", description = "ATTENDANCE_UNAVAILABLE"),
         ],
     )
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
-        content = [Content(schema = Schema(implementation = SubmitAttendanceReportRequest::class))])
+        content = [Content(schema = Schema(oneOf = [SubmitAttendanceReportRequest::class, LegacySubmitAttendanceReportRequest::class]))])
     fun submit(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody body: JsonNode,
     ): AttendanceReportResponse {
-        require(body.isObject) { "Report request must be an object." }
-        val type = body["type"]?.takeIf { it.isString }?.stringValue()
-            ?: throw IllegalArgumentException("Report type must be a string.")
-        val reason = body["reason"]?.takeIf { it.isString }?.stringValue()
-            ?: throw IllegalArgumentException("Report reason must be a string.")
-        val requestType = AttendanceReportRequestType.valueOf(type)
-        return submit.submitAttendanceReport(
-            SubmitAttendanceReportCommand(UserId(userId), AttendanceReportType.valueOf(requestType.name), reason),
-        ).let { AttendanceReportResponse(it.sessionId.value, it.submittedAt) }
+        val selection = parseAttendanceReportSelection(body, allowLegacyType = true)
+        return submit.submitAttendanceReport(SubmitAttendanceReportCommand(UserId(userId), selection))
+            .let { AttendanceReportResponse(it.sessionId.value, it.submittedAt, it.reportId) }
     }
+
+    @ExceptionHandler(AttendanceReportAlreadyExistsException::class)
+    fun alreadyExists(exception: AttendanceReportAlreadyExistsException) = ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(ErrorResponse("ATTENDANCE_REPORT_ALREADY_EXISTS", exception.message))
 
     @ExceptionHandler(AttendanceReportSessionNotFoundException::class)
     fun missing(exception: RuntimeException) = ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -156,4 +167,24 @@ internal class AttendanceReportController(
     @ExceptionHandler(AttendancePersistenceException::class)
     fun persistence(exception: AttendancePersistenceException) = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
         .body(ErrorResponse("ATTENDANCE_UNAVAILABLE", exception.message))
+}
+
+internal fun parseAttendanceReportSelection(body: JsonNode, allowLegacyType: Boolean = false): AttendanceReportSelection {
+    require(body.isObject) { "Report request must be an object." }
+    fun typeOf(value: JsonNode): AttendanceReportType {
+        require(value.isString) { "Report type must be a string." }
+        return AttendanceReportType.valueOf(value.stringValue())
+    }
+    val types = if (body.has("types")) {
+        require(!body.has("type")) { "Select either types or type." }
+        val list = body["types"]
+        require(list != null && list.isArray && list.size() in 1..2) { "Report types must be a list of one or two types." }
+        (0 until list.size()).map { index -> typeOf(requireNotNull(list[index])) }
+    } else {
+        require(allowLegacyType) { "Report types are required." }
+        listOf(typeOf(requireNotNull(body["type"])))
+    }
+    val reason = body["reason"]?.takeIf { it.isString }?.stringValue()
+        ?: throw IllegalArgumentException("Report reason must be a string.")
+    return AttendanceReportSelection.of(types, reason)
 }

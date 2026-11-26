@@ -374,7 +374,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['409']").exists())
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.responses['500']").exists())
             .andExpect(jsonPath("$.paths['/api/attendance-scores/me'].get.security[0].userBearerAuth").exists())
-            .andExpect(jsonPath("$.paths['/api/attendance-reports'].post.responses['409'].description").value("ATTENDANCE_REPORT_UNAVAILABLE|ATTENDANCE_REPORT_SESSION_CONFLICT|ATTENDANCE_REPORT_SESSION_CHANGED"))
+            .andExpect(jsonPath("$.paths['/api/attendance-reports'].post.responses['409'].description").value("ATTENDANCE_REPORT_UNAVAILABLE|ATTENDANCE_REPORT_SESSION_CONFLICT|ATTENDANCE_REPORT_SESSION_CHANGED|ATTENDANCE_REPORT_ALREADY_EXISTS"))
             .andExpect(jsonPath("$.components.schemas.CurrentWeekSessionResponse.properties.session").exists())
             .andExpect(jsonPath("$.components.schemas.CurrentGenerationSessionItemResponse.properties.location").exists())
             .andExpect(jsonPath("$.components.securitySchemes.userBearerAuth").exists())
@@ -998,7 +998,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("출결 사유 OpenAPI는 필수 비nullable 문자열과 2~30자 및 400 코드를 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("SubmitAttendanceReportRequest")
-        check(schema.path("required").map { it.asText() }.toSet() == setOf("type", "reason")) { schema.toString() }
+        check(schema.path("required").map { it.asText() }.toSet() == setOf("types", "reason")) { schema.toString() }
         val reason = schema.path("properties").path("reason")
         check(reason.path("type").asText() == "string") { reason.toString() }
         check(!reason.path("nullable").asBoolean())
