@@ -336,8 +336,9 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
                 report("ABSENT", "유효 시각", startsAt.minusSeconds(49L * 3600))
                 val reportId = query().andExpect(status().isOk).andReturn().response.contentAsString
                     .let(json::readTree).path("reportId").asLong()
-                mvc.perform(patch("$route/${memberships[0]}").header(HttpHeaders.AUTHORIZATION, "Bearer $staff")
-                    .contentType("application/json").content("""{"status":"ABSENT"}""")).andExpect(status().isOk)
+                // Establish an automatic absence; a manual ABSENT selection now has a fixed score.
+                jdbc.update("""INSERT INTO attendance_records(generation_id,session_id,membership_id,presence_status)
+                    VALUES (?,?,?,'ABSENT')""", generation, session, memberships[0])
                 fun expectScore(delta: Int) = mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, "Bearer $staff"))
                     .andExpect(status().isOk).andExpect(jsonPath("$.items[0].scoreDelta").value(delta))
                 expectScore(-12)
