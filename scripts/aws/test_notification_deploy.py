@@ -159,8 +159,9 @@ class NotificationDeploymentTest(unittest.TestCase):
         self.assertIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}", dev)
         self.assertNotIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON", prod)
         self.assertNotIn("Verify dev Firebase runtime Secret", prod)
+        self.assertIn("python3 scripts/aws/validate_notification_deploy.py", dev)
+        self.assertIn("python3 scripts/aws/validate_production_deploy.py", prod)
         for job in (dev, prod):
-            self.assertIn("python3 scripts/aws/validate_notification_deploy.py", job)
             for parameter in ("EnableNotificationSend", "NotificationKmsKeyArn", "NotificationHmacSecretArn",
                               "NotificationPreviousHmacSecretArn", "NotificationFirebaseSecretArn",
                               "NotificationDevAllowlistSecretArn", "NotificationDevAllowAllRecipients",

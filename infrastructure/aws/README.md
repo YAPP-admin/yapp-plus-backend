@@ -356,28 +356,56 @@ never be edited. Stack deletion is not a rollback mechanism.
 dev 발송을 켠 배포 job은 artifact 버전 재검증 후 GitHub dev Environment의 `NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON`과 `yappplus-dev-notification-firebase` AWS Secret의 현재 값을 읽기 전용으로 비교한다. Secret 이름·ARN·리전·`Project`/`Environment` 태그·서비스 계정 프로젝트·RSA 키를 확인하며 없거나 다르면 배포를 중단한다. 이 단계는 Secret을 쓰거나 회전하지 않는다. dev deploy role에는 해당 Firebase Secret 하나의 `DescribeSecret`·`GetSecretValue`만 필요하다. HMAC Secret은 Base64로 인코딩한 32바이트 키이고, 실제 JSON/키 값은 CloudFormation 매개변수나 Lambda 환경 변수에 넣지 않는다. 알림 관련 Secret 이름은 `yappplus-<environment>-notification-` 접두사를 사용해야 permissions boundary가 허용한다. KMS key policy와 Lambda 실행 역할도 API·dispatch 경로의 데이터 키 생성·복호화 및 지정 Secret 읽기를 허용해야 한다.
 활성화된 dev에는 1분 주기 Scheduler, 별도 dispatch Lambda, 실패 호출용 SQS DLQ 및 지연·DLQ 경보가 생성된다. 활성화 직전 기존 `notification_jobs`·`post_push_jobs` 대기 건수를 다시 확인한다. 기존 미발송 작업이 있으면 사용자 결정에 맞게 이력·수신 기록을 보존하며 안전하게 종결한 뒤 배포한다. 없으면 DB를 수정하지 않는다. Lambda 역할·permissions boundary·KMS key policy·CloudFormation 변화와 경보를 확인한 뒤 클라이언트 QA에서 기기 등록과 실제 수신을 검증한다. FCM 응답 수락은 단말 표시 확인이 아니다.
 
-## dev API SnapStart
+## API SnapStart (dev / prod)
 
-- `dev` GitHub Environment의 `ENABLE_API_SNAPSTART=true`를 설정하고 `Deploy`를
-  `dev`에서 수동 실행한다. 기본값은 `false`다. `EnableApiSnapStart` 매개변수는
-  `Environment=dev`와 함께 참일 때만 API 함수의 `PublishedVersions`에 적용된다.
-  prod 및 cleanup/notification/Apple worker에는 적용하지 않는다.
-- 각 버전을 게시할 때 초기화 상태 스냅샷을 만들고 `live`가 그 게시 버전을 사용한다.
-  새 실행 환경은 스냅샷을 복원한다. 실행 환경을 계속 상주시키는 기능은 아니다.
-- CRaC API는 infra의 runtime 의존성이다. Spring Boot 기본
-  `HikariCheckpointRestoreLifecycle`을 사용하며 커스텀 훅을 중복 등록하지 않는다.
-  dev API만 `allow-pool-suspension=true`, 기존 `minimum-idle=0`을 유지한다.
-  checkpoint에서는 연결을 비우고 restore에서는 빈 풀을 재개한다. 다음 DB 요청에서
-  새 연결을 만든다. prod 공통 아티팩트에 기본 lifecycle 빈이 있을 수 있지만
-  SnapStart가 비활성인 prod에서는 checkpoint/restore 이벤트가 실행되지 않는다.
-- 실제 로그인, 알림 전송, 사용자별 UUID/토큰 생성은 checkpoint priming으로 호출하지 않는다.
-  요청 시점의 시각·난수 및 기존 AWS SDK credential provider를 유지한다.
-- 배포 검증은 `live`의 숫자 버전을 조회해 `Active`, `PublishedVersions`,
-  `OptimizationStatus=On`과 풀 설정을 확인한다. 무작위 미존재 계정의 관리자 로그인
-  401은 DB 복원 읽기 경계만 검증하며 계정·세션을 생성하지 않는다. 측정된 HTTP 시간은
-  네트워크·DB를 포함하므로 cold restore 시간이나 개선율로 단정하지 않는다.
-- 원복은 dev 변수만 `false`로 바꾸고 동일 수동 배포를 다시 실행한다. 버전/별칭과
-  불변 ZIP 검증 절차는 유지하며, prod 환경변수·권한·스택은 변경하지 않는다.
+- 각 GitHub Environment의 `ENABLE_API_SNAPSTART=true`를 배포 시 명시적으로
+  전달한다. 기본값은 `false`다. API 함수의 게시 버전에만 적용하며
+  cleanup/notification/Apple worker에는 적용하지 않는다.
+- 버전 게시 시 초기화 스냅샷이 만들어지고 `live`가 그 게시 버전을 사용한다.
+  최신 운영 게시 버전 하나를 서비스하는 방식이며 항상 상주하는 인스턴스나
+  물리 스냅샷 개수 하나를 보장하는 설정이 아니다. 과거 버전은 롤백용으로 보존한다.
+- 기존 Spring Boot `HikariCheckpointRestoreLifecycle`을 재사용한다.
+  SnapStart를 켠 API만 `allow-pool-suspension=true`를 사용하고 `minimum-idle=0`을
+  유지한다. checkpoint에서 연결을 비우고 restore에서 빈 풀을 재개한다.
+  로그인·알림·사용자별 토큰 생성을 priming으로 호출하지 않는다.
+- `verify_dev_snapstart.py`라는 기존 진입점은 호환성을 위해 유지한다.
+  정확한 `dev/yappplus-dev` 및 `main/yappplus-prod` 쌍만 허용하며 `live`가 가리키는
+  숫자 버전의 Active/PublishedVersions/OptimizationStatus=On/풀 설정을 검사한다.
+  이후 무작위 미존재 관리자 계정의 로그인 401로 DB 접근을 검증하고 OpenAPI를 확인한다.
+  이 HTTP 시간에는 네트워크와 DB가 포함되므로 cold restore 시간으로 해석하지 않는다.
+- bootstrap에는 환경별 API의 `GetAlias`/`GetFunctionConfiguration` 조회 권한이 필요하다.
+  **GetFunctionConfiguration은 환경 변수 전체를 조회할 수 있는 권한이다.**
+  `--query`는 로그 출력 최소화 수단이며 IAM 필드 접근 제한이 아니다.
+  prod 권한 변경 선언은 코드 준비에 해당하며, 실제 bootstrap 적용은 별도 운영 승인 후 수행한다.
+- 롤백은 해당 Environment의 플래그를 `false`로 바꿔 새 버전을 배포·검증한다.
+  불변 artifact와 버전/별칭 검증을 유지하며 기존 버전을 자동 삭제하지 않는다.
+
+## v1.0.0 prod 배포 전 점검
+
+`Deploy`의 `preflight-prod`는 prod Environment의 설정을 읽고, `migrate-prod`는
+이 job의 성공을 필수로 요구한다. preflight 실패·skip이면 migration도 실행하지 않는다.
+배포 직전에도 같은 `validate_production_deploy.py`로 재검사한다.
+검사는 값 형식·필수 여부만 확인하며 실제 DB/AWS 리소스의 정상 상태를 대신하지 않는다.
+
+1. prod DB 실행 상태, 공식 연결 정보, 현재 Flyway 버전과 데이터를 확인한다.
+   V11/V12/V16 최초 적용의 기존 빈 DB 조건과 백업·복구 지점을 충족한 후 승인된 창에서 실행한다.
+   테스트 사용자 CASCADE `.devsql`은 prod에 적용하지 않는다.
+2. prod `WEB_APP_ORIGIN`, Google callback/CORS, DB Secrets, 실행 역할·boundary를 채운다.
+   `NOTIFICATION_KMS_KEY_ARN`은 푸시를 꺼도 정산 계좌 암복호화를 위해 필수다.
+   ARN 구문 통과가 실제 키 존재·활성화·권한 통과를 보장하지 않는다.
+3. Apple native 활성화 시 login/notifications/revoke worker를 함께 준비하고
+   prod signing-key Secret과 credential KMS를 연결한다. dev Secret 참조를 재사용하지 않는다.
+   Browser를 끈 경우 Services ID/Apple redirect URI는 요구하지 않는다.
+   공용 Bundle ID의 서버 간 알림 주소는 출시 전 prod로 전환·검증한다.
+4. FCM prod 실발송은 여전히 template/validator에서 차단된다. Firebase prod 서비스 계정의
+   프로젝트 일치, KMS/HMAC/Secrets/IAM/Scheduler/경보를 별도 준비하고 해당 활성화 작업 후에만 켠다.
+5. prod SnapStart 플래그, bootstrap 조회 권한, 게시 버전의 Active/OptimizationStatus 및
+   DB 프로브를 확인한다. 소스 패키지 버전·v1.0.0 태그/릴리스는 실제 출시 승격 때 정한다.
+6. 모든 준비가 끝난 뒤 dev→main 릴리스 PR로 승격한다. main push는 prod Deploy를
+   자동 실행하므로 설정·백업 검증을 끝내기 전에 병합하지 않는다.
+
+공식 근거: [AWS SnapStart 활성화](https://docs.aws.amazon.com/lambda/latest/dg/snapstart-activate.html),
+[GetFunctionConfiguration](https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionConfiguration.html).
 
 ### 홈 세션 선택
 

@@ -7,7 +7,7 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Enables SnapStart for the dev API only; ignored for prod.
+    Description: Enables SnapStart for the API published versions in the selected environment.
   Environment:
     Type: String
     AllowedValues:
@@ -204,7 +204,7 @@ Rules:
 
 Conditions:
   IsDev: !Equals [!Ref Environment, dev]
-  DevApiSnapStart: !And [!Condition IsDev, !Equals [!Ref EnableApiSnapStart, "true"]]
+  ApiSnapStart: !Equals [!Ref EnableApiSnapStart, "true"]
   IsProd: !Equals [!Ref Environment, prod]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
   NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
@@ -433,7 +433,7 @@ Resources:
       FunctionName: !Sub "yappplus-${Environment}-lambda"
       Description: !Sub "YAPP Plus ${Environment} API; deployment ${DeploymentRevision}"
       SnapStart: !If
-        - DevApiSnapStart
+        - ApiSnapStart
         - ApplyOn: PublishedVersions
         - !Ref AWS::NoValue
       Runtime: java21
@@ -449,7 +449,7 @@ Resources:
       Role: !GetAtt LambdaExecutionRole.Arn
       Environment:
         Variables:
-          SPRING_DATASOURCE_HIKARI_ALLOW_POOL_SUSPENSION: !If [DevApiSnapStart, "true", !Ref AWS::NoValue]
+          SPRING_DATASOURCE_HIKARI_ALLOW_POOL_SUSPENSION: !If [ApiSnapStart, "true", !Ref AWS::NoValue]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
@@ -491,6 +491,8 @@ Resources:
 
   ApplicationVersion:
     Type: AWS::Lambda::Version
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       FunctionName: !Ref ApplicationFunction
       CodeSha256: !Ref ArtifactCodeSha256
