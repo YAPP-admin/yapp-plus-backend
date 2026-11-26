@@ -130,6 +130,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-reports/current-week",
+            "/api/attendance-reports/{reportId}",
             "/api/attendance-verifications",
             "/api/attendance-scores/me",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",
@@ -514,6 +515,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(enumValues(events.at("/properties/photoDecision")) == setOf("APPROVED", "REJECTED"))
         listOf(
             "/api/attendance-reports" to "post",
+            "/api/attendance-reports/{reportId}" to "put",
             "/api/attendance-verifications" to "post",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to "patch",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to "patch",
