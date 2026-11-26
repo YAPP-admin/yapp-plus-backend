@@ -1,5 +1,11 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.attendance.application.AttendancePersistenceException
+import backend.yappplus.attendance.application.AttendanceReportNotEligibleException
+import backend.yappplus.attendance.application.AttendanceReportSessionConflictException
+import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
+import backend.yappplus.attendance.application.GetCurrentWeekAttendanceReportUseCase
+import backend.yappplus.attendance.application.LatestAttendanceReport
 import backend.yappplus.attendance.application.AttendanceReportSubmitted
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
@@ -19,6 +25,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -31,8 +38,36 @@ import java.time.Instant
 internal class AttendanceReportControllerTest @Autowired constructor(
     private val mvc: MockMvc,
     private val useCase: MutableReportUseCase,
+    private val query: MutableReportQueryUseCase,
 ) : FunSpec({
-    beforeTest { useCase.failure = null; useCase.commands.clear() }
+    beforeTest {
+        useCase.failure = null; useCase.commands.clear()
+        query.failure = null; query.result = LatestAttendanceReport(null, null); query.userId = null
+    }
+
+    test("조회는 인증된 본인 식별자를 전달하고 nullable 키를 항상 반환한다") {
+        mvc.perform(get("/api/attendance-reports/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token"))
+            .andExpect(status().isOk).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("""{"type":null,"reason":null}"""))
+        check(query.userId == UserId(7))
+        query.result = LatestAttendanceReport(AttendanceReportType.EARLY_LEAVE, " 사유 ")
+        mvc.perform(get("/api/attendance-reports/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token"))
+            .andExpect(status().isOk).andExpect(jsonPath("$.type").value("EARLY_LEAVE"))
+            .andExpect(jsonPath("$.reason").value(" 사유 "))
+    }
+
+    test("조회 port 오류는 기존 출결 보고 HTTP 오류로 변환한다") {
+        listOf(
+            Triple(AttendanceReportNotEligibleException(), 403, "ATTENDANCE_REPORT_NOT_ELIGIBLE"),
+            Triple(AttendanceReportSessionNotFoundException(), 404, "ATTENDANCE_SESSION_NOT_FOUND"),
+            Triple(AttendanceReportSessionConflictException(), 409, "ATTENDANCE_REPORT_SESSION_CONFLICT"),
+            Triple(AttendancePersistenceException(IllegalStateException("internal")), 503, "ATTENDANCE_UNAVAILABLE"),
+        ).forEach { (failure, expectedStatus, code) ->
+            query.failure = failure
+            mvc.perform(get("/api/attendance-reports/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer report-test-token"))
+                .andExpect(status().`is`(expectedStatus)).andExpect(jsonPath("$.code").value(code))
+        }
+    }
+
 
     test("세 종류 모두 접수 기한 종료 또는 마감 오류를 기존 409 코드로 응답한다") {
         useCase.failure = AttendanceReportWindowClosedException()
@@ -89,6 +124,7 @@ internal class AttendanceReportControllerTest @Autowired constructor(
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class AttendanceReportControllerTestConfiguration {
+    @Bean fun queryReportUseCase() = MutableReportQueryUseCase()
     @Bean fun reportUseCase() = MutableReportUseCase()
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun authenticationPort() = AccessTokenAuthenticationPort { token, _ -> UserId(7).takeIf { token == "report-test-token" } }
@@ -102,5 +138,16 @@ internal class MutableReportUseCase : SubmitAttendanceReportUseCase {
         commands += command
         failure?.let { throw it }
         return AttendanceReportSubmitted(SessionId(42), Instant.parse("2026-11-21T04:59:59Z"))
+    }
+}
+
+internal class MutableReportQueryUseCase : GetCurrentWeekAttendanceReportUseCase {
+    var result = LatestAttendanceReport(null, null)
+    var failure: RuntimeException? = null
+    var userId: UserId? = null
+    override fun getCurrentWeekAttendanceReport(userId: UserId): LatestAttendanceReport {
+        this.userId = userId
+        failure?.let { throw it }
+        return result
     }
 }

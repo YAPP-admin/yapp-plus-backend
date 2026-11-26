@@ -7,6 +7,7 @@ import backend.yappplus.attendance.application.AttendanceReportSessionConflictEx
 import backend.yappplus.attendance.application.AttendanceReportSessionChangedException
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.AttendancePersistenceException
+import backend.yappplus.attendance.application.GetCurrentWeekAttendanceReportUseCase
 import backend.yappplus.attendance.application.SubmitAttendanceReportCommand
 import backend.yappplus.attendance.application.SubmitAttendanceReportUseCase
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
@@ -23,6 +24,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RequestBody
@@ -39,13 +41,44 @@ data class SubmitAttendanceReportRequest(
 )
 data class AttendanceReportResponse(val sessionId: Long, val submittedAt: java.time.Instant)
 
+data class CurrentWeekAttendanceReportResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
+        description = "전체 종류 중 가장 최근 제출한 보고 종류. 미제출이면 null. 레거시 지각은 LATE로 반환한다.")
+    val type: AttendanceReportRequestType?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
+        description = "최신 보고의 사유 원문. 미제출 또는 사유가 없는 과거 보고이면 null.")
+    val reason: String?,
+)
+
 @RestController
 @RequestMapping("/api/attendance-reports")
 @Tag(name = "User Attendance Reports", description = "사용자 사전 출결 보고")
 @SecurityRequirement(name = "userBearerAuth")
 internal class AttendanceReportController(
     private val submit: SubmitAttendanceReportUseCase,
+    private val query: GetCurrentWeekAttendanceReportUseCase,
 ) {
+    @GetMapping("/current-week")
+    @Operation(
+        summary = "홈 선택 세션의 본인 사전 출결 보고 조회",
+        description = "승인된 현재 기수 PLAYER 본인의 보고를 조회한다. 대상은 같은 시각 홈 GET /api/sessions/current-week 및 보고 POST가 선택하는 세션이다. " +
+            "종류 전체에서 submitted_at 내림차순, 동률이면 id 내림차순의 최신 한 건을 반환한다. " +
+            "미제출이면 type과 reason은 모두 null이고, 과거 보고는 type이 있어도 reason이 null일 수 있다. " +
+            "세션 시작·출석 마감·당일 종료 후에도 홈 대상 보고를 읽을 수 있다. 제출 이력·출결·감점은 변경하지 않는다.",
+    )
+    @ApiResponses(value = [
+        ApiResponse(responseCode = "200", description = "최신 보고 또는 미제출 null 필드 응답"),
+        ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED"),
+        ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 ATTENDANCE_REPORT_NOT_ELIGIBLE"),
+        ApiResponse(responseCode = "404", description = "ATTENDANCE_SESSION_NOT_FOUND"),
+        ApiResponse(responseCode = "409", description = "ATTENDANCE_REPORT_SESSION_CONFLICT"),
+        ApiResponse(responseCode = "503", description = "MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 ATTENDANCE_UNAVAILABLE"),
+    ])
+    fun currentWeek(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long): CurrentWeekAttendanceReportResponse =
+        query.getCurrentWeekAttendanceReport(UserId(userId)).let {
+            CurrentWeekAttendanceReportResponse(it.type?.let { type -> AttendanceReportRequestType.valueOf(type.name) }, it.reason)
+        }
+
     @PostMapping
     @Operation(
         summary = "홈 선택 세션 사전 출결 보고",
