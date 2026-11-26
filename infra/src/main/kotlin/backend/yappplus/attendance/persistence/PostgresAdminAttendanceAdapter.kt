@@ -135,15 +135,7 @@ internal class PostgresAdminAttendanceAdapter(
     @Transactional
     override fun overrideStatus(generationId: GenerationId, sessionId: Long, membershipId: MembershipId, status: AttendancePresenceStatus, reason: String?, checkedInAt: Instant?, earlyLeaveAt: Instant?, actor: StaffId) = try {
         val session = requireSession(generationId, sessionId, forUpdate = true)
-        if (session.closedAt == null) {
-            jdbc.update(
-                """INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status)
-                   SELECT ?, ?, m.id, 'UNDECIDED' FROM memberships m
-                   WHERE m.generation_id = ? AND m.id = ? AND m.status = 'PLAYER'
-                   ON CONFLICT (session_id, membership_id) DO NOTHING""",
-                session.generationId, session.id, session.generationId, membershipId.value,
-            )
-        }
+        if (session.closedAt == null) ensureRecords(session)
         val previous = jdbc.query(
             """SELECT ar.checked_in_at, ar.early_leave_at FROM attendance_records ar JOIN memberships m ON m.id = ar.membership_id
                WHERE ar.session_id = ? AND ar.membership_id = ? AND (?::timestamptz IS NULL OR m.joined_at <= ?::timestamptz)
