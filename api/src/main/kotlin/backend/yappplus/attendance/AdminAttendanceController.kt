@@ -74,7 +74,10 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
     @Operation(summary = "회원 출결 상태 정정", description = "선택 상태를 전체 교체한다. 지각·조퇴만 동시 선택할 수 있다. DB 정정 시각으로 각 구간을 계산하고 1분 미만은 해당 사건 0점, 하나라도 3시간을 초과하면 결석만 반영한다. 유효한 동종 사전 보고가 정정 시각보다 먼저면 일반 감점이다. 결석 보고는 세션 시작 48시간 전까지 인정한다. 마감 이후에는 모든 상태 정정을 거절한다.")
-    @ApiResponse(responseCode = "409", description = "ATTENDANCE_CORRECTION_CLOSED")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "출결 정정 성공. 응답 본문 없음."),
+        ApiResponse(responseCode = "409", description = "ATTENDANCE_CORRECTION_CLOSED"),
+    )
     @PatchMapping("/{membershipId}")
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) {
         require((request.status == null) != (request.statuses == null)) { "Send exactly one of statuses or status." }
