@@ -48,7 +48,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                    location_road_address, location_latitude, location_longitude, location_detail_address
             FROM sessions
             WHERE generation_id = ?
-              AND starts_at >= ?
+              AND (starts_at >= ? OR ends_at > ?)
               AND starts_at < ?
               AND deleted_at IS NULL
             ORDER BY starts_at, id
@@ -70,6 +70,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                 )
             },
             generationId.value,
+            Timestamp.from(startsAtInclusive),
             Timestamp.from(startsAtInclusive),
             Timestamp.from(startsAtExclusive),
         )

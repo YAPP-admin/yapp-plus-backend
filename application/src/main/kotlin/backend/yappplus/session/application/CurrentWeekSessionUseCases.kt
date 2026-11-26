@@ -44,6 +44,7 @@ data class CurrentWeekSessionDetailView(
     val latitude: BigDecimal? = null,
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
+    val endDate: LocalDate = date,
 )
 
 fun interface FindCurrentWeekSessionUseCase {
@@ -60,6 +61,7 @@ data class CurrentWeekAttendanceSnapshot(
 interface CurrentWeekSessionQueryPort {
     fun findActiveGenerationIds(onDate: LocalDate): List<GenerationId>
 
+    /** Sessions overlapping the half-open date range, including sessions that began earlier. */
     fun findActiveSessions(
         generationId: GenerationId,
         startsAtInclusive: Instant,
@@ -105,6 +107,7 @@ class CurrentWeekSessionService(
                 type = session.type,
                 name = session.name,
                 date = startsAt.toLocalDate(),
+                endDate = session.endsAt.atZone(SESSION_ZONE).toLocalDate(),
                 startTime = startsAt.toLocalTime(),
                 endTime = session.endsAt.atZone(SESSION_ZONE).toLocalTime(),
                 location = session.location?.name,

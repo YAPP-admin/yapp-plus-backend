@@ -286,12 +286,12 @@ class CurrentWeekSessionServiceTest : BehaviorSpec({
     }
 
     given("한국 날짜와 세션 시작·종료 경계") {
-        then("이전 날짜에 시작한 자정 넘김 세션은 오늘 후보에서 제외한다") {
+        then("이전 날짜에 시작한 자정 넘김 세션도 진행 중이면 홈에서 우선한다") {
             val port = homePort(listOf(
                 homeSession(1, "2026-11-25T14:30:00Z", "2026-11-25T16:00:00Z"),
                 homeSession(2, "2026-11-26T01:00:00Z", "2026-11-26T02:00:00Z"),
             ))
-            serviceAt("2026-11-25T15:00:00Z", port).find(userId).session?.sessionId shouldBe 2L
+            serviceAt("2026-11-25T15:00:00Z", port).find(userId).session?.sessionId shouldBe 1L
             port.lastRange shouldBe (Instant.parse("2026-11-25T15:00:00Z") to Instant.parse("2026-11-26T15:00:00Z"))
         }
         then("정확히 시작한 세션은 진행 중이고 종료 정각 세션보다 우선한다") {
@@ -348,7 +348,7 @@ private class FakeCurrentWeekSessionPort(
         startsAtExclusive: Instant,
     ): List<GenerationSession> {
         lastRange = startsAtInclusive to startsAtExclusive
-        return sessions.filter { it.generationId == generationId && it.startsAt >= startsAtInclusive && it.startsAt < startsAtExclusive }
+        return sessions.filter { it.generationId == generationId && (it.startsAt >= startsAtInclusive || it.endsAt > startsAtInclusive) && it.startsAt < startsAtExclusive }
     }
 
     override fun findNextSession(generationId: GenerationId, notBefore: Instant): GenerationSession? {

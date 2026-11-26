@@ -25,6 +25,7 @@ data class CreateSessionCommand(
     val latitude: BigDecimal? = null,
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
+    val endDate: LocalDate = date,
 )
 
 data class UpdateSessionCommand(
@@ -40,6 +41,7 @@ data class UpdateSessionCommand(
     val latitude: BigDecimal? = null,
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
+    val endDate: LocalDate = date,
 )
 
 data class SessionListQuery(
@@ -76,6 +78,7 @@ data class SessionView(
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
     val attendanceClosedAt: Instant? = null,
+    val endDate: LocalDate = date,
 )
 
 data class SessionListView(
@@ -107,7 +110,6 @@ class SessionManagementService(
     private val transactionRunner: SessionTransactionRunner,
 ) : CreateSessionUseCase, UpdateSessionUseCase, FindSessionsUseCase, DeleteSessionUseCase {
     override fun create(command: CreateSessionCommand): SessionId {
-        require(command.endTime > command.startTime) { "Session end time must be after its start time." }
         if (!port.generationExists(command.generationId)) throw GenerationNotFoundException(command.generationId)
         if (
             command.date.dayOfWeek == DayOfWeek.SATURDAY &&
@@ -121,7 +123,7 @@ class SessionManagementService(
             name = command.name.trim(),
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
-            endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
+            endsAt = command.endDate.atTime(command.endTime).atZone(zone).toInstant(),
             location = toLocation(command.type, command.location, command.roadAddress, command.latitude,
                 command.longitude, command.detailAddress),
         )
@@ -143,7 +145,6 @@ class SessionManagementService(
     }
 
     override fun update(command: UpdateSessionCommand) {
-        require(command.endTime > command.startTime) { "Session end time must be after its start time." }
         val zone = ZoneId.of(SESSION_ZONE_ID)
         val session = GenerationSession(
             id = command.sessionId,
@@ -151,7 +152,7 @@ class SessionManagementService(
             name = command.name.trim(),
             type = command.type,
             startsAt = command.date.atTime(command.startTime).atZone(zone).toInstant(),
-            endsAt = command.date.atTime(command.endTime).atZone(zone).toInstant(),
+            endsAt = command.endDate.atTime(command.endTime).atZone(zone).toInstant(),
             location = toLocation(command.type, command.location, command.roadAddress, command.latitude,
                 command.longitude, command.detailAddress),
         )
@@ -186,6 +187,7 @@ class SessionManagementService(
             longitude = session.location?.longitude,
             detailAddress = session.location?.detailAddress,
             date = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalDate(),
+            endDate = session.endsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalDate(),
             startTime = session.startsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             endTime = session.endsAt.atZone(ZoneId.of(SESSION_ZONE_ID)).toLocalTime(),
             type = session.type,
