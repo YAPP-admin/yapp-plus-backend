@@ -50,8 +50,8 @@ data class CreateSessionRequest(
     val name: String,
     @field:Schema(description = "REGULAR 세션 장소. TEAM이면 null", example = "강남 모임 공간", nullable = true)
     val location: String?,
-    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "2026-10-17")
-    val date: LocalDate,
+    @field:Schema(description = "기존 단일 날짜 요청용. startDate/endDate와 함께 보낼 수 없다.", deprecated = true)
+    val date: LocalDate? = null,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "14:00")
     val startTime: LocalTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, example = "18:00")
@@ -66,7 +66,17 @@ data class CreateSessionRequest(
     val longitude: BigDecimal? = null,
     @field:Schema(description = "REGULAR 선택 상세주소, TEAM은 null. 최대 255자", nullable = true)
     val detailAddress: String? = null,
-)
+    @field:Schema(description = "KST 시작 날짜. endDate와 함께 전달한다.", example = "2026-10-17")
+    val startDate: LocalDate? = null,
+    @field:Schema(description = "KST 종료 날짜. startDate와 함께 전달한다.", example = "2026-10-18")
+    val endDate: LocalDate? = null,
+) {
+    fun dates(): Pair<LocalDate, LocalDate> = when {
+        date != null && startDate == null && endDate == null -> date to date
+        date == null && startDate != null && endDate != null -> startDate to endDate
+        else -> throw IllegalArgumentException("Provide startDate and endDate together, or date alone.")
+    }
+}
 
 data class CreateSessionResponse(val sessionId: Long)
 
@@ -85,6 +95,8 @@ data class AdminSessionResponse(
     val name: String,
     val location: String?,
     val date: LocalDate,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
     val startTime: LocalTime,
     val endTime: LocalTime,
     val type: SessionType,
@@ -135,7 +147,7 @@ class SessionController(
     private val findSessions: FindSessionsUseCase,
     private val deleteSession: DeleteSessionUseCase,
 ) {
-    @Operation(summary = "기수 세션 등록", description = "한 기수에 세션 한 건을 등록한다.")
+    @Operation(summary = "기수 세션 등록", description = "KST startDate와 endDate를 함께 받는다. 기존 date만 보내면 같은 날짜로 처리한다. 종료 일시는 시작 일시보다 늦어야 한다.")
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "201", description = "등록 성공"),
@@ -150,12 +162,14 @@ class SessionController(
         @PathVariable generationId: Long,
         @RequestBody request: CreateSessionRequest,
     ): ResponseEntity<CreateSessionResponse> {
+        val (startDate, endDate) = request.dates()
         val sessionId = createSession.create(
             CreateSessionCommand(
                 generationId = GenerationId(generationId),
                 name = request.name,
                 location = request.location,
-                date = request.date,
+                date = startDate,
+                endDate = endDate,
                 startTime = request.startTime,
                 endTime = request.endTime,
                 type = request.type,
@@ -185,13 +199,15 @@ class SessionController(
         @PathVariable sessionId: Long,
         @RequestBody request: CreateSessionRequest,
     ) {
+        val (startDate, endDate) = request.dates()
         updateSession.update(
             UpdateSessionCommand(
                 generationId = GenerationId(generationId),
                 sessionId = SessionId(sessionId),
                 name = request.name,
                 location = request.location,
-                date = request.date,
+                date = startDate,
+                endDate = endDate,
                 startTime = request.startTime,
                 endTime = request.endTime,
                 type = request.type,
@@ -299,6 +315,8 @@ private fun SessionListView.toResponse(): SessionListResponse = SessionListRespo
             longitude = it.longitude,
             detailAddress = it.detailAddress,
             date = it.date,
+            startDate = it.date,
+            endDate = it.endDate,
             startTime = it.startTime,
             endTime = it.endTime,
             type = it.type,

@@ -1,6 +1,7 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceVerificationWindow
+import backend.yappplus.session.SessionType
 import backend.yappplus.attendance.application.*
 import backend.yappplus.user.GenerationId
 import org.springframework.dao.DataAccessException
@@ -221,7 +222,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
     private fun requireOpenTeam(session: Session): Instant {
         val now = dbNow()
         if (session.type != "TEAM" || session.closedAt != null ||
-            !AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, now)) {
+            !AttendanceVerificationWindow.isOpen(SessionType.TEAM, session.startsAt, session.endsAt, now)) {
             throw TeamPhotoUnavailableException("TEAM attendance photo submission is unavailable.")
         }
         return now

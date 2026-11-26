@@ -32,13 +32,14 @@ internal class CurrentSessionSelectorTest : FunSpec({
         CurrentSessionSelector(port).select(Instant.parse("2026-11-25T12:00:00Z")).session?.id shouldBe SessionId(2)
     }
 
-    test("오늘 세션이 없으면 가장 가까운 미래를 고르고 전날 시작 세션은 제외한다") {
+    test("전날 시작 세션이 진행 중이면 우선 선택하고 끝나면 가장 가까운 미래를 고른다") {
         val port = SelectionPort(listOf(
             selectionSession(1, "2026-11-24T11:00:00Z", "2026-11-25T12:00:00Z"),
             selectionSession(2, "2026-12-05T05:00:00Z", "2026-12-05T09:00:00Z"),
             selectionSession(3, "2026-11-28T05:00:00Z", "2026-11-28T09:00:00Z"),
         ))
-        CurrentSessionSelector(port).select(now).session?.id shouldBe SessionId(3)
+        CurrentSessionSelector(port).select(now).session?.id shouldBe SessionId(1)
+        CurrentSessionSelector(port).select(Instant.parse("2026-11-25T12:00:00Z")).session?.id shouldBe SessionId(3)
     }
 
     test("현재 기수가 없거나 복수이면 홈과 같은 예외를 반환한다") {
@@ -55,7 +56,7 @@ private class SelectionPort(
 ) : CurrentWeekSessionQueryPort {
     override fun findActiveGenerationIds(onDate: LocalDate) = generationIds
     override fun findActiveSessions(generationId: GenerationId, startsAtInclusive: Instant, startsAtExclusive: Instant) =
-        sessions.filter { it.startsAt >= startsAtInclusive && it.startsAt < startsAtExclusive && it.generationId == generationId }
+        sessions.filter { (it.startsAt >= startsAtInclusive || it.endsAt > startsAtInclusive) && it.startsAt < startsAtExclusive && it.generationId == generationId }
     override fun findNextSession(generationId: GenerationId, notBefore: Instant) =
         sessions.filter { it.startsAt >= notBefore && it.generationId == generationId }
             .minWithOrNull(compareBy<GenerationSession> { it.startsAt }.thenBy { requireNotNull(it.id).value })

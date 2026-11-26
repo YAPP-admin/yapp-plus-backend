@@ -346,7 +346,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 `GET /api/attendance-scores/me`는 사용자 `Authorization: Bearer <access-token>`으로 현재 활동 기수의 PLAYER 본인만 조회한다. 요청 body·query·cookie는 없다. 성공 응답은 `200 application/json`이며 예시는 `{ "generationId": 12, "totalScore": 86, "attendanceCount": 3, "lateCount": 1, "absentCount": 0, "earlyLeaveCount": 1 }`이다. 총점은 100점에 삭제되지 않은 마감 세션의 확정 `scoreDelta`를 합산해 0점 하한을 적용한다. 공결은 출석 1회, 최종 결석은 결석 1회만 센다. 지각과 조퇴가 함께 확정되면 출석·지각·조퇴를 각각 1회 센다. 현재 기수가 없으면 `404 CURRENT_GENERATION_NOT_FOUND`, 활동 기수가 중복되면 `409 ACTIVE_GENERATION_CONFLICT`, 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_SCORE_NOT_ELIGIBLE`, 확정 기록·점수 또는 당시 자격의 무결성을 입증할 수 없으면 `500 ATTENDANCE_SCORE_INCONSISTENT`다. 인증 실패는 `401 AUTHENTICATION_FAILED`다. 내부 식별자와 DB 값은 오류 응답에 포함하지 않는다.
 
-TEAM 사진 URL 발급과 최종 제출은 모두 **세션 시작 20분 전 정각 이상, 종료 시각 미만**에 허용하며 출석 마감 후에는 거절된다. 시간창 밖은 `409 TEAM_PHOTO_UNAVAILABLE`이다. 업로드 URL을 시간창 안에 발급받았어도 최종 제출은 필수 잠금 이후의 DB 시각으로 다시 판정한다. 잠금 대기 중 종료 시각을 넘겼다면 사진·예약·출결 변경 없이 거절된다. 출결 사전 보고 접수 기한과 TEAM 참석자 명단·사진 조회에는 이 시간창을 적용하지 않는다.
+TEAM 사진 URL 발급과 최종 제출은 모두 **세션 시작 정각 이상, 종료 시각 미만**에 허용하며 출석 마감 후에는 거절된다. 시간창 밖은 `409 TEAM_PHOTO_UNAVAILABLE`이다. 업로드 URL을 시간창 안에 발급받았어도 최종 제출은 필수 잠금 이후의 DB 시각으로 다시 판정한다. 잠금 대기 중 종료 시각을 넘겼다면 사진·예약·출결 변경 없이 거절된다. 출결 사전 보고 접수 기한과 TEAM 참석자 명단·사진 조회에는 이 시간창을 적용하지 않는다.
 
 TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. 새 PUT URL은 5분 동안 유효하다. 탈퇴 후 이미 발급된 URL로 S3 업로드에 성공해도 최종 제출은 거절된다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
 
@@ -432,12 +432,12 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 
 요일과 무관하게 현재 활동 기수의 삭제되지 않은 REGULAR·TEAM 중 아래 순서로 한 세션을 선택한다. 모든 시간 비교는 요청당 한 번 읽은 서버 시각을 사용한다.
 
-1. KST 오늘 시작한 세션 중 진행 중(`시작 <= 현재 < 종료`)이면 시작 시각·ID 내림차순.
+1. 시작 날짜에 관계없이 현재 진행 중(`시작 <= 현재 < 종료`)이면 시작 시각·ID 내림차순.
 2. 오늘 진행 중 세션이 없으면 오늘 예정 세션을 시작 시각·ID 오름차순.
 3. 오늘 세션이 모두 종료됐으면 종료 시각·시작 시각·ID 내림차순.
 4. 오늘 시작한 세션이 없으면 날짜·주에 제한 없이 가장 가까운 미래 세션을 시작 시각·ID 오름차순. 미래 세션도 없으면 `session: null`.
 
-오늘의 범위는 KST 자정 이상 다음 날 자정 미만이며 전날 시작해 오늘까지 이어지는 세션은 오늘 후보에 포함하지 않는다. 오늘 종료 세션이 있으면 다음 날 세션보다 우선한다. 후보가 여러 개여도 위 정렬로 한 건을 선택한다. `weekStartDate`·`weekEndDate`는 현재 KST 달력 주(일요일~토요일)의 메타데이터이며, 선택 세션은 다음 주 이후일 수 있다. 토요일 중복 생성 제한과 실제 출석·보고 가능 시간은 별도 정책으로 유지한다.
+오늘의 범위는 KST 자정 이상 다음 날 자정 미만이며 이전 날짜에 시작한 세션도 지금 진행 중이면 후보에 포함한다. 홈 응답의 date는 시작 날짜이고 endDate는 종료 날짜다. 오늘 종료 세션이 있으면 다음 날 세션보다 우선한다. 후보가 여러 개여도 위 정렬로 한 건을 선택한다. `weekStartDate`·`weekEndDate`는 현재 KST 달력 주(일요일~토요일)의 메타데이터이며, 선택 세션은 다음 주 이후일 수 있다. 토요일 중복 생성 제한과 실제 출석·보고 가능 시간은 별도 정책으로 유지한다.
 
 ```json
 {
@@ -481,8 +481,8 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 | 값 | 의미 |
 | --- | --- |
 | `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
-| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증이며 세션 시작 20분 전보다 이르거나 종료 시각 이후 |
-| `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
+| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증 상태에서 출석 시간이 아니거나 출석이 마감된 경우 |
+| `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증·미마감 상태이며 REGULAR는 시작 20분 전부터, TEAM은 시작 정각부터 종료 직전까지 |
 | `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·공결은 제외하고 종료 후에도 유지 |
 | `PENDING_APPROVAL` | TEAM에서 본인이 참석자로 선택된 유효한 최종 제출 사진이 `PENDING`이고 개인 STAFF 정정이 없음. 시간창보다 우선하며 종료 후에도 유지 |
 
@@ -1075,14 +1075,15 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
   "latitude": 37.5012346,
   "longitude": 127.0392457,
   "detailAddress": "3층",
-  "date": "2026-10-17",
+  "startDate": "2026-10-17",
+  "endDate": "2026-10-18",
   "startTime": "14:00",
   "endTime": "18:00",
   "type": "REGULAR"
 }
 ```
 
-날짜와 시간은 `Asia/Seoul` 기준이며, 종료 시간은 시작 시간보다 늦어야 한다. `type`은 `REGULAR` 또는 `TEAM`이다. `REGULAR`은 기존 장소명 문자열 `location`과 `roadAddress`(도로명주소, 최대 255자), `latitude`(-90~90), `longitude`(-180~180)가 필수이고 `detailAddress`(최대 255자)는 선택이다. `TEAM`은 이 다섯 필드가 모두 null이거나 생략되어야 한다. 유효한 좌표 원값의 범위를 먼저 검사한 뒤 소수점 7자리로 HALF_UP 반올림하여 저장·응답한다. 서버는 주소·좌표의 실제 일치 여부나 사용자 현재 위치를 판정하지 않는다.
+날짜와 시간은 `Asia/Seoul` 기준이다. `startDate`와 `endDate`를 함께 보내야 하며, 기존 `date`만 보내면 시작·종료 날짜가 동일하다. 두 방식을 섞거나 종료 일시가 시작 일시 이하이면 `400 INVALID_SESSION_REQUEST`다. 운영진 목록의 `date`는 시작일 별칭으로 유지하고 `startDate`와 `endDate`를 함께 반환한다. `type`은 `REGULAR` 또는 `TEAM`이다. `REGULAR`은 기존 장소명 문자열 `location`과 `roadAddress`(도로명주소, 최대 255자), `latitude`(-90~90), `longitude`(-180~180)가 필수이고 `detailAddress`(최대 255자)는 선택이다. `TEAM`은 이 다섯 필드가 모두 null이거나 생략되어야 한다. 유효한 좌표 원값의 범위를 먼저 검사한 뒤 소수점 7자리로 HALF_UP 반올림하여 저장·응답한다. 서버는 주소·좌표의 실제 일치 여부나 사용자 현재 위치를 판정하지 않는다.
 
 - `201 Created`: `{ "sessionId": 1 }`
 - `400 INVALID_SESSION_REQUEST`: 이름·장소명·도로명주소·좌표 누락/범위·TEAM 장소 입력·기간·enum·날짜·시간 오류
@@ -1094,7 +1095,7 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 
 `PUT /api/admin/generations/{generationId}/sessions/{sessionId}`
 
-세션 등록과 동일한 JSON 본문 (`name`, `location`, `roadAddress`, `latitude`, `longitude`, `detailAddress`, `date`, `startTime`, `endTime`, `type`)으로 전체 덮어쓴다. 기존 REGULAR 세션도 수정할 때 도로명주소·좌표가 필수이며 서버가 기존 값을 추정하지 않는다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소의 모든 속성은 출결 진행·마감 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
+세션 등록과 동일한 JSON 본문 (`name`, `location`, `roadAddress`, `latitude`, `longitude`, `detailAddress`, `startDate`, `endDate`, `startTime`, `endTime`, `type`)으로 전체 덮어쓴다. 기존 REGULAR 세션도 수정할 때 도로명주소·좌표가 필수이며 서버가 기존 값을 추정하지 않는다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소의 모든 속성은 출결 진행·마감 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
 
 - `204 No Content`: 수정 성공. 응답 body 없음
 - `400 INVALID_SESSION_REQUEST`: 생성과 동일한 입력 오류
