@@ -339,7 +339,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 `GET /api/attendance-scores/me`는 사용자 `Authorization: Bearer <access-token>`으로 현재 활동 기수의 PLAYER 본인만 조회한다. 요청 body·query·cookie는 없다. 성공 응답은 `200 application/json`이며 예시는 `{ "generationId": 12, "totalScore": 86, "attendanceCount": 3, "lateCount": 1, "absentCount": 0, "earlyLeaveCount": 1 }`이다. 총점은 100점에 삭제되지 않은 마감 세션의 확정 `scoreDelta`를 합산해 0점 하한을 적용한다. 공결은 출석 1회, 최종 결석은 결석 1회만 센다. 지각과 조퇴가 함께 확정되면 출석·지각·조퇴를 각각 1회 센다. 현재 기수가 없으면 `404 CURRENT_GENERATION_NOT_FOUND`, 활동 기수가 중복되면 `409 ACTIVE_GENERATION_CONFLICT`, 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_SCORE_NOT_ELIGIBLE`, 확정 기록·점수 또는 당시 자격의 무결성을 입증할 수 없으면 `500 ATTENDANCE_SCORE_INCONSISTENT`다. 인증 실패는 `401 AUTHENTICATION_FAILED`다. 내부 식별자와 DB 값은 오류 응답에 포함하지 않는다.
 
-TEAM 사진 URL 발급과 최종 제출은 모두 **세션 시작 20분 전 정각 이상, 종료 시각 미만**에 허용하며 출석 마감 후에는 거절된다. 시간창 밖은 `409 TEAM_PHOTO_UNAVAILABLE`이다. 업로드 URL을 시간창 안에 발급받았어도 최종 제출은 필수 잠금 이후의 DB 시각으로 다시 판정한다. 잠금 대기 중 종료 시각을 넘겼다면 사진·예약·출결 변경 없이 거절된다. 출결 사전 보고 접수 기한과 TEAM 참석자 명단·사진 조회에는 이 시간창을 적용하지 않는다.
+TEAM 사진 URL 발급과 최종 제출은 모두 **세션 시작 정각 이상, 종료 시각 미만**에 허용하며 출석 마감 후에는 거절된다. 시간창 밖은 `409 TEAM_PHOTO_UNAVAILABLE`이다. 업로드 URL을 시간창 안에 발급받았어도 최종 제출은 필수 잠금 이후의 DB 시각으로 다시 판정한다. 잠금 대기 중 종료 시각을 넘겼다면 사진·예약·출결 변경 없이 거절된다. 출결 사전 보고 접수 기한과 TEAM 참석자 명단·사진 조회에는 이 시간창을 적용하지 않는다.
 
 TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. 새 PUT URL은 5분 동안 유효하다. 탈퇴 후 이미 발급된 URL로 S3 업로드에 성공해도 최종 제출은 거절된다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
 
@@ -474,8 +474,8 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 | 값 | 의미 |
 | --- | --- |
 | `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
-| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증이며 세션 시작 20분 전보다 이르거나 종료 시각 이후 |
-| `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증이고 `시작 20분 전 <= 서버 시각 < 종료 시각` |
+| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증 상태에서 출석 시간이 아니거나 출석이 마감된 경우 |
+| `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증·미마감 상태이며 REGULAR는 시작 20분 전부터, TEAM은 시작 정각부터 종료 직전까지 |
 | `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·공결은 제외하고 종료 후에도 유지 |
 | `PENDING_APPROVAL` | TEAM에서 본인이 참석자로 선택된 유효한 최종 제출 사진이 `PENDING`이고 개인 STAFF 정정이 없음. 시간창보다 우선하며 종료 후에도 유지 |
 

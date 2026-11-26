@@ -44,7 +44,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
     ): List<GenerationSession> = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+            SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url, attendance_closed_at,
                    location_road_address, location_latitude, location_longitude, location_detail_address
             FROM sessions
             WHERE generation_id = ?
@@ -61,6 +61,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                     type = SessionType.valueOf(resultSet.getString("session_type")),
                     startsAt = resultSet.getTimestamp("starts_at").toInstant(),
                     endsAt = resultSet.getTimestamp("ends_at").toInstant(),
+                    attendanceClosedAt = resultSet.getTimestamp("attendance_closed_at")?.toInstant(),
                     location = resultSet.getString("location_name")?.let {
                         SessionLocation(it, resultSet.getString("location_url"),
                             resultSet.getString("location_road_address"), resultSet.getBigDecimal("location_latitude"),
@@ -78,7 +79,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         translatePersistenceFailure {
             jdbcTemplate.query(
                 """
-                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url,
+                SELECT id, generation_id, name, session_type, starts_at, ends_at, location_name, location_url, attendance_closed_at,
                        location_road_address, location_latitude, location_longitude, location_detail_address
                 FROM sessions
                 WHERE generation_id = ? AND starts_at >= ? AND deleted_at IS NULL
@@ -93,6 +94,7 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
                         type = SessionType.valueOf(rs.getString("session_type")),
                         startsAt = rs.getTimestamp("starts_at").toInstant(),
                         endsAt = rs.getTimestamp("ends_at").toInstant(),
+                        attendanceClosedAt = rs.getTimestamp("attendance_closed_at")?.toInstant(),
                         location = rs.getString("location_name")?.let {
                             SessionLocation(it, rs.getString("location_url"), rs.getString("location_road_address"),
                                 rs.getBigDecimal("location_latitude"), rs.getBigDecimal("location_longitude"), rs.getString("location_detail_address"))

@@ -184,7 +184,7 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
     fun dbNow() = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
 
     given("TEAM 세션 사진 예약과 최종 제출의 DB 시간창") {
-        then("시작 전 20분 안에는 제출하고 그 전·종료 후·마감 후에는 예약과 제출을 거절한다") {
+        then("시작 후 제출하고 시작 전·종료 후·마감 후에는 예약과 제출을 거절한다") {
             val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (979,'창테스트','2500-01-01','2500-12-31') RETURNING id", Long::class.java)!!
             val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'창 팀') RETURNING id", Long::class.java, generation)!!
             val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('창회원',?,'APPLE',?) RETURNING id",
@@ -202,16 +202,16 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
                     TeamPhotoInspect("image/png", 100, "checksum", "version-1", dbNow()))
             }
             try {
-                val early = session("10", "70")
+                val early = session("-10", "70")
                 val earlyKey = "attendance/team/${UUID.randomUUID()}"
                 reserve(early, earlyKey)
                 val submitted = submit(early, earlyKey)
-                (submitted.submittedAt < jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, early)!!.toInstant()) shouldBe true
+                (submitted.submittedAt >= jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, early)!!.toInstant()) shouldBe true
                 jdbc.queryForObject("SELECT submitted_at FROM team_attendance_photo_uploads WHERE image_key=?", Timestamp::class.java, earlyKey)!!.toInstant() shouldBe submitted.submittedAt
 
-                val tooEarly = session("30", "90")
+                val tooEarly = session("10", "90")
                 shouldThrow<TeamPhotoUnavailableException> { reserve(tooEarly, "attendance/team/${UUID.randomUUID()}") }
-                val reservedBeforeChange = session("10", "70")
+                val reservedBeforeChange = session("-10", "70")
                 val changedKey = "attendance/team/${UUID.randomUUID()}"
                 reserve(reservedBeforeChange, changedKey)
                 jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '30 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", reservedBeforeChange)
