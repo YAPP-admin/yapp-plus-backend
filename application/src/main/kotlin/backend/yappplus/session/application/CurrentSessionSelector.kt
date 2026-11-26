@@ -17,7 +17,7 @@ class CurrentSessionSelector(private val port: CurrentWeekSessionQueryPort) {
         val todayStart = today.atStartOfDay(SESSION_ZONE).toInstant()
         val tomorrowStart = today.plusDays(1).atStartOfDay(SESSION_ZONE).toInstant()
         val todaySessions = port.findActiveSessions(generationId, todayStart, tomorrowStart)
-        val session = selectToday(todaySessions, now) ?: port.findNextSession(generationId, now)
+        val session = selectToday(todaySessions.filter { it.startsAt >= todayStart || it.endsAt > now }, now) ?: port.findNextSession(generationId, now)
         return Selection(generationId, session)
     }
 

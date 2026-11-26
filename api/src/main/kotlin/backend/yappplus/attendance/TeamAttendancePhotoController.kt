@@ -30,14 +30,14 @@ internal data class TeamPhotoListResponse(val items: List<TeamPhotoWithUrl>)
 @SecurityRequirement(name = "userBearerAuth")
 internal class TeamAttendancePhotoController(private val service: TeamAttendancePhotoService) {
     @PostMapping("/presign")
-    @Operation(summary = "팀 출석 사진 업로드 URL 발급", description = "TEAM 세션 시작 20분 전 정각부터 종료 직전까지 가능하다. 출석 마감이나 시간창 밖이면 409 TEAM_PHOTO_UNAVAILABLE이다. URL 발급은 출석 인증이 아니며 최종 제출 때 다시 검사한다.")
+    @Operation(summary = "팀 출석 사진 업로드 URL 발급", description = "TEAM 세션 시작 정각부터 종료 직전까지 가능하다. 출석 마감이나 시간창 밖이면 409 TEAM_PHOTO_UNAVAILABLE이다. URL 발급은 출석 인증이 아니며 최종 제출 때 다시 검사한다.")
     fun presign(@PathVariable sessionId: Long, @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
                 @RequestBody request: PresignTeamPhotoRequest): TeamPhotoUploadUrl = service.presign(
         TeamPhotoPresignCommand(sessionId, UserId(userId), request.filename, request.contentType, request.sizeBytes, request.checksumSha256))
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "팀 출석 사진 최종 제출", description = "TEAM 세션 시작 20분 전 정각부터 종료 직전까지 가능하다. 서버는 제출 트랜잭션의 필수 잠금 이후 DB 시각으로 시간창을 다시 검사하며, 종료 정각 이후나 출석 마감 후에는 409 TEAM_PHOTO_UNAVAILABLE이다.")
+    @Operation(summary = "팀 출석 사진 최종 제출", description = "TEAM 세션 시작 정각부터 종료 직전까지 가능하다. 서버는 제출 트랜잭션의 필수 잠금 이후 DB 시각으로 시간창을 다시 검사하며, 종료 정각 이후나 출석 마감 후에는 409 TEAM_PHOTO_UNAVAILABLE이다.")
     fun submit(@PathVariable sessionId: Long, @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
                @RequestBody request: SubmitTeamPhotoRequest): TeamPhotoSubmitted = service.submit(
         TeamPhotoSubmitCommand(sessionId, UserId(userId), request.imageKey, request.selectedMembershipIds))

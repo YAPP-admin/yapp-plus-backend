@@ -85,7 +85,7 @@ class AttendanceCommandService(
                 ?: throw AttendanceSessionNotFoundException(command.sessionId)
             if (session.type == SessionType.TEAM) throw AttendanceUnavailableException()
             val checkedInAt = attendanceCommandPort.currentInstant()
-            if (command.userId != null && !AttendanceVerificationWindow.isOpen(session.startsAt, session.endsAt, checkedInAt)) {
+            if (command.userId != null && !AttendanceVerificationWindow.isOpen(session.type, session.startsAt, session.endsAt, checkedInAt)) {
                 throw AttendanceVerificationWindowClosedException()
             }
             val state = attendanceCommandPort.findCodeStateForShare(command.sessionId)

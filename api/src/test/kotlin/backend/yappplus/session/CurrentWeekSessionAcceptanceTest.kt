@@ -125,6 +125,21 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("전날 시작해 오늘도 진행 중인 세션") {
+        then("홈에 그 세션과 서로 다른 시작일·종료일을 표시한다") {
+            rollback {
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ? WHERE id = ?",
+                    Timestamp.from(Instant.parse("2026-10-23T14:00:00Z")), currentSessionId)
+                mockMvc.perform(get("/api/sessions/current-week")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                    .andExpect(jsonPath("$.session.date").value("2026-10-23"))
+                    .andExpect(jsonPath("$.session.endDate").value("2026-10-24"))
+            }
+        }
+    }
+
     given("현재 PLAYER의 세션별 체크인 기록") {
         fun membership(): Long = jdbcTemplate.queryForObject(
             "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE u.oidc_subject = 'current-player' AND m.generation_id = ?",
@@ -214,6 +229,17 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                 .header(HttpHeaders.AUTHORIZATION, "Bearer pending-staff-token").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .content("""{"decision":"$decision"}"""))
                 .andExpect(status().isOk)
+        }
+
+        then("시작 정각에 AVAILABLE을 반환하고 조기 마감하면 NOT_OPEN을 반환한다") {
+            rollback {
+                jdbcTemplate.update("""UPDATE sessions SET session_type = 'TEAM', location_name = NULL, location_url = NULL, location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""", currentSessionId)
+                expectState("NOT_OPEN")
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), currentSessionId)
+                expectState("AVAILABLE")
+                jdbcTemplate.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), currentSessionId)
+                expectState("NOT_OPEN")
+            }
         }
 
         then("PENDING 사진의 선택자만 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
