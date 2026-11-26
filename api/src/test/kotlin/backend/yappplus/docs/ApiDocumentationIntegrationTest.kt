@@ -227,6 +227,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(history.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/RetainedHistoryPage")
     }
 
+    test("새 알림 목적지와 PENDING 기기 관리만 허용하는 계약을 문서화한다") {
+        val doc = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val item = doc.path("components").path("schemas").path("UserNotificationListItemResponse")
+        val destination = item.path("properties").path("navigationTarget").toString()
+        listOf("NOTIFICATION_LIST", "HOME", "POST_DETAIL", "SESSION_SCHEDULE", "SETTLEMENT", "AFTERPARTY_DETAIL").forEach { check(destination.contains(it)) }
+        check(item.path("required").any { it.asText() == "navigationTarget" })
+        val devices = doc.path("paths").path("/api/users/me/notification-devices/{installationId}")
+        listOf("put", "delete").forEach { method ->
+            check(devices.path(method).path("description").asText().contains("APPROVED/PENDING"))
+            check(devices.path(method).path("responses").path("403").path("description").asText().contains("MEMBER_APPROVAL_REQUIRED"))
+            check(devices.path(method).path("responses").has("204"))
+        }
+    }
+
     test("팀 사진 사용자·운영진 경계는 각각 인증을 요구한다") {
         mockMvc.perform(post("/api/sessions/1/team-attendance-photos/presign"))
             .andExpect(status().isUnauthorized)
@@ -237,6 +251,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         mockMvc.perform(get("/api/admin/generations/1/sessions/1/team-attendance-photos"))
             .andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+    }
+
+    test("운영진 팀 사진 GET 문서는 목록 DTO와 인증·세션·DB·스토리지 오류를 보존한다") {
+        val document = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos").path("get")
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/TeamPhotoListResponse")
+        listOf("401", "404", "503").forEach { code ->
+            check(operation.path("responses").path(code).at("/content/application~1json/schema/\$ref").asText() == "#/components/schemas/ErrorResponse")
+        }
+        val unavailable = operation.at("/responses/503/description").asText()
+        check(unavailable.contains("ATTENDANCE_UNAVAILABLE"))
+        check(unavailable.contains("TEAM_PHOTO_STORAGE_FAILED"))
+        check(operation.path("security").toString().contains("staffBearerAuth"))
     }
 
     test("TEAM 사진 두 POST의 OpenAPI 문서는 시작 20분 전 허용과 종료 직전 마감 및 기존 409 오류를 명시한다") {
@@ -751,12 +778,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("PENDING_APPROVAL" in description && "TEAM" in description && "선택" in description)
     }
 
-    test("사전 보고의 시작 전 접수와 마감 거절 및 결석 48시간 기준을 OpenAPI에 명시한다") {
+    test("홈과 같은 보고 대상 및 시작 전 접수·마감 거절·결석 48시간 기준을 OpenAPI에 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val report = document.path("paths").path("/api/attendance-reports").path("post")
         val description = report.path("description").asText()
-        listOf("세션 시작 시각보다 이전", "출석 미마감", "시작 정각", "48시간", "종료 후에만").forEach { check(it in description) }
+        listOf("GET /api/sessions/current-week", "진행 중·예정·종료", "세션 시작 시각보다 이전", "출석 미마감", "시작 정각", "48시간", "다음 세션으로 건너뛰지 않는다").forEach { check(it in description) }
         check("ATTENDANCE_REPORT_UNAVAILABLE" in report.path("responses").path("409").path("description").asText())
+        check("ATTENDANCE_REPORT_NOT_ELIGIBLE" in report.path("responses").path("403").path("description").asText())
+        check("ATTENDANCE_SESSION_NOT_FOUND" in report.path("responses").path("404").path("description").asText())
     }
 
     test("세션 생성과 수정의 전역 비활성 503 및 오류 코드를 OpenAPI에서 제거한다") {
@@ -1126,6 +1155,23 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(apple.path("headers").has("Retry-After"))
         val profile = doc.path("paths").path("/api/users/me").path("get").path("responses")
         check(!profile.path("403").toString().contains("MEMBER_APPROVAL_REQUIRED"))
+    }
+
+    test("STAFF 정정 시각은 선택이며 단일 상태와 실제 시각 없는 보고 기준을 OpenAPI에 명시한다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
+        check("status" in request.path("required").map { it.asText() })
+        listOf("checkedInAt", "earlyLeaveAt").forEach { name ->
+            check(name !in request.path("required").map { it.asText() })
+            check(request.path("properties").path(name).path("description").asText().contains("선택"))
+        }
+        val path = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("patch")
+        check(path.path("description").asText().contains("상태만 정정"))
+        check(path.path("description").asText().contains("한 종류"))
+        check(path.path("responses").has("200"))
+        check(path.path("responses").path("400").path("description").asText().contains("INVALID_ATTENDANCE_REQUEST"))
+        check(path.path("responses").path("503").path("description").asText().contains("ATTENDANCE_UNAVAILABLE"))
+        check(doc.path("paths").path("/api/sessions/current-week").path("get").path("description").asText().contains("결석·공결"))
     }
 
 })

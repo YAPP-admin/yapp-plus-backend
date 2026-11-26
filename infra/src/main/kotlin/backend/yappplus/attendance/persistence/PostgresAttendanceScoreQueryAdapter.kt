@@ -59,8 +59,8 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
         jdbc.query(
             """
             SELECT m.id membership_id, s.id session_id, s.name session_name, s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
-                   ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.score_delta,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
+                   ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta,
+                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = m.id AND x.report_type = 'ABSENT') AS absent_report_at
             FROM memberships m JOIN sessions s ON s.generation_id = m.generation_id
@@ -94,6 +94,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
                             ),
                             closed = true,
                             staffOverrideStatus = rs.getString("staff_override_status")?.toPresence(),
+                            staffOverridePolicyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
                         ),
                         rs.getInt("score_delta").takeUnless { rs.wasNull() },
                     ))
@@ -143,8 +144,8 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
         jdbc.query(
             """
             SELECT s.starts_at, s.ends_at, s.attendance_closed_at, ar.presence_status,
-                   ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.score_delta,
-                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type IN ('ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
+                   ar.checked_in_at, ar.early_leave_at, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta,
+                   (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_report_at,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'EARLY_LEAVE') AS early_report_at,
                    (SELECT max(x.submitted_at) FROM attendance_report_submissions x WHERE x.session_id = s.id AND x.membership_id = ? AND x.report_type = 'ABSENT') AS absent_report_at
             FROM sessions s
@@ -175,6 +176,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
                             ),
                             closed = true,
                             staffOverrideStatus = rs.getString("staff_override_status")?.toPresence(),
+                            staffOverridePolicyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
                         ),
                         rs.getInt("score_delta").takeUnless { rs.wasNull() },
                     )

@@ -3,6 +3,7 @@ package backend.yappplus.attendance.persistence
 import backend.yappplus.attendance.AttendanceVerificationWindow
 import backend.yappplus.attendance.application.*
 import backend.yappplus.user.GenerationId
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -83,22 +84,41 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         return TeamPhotoSubmitted(photoId, now, "PENDING")
     }
 
-    override fun list(generationId: GenerationId, sessionId: Long): List<TeamPhotoView> {
+    override fun list(generationId: GenerationId, sessionId: Long): List<TeamPhotoView> = try {
         val session = session(sessionId)
         if (session.generationId != generationId.value) throw TeamPhotoNotFoundException()
-        return jdbc.query(
+        // Each query is fully materialized before the next borrows a connection.
+        val photos = jdbc.query(
             """SELECT p.id, p.team_id, t.name AS team_name, m.user_id, u.name AS uploader_name,
                 p.submitted_at, p.uploaded_at, p.image_key, p.object_version_id, p.status
                 FROM team_attendance_photos p JOIN teams t ON t.id = p.team_id
                 JOIN memberships m ON m.id = p.uploader_membership_id JOIN users u ON u.id = m.user_id
                 WHERE p.session_id = ? ORDER BY p.submitted_at DESC, p.id DESC""",
-            { rs, _ ->
-                val id = rs.getLong(1)
-                TeamPhotoView(id, rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5),
-                    rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant(), rs.getString(8), rs.getString(9),
-                    rs.getString(10), members(id, sessionId, rs.getString(10)))
-            }, sessionId,
+            { rs, _ -> PhotoRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5),
+                rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant(), rs.getString(8), rs.getString(9), rs.getString(10)) },
+            sessionId,
         )
+        if (photos.isEmpty()) emptyList() else {
+            val members = members(photos.map { it.id }, sessionId)
+            val reports = reports(members.map { it.membershipId }.distinct(), sessionId)
+            val membersByPhoto = members.groupBy { it.photoId }
+            photos.map { photo ->
+                val views = membersByPhoto[photo.id].orEmpty().map { member ->
+                    val status = if (photo.status == "PENDING" && (member.currentStatus == null || member.currentStatus == "UNDECIDED")) {
+                        if (member.selected) "PRESENT" else "ABSENT"
+                    } else member.currentStatus ?: "UNDECIDED"
+                    TeamPhotoMemberView(member.membershipId, member.name, member.selected, status,
+                        listOf("LATE", "EARLY_LEAVE", "ABSENT").map { type ->
+                            val key = member.membershipId to type
+                            TeamPhotoReportView(type, reports.containsKey(key), reports[key])
+                        })
+                }
+                TeamPhotoView(photo.id, photo.teamId, photo.teamName, photo.uploaderId, photo.uploaderName,
+                    photo.submittedAt, photo.uploadedAt, photo.imageKey, photo.versionId, photo.status, views)
+            }
+        }
+    } catch (exception: DataAccessException) {
+        throw AttendancePersistenceException(exception)
     }
 
     override fun decide(command: TeamPhotoDecisionCommand): TeamPhotoDecided {
@@ -154,28 +174,35 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         Long::class.java, Timestamp.from(now),
     ) ?: 0
 
-    private fun members(photoId: Long, sessionId: Long, photoStatus: String): List<TeamPhotoMemberView> = jdbc.query(
-        """SELECT pm.membership_id, pm.user_name, pm.selected, ar.presence_status
+    private fun members(photoIds: List<Long>, sessionId: Long): List<PhotoMemberRow> = jdbc.query(
+        """SELECT pm.photo_id, pm.membership_id, pm.user_name, pm.selected, ar.presence_status
             FROM team_attendance_photo_members pm
             LEFT JOIN attendance_records ar ON ar.membership_id = pm.membership_id AND ar.session_id = ?
-            WHERE pm.photo_id = ? ORDER BY pm.membership_id""",
-        { rs, _ ->
-            val membershipId = rs.getLong(1)
-            val reports = jdbc.query(
-                """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
-                    CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END, reason
-                    FROM attendance_report_submissions WHERE session_id = ? AND membership_id = ?
-                    ORDER BY CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END,
-                        submitted_at DESC, id DESC""",
-                { r, _ -> r.getString(1) to r.getString(2) }, sessionId, membershipId,
-            ).toMap()
-            val current = rs.getString(4)
-            val status = if (photoStatus == "PENDING" && (current == null || current == "UNDECIDED")) {
-                if (rs.getBoolean(3)) "PRESENT" else "ABSENT"
-            } else current ?: "UNDECIDED"
-            TeamPhotoMemberView(membershipId, rs.getString(2), rs.getBoolean(3), status,
-                listOf("LATE", "EARLY_LEAVE", "ABSENT").map { TeamPhotoReportView(it, reports.containsKey(it), reports[it]) })
-        }, sessionId, photoId,
+            WHERE pm.photo_id IN (${photoIds.joinToString(",") { "?" }}) ORDER BY pm.photo_id, pm.membership_id""",
+        { rs, _ -> PhotoMemberRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getBoolean(4), rs.getString(5)) },
+        sessionId, *photoIds.toTypedArray(),
+    )
+
+    private fun reports(membershipIds: List<Long>, sessionId: Long): Map<Pair<Long, String>, String?> {
+        if (membershipIds.isEmpty()) return emptyMap()
+        return jdbc.query(
+            """SELECT DISTINCT ON (membership_id, normalized_type) membership_id, normalized_type, reason FROM (
+                SELECT id, membership_id, submitted_at, reason,
+                    CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END AS normalized_type
+                FROM attendance_report_submissions WHERE session_id = ?
+                    AND membership_id IN (${membershipIds.joinToString(",") { "?" }})
+                ) reports ORDER BY membership_id, normalized_type, submitted_at DESC, id DESC""",
+            { rs, _ -> (rs.getLong(1) to rs.getString(2)) to rs.getString(3) },
+            sessionId, *membershipIds.toTypedArray(),
+        ).toMap()
+    }
+
+    private data class PhotoRow(
+        val id: Long, val teamId: Long, val teamName: String, val uploaderId: Long, val uploaderName: String?,
+        val submittedAt: Instant, val uploadedAt: Instant, val imageKey: String, val versionId: String, val status: String,
+    )
+    private data class PhotoMemberRow(
+        val photoId: Long, val membershipId: Long, val name: String?, val selected: Boolean, val currentStatus: String?,
     )
 
     private fun ensureRecords(session: Session) {

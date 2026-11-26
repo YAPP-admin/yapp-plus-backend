@@ -195,10 +195,11 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
         }, keyHolder)
         val postId = requireNotNull(keyHolder.key).toLong()
         insertPostChildren(postId, post, recipients)
+        val pushPayload = backend.yappplus.notification.application.NotificationPushPolicy.post(post.categoryCode.value, post.title, post.assignmentDetails?.deadlineDate)
         val pushJobId = jdbc.queryForObject(
-            """INSERT INTO post_push_jobs(post_id,title_at_publish,status,created_at,recipient_count)
-               VALUES (?,?,'QUEUED',?,?) RETURNING id""".trimIndent(),
-            Long::class.java, postId, post.title, Timestamp.from(post.publishedAt), recipients.size,
+            """INSERT INTO post_push_jobs(post_id,title_at_publish,status,created_at,recipient_count,push_heading_at_publish,push_body_at_publish)
+               VALUES (?,?,'QUEUED',?,?,?,?) RETURNING id""".trimIndent(),
+            Long::class.java, postId, post.title, Timestamp.from(post.publishedAt), recipients.size, pushPayload.title, pushPayload.body,
         )!!
         recipients.forEach { recipient ->
             jdbc.update("INSERT INTO post_push_recipients(job_id,user_id) VALUES (?,?)", pushJobId, recipient.userId)

@@ -14,6 +14,18 @@ object SessionReminderPolicy {
     private val SEOUL = ZoneId.of("Asia/Seoul")
     private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
+    data class PushContent(val title: String, val body: String, val navigationTarget: String)
+
+    fun pushContent(kind: SessionReminderKind, startsAt: Instant, name: String, location: String?): PushContent {
+        val start = startsAt.atZone(SEOUL)
+        return when (kind) {
+            SessionReminderKind.DAY_BEFORE_REGULAR -> PushContent("내일 세션이 있어요",
+                "${start.format(DateTimeFormatter.ofPattern("yyyy.MM.dd(E) HH:mm", java.util.Locale.KOREAN))} · ${location.orEmpty()}", "SESSION_SCHEDULE")
+            SessionReminderKind.AFTER_REGULAR_START -> PushContent("오늘 세션 출석이 아직 확인되지 않았어요.", "$name · 출석을 인증해 주세요.", "HOME")
+            SessionReminderKind.BEFORE_ATTENDANCE_END -> PushContent("10분 뒤 출석이 마감돼요", "$name · 아직 출석 전이에요", "HOME")
+        }
+    }
+
     fun plans(type: SessionType, startsAt: Instant, endsAt: Instant): List<SessionReminderPlan> {
         require(endsAt > startsAt) { "Session end must follow start." }
         return buildList {

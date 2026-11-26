@@ -8,6 +8,10 @@ import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.UserId
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
@@ -58,7 +62,13 @@ internal class TeamAttendancePhotoController(private val service: TeamAttendance
 @SecurityRequirement(name = "staffBearerAuth")
 internal class AdminTeamAttendancePhotoController(private val service: TeamAttendancePhotoService) {
     @GetMapping
-    @Operation(summary = "팀 출석 사진 및 전체 팀원 보고 조회")
+    @Operation(summary = "팀 출석 사진 및 전체 팀원 보고 조회", description = "모든 Staff가 기수·세션의 전체 사진과 제출 당시 팀원·최신 종류별 보고를 조회한다. 사진은 제출 시각·ID 내림차순, 팀원은 membershipId 오름차순이다. 사진이 없으면 items는 빈 배열이며 6개월이 지난 사진의 readUrl은 null이다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "팀 사진 목록", content = [Content(schema = Schema(implementation = TeamPhotoListResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "TEAM_PHOTO_NOT_FOUND: 세션 없음 또는 기수 불일치", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "ATTENDANCE_UNAVAILABLE: DB 조회 실패 / TEAM_PHOTO_STORAGE_FAILED: 사진 URL 발급 실패", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
     fun list(@PathVariable generationId: Long, @PathVariable sessionId: Long): TeamPhotoListResponse =
         TeamPhotoListResponse(service.list(GenerationId(generationId), sessionId))
 

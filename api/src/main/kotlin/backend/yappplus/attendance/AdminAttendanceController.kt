@@ -38,9 +38,9 @@ data class OverrideAttendanceRequest(
     @field:Schema(description = "운영진 최종 상태. EARLY_LEAVE는 실제 조퇴 시간 기준, EARLY_LEAVE_ONE_HOUR/THREE_HOUR는 선택한 1시간/3시간 감점 구간을 우선 적용한다.", requiredMode = Schema.RequiredMode.REQUIRED)
     val status: AttendancePresenceStatus,
     val reason: String? = null,
-    @field:Schema(description = "실제 도착 시각. 출석·지각·조퇴 상태는 요청 또는 기존 기록에 필요하다.", nullable = true)
+    @field:Schema(description = "선택 입력 실제 도착 시각. null 또는 생략은 기존 시각을 유지하며, 시각 없이 상태만 정정할 수 있다. 서버가 시각을 합성하지 않는다.", nullable = true)
     val checkedInAt: Instant? = null,
-    @field:Schema(description = "실제 퇴장 시각. 세 조퇴 상태 모두 요청 또는 기존 기록에 필요하며 조퇴 보고의 선행 여부는 이 실제 시각으로 판단한다.", nullable = true)
+    @field:Schema(description = "선택 입력 실제 퇴장 시각. null 또는 생략은 기존 값을 유지한다. 실제 시각이 없으면 동종 보고가 세션 시작 전인지 판단한다.", nullable = true)
     val earlyLeaveAt: Instant? = null,
 )
 data class BadgeRequest(val enabled: Boolean)
@@ -69,7 +69,7 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     ) =
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
-    @Operation(summary = "회원 출결 상태 정정", description = "실제 도착·퇴장 시각은 보존하며 명시 조퇴 상태는 운영진이 선택한 감점 구간을 우선한다. 조퇴 보고가 실제 퇴장 전에 제출되었으면 일반 감점을 적용한다. 기존 EARLY_LEAVE는 실제 시간 기반이고, 지각이 함께 있으면 합산한다. 마감된 기록도 정정 후 점수를 다시 계산한다.")
+    @Operation(summary = "회원 출결 상태 정정", description = "시각 없이 상태만 정정할 수 있다. 새 정정은 선택한 상태 한 종류만 감점하고 명시 지각·조퇴 구간을 우선하며 보존된 다른 사건은 추가 감점하지 않는다. 실제 시각이 있으면 동종 최신 보고가 그보다 엄격히 앞설 때, 없으면 세션 시작보다 엄격히 앞설 때 일반 감점이다. 결석 보고의 48시간 기준은 유지한다. 기존 EARLY_LEAVE는 퇴장 시각이 없으면 1시간, 있으면 실제 구간을 적용한다. null·생략은 이전 실제 시각을 유지하며 허위 시각을 만들지 않는다. 이전 상태·시각·규칙 버전은 감사 이력에 남기며 기존 마감 점수는 소급 재계산하지 않는다. 마감된 기록을 새로 정정하면 그 기록만 새 규칙으로 즉시 재계산한다. 마감 후 UNDECIDED는 허용하지 않는다.")
     @PatchMapping("/{membershipId}")
     fun override(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: OverrideAttendanceRequest) =
         service.overrideStatus(GenerationId(generationId), sessionId, MembershipId(membershipId), request.status, request.reason, request.checkedInAt, request.earlyLeaveAt, StaffId(actor))

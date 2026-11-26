@@ -57,7 +57,7 @@ jobs:
         run: python3 -m unittest discover -s scripts/aws -p 'test_*.py'
 
       - name: Test and package once
-        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip
+        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1
 
       - name: Calculate immutable artifact identity
         id: identity

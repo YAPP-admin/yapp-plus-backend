@@ -10,6 +10,9 @@ object UserApiAccessPolicy {
     fun requiresApproval(method: String, path: String): Boolean =
         requiresUserAuthentication(method, path) && !isApprovalException(method, path)
 
+    fun permitsPendingDevice(method: String, path: String): Boolean =
+        method in setOf("PUT", "DELETE") && Regex("^/api/users/me/notification-devices/[^/]+$").matches(path)
+
     private fun isApprovalException(method: String, path: String): Boolean =
         (path == "/api/users/me" && method == "DELETE") ||
             (method in setOf("GET", "HEAD") &&

@@ -55,6 +55,9 @@ class ApiContractCustomizer {
                 } else if (operation.security?.any { it.containsKey("userBearerAuth") } == true) {
                     errors["401"] = "AUTHENTICATION_FAILED"
                 }
+                if (UserApiAccessPolicy.permitsPendingDevice(method.name, path)) {
+                    operation.description = listOfNotNull(operation.description, "APPROVED/PENDING만 현재 세션의 기기 관리를 허용한다. REJECTED/Member 없음은 MEMBER_APPROVAL_REQUIRED이며 다른 앱 업무의 승인 조건은 유지한다.").joinToString(" ")
+                }
                 if (UserApiAccessPolicy.requiresApproval(method.name, path)) {
                     listOf("403" to "MEMBER_APPROVAL_REQUIRED", "503" to "MEMBER_APPROVAL_CHECK_UNAVAILABLE").forEach { (status, code) ->
                         errors[status] = listOfNotNull(errors[status], operation.responses[status]?.description, code).distinct().joinToString("; ")
@@ -185,7 +188,7 @@ class ApiContractCustomizer {
             "POST /api/sessions/{sessionId}/team-attendance-photos" to mapOf("400" to "TEAM_PHOTO_INVALID", "403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
             "GET /api/sessions/{sessionId}/team-members" to mapOf("403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
             "GET /api/sessions/{sessionId}/team-attendance-photos" to mapOf("403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
-            "GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos" to mapOf("404" to "TEAM_PHOTO_NOT_FOUND", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
+            "GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos" to mapOf("404" to "TEAM_PHOTO_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE, TEAM_PHOTO_STORAGE_FAILED"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision" to mapOf("400" to "TEAM_PHOTO_INVALID", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "ATTENDANCE_UNAVAILABLE"),
         )
     }

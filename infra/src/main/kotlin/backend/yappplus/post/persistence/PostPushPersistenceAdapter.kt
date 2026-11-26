@@ -5,6 +5,8 @@ import backend.yappplus.notification.application.DispatchSummary
 import backend.yappplus.notification.application.NotificationSafetyDecision
 import backend.yappplus.notification.application.NotificationSendSafetyPort
 import backend.yappplus.notification.application.PushResult
+import backend.yappplus.notification.application.NotificationPushPayload
+import backend.yappplus.notification.application.NotificationNavigationTarget
 import backend.yappplus.notification.application.PushSendOutcome
 import backend.yappplus.notification.crypto.NotificationTokenProtector
 import backend.yappplus.post.application.PostPushDispatchPort
@@ -74,7 +76,7 @@ internal class PostPushPersistenceAdapter(
             }
             val outcome = try {
                 sender.sendPostWithRetryAfter(PostPushMessage(delivery.postId, delivery.id, delivery.title,
-                    protector.decrypt(delivery.tokenCiphertext)))
+                    protector.decrypt(delivery.tokenCiphertext), delivery.payload))
             } catch (error: RuntimeException) {
                 throw PostPushInfrastructureException(error)
             }
@@ -122,6 +124,7 @@ internal class PostPushPersistenceAdapter(
         val id: Long, val jobId: Long, val postId: Long, val title: String, val tokenCiphertext: ByteArray,
         val owner: UUID, val attempts: Int, val firstAttemptAt: Instant, val recovered: Boolean,
         val registrationId: Long, val tokenDigest: String, val registrationVersion: Long,
+        val payload: NotificationPushPayload?,
     )
 
     private fun claimOne(now: Instant): Claimed? = transactions.execute {
@@ -149,7 +152,7 @@ internal class PostPushPersistenceAdapter(
             Timestamp.from(now), Timestamp.from(now), Timestamp.from(now))
         val owner = UUID.randomUUID()
         val candidate = jdbc.query("""SELECT d.id,d.job_id,j.post_id,j.title_at_publish,r.token_ciphertext,d.attempts,
-            j.first_attempt_at,d.status,r.id,r.token_digest,r.registration_version
+            j.first_attempt_at,d.status,r.id,r.token_digest,r.registration_version,j.push_heading_at_publish,j.push_body_at_publish
             FROM post_push_deliveries d JOIN post_push_jobs j ON j.id=d.job_id
             JOIN posts p ON p.id=j.post_id JOIN post_push_recipients pr ON pr.job_id=d.job_id AND pr.user_id=d.user_id
             JOIN notification_device_registrations r ON r.id=d.registration_id AND r.user_id=d.user_id
@@ -162,7 +165,7 @@ internal class PostPushPersistenceAdapter(
             ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1""".trimIndent(),
             { rs, _ -> Claimed(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getString(4), rs.getBytes(5), owner,
                 rs.getInt(6)+1, rs.getTimestamp(7)?.toInstant() ?: now, rs.getString(8)=="CLAIMED", rs.getLong(9),
-                rs.getString(10), rs.getLong(11)) }, Timestamp.from(now), Timestamp.from(now), Timestamp.from(now)).singleOrNull()
+                rs.getString(10), rs.getLong(11), rs.getString(12)?.let { NotificationPushPayload(it, rs.getString(13), NotificationNavigationTarget.POST_DETAIL) }) }, Timestamp.from(now), Timestamp.from(now), Timestamp.from(now)).singleOrNull()
             ?: return@execute null
         jdbc.update("""UPDATE post_push_deliveries SET status='CLAIMED',attempts=?,lease_owner=?,lease_until=? WHERE id=?""".trimIndent(),
             candidate.attempts, owner, Timestamp.from(now.plusSeconds(300)), candidate.id)

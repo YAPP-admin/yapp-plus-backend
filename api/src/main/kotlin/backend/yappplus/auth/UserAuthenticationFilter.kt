@@ -48,7 +48,9 @@ class UserAuthenticationFilter(
         }
         if (UserApiAccessPolicy.requiresApproval(request.method, request.requestPath())) {
             try {
-                approval.requireApproved(userId)
+                if (UserApiAccessPolicy.permitsPendingDevice(request.method, request.requestPath())) {
+                    approval.requireApprovedOrPendingForDevice(userId)
+                } else approval.requireApproved(userId)
             } catch (_: MemberApprovalRequiredException) {
                 writeApprovalError(response, 403, ApiErrorCode.MEMBER_APPROVAL_REQUIRED, "Member approval is required.")
                 return

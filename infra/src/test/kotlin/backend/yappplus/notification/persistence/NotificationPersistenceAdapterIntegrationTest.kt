@@ -119,12 +119,24 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
                 var deliveredToken: String? = null
                 val beforeSend = Instant.now()
                 adapter.dispatchDue(now.plusSeconds(2), 100, PushSenderPort { message ->
+                    message.payload shouldBe NotificationPushPolicy.general("두 번째 공지")
                     deliveredToken = message.registrationToken
                     PushResult.ACCEPTED
                 })
                 deliveredToken shouldBe "fcm-token-8601"
                 jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, second.id) shouldBe "COMPLETED"
                 jdbc.queryForObject("SELECT COUNT(*) FROM notification_delivery_attempts a JOIN notification_deliveries d ON d.id=a.delivery_id WHERE d.job_id=?", Int::class.java, second.id) shouldBe 1
+
+                val oversized = adapter.create(staff, "oversized-push", NotificationDraft(NotificationContent("목록은 그대로"), NotificationAudience(NotificationTargetRole.ALL_USERS), null, now))
+                jdbc.update("UPDATE notification_jobs SET push_body=? WHERE id=?", "😀".repeat(1000), oversized.id)
+                val following = adapter.create(staff, "following-push", NotificationDraft(NotificationContent("다음 알림"), NotificationAudience(NotificationTargetRole.ALL_USERS), null, now))
+                adapter.dispatchDue(now.plusSeconds(2), 100, PushSenderPort { message ->
+                    try { backend.yappplus.notification.fcm.buildNotificationMessage(message); PushResult.ACCEPTED }
+                    catch (_: IllegalArgumentException) { PushResult.PERMANENT_FAILURE }
+                })
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, oversized.id) shouldBe "FAILED"
+                jdbc.queryForObject("SELECT status FROM notification_jobs WHERE id=?", String::class.java, following.id) shouldBe "COMPLETED"
+                UserNotificationListAdapter(jdbc).find(user, null, 20).first { it.content == "목록은 그대로" }.navigationTarget shouldBe NotificationNavigationTarget.NOTIFICATION_LIST
 
                 val resultAt = jdbc.queryForObject("""SELECT a.result_at FROM notification_delivery_attempts a
                     JOIN notification_deliveries d ON d.id=a.delivery_id WHERE d.job_id=?""".trimIndent(), Timestamp::class.java, second.id)!!.toInstant()

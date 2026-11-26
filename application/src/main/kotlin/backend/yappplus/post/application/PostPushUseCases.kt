@@ -14,6 +14,7 @@ data class PostPushMessage(
     val deliveryId: Long,
     val title: String,
     val registrationToken: String,
+    val payload: backend.yappplus.notification.application.NotificationPushPayload? = null,
 )
 
 fun interface PostPushSenderPort {

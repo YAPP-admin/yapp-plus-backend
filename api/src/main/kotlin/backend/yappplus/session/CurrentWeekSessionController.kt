@@ -67,6 +67,7 @@ data class CurrentWeekSessionDetailResponse(
 
 enum class CurrentWeekAttendanceStatusResponse {
     NOT_ELIGIBLE,
+    @Schema(description = "인증 시간창 밖이거나 운영진 결석·공결 확정으로 추가 인증이 불가능함")
     NOT_OPEN,
     AVAILABLE,
     CHECKED_IN,
@@ -82,7 +83,7 @@ class CurrentWeekSessionController(
 ) {
     @Operation(
         summary = "이번 주 세션 조회",
-        description = "현재 활동 기수의 비삭제 REGULAR·TEAM을 요일과 무관하게 조회한다. KST 오늘 시작한 세션 중 진행 중(startsAt<=now<endsAt)은 시작시각·ID 역순, 예정은 시작시각·ID 오름차순, 종료는 종료시각·시작시각·ID 역순으로 우선 선택한다. 오늘 세션이 없으면 가장 가까운 미래 세션을 시작시각·ID 오름차순으로 선택하며 주차 제한은 없다. 오늘은 KST 자정 이상 다음 날 자정 미만이다. 전날 시작한 세션은 오늘 후보에서 제외한다. weekStartDate/weekEndDate는 현재 KST 일요일~토요일이며 선택 세션은 이 범위 밖일 수 있다. 현재 기수 PLAYER가 아니면 NOT_ELIGIBLE, 본인의 현재 체크인 기록이 있으면 CHECKED_IN을 우선 반환하며 세션 종료 후에도 유지한다. TEAM 최종 제출 사진에 본인이 참석자로 선택되어 PENDING 심사 중이면 PENDING_APPROVAL을 반환하며 종료 후에도 유지한다. REGULAR에는 적용하지 않는다. 개인 STAFF 정정과 CHECKED_IN이 확인 중보다 우선한다. 사진 제출만으로 체크인이 완료되지는 않으며 운영진 승인 등으로 체크인 기록이 생성되어야 한다.",
+        description = "현재 활동 기수의 비삭제 REGULAR·TEAM을 요일과 무관하게 조회한다. KST 오늘 시작한 세션 중 진행 중(startsAt<=now<endsAt)은 시작시각·ID 역순, 예정은 시작시각·ID 오름차순, 종료는 종료시각·시작시각·ID 역순으로 우선 선택한다. 오늘 세션이 없으면 가장 가까운 미래 세션을 시작시각·ID 오름차순으로 선택하며 주차 제한은 없다. 오늘은 KST 자정 이상 다음 날 자정 미만이다. 전날 시작한 세션은 오늘 후보에서 제외한다. weekStartDate/weekEndDate는 현재 KST 일요일~토요일이며 선택 세션은 이 범위 밖일 수 있다. 현재 기수 PLAYER가 아니면 NOT_ELIGIBLE이다. 운영진이 출석·지각·조퇴로 확정하면 실제 시각 없이도 CHECKED_IN이며, 결석·공결로 확정하면 보존된 실제 시각과 무관하게 NOT_OPEN으로 추가 인증을 막는다. 그 외에는 본인의 현재 체크인 기록이 있으면 CHECKED_IN을 우선 반환하며 세션 종료 후에도 유지한다. TEAM 최종 제출 사진에 본인이 참석자로 선택되어 PENDING 심사 중이면 PENDING_APPROVAL을 반환하며 종료 후에도 유지한다. REGULAR에는 적용하지 않는다. 개인 STAFF 정정과 CHECKED_IN이 확인 중보다 우선한다. 사진 제출만으로 체크인이 완료되지는 않으며 운영진 승인 등으로 체크인 기록이 생성되어야 한다.",
     )
     @ApiResponses(
         value = [
