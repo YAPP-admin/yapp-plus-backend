@@ -120,6 +120,10 @@ def _describe(aws, environment, region, arn):
     tags = {tag.get("Key"): tag.get("Value") for tag in data.get("Tags", []) if isinstance(tag, dict)}
     if tags.get("Project") != "yappplus" or tags.get("Environment") != environment:
         raise SyncError("INVALID_SECRET_TARGET")
+    # This activation supports the AWS managed Secrets Manager key only in prod.
+    # A customer-managed key needs a separately reviewed decrypt/key-policy path.
+    if environment == "prod" and data.get("KmsKeyId"):
+        raise SyncError("UNSUPPORTED_PRODUCTION_FIREBASE_SECRET_KMS")
     versions = data.get("VersionIdsToStages", {})
     if not isinstance(versions, dict):
         raise SyncError("INVALID_SECRET_METADATA")

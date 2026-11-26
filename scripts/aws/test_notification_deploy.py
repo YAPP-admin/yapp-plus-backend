@@ -91,7 +91,7 @@ class NotificationDeploymentTest(unittest.TestCase):
                 with self.assertRaises(validate_module.ValidationError):
                     validate_module.validate(configuration(**change))
 
-    def test_default_dev_mode_requires_allowlist_and_prod_cannot_enable(self):
+    def test_default_dev_mode_requires_allowlist_and_prod_needs_prod_references(self):
         with self.assertRaises(validate_module.ValidationError):
             validate_module.validate(configuration(NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS="false"))
         validate_module.validate(configuration(
@@ -108,6 +108,41 @@ class NotificationDeploymentTest(unittest.TestCase):
             validate_module.validate(prod | {"ENABLE_NOTIFICATION_SEND": "true"})
         with self.assertRaises(validate_module.ValidationError):
             validate_module.validate(prod | {"NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS": "true"})
+
+    def test_active_prod_uses_prod_project_without_dev_recipient_gate(self):
+        prod = configuration(GITHUB_REF="refs/heads/main", STACK_NAME="yappplus-prod",
+                             AWS_DEPLOY_ROLE_ARN=ROLE.replace("dev", "prod"),
+                             NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS="false",
+                             NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID="yappplus-prod",
+                             NOTIFICATION_HMAC_SECRET_ARN=HMAC.replace("-dev-", "-prod-"),
+                             NOTIFICATION_FIREBASE_SECRET_ARN=FIREBASE.replace("-dev-", "-prod-"))
+        validate_module.validate(prod)
+        for change in [{"NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID": "yappplus-dev"},
+                       {"NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN": ALLOWLIST},
+                       {"NOTIFICATION_FIREBASE_SECRET_ARN": FIREBASE}]:
+            with self.assertRaises(validate_module.ValidationError):
+                validate_module.validate(prod | change)
+
+    def test_existing_prod_firebase_is_read_only_and_custom_kms_is_rejected(self):
+        source = service_account(self.rsa, "example-prod-project")
+        arn = FIREBASE.replace("-dev-", "-prod-")
+        env = configuration(NOTIFICATION_ENVIRONMENT="prod", STACK_NAME="yappplus-prod",
+                            GITHUB_REF="refs/heads/main", NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID="example-prod-project",
+                            NOTIFICATION_FIREBASE_SECRET_ARN=arn, NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON=source)
+        class ProdAws(FakeAws):
+            cmk = None
+            def call(self, *args):
+                result = super().call(*args)
+                if args[0] == "describe-secret":
+                    result.update(ARN=arn, Name="yappplus-prod-notification-firebase")
+                    if self.cmk: result["KmsKeyId"] = self.cmk
+                return result
+        aws = ProdAws(source, "prod")
+        self.assertEqual(verify_module.sync(env, aws), "verified")
+        self.assertEqual(aws.calls, ["describe-secret", "get-secret-value"])
+        aws.cmk = "different-customer-key"
+        with self.assertRaisesRegex(verify_module.SyncError, "UNSUPPORTED_PRODUCTION_FIREBASE_SECRET_KMS"):
+            verify_module.sync(env, aws)
 
     def test_existing_firebase_secret_must_match_without_any_write(self):
         source = service_account(self.rsa)
@@ -157,7 +192,9 @@ class NotificationDeploymentTest(unittest.TestCase):
                         dev.index("- name: Deploy the dev stack"))
         self.assertIn("if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}", dev)
         self.assertIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}", dev)
-        self.assertNotIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON", prod)
+        self.assertIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}", prod)
+        self.assertIn("NOTIFICATION_ENVIRONMENT: prod", prod)
+        self.assertLess(prod.index("Verify production Firebase runtime Secret"), prod.index("Deploy the production stack"))
         self.assertNotIn("Verify dev Firebase runtime Secret", prod)
         self.assertIn("python3 scripts/aws/validate_notification_deploy.py", dev)
         self.assertIn("python3 scripts/aws/validate_production_deploy.py", prod)
@@ -172,7 +209,7 @@ class NotificationDeploymentTest(unittest.TestCase):
         template = (HERE.parent.parent / "infrastructure/aws/template.yaml").read_text()
         self.assertEqual(template.count("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients"), 2)
         self.assertIn("NotificationDevRecipientGate:", template)
-        self.assertIn("NotificationProdSendDisabled:", template)
+        self.assertIn("NotificationProdRecipientIsolation:", template)
 
 
 if __name__ == "__main__":

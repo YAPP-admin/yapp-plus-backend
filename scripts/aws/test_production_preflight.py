@@ -62,10 +62,11 @@ class ProductionPreflightTest(unittest.TestCase):
         with self.assertRaises(module.ValidationError):
             module.validate({**self.env, "ENABLE_APPLE_LOGIN": "true"})
         apple = {**self.env, "ENABLE_APPLE_LOGIN": "true", "ENABLE_APPLE_NOTIFICATIONS": "true",
-                 "ENABLE_APPLE_REVOKE_WORKER": "true", "APPLE_IOS_CLIENT_ID": "org.example.app",
+                 "ENABLE_APPLE_REVOKE_WORKER": "true", "APPLE_SIGNING_SOURCE_CONFIGURED": "true", "APPLE_IOS_CLIENT_ID": "org.example.app",
                  "APPLE_TEAM_ID": "TESTTEAM", "APPLE_KEY_ID": "TESTKEY",
                  "APPLE_PRIVATE_KEY_SECRET_ARN": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:yappplus-prod-apple-private-key-ABC123",
-                 "APPLE_CREDENTIAL_KMS_KEY_ARN": "arn:aws:kms:ap-northeast-2:123456789012:key/apple-key"}
+                 "APPLE_CREDENTIAL_KMS_KEY_ARN": "arn:aws:kms:ap-northeast-2:123456789012:key/apple-key",
+                 "LAMBDA_PERMISSIONS_BOUNDARY_ARN": "arn:aws:iam::123456789012:policy/yappplus-prod-activation-lambda-boundary"}
         module.validate(apple)
         for key in ["APPLE_PRIVATE_KEY_SECRET_ARN", "APPLE_CREDENTIAL_KMS_KEY_ARN"]:
             with self.assertRaises(module.ValidationError):
@@ -74,11 +75,23 @@ class ProductionPreflightTest(unittest.TestCase):
         with self.assertRaisesRegex(module.ValidationError, "INVALID_PRODUCTION_APPLE_SECRET"):
             module.validate({**apple, "APPLE_PRIVATE_KEY_SECRET_ARN": apple["APPLE_PRIVATE_KEY_SECRET_ARN"].replace("-prod-", "-dev-")})
 
-    def test_prod_notification_guard_is_not_weakened(self):
-        with self.assertRaisesRegex(module.ValidationError, "PROD_NOTIFICATION_NOT_APPROVED"):
-            module.validate({**self.env, "ENABLE_NOTIFICATION_SEND": "true"})
-        with self.assertRaises(module.ValidationError):
-            module.validate({**self.env, "NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS": "true"})
+    def test_prod_send_requires_activation_boundary_and_complete_prod_references(self):
+        enabled = {**self.env, "ENABLE_NOTIFICATION_SEND": "true"}
+        with self.assertRaisesRegex(module.ValidationError, "PRODUCTION_ACTIVATION_BOUNDARY_REQUIRED"):
+            module.validate(enabled)
+        enabled.update({
+            "LAMBDA_PERMISSIONS_BOUNDARY_ARN": "arn:aws:iam::123456789012:policy/yappplus-prod-activation-lambda-boundary",
+            "NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID": "yappplus-prod",
+            "NOTIFICATION_FIREBASE_SOURCE_CONFIGURED": "true",
+            "NOTIFICATION_HMAC_SECRET_ARN": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:yappplus-prod-notification-hmac-ABC123",
+            "NOTIFICATION_FIREBASE_SECRET_ARN": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:yappplus-prod-notification-firebase-ABC123",
+        })
+        module.validate(enabled)
+        for change in [{"NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS": "true"},
+                       {"NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID": "yappplus-dev"},
+                       {"NOTIFICATION_HMAC_SECRET_ARN": ""}]:
+            with self.assertRaises(module.ValidationError):
+                module.validate({**enabled, **change})
 
     def test_failure_output_never_echoes_credentials(self):
         out = io.StringIO()

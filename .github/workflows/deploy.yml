@@ -230,6 +230,8 @@ jobs:
       ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
       AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
       CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
       ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
@@ -544,6 +546,8 @@ jobs:
       ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
       AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
       CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
       ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
       ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
       ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
@@ -619,6 +623,19 @@ jobs:
             "${verified_zip}" >/dev/null
           verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
+
+      - name: Verify production Firebase runtime Secret
+        if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}
+        env:
+          NOTIFICATION_ENVIRONMENT: prod
+          NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python3 scripts/aws/verify_notification_firebase.py
+
+      - name: Sync production Apple signing key to runtime Secret
+        if: ${{ env.ENABLE_APPLE_LOGIN == 'true' || env.ENABLE_APPLE_NOTIFICATIONS == 'true' || env.ENABLE_APPLE_REVOKE_WORKER == 'true' }}
+        env:
+          APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}
+        run: python3 scripts/aws/sync_apple_signing_key.py
 
       - name: Deploy the production stack
         shell: bash

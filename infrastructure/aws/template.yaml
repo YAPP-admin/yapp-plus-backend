@@ -36,8 +36,8 @@ Parameters:
     Description: Public workflow run revision that republishes a Lambda version for configuration-only deployments.
   LambdaPermissionsBoundaryArn:
     Type: String
-    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary)$"
-    Description: Existing shared boundary or dev-only Apple activation boundary; deployment workflow restricts the choice by environment and Apple state.
+    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary|yappplus-prod-activation-lambda-boundary)$"
+    Description: Existing shared boundary or environment activation boundary; deployment preflight restricts the choice by environment and enabled features.
   DatabaseJdbcUrl:
     Type: String
     NoEcho: true
@@ -192,11 +192,13 @@ Rules:
           - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
           - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "false"], !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]]
         AssertDescription: Dev sending requires either an explicit all-recipient mode or an allowlist Secret ARN.
-  NotificationProdSendDisabled:
+  NotificationProdRecipientIsolation:
     RuleCondition: !Equals [!Ref Environment, prod]
     Assertions:
-      - Assert: !Equals [!Ref EnableNotificationSend, "false"]
-        AssertDescription: Production notification sending is not approved.
+      - Assert: !Or
+          - !Equals [!Ref EnableNotificationSend, "false"]
+          - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-prod]
+        AssertDescription: Production sending must target the production Firebase project.
       - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
         AssertDescription: Dev all-recipient mode is forbidden in production.
       - Assert: !Equals [!Ref NotificationDevAllowlistSecretArn, ""]

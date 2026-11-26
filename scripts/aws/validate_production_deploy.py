@@ -39,7 +39,9 @@ def validate(env):
     account = role.group(1)
     if env["AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN"] != f"arn:aws:iam::{account}:role/yappplus-prod-cloudformation-execution":
         raise ValidationError("INVALID_PRODUCTION_EXECUTION_ROLE")
-    if env["LAMBDA_PERMISSIONS_BOUNDARY_ARN"] != f"arn:aws:iam::{account}:policy/yappplus-lambda-boundary":
+    allowed_boundaries = {f"arn:aws:iam::{account}:policy/yappplus-lambda-boundary",
+                          f"arn:aws:iam::{account}:policy/yappplus-prod-activation-lambda-boundary"}
+    if env["LAMBDA_PERMISSIONS_BOUNDARY_ARN"] not in allowed_boundaries:
         raise ValidationError("INVALID_PRODUCTION_BOUNDARY")
     for flag in FLAGS:
         if env.get(flag, "false") not in ("true", "false"):
@@ -68,6 +70,8 @@ def validate(env):
     if env.get("ENABLE_APPLE_NOTIFICATIONS") == "true" and env.get("ENABLE_APPLE_REVOKE_WORKER") != "true":
         raise ValidationError("MISSING_APPLE_REVOKE_WORKER")
     if env.get("ENABLE_APPLE_REVOKE_WORKER") == "true":
+        if env.get("APPLE_SIGNING_SOURCE_CONFIGURED") != "true":
+            raise ValidationError("MISSING_APPLE_SIGNING_SOURCE")
         for key in ("APPLE_IOS_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID",
                     "APPLE_PRIVATE_KEY_SECRET_ARN", "APPLE_CREDENTIAL_KMS_KEY_ARN"):
             if not env.get(key, "").strip():
@@ -76,7 +80,13 @@ def validate(env):
             raise ValidationError("INVALID_PRODUCTION_APPLE_SECRET")
         if not re.fullmatch(rf"arn:aws:kms:ap-northeast-2:{account}:key/[A-Za-z0-9-]+", env["APPLE_CREDENTIAL_KMS_KEY_ARN"]):
             raise ValidationError("INVALID_PRODUCTION_APPLE_KMS")
-    # Preserve the existing production-send prohibition. Activation is separate work.
+    if any(env.get(flag) == "true" for flag in ("ENABLE_APPLE_LOGIN", "ENABLE_APPLE_NOTIFICATIONS",
+                                                 "ENABLE_APPLE_REVOKE_WORKER", "ENABLE_NOTIFICATION_SEND")):
+        if env["LAMBDA_PERMISSIONS_BOUNDARY_ARN"] != f"arn:aws:iam::{account}:policy/yappplus-prod-activation-lambda-boundary":
+            raise ValidationError("PRODUCTION_ACTIVATION_BOUNDARY_REQUIRED")
+    if env.get("ENABLE_NOTIFICATION_SEND") == "true" and env.get("NOTIFICATION_FIREBASE_SOURCE_CONFIGURED") != "true":
+        raise ValidationError("MISSING_FIREBASE_SOURCE")
+    # Sending is opt-in and must retain production recipient/project isolation.
     validate_notifications(env)
 
 

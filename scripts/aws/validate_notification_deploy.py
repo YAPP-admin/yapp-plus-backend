@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate inert notification references in an environment deployment job."""
+"""Validate environment-scoped notification references in an environment deployment job."""
 
 import os
 import re
@@ -24,8 +24,8 @@ def validate(env):
     allow_all = env.get("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "false")
     if enabled not in ("true", "false") or allow_all not in ("true", "false"):
         raise ValidationError("INVALID_NOTIFICATION_FLAG")
-    if environment == "prod" and (enabled == "true" or allow_all == "true"):
-        raise ValidationError("PROD_NOTIFICATION_NOT_APPROVED")
+    if environment == "prod" and allow_all == "true":
+        raise ValidationError("PROD_DEV_RECIPIENT_MODE_FORBIDDEN")
 
     region = env.get("AWS_REGION", "")
     role = env.get("AWS_DEPLOY_ROLE_ARN", "")
@@ -66,6 +66,10 @@ def validate(env):
             "NOTIFICATION_FIREBASE_SECRET_ARN", "NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID",
         )):
             raise ValidationError("MISSING_NOTIFICATION_CONFIGURATION")
+        if environment == "prod":
+            if expected_project != "yappplus-prod":
+                raise ValidationError("INVALID_PRODUCTION_FIREBASE_PROJECT")
+            return
         allowlist = env.get("NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN", "")
         if (allow_all == "true" and allowlist) or (allow_all == "false" and not allowlist):
             raise ValidationError("INVALID_DEV_RECIPIENT_GATE")
