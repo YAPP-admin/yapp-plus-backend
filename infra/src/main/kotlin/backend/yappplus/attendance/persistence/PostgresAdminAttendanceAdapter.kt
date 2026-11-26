@@ -48,13 +48,17 @@ internal class PostgresAdminAttendanceAdapter(
             val session = requireSession(generationId, sessionId)
             val rows = jdbc.query(
                 """
-                SELECT m.id AS membership_id, u.name, m.position, r.report_type, r.reason, ar.checked_in_at,
+                SELECT m.id AS membership_id, u.name, m.position, r.report_type, r.reason, r.submitted_at, r.report_types, ar.checked_in_at,
                        ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.score_delta, ar.badge_verified_at, ar.early_leave_at, ar.staff_timed_selection, ar.staff_override_at
                 FROM memberships m
                 JOIN users u ON u.id = m.user_id
                 LEFT JOIN attendance_records ar ON ar.membership_id = m.id AND ar.session_id = ?
                 LEFT JOIN LATERAL (
-                    SELECT report_type, reason FROM attendance_report_submissions x
+                    SELECT x.report_type, x.reason, x.submitted_at,
+                           CASE WHEN x.bundle_revision_id IS NULL THEN ARRAY[x.report_type] ELSE ARRAY(
+                               SELECT y.report_type FROM attendance_report_submissions y
+                               WHERE y.bundle_revision_id = x.bundle_revision_id ORDER BY y.id
+                           ) END AS report_types FROM active_attendance_report_submissions x
                     WHERE x.session_id = ? AND x.membership_id = m.id
                     ORDER BY x.submitted_at DESC, x.id DESC LIMIT 1
                 ) r ON TRUE
@@ -75,6 +79,10 @@ internal class PostgresAdminAttendanceAdapter(
                             memberId, rs.getString("name"), rs.getString("position"), reportType,
                             rs.getString("reason"), checkedInAt, earlyLeaveAt, status, storedScore,
                             rs.getTimestamp("badge_verified_at") != null, rs.getTimestamp("badge_verified_at")?.toInstant(),
+                            latestReportTypes = (rs.getArray("report_types")?.array as? Array<*>).orEmpty().map { type ->
+                                when (val raw = type as String) { "ONE_HOUR_LATE", "THREE_HOUR_LATE" -> "LATE"; else -> raw }
+                            },
+                            latestReportSubmittedAt = rs.getTimestamp("submitted_at")?.toInstant(),
                         ),
                         staffOverrideStatus = override,
                         policyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
@@ -124,7 +132,7 @@ internal class PostgresAdminAttendanceAdapter(
                       membership_id,
                       CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END AS report_type,
                       submitted_at
-               FROM attendance_report_submissions
+               FROM active_attendance_report_submissions
                WHERE session_id = ? AND membership_id IN ($placeholders)
                ORDER BY membership_id,
                         CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END,
@@ -264,7 +272,7 @@ internal class PostgresAdminAttendanceAdapter(
     private fun score(session: SessionRow, membershipId: Long, status: AttendancePresenceStatus, checkedInAt: Instant?, earlyLeaveAt: Instant?, closed: Boolean, override: AttendancePresenceStatus? = null, policyVersion: AttendanceScorePolicyVersion, timedSelection: TimedStaffAttendanceSelection?): Int? {
         val reports = jdbc.query(
             """SELECT DISTINCT ON (CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END)
-                      report_type, submitted_at FROM attendance_report_submissions
+                      report_type, submitted_at FROM active_attendance_report_submissions
                WHERE session_id = ? AND membership_id = ?
                ORDER BY CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END,
                         submitted_at DESC, id DESC""",

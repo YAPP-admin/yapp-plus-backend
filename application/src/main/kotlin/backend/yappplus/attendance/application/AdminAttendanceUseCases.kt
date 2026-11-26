@@ -23,6 +23,8 @@ data class AdminAttendanceRow(
     val selectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
     val effectiveStatus: AttendanceDisplayStatus? = null,
     val correctedAt: Instant? = null,
+    val latestReportTypes: List<String> = emptyList(),
+    val latestReportSubmittedAt: Instant? = null,
 )
 
 data class AdminAttendanceList(val items: List<AdminAttendanceRow>, val nextCursor: Long?)

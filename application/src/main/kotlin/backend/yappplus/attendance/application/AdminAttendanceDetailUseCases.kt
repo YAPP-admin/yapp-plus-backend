@@ -14,7 +14,12 @@ enum class AttendanceDetailEventType {
     STAFF_CORRECTION, TEAM_PHOTO_DECISION,
 }
 
-data class AttendanceDetailLatestReport(val type: String, val reason: String?, val submittedAt: Instant)
+data class AttendanceDetailLatestReport(
+    val type: String,
+    val reason: String?,
+    val submittedAt: Instant,
+    val types: List<String> = listOf(type),
+)
 
 data class AttendanceDetailSummary(
     val membershipId: Long,

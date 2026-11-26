@@ -110,7 +110,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
                     TeamPhotoMemberView(member.membershipId, member.name, member.selected, status,
                         listOf("LATE", "EARLY_LEAVE", "ABSENT").map { type ->
                             val key = member.membershipId to type
-                            TeamPhotoReportView(type, reports.containsKey(key), reports[key])
+                            reports[key] ?: TeamPhotoReportView(type, false, null)
                         })
                 }
                 TeamPhotoView(photo.id, photo.teamId, photo.teamName, photo.uploaderId, photo.uploaderName,
@@ -183,16 +183,19 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         sessionId, *photoIds.toTypedArray(),
     )
 
-    private fun reports(membershipIds: List<Long>, sessionId: Long): Map<Pair<Long, String>, String?> {
+    private fun reports(membershipIds: List<Long>, sessionId: Long): Map<Pair<Long, String>, TeamPhotoReportView> {
         if (membershipIds.isEmpty()) return emptyMap()
         return jdbc.query(
-            """SELECT DISTINCT ON (membership_id, normalized_type) membership_id, normalized_type, reason FROM (
+            """SELECT DISTINCT ON (membership_id, normalized_type) membership_id, normalized_type, reason, submitted_at FROM (
                 SELECT id, membership_id, submitted_at, reason,
                     CASE WHEN report_type IN ('ONE_HOUR_LATE','THREE_HOUR_LATE') THEN 'LATE' ELSE report_type END AS normalized_type
-                FROM attendance_report_submissions WHERE session_id = ?
+                FROM active_attendance_report_submissions WHERE session_id = ?
                     AND membership_id IN (${membershipIds.joinToString(",") { "?" }})
                 ) reports ORDER BY membership_id, normalized_type, submitted_at DESC, id DESC""",
-            { rs, _ -> (rs.getLong(1) to rs.getString(2)) to rs.getString(3) },
+            { rs, _ ->
+                val type = rs.getString(2)
+                (rs.getLong(1) to type) to TeamPhotoReportView(type, true, rs.getString(3), rs.getTimestamp(4).toInstant())
+            },
             sessionId, *membershipIds.toTypedArray(),
         ).toMap()
     }

@@ -2,6 +2,8 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceReportType
 import backend.yappplus.attendance.application.AttendanceReportBlockedByCodeAuthenticationException
+import backend.yappplus.attendance.AttendanceReportSelection
+import backend.yappplus.attendance.application.AttendanceReportAlreadyExistsException
 import backend.yappplus.attendance.application.AttendanceReportCommandPort
 import backend.yappplus.attendance.application.AttendanceReportWindowClosedException
 import backend.yappplus.attendance.application.AttendanceReportSessionNotFoundException
@@ -47,6 +49,9 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
 ) : BehaviorSpec({
     val start = Instant.parse("2026-11-21T05:00:00Z")
     val end = start.plusSeconds(14400)
+    fun submit(userId: UserId, type: AttendanceReportType, reason: String?) =
+        reports.submit(userId, AttendanceReportSelection.of(listOf(type), reason ?: "테스트 사유"))
+
     val types = listOf(AttendanceReportType.LATE, AttendanceReportType.EARLY_LEAVE, AttendanceReportType.ABSENT)
     val tx = TransactionTemplate(transactionManager)
 
@@ -83,7 +88,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                     Long::class.java, f.generation, Timestamp.from(start.minusSeconds(86400)), Timestamp.from(end.minusSeconds(86400)),
                 )!!
                 time.at.set(start.minusSeconds(86400 + 3600))
-                reports.submit(UserId(f.user), AttendanceReportType.LATE, "금요일 보고").sessionId.value shouldBe friday
+                submit(UserId(f.user), AttendanceReportType.LATE, "금요일 보고").sessionId.value shouldBe friday
                 jdbc.queryForObject("SELECT session_id FROM attendance_report_submissions WHERE membership_id=?", Long::class.java, f.membership) shouldBe friday
             }
         }
@@ -97,7 +102,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 jdbc.update("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name) VALUES (?,'나중 예정','REGULAR',?,?, '장소')",
                     f.generation, Timestamp.from(start.minusSeconds(86400 + 3600)), Timestamp.from(end.minusSeconds(86400 + 3600)))
                 time.at.set(start.minusSeconds(86400 + 10800))
-                reports.submit(UserId(f.user), AttendanceReportType.LATE, "먼저 예정").sessionId.value shouldBe earlier
+                submit(UserId(f.user), AttendanceReportType.LATE, "먼저 예정").sessionId.value shouldBe earlier
             }
         }
 
@@ -106,13 +111,13 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 jdbc.update("UPDATE memberships SET status='OB' WHERE id=?", f.membership)
                 time.at.set(Instant.parse("2027-01-01T04:00:00Z"))
                 shouldThrow<AttendanceReportSessionNotFoundException> {
-                    reports.submit(UserId(f.user), AttendanceReportType.LATE, "현재 기수 없음")
+                    submit(UserId(f.user), AttendanceReportType.LATE, "현재 기수 없음")
                 }
                 time.at.set(start.minusSeconds(3600))
                 jdbc.execute("ALTER TABLE generations DROP CONSTRAINT ex_generations_activity_period_overlap")
                 jdbc.update("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (979,'중복 기수','2026-11-01','2026-12-31')")
                 shouldThrow<AttendanceReportSessionConflictException> {
-                    reports.submit(UserId(f.user), AttendanceReportType.LATE, "현재 기수 중복")
+                    submit(UserId(f.user), AttendanceReportType.LATE, "현재 기수 중복")
                 }
                 count(f) shouldBe 0L
             }
@@ -123,19 +128,34 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 time.at.set(start.minusSeconds(3600))
                 jdbc.update("UPDATE memberships SET status='OB' WHERE id=?", f.membership)
                 shouldThrow<AttendanceReportNotEligibleException> {
-                    reports.submit(UserId(f.user), AttendanceReportType.LATE, "자격 없음")
+                    submit(UserId(f.user), AttendanceReportType.LATE, "자격 없음")
                 }
                 count(f) shouldBe 0L
             }
         }
 
-        then("시작 직전에는 세 종류 모두 접수하고 최신 보고 이력을 보존한다") {
+        then("시작 직전에는 지각과 조퇴를 같은 시각으로 등록하고 두 번째 등록은 거절한다") {
             isolated { f ->
                 time.at.set(start.minusNanos(2000))
-                types.forEach { type -> reports.submit(UserId(f.user), type, "첫 보고").sessionId.value shouldBe f.session }
+                val selection = AttendanceReportSelection.of(listOf(AttendanceReportType.LATE, AttendanceReportType.EARLY_LEAVE), "공통 사유")
+                val receipt = reports.submit(UserId(f.user), selection)
+                receipt.sessionId.value shouldBe f.session
+                receipt.submittedAt shouldBe time.at.get()
+                val active = jdbc.query(
+                    """SELECT report_type, reason, submitted_at, bundle_id
+                       FROM active_attendance_report_submissions WHERE session_id=? AND membership_id=? ORDER BY id""",
+                    { rs, _ -> listOf(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getLong(4)) },
+                    f.session, f.membership,
+                )
+                active shouldBe listOf(
+                    listOf("LATE", "공통 사유", receipt.submittedAt, receipt.reportId),
+                    listOf("EARLY_LEAVE", "공통 사유", receipt.submittedAt, receipt.reportId),
+                )
                 time.at.set(start.minusNanos(1000))
-                reports.submit(UserId(f.user), AttendanceReportType.LATE, "수정 보고").submittedAt shouldBe time.at.get()
-                count(f) shouldBe 4L
+                shouldThrow<AttendanceReportAlreadyExistsException> {
+                    submit(UserId(f.user), AttendanceReportType.ABSENT, "두 번째 보고")
+                }
+                count(f) shouldBe 2L
             }
         }
 
@@ -146,7 +166,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                         jdbc.update("INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '다음 주', 'TEAM', ?, ?)",
                             f.generation, Timestamp.from(start.plusSeconds(604800)), Timestamp.from(end.plusSeconds(604800)))
                         time.at.set(at)
-                        types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), type, null) } }
+                        types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { submit(UserId(f.user), type, null) } }
                         count(f) shouldBe 0L
                     }
                 }
@@ -156,7 +176,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
             isolated { f ->
                 time.at.set(start.minusSeconds(60))
                 jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(start.minusSeconds(120)), f.session)
-                types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), type, null) } }
+                types.forEach { type -> shouldThrow<AttendanceReportWindowClosedException> { submit(UserId(f.user), type, null) } }
                 count(f) shouldBe 0L
             }
         }
@@ -168,10 +188,10 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                     Long::class.java, f.generation, Timestamp.from(start.plusSeconds(604800)), Timestamp.from(end.plusSeconds(604800)))!!
                 time.at.set(end.plusNanos(1000))
                 shouldThrow<AttendanceReportWindowClosedException> {
-                    reports.submit(UserId(f.user), AttendanceReportType.LATE, null)
+                    submit(UserId(f.user), AttendanceReportType.LATE, null)
                 }
                 time.at.set(Instant.parse("2026-11-21T15:00:00Z"))
-                types.forEach { type -> reports.submit(UserId(f.user), type, null).sessionId.value shouldBe next }
+                submit(UserId(f.user), AttendanceReportType.LATE, null).sessionId.value shouldBe next
             }
         }
 
@@ -180,12 +200,12 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 time.at.set(start.minusSeconds(60))
                 jdbc.update("INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, 'PRESENT', ?, 'CODE')",
                     f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(120)))
-                reports.submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, "조퇴 예정").sessionId.value shouldBe f.session
+                submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, "조퇴 예정").sessionId.value shouldBe f.session
                 listOf(AttendanceReportType.LATE, AttendanceReportType.ABSENT).forEach { type ->
-                    shouldThrow<AttendanceReportBlockedByCodeAuthenticationException> { reports.submit(UserId(f.user), type, null) }
+                    shouldThrow<AttendanceReportBlockedByCodeAuthenticationException> { submit(UserId(f.user), type, null) }
                 }
                 time.at.set(start)
-                shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, null) }
+                shouldThrow<AttendanceReportWindowClosedException> { submit(UserId(f.user), AttendanceReportType.EARLY_LEAVE, null) }
             }
         }
 
@@ -194,7 +214,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", Timestamp.from(start.minusSeconds(120)), f.session)
                 jdbc.update("UPDATE sessions SET attendance_closed_at = NULL WHERE id = ?", f.session)
                 time.at.set(start)
-                shouldThrow<AttendanceReportWindowClosedException> { reports.submit(UserId(f.user), AttendanceReportType.ABSENT, null) }
+                shouldThrow<AttendanceReportWindowClosedException> { submit(UserId(f.user), AttendanceReportType.ABSENT, null) }
                 count(f) shouldBe 0L
             }
         }
@@ -230,7 +250,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                             runCatching {
                                 tx.executeWithoutResult {
                                     pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!)
-                                    reports.submit(UserId(fixture.user), AttendanceReportType.EARLY_LEAVE, null)
+                                    submit(UserId(fixture.user), AttendanceReportType.EARLY_LEAVE, null)
                                 }
                             }.exceptionOrNull()
                         }
@@ -276,7 +296,7 @@ internal class AttendanceReportPolicyIntegrationTest @Autowired constructor(
                 jdbc.execute("CREATE FUNCTION reject_attendance_event_test() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'forced attendance event failure'; END \$\$")
                 jdbc.execute("CREATE TRIGGER reject_attendance_event_test BEFORE INSERT ON attendance_event_log FOR EACH ROW EXECUTE FUNCTION reject_attendance_event_test()")
                 shouldThrow<AttendancePersistenceException> {
-                    reports.submit(UserId(fixture.user), AttendanceReportType.LATE, "사전 보고")
+                    submit(UserId(fixture.user), AttendanceReportType.LATE, "사전 보고")
                 }
                 count(fixture) shouldBe 0L
                 jdbc.queryForObject("SELECT count(*) FROM attendance_event_log WHERE membership_id=?", Long::class.java, fixture.membership) shouldBe 0L
@@ -303,7 +323,7 @@ internal class MutableAttendanceReportTimeSource : AttendanceReportTimeSource {
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceReportCommandAdapter::class, PostgresAttendanceEventAdapter::class,
+@Import(PostgresAttendanceReportCommandAdapter::class, PostgresAttendanceReportBundleWriter::class, PostgresAttendanceEventAdapter::class,
     backend.yappplus.session.persistence.JdbcCurrentWeekSessionQueryAdapter::class)
 internal class AttendanceReportPolicyTestApp {
     @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")

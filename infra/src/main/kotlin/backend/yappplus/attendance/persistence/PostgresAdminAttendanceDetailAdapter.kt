@@ -38,12 +38,16 @@ internal class PostgresAdminAttendanceDetailAdapter(
             val summary = jdbc.query(
                 """SELECT m.id AS membership_id,u.name,m.position,ar.presence_status,ar.badge_verified_at,ar.staff_timed_selection,ar.staff_override_at,
                           s.starts_at,s.ends_at,s.attendance_closed_at,
-                          r.report_type,r.reason,r.submitted_at
+                          r.report_type,r.reason,r.submitted_at,r.report_types
                    FROM memberships m JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL
                    JOIN sessions s ON s.id=? AND s.generation_id=m.generation_id AND s.deleted_at IS NULL
                    LEFT JOIN attendance_records ar ON ar.session_id=s.id AND ar.membership_id=m.id
                    LEFT JOIN LATERAL (
-                       SELECT report_type,reason,submitted_at FROM attendance_report_submissions x
+                       SELECT x.report_type, x.reason, x.submitted_at,
+                           CASE WHEN x.bundle_revision_id IS NULL THEN ARRAY[x.report_type] ELSE ARRAY(
+                               SELECT y.report_type FROM attendance_report_submissions y
+                               WHERE y.bundle_revision_id = x.bundle_revision_id ORDER BY y.id
+                           ) END AS report_types FROM active_attendance_report_submissions x
                        WHERE x.session_id=s.id AND x.membership_id=m.id
                        ORDER BY submitted_at DESC,id DESC LIMIT 1
                    ) r ON TRUE
@@ -80,7 +84,11 @@ internal class PostgresAdminAttendanceDetailAdapter(
             membershipId = rs.getLong("membership_id"),
             name = rs.getString("name"),
             position = rs.getString("position")?.let(Position::valueOf),
-            latestReport = reportType?.let { AttendanceDetailLatestReport(it, rs.getString("reason"), rs.getTimestamp("submitted_at").toInstant()) },
+            latestReport = reportType?.let {
+                val types = (rs.getArray("report_types").array as Array<*>).map { type -> normalizeReportType(type as String) }
+                AttendanceDetailLatestReport(it, rs.getString("reason"), rs.getTimestamp("submitted_at").toInstant(), types)
+            },
+            rawAttendanceStatus = rs.getString("presence_status")?.let(AttendancePresenceStatus::valueOf),
             rawAttendanceStatus = rawStatus,
             selectedStatuses = selection?.statuses.orEmpty(),
             effectiveStatus = selection?.let {

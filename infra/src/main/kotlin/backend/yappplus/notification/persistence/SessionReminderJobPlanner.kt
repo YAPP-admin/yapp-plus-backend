@@ -70,7 +70,7 @@ internal class SessionReminderJobPlanner(private val jdbc: JdbcTemplate) {
             JOIN members account ON account.user_id=u.id AND account.review_status='APPROVED'
             WHERE j.id=? AND $CURRENT $userFilter
               AND (j.reminder_kind='DAY_BEFORE_REGULAR' OR (
-                NOT EXISTS (SELECT 1 FROM attendance_report_submissions report
+                NOT EXISTS (SELECT 1 FROM active_attendance_report_submissions report
                     WHERE report.session_id=s.id AND report.membership_id=m.id AND report.report_type='ABSENT')
                 AND NOT EXISTS (SELECT 1 FROM attendance_records ar WHERE ar.session_id=s.id AND ar.membership_id=m.id
                     AND (ar.checked_in_at IS NOT NULL OR (ar.staff_override_status IS NOT NULL AND ar.staff_override_status<>'UNDECIDED')))
