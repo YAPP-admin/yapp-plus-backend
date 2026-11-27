@@ -5,6 +5,7 @@ import backend.yappplus.attendance.AttendanceVerificationMethod
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.StaffAttendanceOverride
 import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
+import backend.yappplus.attendance.application.TeamAttendanceCloseBlockedException
 import backend.yappplus.attendance.AttendanceReportTimes
 import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.AttendanceScoreInput
@@ -301,7 +302,13 @@ internal class PostgresAdminAttendanceAdapter(
     override fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) {
         try {
             val session = requireSession(generationId, sessionId, forUpdate = true)
-            if (session.closedAt == null) closeLocked(session, databaseTimestamp())
+            if (session.closedAt != null) return
+            val closedAt = databaseTimestamp()
+            if (session.type == SessionType.TEAM) {
+                if (closedAt.toInstant().isBefore(session.endsAt)) throw TeamAttendanceCloseBlockedException(beforeEnd = true)
+                if (hasPendingTeamPhotos(session.id)) throw TeamAttendanceCloseBlockedException(beforeEnd = false)
+            }
+            closeLocked(session, closedAt)
         } catch (exception: DataAccessException) {
             throw AttendancePersistenceException(exception)
         }
@@ -312,6 +319,10 @@ internal class PostgresAdminAttendanceAdapter(
             """SELECT s.generation_id, s.id FROM sessions s CROSS JOIN attendance_auto_close_activation activation
                WHERE s.deleted_at IS NULL AND s.attendance_closed_at IS NULL
                  AND s.ends_at >= activation.activated_at AND s.ends_at <= CURRENT_TIMESTAMP
+                 AND (s.session_type <> 'TEAM' OR NOT EXISTS (
+                    SELECT 1 FROM team_attendance_photos p
+                    WHERE p.session_id = s.id AND p.status = 'PENDING'
+                 ))
                ORDER BY s.ends_at, s.id LIMIT ?""",
             { rs, _ -> DueAttendanceClose(GenerationId(rs.getLong(1)), rs.getLong(2)) }, limit,
         )
@@ -325,7 +336,8 @@ internal class PostgresAdminAttendanceAdapter(
         val closedAt = databaseTimestamp()
         val activation = requireNotNull(jdbc.queryForObject("SELECT activated_at FROM attendance_auto_close_activation", Timestamp::class.java))
         if (session.closedAt != null || session.endsAt.isAfter(closedAt.toInstant()) ||
-            session.endsAt.isBefore(activation.toInstant())
+            session.endsAt.isBefore(activation.toInstant()) ||
+            (session.type == SessionType.TEAM && hasPendingTeamPhotos(session.id))
         ) false else {
             closeLocked(session, closedAt)
             true
@@ -342,7 +354,6 @@ internal class PostgresAdminAttendanceAdapter(
     private fun closeLocked(session: SessionRow, closedAt: Timestamp) {
         ensureRecords(session)
         if (session.type == SessionType.TEAM) {
-            approvePendingPhotos(session.id, closedAt)
             normalizeApprovedTeamAttendance(session.id)
         }
         jdbc.update("UPDATE sessions SET attendance_closed_at = ? WHERE id = ?", closedAt, session.id)
@@ -351,37 +362,11 @@ internal class PostgresAdminAttendanceAdapter(
         membershipIds.forEach { recalculateOne(session, it, closedAt) }
     }
 
-    private fun approvePendingPhotos(sessionId: Long, closedAt: Timestamp) {
-        val photos = jdbc.query(
-            """UPDATE team_attendance_photos
-               SET status = 'APPROVED', automatically_approved = TRUE, decision_at = ?,
-                   decision_reason = '출석 마감 자동 승인'
-               WHERE session_id = ? AND status = 'PENDING' RETURNING id""",
-            { rs, _ -> rs.getLong(1) }, closedAt, sessionId,
-        )
-        if (photos.isEmpty()) return
-        val anchoredPhotos = photos.joinToString(", ") { "?" }
-        val applied = jdbc.query(
-            """WITH photo_outcomes AS (
-                   SELECT DISTINCT ON (pm.membership_id) p.id, pm.membership_id, pm.selected, p.submitted_at
-                   FROM team_attendance_photo_members pm
-                   JOIN team_attendance_photos p ON p.id = pm.photo_id
-                   WHERE p.id IN ($anchoredPhotos)
-                   ORDER BY pm.membership_id, pm.selected DESC, p.submitted_at DESC, p.id DESC
-               )
-               UPDATE attendance_records ar
-               SET presence_status = CASE WHEN outcome.selected THEN 'PRESENT' ELSE 'ABSENT' END,
-                   checked_in_at = CASE WHEN outcome.selected THEN outcome.submitted_at ELSE NULL END,
-                   verification_method = CASE WHEN outcome.selected THEN 'TEAM' ELSE NULL END,
-                   normal_present_from_team_photo = outcome.selected,
-                   updated_at = ?
-               FROM photo_outcomes outcome
-               WHERE ar.session_id = ? AND ar.membership_id = outcome.membership_id AND ar.staff_override_status IS NULL
-               RETURNING outcome.id, ar.membership_id""",
-            { rs, _ -> rs.getLong(1) to rs.getLong(2) }, *photos.toTypedArray(), closedAt, sessionId,
-        ).groupBy({ it.first }, { it.second })
-        photos.sorted().forEach { photoId -> events.photoDecision(photoId, applied[photoId].orEmpty().toSet()) }
-    }
+    private fun hasPendingTeamPhotos(sessionId: Long): Boolean =
+        jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM team_attendance_photos WHERE session_id = ? AND status = 'PENDING')",
+            Boolean::class.java, sessionId,
+        ) == true
 
     private fun normalizeApprovedTeamAttendance(sessionId: Long) {
         // Also covers an approval from the previous API version during the rolling deployment.

@@ -214,13 +214,14 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
     given("운영진이 시각 없이 정정한 TEAM 출석") {
         then("이후 팀 사진 승인과 마감이 상태·규칙 버전·빈 원시각을 덮어쓰지 않는다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL WHERE id=?", f.session)
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL,starts_at=starts_at-interval '1 day',ends_at=ends_at-interval '1 day' WHERE id=?", f.session)
                 val photo = f.photo()
                 mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"statuses":["PRESENT"]}"""))
                     .andExpect(status().isOk)
                 mvc.perform(post("/api/admin/generations/${f.generation}/sessions/${f.session}/team-attendance-photos/$photo/decision")
                     .header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"decision":"APPROVED"}"""))
                     .andExpect(status().isOk)
+                jdbc.update("UPDATE sessions SET ends_at=? WHERE id=?", Timestamp.from(f.start.minusSeconds(86400).plusSeconds(3600)), f.session)
                 mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}"))
                     .andExpect(status().isOk)
                 f.delta() shouldBe 0
@@ -230,20 +231,29 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                 f.assertSummaries(mvc, 100)
             }
         }
-        then("수동 마감도 판단 대기 사진을 승인하고 늦은 사진의 원본 시각과 정상 출석 0점을 남긴다") {
+        then("수동 마감은 세션 종료와 사진 심사를 기다리고 승인 이후에만 점수를 확정한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
-                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL WHERE id=?", f.session)
+                jdbc.update("UPDATE sessions SET attendance_closed_at=NULL,session_type='TEAM',location_name=NULL,starts_at=starts_at-interval '1 day',ends_at=ends_at-interval '1 day' WHERE id=?", f.session)
                 val photo = f.photo()
-                val submittedAt = Timestamp.from(f.start.plusSeconds(1800))
+                val submittedAt = Timestamp.from(f.start.minusSeconds(86400).plusSeconds(1800))
                 jdbc.update("UPDATE team_attendance_photos SET submitted_at=? WHERE id=?", submittedAt, photo)
-                mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
+                fun close() = mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}"))
+                jdbc.update("UPDATE sessions SET ends_at=clock_timestamp()+interval '1 hour' WHERE id=?", f.session)
+                close().andExpect(status().isConflict).andExpect(jsonPath("$.code").value("TEAM_ATTENDANCE_CLOSE_TOO_EARLY"))
+                jdbc.update("UPDATE sessions SET ends_at=clock_timestamp()-interval '1 millisecond' WHERE id=?", f.session)
+                close().andExpect(status().isConflict).andExpect(jsonPath("$.code").value("TEAM_ATTENDANCE_PENDING"))
+                jdbc.queryForObject("SELECT status FROM team_attendance_photos WHERE id=?", String::class.java, photo) shouldBe "PENDING"
+                mvc.perform(post("/api/admin/generations/${f.generation}/sessions/${f.session}/team-attendance-photos/$photo/decision")
+                    .header("Authorization", "Bearer ${f.token}").contentType("application/json").content("""{"decision":"APPROVED"}"""))
+                    .andExpect(status().isOk)
+                close().andExpect(status().isOk)
                 f.delta() shouldBe 0
                 jdbc.queryForObject("SELECT checked_in_at FROM attendance_records WHERE id=?", Timestamp::class.java, f.record) shouldBe submittedAt
                 f.assertSummaries(mvc, 100)
                 mvc.perform(get(f.path).header("Authorization", "Bearer ${f.token}"))
                     .andExpect(status().isOk)
-                    .andExpect(jsonPath("$.items[0].automaticPhotoDecision").value(true))
-                    .andExpect(jsonPath("$.items[0].actorStaffId").value(null as Any?))
+                    .andExpect(jsonPath("$.items[0].automaticPhotoDecision").value(false))
+                    .andExpect(jsonPath("$.items[0].actorStaffId").isNumber)
             }
         }
         then("빈 선택은 자동 출석 상태와 원래 체크인·조퇴 시각을 복원한다") {
