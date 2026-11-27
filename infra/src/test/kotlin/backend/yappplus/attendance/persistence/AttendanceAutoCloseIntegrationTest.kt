@@ -16,7 +16,6 @@ import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.MembershipId
 import backend.yappplus.user.UserId
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -43,7 +42,7 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
     private val jdbc: JdbcTemplate,
     private val transaction: SpringTransactionRunner,
 ) : FunSpec({
-    test("종료 자동 마감은 대기 사진만 승인하고 선택 출석을 정상 반영하며 운영진 정정은 우선한다") {
+    test("종료 자동 마감은 사진 심사를 기다리고 선택 출석과 운영진 정정을 반영한다") {
         val generation = GenerationId(jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
             VALUES (6412,'마감 검증','2041-01-01','2041-12-31') RETURNING id""", Long::class.java)!!)
         val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",
@@ -64,7 +63,7 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
             VALUES (?,'마감 세션','TEAM',clock_timestamp()-interval '30 minutes',clock_timestamp()+interval '30 minutes') RETURNING id""",
             Long::class.java, generation.value)!!
         val historical = jdbc.queryForObject("""INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at)
-            SELECT ?,'이전 세션','TEAM',activated_at-interval '2 hours',activated_at-interval '1 hour'
+            SELECT ?,'이전 세션','TEAM',activated_at-interval '8 days',activated_at-interval '8 days'+interval '1 hour'
             FROM attendance_auto_close_activation RETURNING id""", Long::class.java, generation.value)!!
         fun submit(index: Int, selected: Set<Long>): Long {
             val user = UserId(members[index].first)
@@ -84,18 +83,15 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
         automatic.closeIfDue(target) shouldBe false
         automatic.closeIfDue(DueAttendanceClose(generation, historical)) shouldBe false
         jdbc.update("UPDATE sessions SET ends_at = clock_timestamp() - interval '1 microsecond' WHERE id=?", session)
-        automatic.findDueAttendanceCloses(100).filter { it.generationId == generation } shouldBe listOf(target)
+        automatic.findDueAttendanceCloses(100).filter { it.generationId == generation } shouldBe emptyList()
+        automatic.closeIfDue(target) shouldBe false
+        jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, session) shouldBe null
+        jdbc.queryForObject("SELECT status FROM team_attendance_photos WHERE id=?", String::class.java, pending) shouldBe "PENDING"
 
-        val rollbackGuard = "ck_test_auto_photo_rollback"
-        jdbc.execute("ALTER TABLE attendance_event_log ADD CONSTRAINT $rollbackGuard CHECK (session_id <> $session OR NOT automatic_photo_decision) NOT VALID")
-        try {
-            shouldThrow<AttendancePersistenceException> { automatic.closeIfDue(target) }
-            jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, session) shouldBe null
-            jdbc.queryForObject("SELECT status FROM team_attendance_photos WHERE id=?", String::class.java, pending) shouldBe "PENDING"
-        } finally {
-            jdbc.execute("ALTER TABLE attendance_event_log DROP CONSTRAINT $rollbackGuard")
+        transaction.required {
+            photos.decide(TeamPhotoDecisionCommand(generation, session, pending, TeamPhotoDecision.APPROVED, null, staff))
         }
-
+        automatic.findDueAttendanceCloses(100).filter { it.generationId == generation } shouldBe listOf(target)
         val ready = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
         try {
@@ -109,8 +105,8 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
 
         val photo = jdbc.queryForMap("SELECT status,automatically_approved,decision_by_staff_id,submitted_at,decision_at FROM team_attendance_photos WHERE id=?", pending)
         photo["status"] shouldBe "APPROVED"
-        photo["automatically_approved"] shouldBe true
-        photo["decision_by_staff_id"] shouldBe null
+        photo["automatically_approved"] shouldBe false
+        photo["decision_by_staff_id"] shouldBe staff.value
         jdbc.queryForObject("SELECT status FROM team_attendance_photos WHERE id=?", String::class.java, rejected) shouldBe "REJECTED"
         val results = jdbc.query("SELECT score_delta, checked_in_at FROM attendance_records WHERE session_id=? ORDER BY membership_id",
             { rs, _ -> rs.getInt(1) to rs.getTimestamp(2) }, session)
@@ -118,9 +114,9 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
         val decisions = jdbc.query("""SELECT applied,automatic_photo_decision,actor_staff_id FROM attendance_event_log
             WHERE photo_id=? ORDER BY membership_id""",
             { rs, _ -> Triple(rs.getBoolean(1), rs.getBoolean(2), rs.getObject(3)) }, pending)
-        decisions shouldBe listOf(Triple(true, true, null), Triple(true, true, null), Triple(false, true, null))
+        decisions shouldBe listOf(Triple(true, false, staff.value), Triple(true, false, staff.value), Triple(false, false, staff.value))
         val closedAt = jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, session)
-        closedAt shouldBe photo["decision_at"]
+        check(!closedAt!!.before(photo["decision_at"] as Timestamp))
         attendance.close(generation, session, staff)
         jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, session) shouldBe closedAt
     }

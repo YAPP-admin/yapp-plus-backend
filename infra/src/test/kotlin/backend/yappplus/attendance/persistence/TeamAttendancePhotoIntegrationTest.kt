@@ -101,6 +101,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 // An older running version may have recorded the approval without the new score flag.
                 jdbc.update("""UPDATE attendance_records SET presence_status='LATE_THREE_HOUR',normal_present_from_team_photo=FALSE
                     WHERE session_id=? AND membership_id=?""", session, members.first())
+                jdbc.update("UPDATE sessions SET ends_at=clock_timestamp()-interval '1 millisecond' WHERE id=?", session)
                 attendance.close(GenerationId(generation), session, staff)
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe 0
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.last()) shouldBe -20

@@ -80,10 +80,16 @@ internal class SessionAttendancePhaseAcceptanceTest @Autowired constructor(
         .andExpect(status().isOk)
 
     SessionType.entries.forEach { type ->
-        given("$type 세션의 실제 마감과 종료 전 취소") {
-            then("목록은 미마감·마감·반복 마감·취소·재마감을 저장 시각 그대로 반영한다") {
+        given("$type 세션의 종료 전 마감 요청") {
+            then("TEAM은 열린 상태를 유지하고 REGULAR는 마감과 재개 시각을 반영한다") {
                 withSession(type) { f ->
                     assertPhase(f,"OPEN",null)
+                    if (type == SessionType.TEAM) {
+                        mvc.perform(post("${f.attendance}/close").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.token}"))
+                            .andExpect(status().isConflict)
+                        assertPhase(f, "OPEN", null)
+                        return@withSession
+                    }
                     val before=dbNow();close(f);val first=requireNotNull(stored(f));val after=dbNow()
                     check(first>=before && first<=after)
                     assertPhase(f,"CLOSED",first)

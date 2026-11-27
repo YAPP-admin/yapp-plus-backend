@@ -175,7 +175,7 @@ class ApiContractCustomizer {
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to mapOf(
                 "400" to "INVALID_ATTENDANCE_DETAIL_CURSOR|INVALID_ATTENDANCE_REQUEST", "404" to "ATTENDANCE_DETAIL_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE"),
-            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE"),
+            "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "TEAM_ATTENDANCE_CLOSE_TOO_EARLY|TEAM_ATTENDANCE_PENDING", "503" to "ATTENDANCE_UNAVAILABLE"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND"),
             "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}" to mapOf("400" to "INVALID_ATTENDANCE_REQUEST", "404" to "ATTENDANCE_SESSION_NOT_FOUND", "409" to "ATTENDANCE_CORRECTION_CLOSED", "503" to "ATTENDANCE_UNAVAILABLE"),
             "PATCH /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge" to mapOf("404" to "ATTENDANCE_SESSION_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE"),
