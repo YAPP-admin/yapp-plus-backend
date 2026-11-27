@@ -117,6 +117,8 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 photos.countOverdue(Instant.now()) shouldBe 1L
                 photos.markDeleted(key)
                 photos.cleanupCandidates(Instant.now(), 10) shouldBe emptyList()
+                // Retire the preceding fixture so both scenarios can run on a KST Saturday.
+                jdbc.update("UPDATE sessions SET deleted_at=clock_timestamp() WHERE id=?", session)
                 val rejectedSession = jdbc.queryForObject(
                     "INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'거절 세션','TEAM',clock_timestamp() - INTERVAL '30 minutes',clock_timestamp() + INTERVAL '30 minutes') RETURNING id",
                     Long::class.java, generation)!!
@@ -209,9 +211,12 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
             val member = jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,team_id,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',?,clock_timestamp(),clock_timestamp()) RETURNING id",
                 Long::class.java, user, generation, team)!!
             val sessions = mutableListOf<Long>()
-            fun session(start: String, end: String): Long = jdbc.queryForObject(
+            fun session(start: String, end: String): Long {
+                sessions.lastOrNull()?.let { jdbc.update("UPDATE sessions SET deleted_at=clock_timestamp() WHERE id=?", it) }
+                return jdbc.queryForObject(
                 "INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'창 세션','TEAM',clock_timestamp() + (? || ' minutes')::interval,clock_timestamp() + (? || ' minutes')::interval) RETURNING id",
                 Long::class.java, generation, start, end)!!.also(sessions::add)
+            }
             fun reserve(id: Long, key: String) = photos.reserve(
                 TeamPhotoPresignCommand(id, UserId(user), "team.png", "image/png", 100, "checksum"), key, dbNow().plusSeconds(900))
             fun submit(id: Long, key: String) = transactions.required {
@@ -233,9 +238,8 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
                 reserve(reservedBeforeChange, changedKey)
                 jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '30 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", reservedBeforeChange)
                 shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
-                val ended = session("-90", "-30")
-                shouldThrow<TeamPhotoUnavailableException> { reserve(ended, "attendance/team/${UUID.randomUUID()}") }
                 jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '90 minutes', ends_at=clock_timestamp()-INTERVAL '30 minutes' WHERE id=?", reservedBeforeChange)
+                shouldThrow<TeamPhotoUnavailableException> { reserve(reservedBeforeChange, "attendance/team/${UUID.randomUUID()}") }
                 shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
                 val closed = session("-10", "50")
                 val closedKey = "attendance/team/${UUID.randomUUID()}"
