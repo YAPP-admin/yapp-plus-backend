@@ -204,7 +204,7 @@ internal class PostgresAdminAttendanceAdapter(
                     change_reason, changed_by_staff_id, changed_at)
                 SELECT id, generation_id, presence_status, checked_in_at, verification_method,
                     early_leave_at, score_delta, staff_override_status, staff_override_policy_version,
-                    staff_selected_statuses, staff_selected_selections, ?, CAST(? AS jsonb), ?, ?, ?, ?
+                    staff_selected_statuses, staff_selected_selections, ?, CAST(? AS jsonb), ?, ?, ?
                 FROM attendance_records WHERE id = ? RETURNING id""", Long::class.java,
                 override?.toStoredSelection(), override?.toStoredSelectionsJson(),
                 reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, changedAt, previous.recordId)!!
