@@ -56,6 +56,7 @@ internal class AdminAttendanceDetailAcceptanceTest @Autowired constructor(
                 mvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, fixture.auth)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{"statuses":["PRESENT"],"reason":"현장 확인"}"""))
+                    .andDo { result -> println("DEBUG attendance detail patch: ${result.response.status} ${result.response.contentAsString}") }
                     .andExpect(status().isOk)
                 val badge = "$path/badge"
                 repeat(2) {

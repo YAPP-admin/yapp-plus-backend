@@ -51,7 +51,8 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                 correct("""{"selections":[
                     {"type":"LATE","penaltyCategory":"REGULAR","durationBand":"THREE_HOURS","reason":"늦게 도착"},
                     {"type":"EARLY_LEAVE","penaltyCategory":"UNAUTHORIZED","durationBand":"THREE_HOURS","reason":"먼저 퇴장"}
-                ]}""").andExpect(status().isOk)
+                ]}""").andDo { result -> println("DEBUG attendance override patch: ${result.response.status} ${result.response.contentAsString}") }
+                    .andExpect(status().isOk)
                 mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
                     .andExpect(status().isOk)
                     .andExpect(jsonPath("$.items[0].effectiveStatus").value("LATE_AND_EARLY_LEAVE"))
