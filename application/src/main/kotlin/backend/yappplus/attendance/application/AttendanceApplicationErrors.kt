@@ -46,7 +46,11 @@ class AttendanceCodeNotSupportedException : AttendanceApplicationException(
 class AttendancePersistenceException(cause: Throwable) : AttendanceApplicationException(
     "Attendance persistence operation failed.",
     cause,
-)
+) {
+    init {
+        println("DEBUG attendance persistence cause: ${cause.javaClass.name}: ${cause.message}")
+    }
+}
 
 class AttendanceReportSessionNotFoundException : AttendanceApplicationException("There is no active session for this week.")
 class AttendanceReportSessionConflictException : AttendanceApplicationException("More than one eligible Saturday session exists.")
