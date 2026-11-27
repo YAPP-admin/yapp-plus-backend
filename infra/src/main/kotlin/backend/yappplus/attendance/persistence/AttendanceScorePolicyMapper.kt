@@ -36,7 +36,7 @@ internal fun decodeStaffSelection(raw: String?): Set<StaffAttendanceSelection> =
 internal fun decodeStaffSelectionsJson(raw: String): Set<StaffAttendanceSelection> = try {
     val root = selectionMapper.readTree(raw)
     require(root.isArray) { "Stored staff attendance selections must be an array." }
-    root.elements().asSequence().map { node ->
+    root.iterator().asSequence().map { node ->
         require(node.isObject) { "Stored staff attendance selection must be an object." }
         StaffAttendanceSelection(
             type = StaffAttendanceSelectionType.valueOf(node.requiredText("type")),

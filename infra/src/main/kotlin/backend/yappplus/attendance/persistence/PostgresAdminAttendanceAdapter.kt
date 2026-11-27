@@ -194,7 +194,7 @@ internal class PostgresAdminAttendanceAdapter(
             val automatic = if (override == null && session.type == SessionType.TEAM) {
                 approvedTeamAttendance(sessionId, membershipId.value, baseline) ?: baseline
             } else baseline
-            val status = override?.presence() ?: automatic.status
+            val status = override?.presence ?: automatic.status
             val historyId = jdbc.queryForObject("""INSERT INTO attendance_record_histories(
                     attendance_record_id, generation_id, presence_status, checked_in_at, verification_method,
                     early_leave_at, score_delta, staff_override_status, staff_override_policy_version,
@@ -213,7 +213,7 @@ internal class PostgresAdminAttendanceAdapter(
                     staff_auto_presence_status = ?, checked_in_at = ?, verification_method = ?, early_leave_at = ?,
                     normal_present_from_team_photo = ?
                 WHERE id = ?
-            """.trimIndent(), status.name, override?.presence()?.name, reason.takeIf { override != null },
+            """.trimIndent(), status.name, override?.presence?.name, reason.takeIf { override != null },
                 actor.value.takeIf { override != null }, changedAt.takeIf { override != null },
                 if (override == null) AttendanceScorePolicyVersion.LEGACY.value else AttendanceScorePolicyVersion.STAFF_EXPLICIT_SELECTION.value,
                 override?.toStoredSelection(), override?.toStoredSelectionsJson(), baseline.status.name.takeIf { override != null },
