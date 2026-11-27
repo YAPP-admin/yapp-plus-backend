@@ -1,6 +1,16 @@
 package backend.yappplus.attendance
 
-import backend.yappplus.attendance.StaffAttendanceSelection.Companion.*
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.ABSENT
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.EARLY_LEAVE_ONE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.EARLY_LEAVE_THREE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.LATE_ONE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.LATE_THREE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.PRESENT
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.UNEXCUSED_ABSENT
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.UNEXCUSED_EARLY_LEAVE_ONE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.UNEXCUSED_EARLY_LEAVE_THREE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.UNEXCUSED_LATE_ONE_HOUR
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.UNEXCUSED_LATE_THREE_HOUR
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
