@@ -328,6 +328,8 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
 
         then("결석 사유를 바꿔 최종 시각이 48시간 경계를 넘으면 예상 및 확정 감점이 바뀐다") {
             isolated {
+                // This case exercises the absence deadline, using a session that allows early manual close.
+                jdbc.update("UPDATE sessions SET session_type='REGULAR', location_name='테스트 장소' WHERE id=?", session)
                 val login = "report-edit-${UUID.randomUUID()}"
                 jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))", login)
                 val staff = staffAuth.login(StaffLoginCommand(login, "test-password")).accessToken
