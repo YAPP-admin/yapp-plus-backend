@@ -13,17 +13,17 @@ private val fixtureMonkey = FixtureMonkey.builder()
 internal fun aMembership(
     joinedAs: MembershipEntryRole = MembershipEntryRole.PLAYER,
     status: MembershipStatus = MembershipStatus.PLAYER,
-    isAdmin: Boolean = false,
+    position: Position? = null,
     joinedAt: Instant = Instant.parse("2026-10-01T00:00:00Z"),
     statusChangedAt: Instant = joinedAt,
     withdrawnAt: Instant? = null,
 ): Membership = fixtureMonkey.giveMeKotlinBuilder<Membership>()
     .setExp(Membership::id, null)
     .setExp(Membership::userId, UserId(1))
-    .setExp(Membership::cohortId, CohortId(28))
+    .setExp(Membership::generationId, GenerationId(28))
     .setExp(Membership::joinedAs, joinedAs)
     .setExp(Membership::status, status)
-    .setExp(Membership::isAdmin, isAdmin)
+    .setExp(Membership::position, position)
     .setExp(Membership::joinedAt, joinedAt)
     .setExp(Membership::statusChangedAt, statusChangedAt)
     .setExp(Membership::withdrawnAt, withdrawnAt)

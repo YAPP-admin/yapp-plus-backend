@@ -1,6 +1,7 @@
 package backend.yappplus.post
 
-import backend.yappplus.user.CohortId
+import backend.yappplus.user.GenerationId
+import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 
 @JvmInline
@@ -10,20 +11,39 @@ value class AudienceSetId(val value: Long) {
     }
 }
 
+enum class AudienceGroup {
+    ALL_USERS,
+    PLAYER,
+    COMPLETED_MEMBER,
+    OB,
+}
+
+sealed interface PostAudience
+
+data class GroupAudience(
+    val target: AudienceGroup,
+) : PostAudience
+
+data class AssignmentAudience(
+    val positions: Set<Position>,
+) : PostAudience {
+    init {
+        require(positions.isNotEmpty()) { "Assignment audience must contain at least one position." }
+    }
+}
+
 enum class AudienceTargetScope {
-    COHORT,
+    GENERATION,
     GLOBAL,
 }
 
 enum class AudienceMembershipRole {
     PLAYER,
     OB,
-    ASSOCIATE,
+    COMPLETED_MEMBER,
     DEFERRED,
-    ADMIN,
+    WITHDRAWN,
 }
-
-// ADMIN matches memberships with isAdmin=true. The other values match the current membership status.
 
 data class AudienceRoleTarget(
     val scope: AudienceTargetScope,
@@ -36,7 +56,7 @@ data class AudienceUserTarget(
 
 data class AudienceSet(
     val id: AudienceSetId? = null,
-    val ownerCohortId: CohortId,
+    val ownerGenerationId: GenerationId,
     val roleTargets: Set<AudienceRoleTarget> = emptySet(),
     val userTargets: Set<AudienceUserTarget> = emptySet(),
 ) {

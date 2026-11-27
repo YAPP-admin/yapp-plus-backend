@@ -1,0 +1,11 @@
+yappplus:
+  notification:
+    send-enabled: ${NOTIFICATION_SEND_ENABLED:false}
+    kms-key-arn: ${NOTIFICATION_KMS_KEY_ARN:}
+    hmac-secret-arn: ${NOTIFICATION_HMAC_SECRET_ARN:}
+    previous-hmac-secret-arn: ${NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN:}
+    firebase-secret-arn: ${NOTIFICATION_FIREBASE_SECRET_ARN:}
+    environment: ${ENVIRONMENT:local}
+    dev-allowlist-secret-arn: ${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN:}
+    dev-allow-all-recipients: ${NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS:false}
+    expected-firebase-project-id: ${NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID:}

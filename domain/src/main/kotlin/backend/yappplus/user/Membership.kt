@@ -12,13 +12,15 @@ value class MembershipId(val value: Long) {
 enum class MembershipEntryRole {
     PLAYER,
     OB,
+    STAFF,
 }
 
 enum class MembershipStatus {
     PLAYER,
     OB,
-    ASSOCIATE,
+    COMPLETED_MEMBER,
     DEFERRED,
+    STAFF,
     WITHDRAWN,
 }
 
@@ -28,21 +30,27 @@ data class MembershipStatusChange(
     val changedAt: Instant,
 )
 
+data class MembershipCorrection(
+    val previousPosition: Position?,
+    val position: Position?,
+    val previousStatus: MembershipStatus,
+    val status: MembershipStatus,
+)
+
 class Membership(
     val id: MembershipId? = null,
     val userId: UserId,
-    val cohortId: CohortId,
+    val generationId: GenerationId,
     val joinedAs: MembershipEntryRole,
     status: MembershipStatus,
-    isAdmin: Boolean = false,
+    position: Position? = null,
     val joinedAt: Instant,
     statusChangedAt: Instant = joinedAt,
     withdrawnAt: Instant? = null,
 ) {
-    var status: MembershipStatus = status
+    var position: Position? = position
         private set
-
-    var isAdmin: Boolean = isAdmin
+    var status: MembershipStatus = status
         private set
 
     var statusChangedAt: Instant = statusChangedAt
@@ -53,8 +61,6 @@ class Membership(
 
     init {
         require(!statusChangedAt.isBefore(joinedAt)) { "Status change time must not be before join time." }
-        validateEntryRole(status)
-        validateAdmin(status, isAdmin)
         validateWithdrawal(status, withdrawnAt)
     }
 
@@ -67,48 +73,43 @@ class Membership(
     fun resumeAsPlayer(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.PLAYER, changedAt)
 
-    fun markAsAssociate(changedAt: Instant): MembershipStatusChange =
-        transitionTo(MembershipStatus.ASSOCIATE, changedAt)
+    fun markAsCompletedMember(changedAt: Instant): MembershipStatusChange =
+        transitionTo(MembershipStatus.COMPLETED_MEMBER, changedAt)
 
     fun withdraw(changedAt: Instant): MembershipStatusChange =
         transitionTo(MembershipStatus.WITHDRAWN, changedAt)
+
+    /** Staff correction changes the current record without rewriting the original entry role. */
+    fun correct(position: Position?, status: MembershipStatus, changedAt: Instant): MembershipCorrection {
+        require(this.status != MembershipStatus.WITHDRAWN && status != MembershipStatus.WITHDRAWN) {
+            "Withdrawn memberships cannot be corrected."
+        }
+        val previousPosition = this.position
+        val previousStatus = this.status
+        if (previousStatus != status) {
+            require(changedAt > statusChangedAt) { "Status changes must be chronological." }
+            this.status = status
+            statusChangedAt = changedAt
+        }
+        this.position = position
+        return MembershipCorrection(previousPosition, position, previousStatus, status)
+    }
 
     private fun transitionTo(nextStatus: MembershipStatus, changedAt: Instant): MembershipStatusChange {
         require(changedAt >= statusChangedAt) { "Status changes must be chronological." }
         require(nextStatus in ALLOWED_TRANSITIONS.getValue(status)) {
             "Membership status cannot change from $status to $nextStatus."
         }
-        validateEntryRole(nextStatus)
 
         val previousStatus = status
         status = nextStatus
         statusChangedAt = changedAt
 
         if (nextStatus == MembershipStatus.WITHDRAWN) {
-            isAdmin = false
             withdrawnAt = changedAt
         }
 
         return MembershipStatusChange(previousStatus, nextStatus, changedAt)
-    }
-
-    fun grantAdmin() {
-        validateAdmin(status, true)
-        isAdmin = true
-    }
-
-    fun revokeAdmin() {
-        isAdmin = false
-    }
-
-    private fun validateEntryRole(targetStatus: MembershipStatus) {
-        require(joinedAs != MembershipEntryRole.OB || targetStatus in OB_ENTRY_STATUSES) {
-            "A member who joined as OB must remain OB unless withdrawn."
-        }
-    }
-
-    private fun validateAdmin(targetStatus: MembershipStatus, admin: Boolean) {
-        require(!admin || targetStatus == MembershipStatus.OB) { "Only OB members can be admins." }
     }
 
     private fun validateWithdrawal(targetStatus: MembershipStatus, targetWithdrawnAt: Instant?) {
@@ -118,26 +119,25 @@ class Membership(
     }
 
     private companion object {
-        val OB_ENTRY_STATUSES = setOf(MembershipStatus.OB, MembershipStatus.WITHDRAWN)
-
         val ALLOWED_TRANSITIONS = mapOf(
             MembershipStatus.PLAYER to setOf(
                 MembershipStatus.OB,
-                MembershipStatus.ASSOCIATE,
+                MembershipStatus.COMPLETED_MEMBER,
                 MembershipStatus.DEFERRED,
                 MembershipStatus.WITHDRAWN,
             ),
             MembershipStatus.DEFERRED to setOf(
                 MembershipStatus.PLAYER,
                 MembershipStatus.OB,
-                MembershipStatus.ASSOCIATE,
+                MembershipStatus.COMPLETED_MEMBER,
                 MembershipStatus.WITHDRAWN,
             ),
-            MembershipStatus.ASSOCIATE to setOf(
+            MembershipStatus.COMPLETED_MEMBER to setOf(
                 MembershipStatus.OB,
                 MembershipStatus.WITHDRAWN,
             ),
             MembershipStatus.OB to setOf(MembershipStatus.WITHDRAWN),
+            MembershipStatus.STAFF to setOf(MembershipStatus.WITHDRAWN),
             MembershipStatus.WITHDRAWN to emptySet(),
         )
     }

@@ -1,0 +1,872 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Production-only Apple and notification activation prerequisites; no secret values or application deployment.",
+  "Parameters": {
+    "NotificationFirebaseSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:yappplus-prod-notification-firebase-[A-Za-z0-9]{6}$",
+      "Description": "Existing production Firebase Secret ARN, using aws/secretsmanager encryption."
+    },
+    "NotificationPreviousHmacSecretArn": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:yappplus-prod-notification-(hmac|previous-hmac)-[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$",
+      "Description": "Optional prior production HMAC Secret, only for an explicitly planned rotation."
+    },
+    "ArtifactBucketName": {
+      "Type": "String",
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "Description": "Existing shared immutable artifact bucket name; this stack does not create or modify it."
+    }
+  },
+  "Conditions": {
+    "HasPreviousHmac": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "NotificationPreviousHmacSecretArn"
+            },
+            ""
+          ]
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "ProdAppleCredentialKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Description": "Prod Apple provider credential envelope encryption.",
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableAccountIamPolicies",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "yappplus"
+          },
+          {
+            "Key": "Environment",
+            "Value": "prod"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "cloudformation"
+          }
+        ]
+      }
+    },
+    "ProdAppleCredentialKeyAlias": {
+      "Type": "AWS::KMS::Alias",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "AliasName": "alias/yappplus-prod-apple-credentials",
+        "TargetKeyId": {
+          "Ref": "ProdAppleCredentialKey"
+        }
+      }
+    },
+    "ProdApplePrivateKeySecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Name": "yappplus-prod-apple-private-key",
+        "Description": "Prod Apple signing key metadata; value is installed separately after review.",
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "yappplus"
+          },
+          {
+            "Key": "Environment",
+            "Value": "prod"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "cloudformation"
+          }
+        ]
+      }
+    },
+    "ProdAppleSigningKeyPublishPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": "yappplus-prod-apple-signing-key-publish",
+        "Roles": [
+          "yappplus-prod-deploy"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "PublishProdAppleSigningKey",
+              "Effect": "Allow",
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:PutSecretValue",
+                "secretsmanager:UpdateSecretVersionStage"
+              ],
+              "Resource": {
+                "Ref": "ProdApplePrivateKeySecret"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ProdActivationLambdaBoundary": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "ManagedPolicyName": "yappplus-prod-activation-lambda-boundary",
+        "Description": "Production-only maximum permissions for Apple, notification, settlement and cleanup execution roles.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "WriteApplicationLogs",
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-lambda:*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-team-photo-cleanup:*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-post-image-deletion:*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-notification-dispatch:*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-apple-revoke:*"
+                }
+              ]
+            },
+            {
+              "Sid": "NotificationCryptoBoundary",
+              "Effect": "Allow",
+              "Action": [
+                "kms:GenerateDataKey",
+                "kms:Decrypt"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": "ProdNotificationKey.Arn"
+                },
+                {
+                  "Fn::GetAtt": "ProdAppleCredentialKey.Arn"
+                }
+              ]
+            },
+            {
+              "Sid": "NotificationSecretsBoundary",
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": [
+                {
+                  "Ref": "ProdNotificationHmacSecret"
+                },
+                {
+                  "Ref": "NotificationFirebaseSecretArn"
+                },
+                {
+                  "Ref": "ProdApplePrivateKeySecret"
+                },
+                {
+                  "Fn::If": [
+                    "HasPreviousHmac",
+                    {
+                      "Ref": "NotificationPreviousHmacSecretArn"
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Sid": "NotificationDeadLetterBoundary",
+              "Effect": "Allow",
+              "Action": "sqs:SendMessage",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:yappplus-prod-notification-dispatch-dlq"
+                }
+              ]
+            },
+            {
+              "Sid": "FutureImageObjectAccessBoundary",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject",
+                "s3:GetObjectVersion",
+                "s3:DeleteObjectVersion"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}/*"
+                }
+              ]
+            },
+            {
+              "Sid": "ListTeamPhotoVersions",
+              "Effect": "Allow",
+              "Action": "s3:ListBucketVersions",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"
+                }
+              ]
+            },
+            {
+              "Sid": "InvokeTeamPhotoCleanup",
+              "Effect": "Allow",
+              "Action": "lambda:InvokeFunction",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-team-photo-cleanup"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-post-image-deletion"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-notification-dispatch"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-apple-revoke"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ProdNotificationKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Description": "Production notification token and settlement account envelope encryption.",
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableAccountIamPolicies",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "yappplus"
+          },
+          {
+            "Key": "Environment",
+            "Value": "prod"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "cloudformation"
+          }
+        ]
+      }
+    },
+    "ProdNotificationKeyAlias": {
+      "Type": "AWS::KMS::Alias",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "AliasName": "alias/yappplus-prod-notification",
+        "TargetKeyId": {
+          "Ref": "ProdNotificationKey"
+        }
+      }
+    },
+    "ProdNotificationHmacSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Name": "yappplus-prod-notification-hmac",
+        "Description": "Empty production HMAC Secret; install Base64-encoded 32 random bytes separately after review.",
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "yappplus"
+          },
+          {
+            "Key": "Environment",
+            "Value": "prod"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "cloudformation"
+          }
+        ]
+      }
+    },
+    "ProdRuntimeVerificationPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": "yappplus-prod-activation-runtime-verification",
+        "Roles": [
+          "yappplus-prod-deploy"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadExistingProdFirebaseOnly",
+              "Effect": "Allow",
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:GetSecretValue"
+              ],
+              "Resource": {
+                "Ref": "NotificationFirebaseSecretArn"
+              }
+            },
+            {
+              "Sid": "ReadProdApiVersionMetadata",
+              "Effect": "Allow",
+              "Action": [
+                "lambda:GetAlias",
+                "lambda:GetFunctionConfiguration"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-lambda"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-lambda:*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ProdApplicationExecutionSupplement1": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": "yappplus-prod-activation-execution-supplement-1",
+        "Description": "Production-only deployment permissions; separate from parent inline policies.",
+        "Roles": [
+          "yappplus-prod-cloudformation-execution"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadDeploymentArtifact",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:GetObjectVersion"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/artifacts/*"
+              }
+            },
+            {
+              "Sid": "ManageLambda",
+              "Effect": "Allow",
+              "Action": [
+                "lambda:AddPermission",
+                "lambda:CreateAlias",
+                "lambda:CreateFunction",
+                "lambda:DeleteAlias",
+                "lambda:DeleteFunction",
+                "lambda:GetAlias",
+                "lambda:GetFunction",
+                "lambda:GetFunctionConfiguration",
+                "lambda:ListTags",
+                "lambda:PublishVersion",
+                "lambda:RemovePermission",
+                "lambda:TagResource",
+                "lambda:UntagResource",
+                "lambda:UpdateAlias",
+                "lambda:UpdateFunctionCode",
+                "lambda:UpdateFunctionConfiguration"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-*"
+              }
+            },
+            {
+              "Sid": "ManageHttpApi",
+              "Effect": "Allow",
+              "Action": [
+                "apigateway:DELETE",
+                "apigateway:GET",
+                "apigateway:PATCH",
+                "apigateway:POST",
+                "apigateway:PUT"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "ManageLogGroups",
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:DeleteLogGroup",
+                "logs:DeleteRetentionPolicy",
+                "logs:DescribeLogGroups",
+                "logs:ListTagsForResource",
+                "logs:PutRetentionPolicy",
+                "logs:TagResource",
+                "logs:UntagResource"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/yappplus-prod-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/apigateway/yappplus-prod-*"
+                }
+              ]
+            },
+            {
+              "Sid": "ManageApiGatewayLogDelivery",
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogDelivery",
+                "logs:DeleteLogDelivery",
+                "logs:DescribeResourcePolicies",
+                "logs:GetLogDelivery",
+                "logs:ListLogDeliveries",
+                "logs:PutResourcePolicy",
+                "logs:UpdateLogDelivery"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "ManageImageBucket",
+              "Effect": "Allow",
+              "Action": [
+                "s3:CreateBucket",
+                "s3:DeleteBucket",
+                "s3:GetEncryptionConfiguration",
+                "s3:GetLifecycleConfiguration",
+                "s3:GetBucketOwnershipControls",
+                "s3:GetBucketPublicAccessBlock",
+                "s3:GetBucketTagging",
+                "s3:GetBucketVersioning",
+                "s3:PutEncryptionConfiguration",
+                "s3:PutLifecycleConfiguration",
+                "s3:PutBucketOwnershipControls",
+                "s3:PutBucketPublicAccessBlock",
+                "s3:PutBucketTagging",
+                "s3:PutBucketVersioning"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"
+              }
+            },
+            {
+              "Sid": "ManageLambdaRole",
+              "Effect": "Allow",
+              "Action": [
+                "iam:CreateRole",
+                "iam:DeleteRole",
+                "iam:DeleteRolePolicy",
+                "iam:GetRole",
+                "iam:GetRolePolicy",
+                "iam:ListRolePolicies",
+                "iam:ListRoleTags",
+                "iam:PutRolePermissionsBoundary",
+                "iam:PutRolePolicy",
+                "iam:TagRole",
+                "iam:UntagRole",
+                "iam:UpdateAssumeRolePolicy"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-lambda-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-team-photo-cleanup-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-team-photo-cleanup-schedule-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-notification-dispatch-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-notification-dispatch-schedule-role"
+                }
+              ]
+            },
+            {
+              "Sid": "PassLambdaRole",
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-lambda-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-team-photo-cleanup-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-notification-dispatch-role"
+                }
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "lambda.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Sid": "PassTeamPhotoScheduleRole",
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-team-photo-cleanup-schedule-role"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "scheduler.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Sid": "ManageNotificationDispatchSchedule",
+              "Effect": "Allow",
+              "Action": [
+                "scheduler:CreateSchedule",
+                "scheduler:UpdateSchedule",
+                "scheduler:DeleteSchedule",
+                "scheduler:GetSchedule"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-prod-notification-dispatch"
+              }
+            },
+            {
+              "Sid": "PassNotificationDispatchScheduleRole",
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-notification-dispatch-schedule-role"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "scheduler.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Sid": "ManageTeamPhotoSchedule",
+              "Effect": "Allow",
+              "Action": [
+                "scheduler:CreateSchedule",
+                "scheduler:UpdateSchedule",
+                "scheduler:DeleteSchedule",
+                "scheduler:GetSchedule"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-prod-team-photo-cleanup"
+              }
+            },
+            {
+              "Sid": "ManageTeamPhotoAlarm",
+              "Effect": "Allow",
+              "Action": [
+                "cloudwatch:PutMetricAlarm",
+                "cloudwatch:DeleteAlarms",
+                "cloudwatch:DescribeAlarms",
+                "cloudwatch:TagResource",
+                "cloudwatch:UntagResource"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-team-photo-cleanup-overdue"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ProdApplicationExecutionSupplement2": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": "yappplus-prod-activation-execution-supplement-2",
+        "Description": "Production-only deployment permissions; separate from parent inline policies.",
+        "Roles": [
+          "yappplus-prod-cloudformation-execution"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ManageNotificationDispatchAlarm",
+              "Effect": "Allow",
+              "Action": [
+                "cloudwatch:PutMetricAlarm",
+                "cloudwatch:DeleteAlarms",
+                "cloudwatch:DescribeAlarms",
+                "cloudwatch:TagResource",
+                "cloudwatch:UntagResource"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-notification-dispatch-overdue"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-notification-dispatch-dlq"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-notification-dispatch-failed"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-notification-dispatch-safety"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-push-overdue"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-push-failed"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-push-safety"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-push-dispatch-error"
+                }
+              ]
+            },
+            {
+              "Sid": "ManageNotificationDispatchQueue",
+              "Effect": "Allow",
+              "Action": [
+                "sqs:CreateQueue",
+                "sqs:DeleteQueue",
+                "sqs:GetQueueAttributes",
+                "sqs:SetQueueAttributes",
+                "sqs:TagQueue",
+                "sqs:UntagQueue",
+                "sqs:ListQueueTags"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:yappplus-prod-notification-dispatch-dlq"
+              }
+            },
+            {
+              "Sid": "UseServerlessTransform",
+              "Effect": "Allow",
+              "Action": "cloudformation:CreateChangeSet",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetBucketCORS",
+                "s3:GetEncryptionConfiguration",
+                "s3:GetLifecycleConfiguration",
+                "s3:PutBucketCORS",
+                "s3:PutEncryptionConfiguration",
+                "s3:PutLifecycleConfiguration"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:s3:::yappplus-prod-images-${AWS::AccountId}-${AWS::Region}"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "logs:DescribeLogGroups",
+              "Resource": "*"
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "lambda:GetPolicy",
+                "lambda:ListVersionsByFunction"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:yappplus-prod-*"
+              }
+            },
+            {
+              "Sid": "ManageNewProdWorkerRoles",
+              "Effect": "Allow",
+              "Action": [
+                "iam:CreateRole",
+                "iam:DeleteRole",
+                "iam:DeleteRolePolicy",
+                "iam:GetRole",
+                "iam:GetRolePolicy",
+                "iam:ListRolePolicies",
+                "iam:ListRoleTags",
+                "iam:PutRolePermissionsBoundary",
+                "iam:PutRolePolicy",
+                "iam:TagRole",
+                "iam:UntagRole",
+                "iam:UpdateAssumeRolePolicy"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-post-image-deletion-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-post-image-deletion-schedule-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-apple-revoke-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-apple-revoke-schedule-role"
+                }
+              ]
+            },
+            {
+              "Sid": "PassNewProdLambdaRoles",
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-post-image-deletion-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-apple-revoke-role"
+                }
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "lambda.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Sid": "PassNewProdSchedulerRoles",
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-post-image-deletion-schedule-role"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/yappplus-prod-apple-revoke-schedule-role"
+                }
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "scheduler.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Sid": "ManageNewProdSchedules",
+              "Effect": "Allow",
+              "Action": [
+                "scheduler:CreateSchedule",
+                "scheduler:UpdateSchedule",
+                "scheduler:DeleteSchedule",
+                "scheduler:GetSchedule"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-prod-post-image-deletion"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/yappplus-prod-apple-revoke"
+                }
+              ]
+            },
+            {
+              "Sid": "ManagePostImageDeletionAlarms",
+              "Effect": "Allow",
+              "Action": [
+                "cloudwatch:PutMetricAlarm",
+                "cloudwatch:DeleteAlarms",
+                "cloudwatch:DescribeAlarms",
+                "cloudwatch:TagResource",
+                "cloudwatch:UntagResource"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-image-deletion-overdue"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:yappplus-prod-post-image-deletion-failed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ProdLambdaPermissionsBoundaryArn": {
+      "Description": "Prod-only boundary reference for the prod application stack.",
+      "Value": {
+        "Ref": "ProdActivationLambdaBoundary"
+      }
+    },
+    "ProdAppleCredentialKmsKeyArn": {
+      "Description": "Prod-only credential encryption key reference.",
+      "Value": {
+        "Fn::GetAtt": "ProdAppleCredentialKey.Arn"
+      }
+    },
+    "ProdApplePrivateKeySecretArn": {
+      "Description": "Empty prod Secret metadata reference; no key material is an output.",
+      "Value": {
+        "Ref": "ProdApplePrivateKeySecret"
+      }
+    },
+    "ProdNotificationKmsKeyArn": {
+      "Value": {
+        "Fn::GetAtt": "ProdNotificationKey.Arn"
+      }
+    },
+    "ProdNotificationHmacSecretArn": {
+      "Value": {
+        "Ref": "ProdNotificationHmacSecret"
+      }
+    }
+  }
+}

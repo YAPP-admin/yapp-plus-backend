@@ -32,11 +32,11 @@ internal class PostCategoryJpaEntity(
 @Entity
 @Table(name = "audience_sets")
 internal class AudienceSetJpaEntity(
-    @Column(name = "owner_cohort_id", nullable = false, updatable = false)
-    var ownerCohortId: Long,
+    @Column(name = "owner_generation_id", nullable = false, updatable = false)
+    var ownerGenerationId: Long,
 
-    @Column(name = "created_by_membership_id", nullable = false, updatable = false)
-    var createdByMembershipId: Long,
+    @Column(name = "created_by_staff_id", nullable = false, updatable = false)
+    var createdByStaffId: Long,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -95,17 +95,23 @@ internal class AudienceUserTargetJpaEntity(
 @Entity
 @Table(name = "posts")
 internal class PostJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
-    @Column(name = "author_membership_id", nullable = false, updatable = false)
-    var authorMembershipId: Long,
+    @Column(name = "author_staff_id", nullable = false, updatable = false)
+    var authorStaffId: Long,
 
-    @Column(name = "visibility_audience_set_id", nullable = false, updatable = false)
-    var visibilityAudienceSetId: Long,
+    @Column(name = "visibility_audience_set_id", updatable = false)
+    var visibilityAudienceSetId: Long? = null,
 
     @Column(name = "category_code", nullable = false, updatable = false, length = 50)
     var categoryCode: String,
+
+    @Column(name = "audience_kind", nullable = false, updatable = false, length = 20)
+    var audienceKind: String,
+
+    @Column(name = "audience_group", updatable = false, length = 30)
+    var audienceGroup: String? = null,
 
     @Column(name = "title", nullable = false, length = 200)
     var title: String,
@@ -128,17 +134,23 @@ internal class AssignmentPostDetailJpaEntity(
     @Column(name = "post_id", nullable = false, updatable = false)
     var postId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
-    @Column(name = "deadline_at", nullable = false)
-    var deadlineAt: Instant,
+    @Column(name = "deadline_at")
+    var deadlineAt: Instant? = null,
+
+    @Column(name = "deadline_date", nullable = false)
+    var deadlineDate: java.time.LocalDate,
 
     @Column(name = "submission_url", nullable = false, length = 2_048)
     var submissionUrl: String,
 
-    @Column(name = "submission_audience_set_id", nullable = false, updatable = false)
-    var submissionAudienceSetId: Long,
+    @Column(name = "submission_link_text", nullable = false, length = 200)
+    var submissionLinkText: String,
+
+    @Column(name = "submission_audience_set_id", updatable = false)
+    var submissionAudienceSetId: Long? = null,
 )
 
 @Entity

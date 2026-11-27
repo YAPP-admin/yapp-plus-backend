@@ -13,8 +13,8 @@ internal class SessionAttendanceCodeStateJpaEntity(
     @Column(name = "session_id", nullable = false, updatable = false)
     var sessionId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "current_code", nullable = false, columnDefinition = "SMALLINT")
     var currentCode: Short,
@@ -28,6 +28,6 @@ internal class SessionAttendanceCodeStateJpaEntity(
     @Column(name = "last_issued_at", nullable = false)
     var lastIssuedAt: Instant,
 
-    @Column(name = "last_issued_by_membership_id", nullable = false)
-    var lastIssuedByMembershipId: Long,
+    @Column(name = "last_issued_by_staff_id", nullable = false)
+    var lastIssuedByStaffId: Long,
 )

@@ -1,0 +1,110 @@
+package backend.yappplus.afterparty
+
+import backend.yappplus.afterparty.application.*
+import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
+import backend.yappplus.auth.ErrorResponse
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+import tools.jackson.databind.JsonNode
+import java.net.URI
+
+@RestController
+@Tag(name="User Afterparty Settlement",description="참석자 정산·본인 송금 표시. 실제 금융 이체 없음")
+@SecurityRequirement(name="userBearerAuth")
+@ApiResponses(
+    ApiResponse(responseCode="400",description="INVALID_SETTLEMENT_REQUEST",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="401",description="AUTHENTICATION_FAILED",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="403",description="SETTLEMENT_FORBIDDEN",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="404",description="SETTLEMENT_NOT_FOUND",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="409",description="SETTLEMENT_REVISION_CONFLICT 또는 SETTLEMENT_FINANCIAL_EDIT_LOCKED",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="503",description="SETTLEMENT_UNAVAILABLE",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+)
+class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
+    @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
+    @Operation(summary="정산 대상 선택 후보",description="현재 ATTENDING 참석자 중 본인 제외, ID오름차순20건. 기존creator가후일불참이면settlementId를지정해관리권한사용.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPeopleResponse::class))])
+    fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
+        @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementPeopleResponse {
+        val key="settlement-candidates:$afterpartyId:$userId:$settlementId"
+        val page=service.participants(afterpartyId,userId,SettlementCursor.decode(cursor,key)?.second,settlementId)
+        return SettlementPeopleResponse(afterpartyId,settlementId,page.items.map { it.response(userId) },SettlementCursor.encode(null,page.nextId,key))
+    }
+    @PostMapping("/api/afterparties/{afterpartyId}/settlement-images/presign")
+    @Operation(summary="정산 사진 업로드 URL",description="JPEG/PNG 10MB, SHA256,5분 PUT. 새생성은ATTENDING,기존수정은settlementId의creator.최대5개첨부는정산저장시검증.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPresignRequest::class))])
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPhotoUploadResponse::class))])
+    fun presign(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):SettlementPhotoUploadResponse {
+        require(body.isObject)
+        val settlementId=body["settlementId"]?.takeUnless { it.isNull }?.let { body.requiredLong("settlementId") }
+        return photos.presign(afterpartyId,userId,settlementId,body.string("filename"),body.string("contentType"),body.requiredLong("sizeBytes"),body.string("checksumSha256")).response()
+    }
+    @PostMapping("/api/afterparties/{afterpartyId}/settlements")
+    @Operation(summary="정산 생성",description="시작 전후 제한 없음. 현재 ATTENDING 정산자,현재ATTENDING 대상(본인제외). totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementWriteRequest::class))])
+    @ApiResponse(responseCode="201",description="생성",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
+    fun create(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):ResponseEntity<SettlementDetailResponse> {
+        val result=service.create(afterpartyId,userId,body.settlementInput())
+        return ResponseEntity.created(URI.create("/api/afterparties/$afterpartyId/settlements/${result.record.settlementId}")).body(result.response())
+    }
+    @GetMapping("/api/afterparties/{afterpartyId}/settlements")
+    @Operation(summary="본인이 관여하는 정산 목록",description="정산자/활성대상만,생성일·ID역순20cursor. 총인원은정산자+유효대상. 정산자는myAmount0/paymentStatusnull·목록계좌null.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementListResponse::class))])
+    fun list(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestParam(required=false)cursor:String?):SettlementListResponse {
+        val key="settlement-list:$afterpartyId:$userId"
+        val anchor=SettlementCursor.decode(cursor,key)?.let { SettlementAnchor(requireNotNull(it.first),it.second) }
+        val page=service.list(afterpartyId,userId,anchor)
+        return SettlementListResponse(page.items.map { item -> val account=if(!item.isMe)service.account(item)else null
+            SettlementListItemResponse(item.settlementId,afterpartyId,item.creatorId,item.creatorName,item.isMe,item.debtorCount+1,
+                if(item.isMe)0 else item.amounts.perPersonAmount,item.paymentStatus,item.bank.takeUnless { item.isMe },account?.number,account?.holder) },
+            SettlementCursor.encode(page.nextAnchor?.createdAt,page.nextAnchor?.id,key))
+    }
+    @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}")
+    @Operation(summary="정산 상세",description="정산자/활성대상만 계좌·사진열람. 사진등록후UTC6개월보관,GET최대5분. 탈퇴/제거/정산자비활성은404.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
+    fun detail(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long)=service.detail(afterpartyId,settlementId,userId).response()
+    @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit")
+    @Operation(summary="정산자 수정 원본",description="creator전용 원래금액/계좌/대상/사진/revision. 유효대상만ID반환,사진이만료삭제됐으면새로고침후현재사진목록으로PUT.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
+    fun edit(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long)=service.detail(afterpartyId,settlementId,userId,true).response()
+    @PutMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}")
+    @Operation(summary="정산 전체 덮어쓰기",description="creator전용·expectedRevision필수.현재PAID한명있으면금융/대상변경409·사진만허용. 동일PUT는revision/시각불변.전원UNPAID복귀후수정가능.유지대상은후일불참이어도유지,신규추가만ATTENDING.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementUpdateRequest::class))])
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
+    fun update(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode)=
+        service.update(afterpartyId,settlementId,userId,body.requiredLong("expectedRevision"),body.settlementInput()).response()
+    @PutMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment")
+    @Operation(summary="본인 송금 완료·미완료 표시",description="debtor본인만PAID/UNPAID,같은값시각유지.실제이체없음.creator는403. UNPAID복귀는그시각24h후리마인드재시작.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPaymentRequest::class))])
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPaymentResponse::class))])
+    fun payment(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode)=
+        service.payment(afterpartyId,settlementId,userId,SettlementPaymentStatus.valueOf(body.string("paymentStatus"))).response()
+    @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary")
+    @Operation(summary="정산자 수금 요약",description="expectedReceivable=perPerson×유효debtorCount,rawtotal과일치불필요.overflow400.납부대상수는정산자제외.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementSummaryResponse::class))])
+    fun summary(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long):SettlementSummaryResponse {
+        val r=service.detail(afterpartyId,settlementId,userId,true).record
+        return SettlementSummaryResponse(settlementId,r.amounts.receivable(r.debtorCount),r.amounts.perPersonAmount,r.debtorCount,r.paidCount)
+    }
+    @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients")
+    @Operation(summary="정산자 납부 상태별 대상 명단",description="creator전용,필수paymentStatus=PAID/UNPAID,대상ID오름차순20cursor.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPeopleResponse::class))])
+    fun recipients(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
+        @RequestParam paymentStatus:SettlementPaymentStatus,@RequestParam(required=false)cursor:String?):SettlementPeopleResponse {
+        val key="settlement-recipients:$afterpartyId:$settlementId:$userId:$paymentStatus"
+        val page=service.recipients(afterpartyId,settlementId,userId,paymentStatus,SettlementCursor.decode(cursor,key)?.second)
+        return SettlementPeopleResponse(afterpartyId,settlementId,page.items.map { it.response(userId) },SettlementCursor.encode(null,page.nextId,key))
+    }
+    private fun SettlementView.response():SettlementDetailResponse {
+        val r=record
+        return SettlementDetailResponse(r.settlementId,r.afterpartyId,r.creatorId,r.creatorName,r.isMe,r.amounts.totalAmount,r.amounts.perPersonAmount,
+            r.bank,account.number,account.holder,r.debtorCount+1,r.debtorCount,r.paidCount,if(r.isMe)0 else r.amounts.perPersonAmount,r.paymentStatus,
+            if(r.isMe)r.recipientIds else emptySet(),r.photos.map { photos.read(it).response() },r.revision,r.createdAt)
+    }
+}

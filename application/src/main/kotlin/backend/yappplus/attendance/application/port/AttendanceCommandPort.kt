@@ -1,18 +1,19 @@
 package backend.yappplus.attendance.application.port
 
 import backend.yappplus.attendance.SessionAttendanceCodeState
-import backend.yappplus.session.CohortSession
+import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.Membership
 import backend.yappplus.user.MembershipId
+import backend.yappplus.user.UserId
 import java.time.Instant
 
 interface AttendanceCommandPort {
-    fun findSessionForUpdate(sessionId: SessionId): CohortSession?
+    fun currentInstant(): Instant
 
-    fun findSessionForShare(sessionId: SessionId): CohortSession?
+    fun findSessionForUpdate(sessionId: SessionId): GenerationSession?
 
-    fun findMembershipForShare(membershipId: MembershipId): Membership?
+    fun findSessionForShare(sessionId: SessionId): GenerationSession?
 
     fun findCodeStateForUpdate(sessionId: SessionId): SessionAttendanceCodeState?
 
@@ -25,11 +26,20 @@ interface AttendanceCommandPort {
         expectedRevision: Long,
     ): Boolean
 
-    fun createPlayerAttendanceSnapshot(session: CohortSession): Int
+    fun createPlayerAttendanceSnapshot(session: GenerationSession): Int
 
     fun checkInIfUndecided(
         sessionId: SessionId,
         membershipId: MembershipId,
         checkedInAt: Instant,
     ): Boolean
+
+    fun findPlayerMembershipId(sessionId: SessionId, userId: UserId): MembershipId? = null
+
+    fun checkInIfUndecidedWithStatus(
+        sessionId: SessionId,
+        membershipId: MembershipId,
+        checkedInAt: Instant,
+        status: AttendancePresenceStatus,
+    ): Boolean = checkInIfUndecided(sessionId, membershipId, checkedInAt)
 }

@@ -5,7 +5,7 @@ import backend.yappplus.attendance.application.StartAttendanceCommand
 import backend.yappplus.attendance.application.StartAttendanceUseCase
 import backend.yappplus.attendance.application.port.AttendanceCommandPort
 import backend.yappplus.session.SessionId
-import backend.yappplus.user.MembershipId
+import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
@@ -14,17 +14,13 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.context.TestConfiguration
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
 import org.springframework.test.context.ActiveProfiles
-import org.testcontainers.postgresql.PostgreSQLContainer
 
 @ActiveProfiles("db", "lambda")
-@SpringBootTest
-@Import(AttendanceWiringTestContainerConfiguration::class)
+@SpringBootTest(classes = [YappplusApplication::class])
+@Import(ApiTestContainerConfiguration::class)
 @ApplyExtension(SpringExtension::class)
 class AttendanceWiringIntegrationTest @Autowired constructor(
     private val startAttendanceUseCase: StartAttendanceUseCase,
@@ -43,21 +39,14 @@ class AttendanceWiringIntegrationTest @Autowired constructor(
         attendanceCommandPort shouldNotBe null
     }
 
-    test("inbound use case 호출이 실제 persistence adapter까지 도달한다") {
+    test("인바운드 유스케이스 호출이 실제 영속성 어댑터까지 도달한다") {
         shouldThrow<AttendanceSessionNotFoundException> {
             startAttendanceUseCase.startAttendance(
                 StartAttendanceCommand(
                     sessionId = SessionId(Long.MAX_VALUE),
-                    issuedByMembershipId = MembershipId(Long.MAX_VALUE),
+                    issuedByStaffId = StaffId(Long.MAX_VALUE),
                 ),
             )
         }
     }
 })
-
-@TestConfiguration(proxyBeanMethods = false)
-internal class AttendanceWiringTestContainerConfiguration {
-    @Bean
-    @ServiceConnection
-    fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}

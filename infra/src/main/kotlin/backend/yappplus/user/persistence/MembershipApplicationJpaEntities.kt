@@ -1,7 +1,9 @@
 package backend.yappplus.user.persistence
 
-import backend.yappplus.user.CohortRosterEntryStatus
+import backend.yappplus.user.GenerationRosterEntryStatus
+import backend.yappplus.user.GenerationRosterRole
 import backend.yappplus.user.MembershipApplicationStatus
+import backend.yappplus.user.Position
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -15,17 +17,17 @@ import java.time.Instant
 
 @Entity
 @Table(
-    name = "cohort_roster_entries",
+    name = "generation_roster_entries",
     uniqueConstraints = [
         UniqueConstraint(
-            name = "uk_cohort_roster_entries_cohort_phone",
-            columnNames = ["cohort_id", "phone_number"],
+            name = "uk_generation_roster_entries_generation_phone",
+            columnNames = ["generation_id", "phone_number"],
         ),
     ],
 )
-internal class CohortRosterEntryJpaEntity(
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+internal class GenerationRosterEntryJpaEntity(
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "name", nullable = false, length = 100)
     var name: String,
@@ -34,11 +36,19 @@ internal class CohortRosterEntryJpaEntity(
     var phoneNumber: String,
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 20)
-    var status: CohortRosterEntryStatus = CohortRosterEntryStatus.AVAILABLE,
+    @Column(name = "position", length = 20)
+    var position: Position? = null,
 
-    @Column(name = "registered_by_membership_id", nullable = false, updatable = false)
-    var registeredByMembershipId: Long,
+    @Enumerated(EnumType.STRING)
+    @Column(name = "roster_role", length = 20)
+    var rosterRole: GenerationRosterRole? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    var status: GenerationRosterEntryStatus = GenerationRosterEntryStatus.AVAILABLE,
+
+    @Column(name = "registered_by_staff_id", nullable = false, updatable = false)
+    var registeredByStaffId: Long,
 
     @Column(name = "matched_at")
     var matchedAt: Instant? = null,
@@ -57,8 +67,8 @@ internal class MembershipApplicationJpaEntity(
     @Column(name = "user_id", nullable = false, updatable = false)
     var userId: Long,
 
-    @Column(name = "cohort_id", nullable = false, updatable = false)
-    var cohortId: Long,
+    @Column(name = "generation_id", nullable = false, updatable = false)
+    var generationId: Long,
 
     @Column(name = "roster_entry_id", updatable = false)
     var rosterEntryId: Long? = null,
@@ -76,8 +86,8 @@ internal class MembershipApplicationJpaEntity(
     @Column(name = "submitted_at", nullable = false, updatable = false)
     var submittedAt: Instant,
 
-    @Column(name = "reviewed_by_membership_id")
-    var reviewedByMembershipId: Long? = null,
+    @Column(name = "reviewed_by_staff_id")
+    var reviewedByStaffId: Long? = null,
 
     @Column(name = "reviewed_at")
     var reviewedAt: Instant? = null,

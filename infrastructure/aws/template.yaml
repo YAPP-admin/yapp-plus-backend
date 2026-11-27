@@ -3,6 +3,11 @@ Transform: AWS::Serverless-2016-10-31
 Description: YAPP Plus Lambda, HTTP API, image bucket, and logs for one environment.
 
 Parameters:
+  EnableApiSnapStart:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Enables SnapStart for the API published versions in the selected environment.
   Environment:
     Type: String
     AllowedValues:
@@ -23,9 +28,16 @@ Parameters:
   ArtifactCodeSha256:
     Type: String
     AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
+  DeploymentRevision:
+    Type: String
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: "^[A-Za-z0-9._-]+$"
+    Description: Public workflow run revision that republishes a Lambda version for configuration-only deployments.
   LambdaPermissionsBoundaryArn:
     Type: String
-    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/yappplus-lambda-boundary$"
+    AllowedPattern: "^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary|yappplus-prod-activation-lambda-boundary)$"
+    Description: Existing shared boundary or environment activation boundary; deployment preflight restricts the choice by environment and enabled features.
   DatabaseJdbcUrl:
     Type: String
     NoEcho: true
@@ -38,16 +50,171 @@ Parameters:
     Type: String
     NoEcho: true
     MinLength: 1
+  GoogleWebClientId:
+    Type: String
+    MinLength: 1
+  GoogleWebClientSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  GoogleRedirectUri:
+    Type: String
+    AllowedPattern: '^https://[^ ]+/api/auth/oidc/google/callback$'
+  WebAppOrigin:
+    Type: String
+    AllowedPattern: '^https?://[^/ ]+$'
   EnablePublicApi:
     Type: String
     Default: "false"
     AllowedValues:
       - "true"
       - "false"
+  EnableNotificationSend:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleLogin:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleBrowserLogin:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleNotifications:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableAppleRevokeWorker:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  AppleIosClientId:
+    Type: String
+    Default: ""
+  AppleServiceId:
+    Type: String
+    Default: ""
+  AppleRedirectUri:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^https://[A-Za-z0-9.-]+/[^?#]+$'
+    ConstraintDescription: Must be empty or an absolute HTTPS URL with host and path.
+  AppleTeamId:
+    Type: String
+    Default: ""
+  AppleKeyId:
+    Type: String
+    Default: ""
+  ApplePrivateKeySecretArn:
+    Type: String
+    Default: ""
+  AppleCredentialKmsKeyArn:
+    Type: String
+    Default: ""
+  NotificationKmsKeyArn:
+    Type: String
+    Default: ""
+  NotificationHmacSecretArn:
+    Type: String
+    Default: ""
+  NotificationPreviousHmacSecretArn:
+    Type: String
+    Default: ""
+  NotificationFirebaseSecretArn:
+    Type: String
+    Default: ""
+  NotificationDevAllowlistSecretArn:
+    Type: String
+    Default: ""
+  NotificationDevAllowAllRecipients:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  NotificationExpectedFirebaseProjectId:
+    Type: String
+    Default: ""
+  CorsAllowedOrigins:
+    Type: String
+    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app)$'
+    Description: Exact comma-separated browser origins allowed by both the API and image bucket.
+
+Rules:
+  AppleLoginNeedsLifecycle:
+    RuleCondition: !Equals [!Ref EnableAppleLogin, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleNotifications, "true"]
+        AssertDescription: Apple login requires the verified notification route.
+      - Assert: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+        AssertDescription: Apple login requires scheduled token revoke and privacy cleanup.
+  AppleBrowserNeedsLogin:
+    RuleCondition: !Equals [!Ref EnableAppleBrowserLogin, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleLogin, "true"]
+        AssertDescription: Apple browser login requires Apple login to be enabled.
+      - Assert: !Not [!Equals [!Ref AppleServiceId, ""]]
+        AssertDescription: Apple browser login requires a Services ID.
+      - Assert: !Not [!Equals [!Ref AppleRedirectUri, ""]]
+        AssertDescription: Apple browser login requires a registered HTTPS callback URI.
+  AppleNotificationNeedsCleanup:
+    RuleCondition: !Equals [!Ref EnableAppleNotifications, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+        AssertDescription: Apple notifications require scheduled privacy cleanup.
+  AppleWorkerNeedsCrypto:
+    RuleCondition: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ApplePrivateKeySecretArn, ""]]
+        AssertDescription: Apple worker requires a Secrets Manager private key ARN.
+      - Assert: !Not [!Equals [!Ref AppleCredentialKmsKeyArn, ""]]
+        AssertDescription: Apple worker requires a KMS key ARN.
+      - Assert: !Not [!Equals [!Ref AppleIosClientId, ""]]
+        AssertDescription: Apple worker requires the primary App ID.
+      - Assert: !Not [!Equals [!Ref AppleTeamId, ""]]
+        AssertDescription: Apple worker requires the Apple Team ID.
+      - Assert: !Not [!Equals [!Ref AppleKeyId, ""]]
+        AssertDescription: Apple worker requires the Apple signing key ID.
+  NotificationSendNeedsCryptoAndProject:
+    RuleCondition: !Equals [!Ref EnableNotificationSend, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref NotificationKmsKeyArn, ""]]
+        AssertDescription: Notification sending requires a KMS key ARN.
+      - Assert: !Not [!Equals [!Ref NotificationHmacSecretArn, ""]]
+        AssertDescription: Notification sending requires a HMAC Secret ARN.
+      - Assert: !Not [!Equals [!Ref NotificationFirebaseSecretArn, ""]]
+        AssertDescription: Notification sending requires a Firebase Secret ARN.
+      - Assert: !Not [!Equals [!Ref NotificationExpectedFirebaseProjectId, ""]]
+        AssertDescription: Notification sending requires an expected Firebase project ID.
+  NotificationDevRecipientGate:
+    RuleCondition: !And [!Equals [!Ref Environment, dev], !Equals [!Ref EnableNotificationSend, "true"]]
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
+          - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "false"], !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]]
+        AssertDescription: Dev sending requires either an explicit all-recipient mode or an allowlist Secret ARN.
+  NotificationProdRecipientIsolation:
+    RuleCondition: !Equals [!Ref Environment, prod]
+    Assertions:
+      - Assert: !Or
+          - !Equals [!Ref EnableNotificationSend, "false"]
+          - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-prod]
+        AssertDescription: Production sending must target the production Firebase project.
+      - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
+        AssertDescription: Dev all-recipient mode is forbidden in production.
+      - Assert: !Equals [!Ref NotificationDevAllowlistSecretArn, ""]
+        AssertDescription: A dev allowlist must not be passed to production.
 
 Conditions:
+  IsDev: !Equals [!Ref Environment, dev]
+  ApiSnapStart: !Equals [!Ref EnableApiSnapStart, "true"]
   IsProd: !Equals [!Ref Environment, prod]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
+  NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
+  HasSettlementAccountKey: !Not [!Equals [!Ref NotificationKmsKeyArn, ""]]
+  AppleLoginEnabled: !Equals [!Ref EnableAppleLogin, "true"]
+  AppleWorkerEnabled: !Equals [!Ref EnableAppleRevokeWorker, "true"]
+  HasPreviousNotificationHmacSecret: !Not [!Equals [!Ref NotificationPreviousHmacSecretArn, ""]]
+  HasNotificationDevAllowlistSecret: !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
 
 Resources:
   ImageBucket:
@@ -80,6 +247,18 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - Id: BrowserPresignedImageAccess
+            AllowedOrigins: !Split [",", !Ref CorsAllowedOrigins]
+            AllowedMethods:
+              - GET
+              - PUT
+            AllowedHeaders:
+              - Content-Type
+              - x-amz-checksum-sha256
+              - If-None-Match
+            MaxAge: 300
       Tags:
         - Key: Project
           Value: yappplus
@@ -98,6 +277,33 @@ Resources:
           Value: yappplus
         - Key: Environment
           Value: !Ref Environment
+
+  TeamPhotoCleanupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-team-photo-cleanup"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  PostImageDeletionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-post-image-deletion"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  NotificationDispatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: NotificationSendEnabled
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-notification-dispatch"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  NotificationDispatchDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Condition: NotificationSendEnabled
+    Properties:
+      QueueName: !Sub "yappplus-${Environment}-notification-dispatch-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
 
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
@@ -132,6 +338,87 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "${LambdaLogGroup.Arn}:*"
+        - PolicyName: access-post-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${ImageBucket.Arn}/*"
+        - PolicyName: read-settlement-photo-version
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/afterparty/settlements/*"
+        - !If
+          - HasSettlementAccountKey
+          - PolicyName: settlement-account-encryption
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref NotificationKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:EncryptionContext:purpose": "afterparty-settlement-account/v1"
+          - !Ref "AWS::NoValue"
+        - PolicyName: read-team-photo-version
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
+        - PolicyName: delete-post-image-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "posts/*"
+              - Effect: Allow
+                Action: ["s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/posts/*"
+        - !If
+          - NotificationSendEnabled
+          - PolicyName: notification-crypto-and-fcm
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref NotificationKmsKeyArn
+                - Effect: Allow
+                  Action: "secretsmanager:GetSecretValue"
+                  Resource:
+                    - !Ref NotificationHmacSecretArn
+                    - !Ref NotificationFirebaseSecretArn
+                    - !If [HasNotificationDevAllowlistSecret, !Ref NotificationDevAllowlistSecretArn, !Ref "AWS::NoValue"]
+                    - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
+          - !Ref "AWS::NoValue"
+        - !If
+          - AppleLoginEnabled
+          - PolicyName: apple-credential-encryption-and-signing
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                  Resource: !Ref AppleCredentialKmsKeyArn
+                - Effect: Allow
+                  Action: "secretsmanager:GetSecretValue"
+                  Resource: !Ref ApplePrivateKeySecretArn
+          - !Ref "AWS::NoValue"
       Tags:
         - Key: Project
           Value: yappplus
@@ -146,7 +433,11 @@ Resources:
       - LambdaLogGroup
     Properties:
       FunctionName: !Sub "yappplus-${Environment}-lambda"
-      Description: !Sub "YAPP Plus ${Environment} API"
+      Description: !Sub "YAPP Plus ${Environment} API; deployment ${DeploymentRevision}"
+      SnapStart: !If
+        - ApiSnapStart
+        - ApplyOn: PublishedVersions
+        - !Ref AWS::NoValue
       Runtime: java21
       Architectures:
         - x86_64
@@ -160,11 +451,41 @@ Resources:
       Role: !GetAtt LambdaExecutionRole.Arn
       Environment:
         Variables:
+          SPRING_DATASOURCE_HIKARI_ALLOW_POOL_SUSPENSION: !If [ApiSnapStart, "true", !Ref AWS::NoValue]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
           SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
           SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+          APPLE_LOGIN_ENABLED: !Ref EnableAppleLogin
+          APPLE_BROWSER_LOGIN_ENABLED: !Ref EnableAppleBrowserLogin
+          APPLE_NOTIFICATION_ENABLED: !Ref EnableAppleNotifications
+          APPLE_REVOKE_WORKER_ENABLED: "false"
+          APPLE_REVOKE_SCHEDULING_CONFIGURED: !Ref EnableAppleRevokeWorker
+          APPLE_IOS_CLIENT_ID: !Ref AppleIosClientId
+          APPLE_SERVICE_ID: !Ref AppleServiceId
+          APPLE_REDIRECT_URI: !Ref AppleRedirectUri
+          APPLE_TEAM_ID: !Ref AppleTeamId
+          APPLE_KEY_ID: !Ref AppleKeyId
+          APPLE_PRIVATE_KEY_SECRET_ARN: !Ref ApplePrivateKeySecretArn
+          APPLE_CREDENTIAL_KMS_KEY_ARN: !Ref AppleCredentialKmsKeyArn
+          NOTIFICATION_SEND_ENABLED: !Ref EnableNotificationSend
+          NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
+          NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
+          NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
+          NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
+          NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
+          NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
+          ENVIRONMENT: !Ref Environment
       Tags:
         Project: yappplus
         Environment: !Ref Environment
@@ -172,10 +493,12 @@ Resources:
 
   ApplicationVersion:
     Type: AWS::Lambda::Version
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       FunctionName: !Ref ApplicationFunction
       CodeSha256: !Ref ArtifactCodeSha256
-      Description: !Sub "Artifact ${ArtifactDigest}"
+      Description: !Sub "Artifact ${ArtifactDigest}; deployment ${DeploymentRevision}"
 
   ApplicationAlias:
     Type: AWS::Lambda::Alias
@@ -183,6 +506,630 @@ Resources:
       FunctionName: !Ref ApplicationFunction
       FunctionVersion: !GetAtt ApplicationVersion.Version
       Name: live
+
+  TeamPhotoCleanupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-team-photo-cleanup-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-cleanup-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${TeamPhotoCleanupLogGroup.Arn}:*"
+        - PolicyName: delete-team-photo-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "attendance/team/*"
+              - Effect: Allow
+                Action: ["s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/attendance/team/*"
+
+        - PolicyName: delete-settlement-photo-versions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "afterparty/settlements/*"
+              - Effect: Allow
+                Action: s3:DeleteObjectVersion
+                Resource: !Sub "${ImageBucket.Arn}/afterparty/settlements/*"
+
+  TeamPhotoCleanupFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [TeamPhotoCleanupLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-team-photo-cleanup"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.TeamPhotoCleanupLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt TeamPhotoCleanupRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+
+  TeamPhotoCleanupScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-team-photo-cleanup-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-team-photo-cleanup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt TeamPhotoCleanupFunction.Arn
+
+  TeamPhotoCleanupSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "yappplus-${Environment}-team-photo-cleanup"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "cron(* * * * ? *)"
+      Target:
+        Arn: !GetAtt TeamPhotoCleanupFunction.Arn
+        RoleArn: !GetAtt TeamPhotoCleanupScheduleRole.Arn
+        Input: '{"scheduledAt":"<aws.scheduler.scheduled-time>"}'
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 3
+
+  TeamPhotoCleanupOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-team-photo-cleanup-overdue"
+      Namespace: Yappplus/Attendance
+      MetricName: TeamPhotoCleanupOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  PostImageDeletionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-post-image-deletion-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-deletion-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${PostImageDeletionLogGroup.Arn}:*"
+        - PolicyName: delete-post-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+                Resource: !Sub "${ImageBucket.Arn}/posts/*"
+              - Effect: Allow
+                Action: ["s3:ListBucketVersions"]
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: "posts/*"
+
+  PostImageDeletionFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [PostImageDeletionLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-post-image-deletion"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.PostImageDeletionLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt PostImageDeletionRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+
+  PostImageDeletionScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-post-image-deletion-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-post-image-deletion
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt PostImageDeletionFunction.Arn
+
+  PostImageDeletionSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "yappplus-${Environment}-post-image-deletion"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 hour)"
+      Target:
+        Arn: !GetAtt PostImageDeletionFunction.Arn
+        RoleArn: !GetAtt PostImageDeletionScheduleRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 3
+
+  NotificationDispatchRole:
+    Type: AWS::IAM::Role
+    Condition: NotificationSendEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-notification-dispatch-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: notification-dispatch-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${NotificationDispatchLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                Resource: !Ref NotificationKmsKeyArn
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource:
+                  - !Ref NotificationHmacSecretArn
+                  - !Ref NotificationFirebaseSecretArn
+                  - !If [HasNotificationDevAllowlistSecret, !Ref NotificationDevAllowlistSecretArn, !Ref "AWS::NoValue"]
+                  - !If [HasPreviousNotificationHmacSecret, !Ref NotificationPreviousHmacSecretArn, !Ref "AWS::NoValue"]
+
+  NotificationDispatchFunction:
+    Type: AWS::Serverless::Function
+    Condition: NotificationSendEnabled
+    DependsOn: [NotificationDispatchLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-notification-dispatch"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.notification.NotificationDispatchLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 240
+      Role: !GetAtt NotificationDispatchRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          POST_IMAGE_BUCKET: !Ref ImageBucket
+          POST_IMAGE_REGION: !Ref AWS::Region
+          CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins
+          WEB_APP_ORIGIN: !Ref WebAppOrigin
+          AUTH_OIDC_ENABLED: "true"
+          GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
+          NOTIFICATION_SEND_ENABLED: "true"
+          NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
+          NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
+          NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
+          NOTIFICATION_FIREBASE_SECRET_ARN: !Ref NotificationFirebaseSecretArn
+          NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
+          NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
+          NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
+
+  NotificationDispatchScheduleRole:
+    Type: AWS::IAM::Role
+    Condition: NotificationSendEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-notification-dispatch-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-notification-dispatch
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt NotificationDispatchFunction.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt NotificationDispatchDeadLetterQueue.Arn
+
+  NotificationDispatchSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: NotificationSendEnabled
+    Properties:
+      Name: !Sub "yappplus-${Environment}-notification-dispatch"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 minute)"
+      Target:
+        Arn: !GetAtt NotificationDispatchFunction.Arn
+        RoleArn: !GetAtt NotificationDispatchScheduleRole.Arn
+        DeadLetterConfig:
+          Arn: !GetAtt NotificationDispatchDeadLetterQueue.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 3600
+          MaximumRetryAttempts: 2
+
+  NotificationDispatchOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-overdue"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  NotificationDispatchDeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-dlq"
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt NotificationDispatchDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  NotificationDispatchFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-failed"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationFinalFailures
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  NotificationDispatchSafetyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-notification-dispatch-safety"
+      Namespace: Yappplus/Notifications
+      MetricName: NotificationSafetyBlocked
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostPushOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-overdue"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  PostPushFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-failed"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushFinalFailures
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostPushSafetyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-safety"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushSafetyBlocked
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostPushDispatchErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: NotificationSendEnabled
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-push-dispatch-error"
+      Namespace: Yappplus/Notifications
+      MetricName: PostPushDispatchErrors
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  PostImageDeletionOverdueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-image-deletion-overdue"
+      Namespace: Yappplus/Post
+      MetricName: PostImageDeletionOverdue
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  PostImageDeletionFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "yappplus-${Environment}-post-image-deletion-failed"
+      Namespace: Yappplus/Post
+      MetricName: PostImageDeletionFailed
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+
+  AppleRevokeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: AppleWorkerEnabled
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-apple-revoke"
+      RetentionInDays: !If [IsProd, 30, 7]
+
+  AppleRevokeRole:
+    Type: AWS::IAM::Role
+    Condition: AppleWorkerEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-apple-revoke-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: apple-revoke-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${AppleRevokeLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Decrypt"]
+                Resource: !Ref AppleCredentialKmsKeyArn
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource: !Ref ApplePrivateKeySecretArn
+
+  AppleRevokeFunction:
+    Type: AWS::Serverless::Function
+    Condition: AppleWorkerEnabled
+    DependsOn: [AppleRevokeLogGroup]
+    Properties:
+      FunctionName: !Sub "yappplus-${Environment}-apple-revoke"
+      Runtime: java21
+      Architectures: [x86_64]
+      Handler: backend.yappplus.lambda.AppleRevokeLambdaHandler
+      CodeUri:
+        Bucket: !Ref ArtifactBucketName
+        Key: !Ref ArtifactKey
+        Version: !Ref ArtifactObjectVersion
+      MemorySize: 1024
+      Timeout: 60
+      Role: !GetAtt AppleRevokeRole.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          SPRING_PROFILES_ACTIVE: db,lambda
+          SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
+          SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
+          SPRING_DATASOURCE_PASSWORD: !Ref DatabasePassword
+          SPRING_FLYWAY_ENABLED: "false"
+          AUTH_OIDC_ENABLED: "false"
+          APPLE_LOGIN_ENABLED: "false"
+          APPLE_BROWSER_LOGIN_ENABLED: "false"
+          APPLE_NOTIFICATION_ENABLED: "false"
+          APPLE_REVOKE_WORKER_ENABLED: "true"
+          APPLE_REVOKE_SCHEDULING_CONFIGURED: "true"
+          APPLE_IOS_CLIENT_ID: !Ref AppleIosClientId
+          APPLE_TEAM_ID: !Ref AppleTeamId
+          APPLE_KEY_ID: !Ref AppleKeyId
+          APPLE_PRIVATE_KEY_SECRET_ARN: !Ref ApplePrivateKeySecretArn
+          APPLE_CREDENTIAL_KMS_KEY_ARN: !Ref AppleCredentialKmsKeyArn
+
+  AppleRevokeScheduleRole:
+    Type: AWS::IAM::Role
+    Condition: AppleWorkerEnabled
+    Properties:
+      RoleName: !Sub "yappplus-${Environment}-apple-revoke-schedule-role"
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-apple-revoke
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !GetAtt AppleRevokeFunction.Arn
+
+  AppleRevokeSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: AppleWorkerEnabled
+    Properties:
+      Name: !Sub "yappplus-${Environment}-apple-revoke"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 minute)"
+      Target:
+        Arn: !GetAtt AppleRevokeFunction.Arn
+        RoleArn: !GetAtt AppleRevokeScheduleRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 600
+          MaximumRetryAttempts: 1
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
@@ -250,3 +1197,9 @@ Outputs:
   HttpApiId:
     Description: HTTP API identifier for deployment smoke tests.
     Value: !Ref HttpApi
+  ImageBucketName:
+    Description: Private image bucket used by the application.
+    Value: !Ref ImageBucket
+  ApplicationFunctionName:
+    Description: Lambda function name used by deployment verification.
+    Value: !Ref ApplicationFunction

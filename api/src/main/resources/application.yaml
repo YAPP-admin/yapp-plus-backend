@@ -2,4 +2,17 @@ spring:
   application:
     name: yappplus
   config:
-    import: optional:classpath:application-db.yml
+    import:
+      - classpath:application-db.yml
+      - classpath:application-oidc.yml
+      - classpath:application-auth.yml
+      - classpath:application-client.yml
+      - classpath:application-post.yml
+      - classpath:application-notification.yml
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+  paths-to-match: /api/**

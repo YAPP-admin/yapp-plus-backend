@@ -1,12 +1,10 @@
 spring:
-  config:
-    activate:
-      on-profile: db
   datasource:
     hikari:
       data-source-properties:
         prepareThreshold: 0
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
   flyway:

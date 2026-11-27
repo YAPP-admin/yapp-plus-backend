@@ -5,29 +5,16 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      target:
-        description: Deployment target
-        required: true
-        type: choice
-        options:
-          - dev
-          - prod
-      commit_sha:
-        description: Full 40-character commit SHA (required for prod)
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'dev' }}
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-prod' || 'deploy-dev' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.event_name == 'push' || inputs.target == 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -37,8 +24,22 @@ jobs:
       artifact_key: ${{ steps.identity.outputs.artifact_key }}
 
     steps:
-      - name: Check out repository
+      - name: Validate deployment branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${GITHUB_REF}" in
+            refs/heads/dev|refs/heads/main) ;;
+            *)
+              echo "Deployments are allowed only from dev or main." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Check out the triggering commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
@@ -52,8 +53,11 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
+      - name: Verify deployment safety contracts
+        run: python3 -m unittest discover -s scripts/aws -p 'test_*.py'
+
       - name: Test and package once
-        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip
+        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1
 
       - name: Calculate immutable artifact identity
         id: identity
@@ -106,7 +110,7 @@ jobs:
           test -n "${{ secrets.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}"
 
       - name: Download workflow ZIP
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093a # v4
         with:
           name: lambda-${{ needs.build.outputs.commit_sha }}-${{ needs.build.outputs.artifact_digest }}
           path: artifact
@@ -161,26 +165,20 @@ jobs:
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
           echo "artifact_version=${artifact_version}" >> "${GITHUB_OUTPUT}"
 
-  deploy-dev:
+  migrate-dev:
+    if: github.ref == 'refs/heads/dev'
     needs:
       - build
       - publish
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: dev
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 20
+    environment:
+      name: dev
+      deployment: false
 
     env:
-      AWS_REGION: ${{ vars.AWS_REGION }}
-      STACK_NAME: ${{ vars.STACK_NAME }}
-      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
-      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
-      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
-      ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
-      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
-      ARTIFACT_CODE_SHA256: ${{ needs.build.outputs.artifact_code_sha256 }}
+      ENVIRONMENT: dev
+      FLYWAY_DEV_PERSONAL_CASCADE_ENABLED: "true"
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
@@ -192,7 +190,192 @@ jobs:
           ref: ${{ needs.build.outputs.commit_sha }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Validate dev migration configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/dev"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+
+      - name: Apply and verify dev Flyway migrations
+        shell: bash
+        env:
+          FLYWAY_OPERATION: MIGRATE
+        run: ./scripts/flyway/migrate.sh
+
+  preflight-prod:
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: prod
+      deployment: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
+      AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
+      CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      GOOGLE_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+      GOOGLE_REDIRECT_URI: ${{ vars.GOOGLE_REDIRECT_URI }}
+      WEB_APP_ORIGIN: ${{ vars.WEB_APP_ORIGIN }}
+      ENABLE_APPLE_LOGIN: ${{ vars.ENABLE_APPLE_LOGIN || 'false' }}
+      ENABLE_APPLE_BROWSER_LOGIN: ${{ vars.ENABLE_APPLE_BROWSER_LOGIN || 'false' }}
+      ENABLE_APPLE_NOTIFICATIONS: ${{ vars.ENABLE_APPLE_NOTIFICATIONS || 'false' }}
+      ENABLE_APPLE_REVOKE_WORKER: ${{ vars.ENABLE_APPLE_REVOKE_WORKER || 'false' }}
+      APPLE_IOS_CLIENT_ID: ${{ vars.APPLE_IOS_CLIENT_ID }}
+      APPLE_SERVICE_ID: ${{ vars.APPLE_SERVICE_ID }}
+      APPLE_REDIRECT_URI: ${{ vars.APPLE_REDIRECT_URI }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+      APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
+      APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      ENABLE_NOTIFICATION_SEND: ${{ vars.ENABLE_NOTIFICATION_SEND || 'false' }}
+      NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: ${{ vars.NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS || 'false' }}
+      NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: ${{ vars.NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID }}
+      NOTIFICATION_KMS_KEY_ARN: ${{ secrets.NOTIFICATION_KMS_KEY_ARN }}
+      NOTIFICATION_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_HMAC_SECRET_ARN }}
+      NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN }}
+      NOTIFICATION_FIREBASE_SECRET_ARN: ${{ secrets.NOTIFICATION_FIREBASE_SECRET_ARN }}
+      NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: ${{ secrets.NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+      - name: Validate production configuration before database changes
+        run: python3 scripts/aws/validate_production_deploy.py
+
+  migrate-prod:
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - publish
+      - preflight-prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: prod
+      deployment: false
+
+    env:
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Validate production migration configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test -n "${DB_JDBC_URL}"
+          test -n "${DB_USERNAME}"
+          test -n "${DB_PASSWORD}"
+
+      - name: Apply and verify production Flyway migrations
+        shell: bash
+        env:
+          FLYWAY_OPERATION: MIGRATE
+        run: ./scripts/flyway/migrate.sh
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/dev'
+    needs:
+      - build
+      - publish
+      - migrate-dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: ${{ vars.STACK_NAME }}
+      ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
+      ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
+      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+      ARTIFACT_CODE_SHA256: ${{ needs.build.outputs.artifact_code_sha256 }}
+      DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      GOOGLE_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+      GOOGLE_REDIRECT_URI: ${{ vars.GOOGLE_REDIRECT_URI }}
+      WEB_APP_ORIGIN: ${{ vars.WEB_APP_ORIGIN }}
+      ENABLE_APPLE_LOGIN: ${{ vars.ENABLE_APPLE_LOGIN || 'false' }}
+      ENABLE_APPLE_BROWSER_LOGIN: ${{ vars.ENABLE_APPLE_BROWSER_LOGIN || 'false' }}
+      ENABLE_APPLE_NOTIFICATIONS: ${{ vars.ENABLE_APPLE_NOTIFICATIONS || 'false' }}
+      ENABLE_APPLE_REVOKE_WORKER: ${{ vars.ENABLE_APPLE_REVOKE_WORKER || 'false' }}
+      APPLE_IOS_CLIENT_ID: ${{ vars.APPLE_IOS_CLIENT_ID }}
+      APPLE_SERVICE_ID: ${{ vars.APPLE_SERVICE_ID }}
+      APPLE_REDIRECT_URI: ${{ vars.APPLE_REDIRECT_URI }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+      APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
+      APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      ENABLE_NOTIFICATION_SEND: ${{ vars.ENABLE_NOTIFICATION_SEND || 'false' }}
+      NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: ${{ vars.NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS || 'false' }}
+      NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: ${{ vars.NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID }}
+      NOTIFICATION_KMS_KEY_ARN: ${{ secrets.NOTIFICATION_KMS_KEY_ARN }}
+      NOTIFICATION_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_HMAC_SECRET_ARN }}
+      NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN }}
+      NOTIFICATION_FIREBASE_SECRET_ARN: ${{ secrets.NOTIFICATION_FIREBASE_SECRET_ARN }}
+      NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: ${{ secrets.NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
+
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
         with:
           distribution: temurin
           java-version: "21"
@@ -201,19 +384,59 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Validate dev configuration
+        env:
+          CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
         shell: bash
         run: |
           set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/dev"
           test "${STACK_NAME}" = "yappplus-dev"
           test "${ENABLE_PUBLIC_API}" = "true"
           test -n "${AWS_REGION}"
           test -n "${ARTIFACT_BUCKET}"
           test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
           test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
-          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
+          [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ ^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/(yappplus-lambda-boundary|yappplus-dev-activation-lambda-boundary)$ ]] || exit 1
           test -n "${DB_JDBC_URL}"
           test -n "${DB_USERNAME}"
           test -n "${DB_PASSWORD}"
+          test -n "${GOOGLE_WEB_CLIENT_ID}"
+          test -n "${GOOGLE_WEB_CLIENT_SECRET}"
+          test -n "${GOOGLE_REDIRECT_URI}"
+          test -n "${WEB_APP_ORIGIN}"
+          [[ "${ENABLE_API_SNAPSTART}" =~ ^(true|false)$ ]] || exit 1
+          for flag in ENABLE_APPLE_LOGIN ENABLE_APPLE_BROWSER_LOGIN ENABLE_APPLE_NOTIFICATIONS ENABLE_APPLE_REVOKE_WORKER; do
+            case "${!flag}" in true|false) ;; *) exit 1 ;; esac
+          done
+          if [ "${ENABLE_APPLE_LOGIN}" = "true" ] || [ "${ENABLE_APPLE_NOTIFICATIONS}" = "true" ] || [ "${ENABLE_APPLE_REVOKE_WORKER}" = "true" ]; then
+            [[ "${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" =~ :policy/yappplus-dev-activation-lambda-boundary$ ]] || exit 1
+          fi
+          if [ -n "${APPLE_REDIRECT_URI}" ]; then
+            [[ "${APPLE_REDIRECT_URI}" =~ ^https://[A-Za-z0-9.-]+/[^?#]+$ ]] || exit 1
+          fi
+          if [ "${ENABLE_APPLE_LOGIN}" = "true" ]; then
+            test "${ENABLE_APPLE_NOTIFICATIONS}" = "true" || exit 1
+            test "${ENABLE_APPLE_REVOKE_WORKER}" = "true" || exit 1
+          fi
+          if [ "${ENABLE_APPLE_BROWSER_LOGIN}" = "true" ]; then
+            test "${ENABLE_APPLE_LOGIN}" = "true" || exit 1
+            test -n "${APPLE_SERVICE_ID}" || exit 1
+            test -n "${APPLE_REDIRECT_URI}" || exit 1
+          fi
+          if [ "${ENABLE_APPLE_NOTIFICATIONS}" = "true" ]; then
+            test "${ENABLE_APPLE_REVOKE_WORKER}" = "true" || exit 1
+          fi
+          if [ "${ENABLE_APPLE_REVOKE_WORKER}" = "true" ]; then
+            test -n "${APPLE_IOS_CLIENT_ID}" || exit 1
+            test -n "${APPLE_TEAM_ID}" || exit 1
+            test -n "${APPLE_KEY_ID}" || exit 1
+            test -n "${APPLE_PRIVATE_KEY_SECRET_ARN}" || exit 1
+            test -n "${APPLE_CREDENTIAL_KMS_KEY_ARN}" || exit 1
+          fi
+          python3 scripts/aws/validate_notification_deploy.py
+          CORS_ALLOWED_ORIGINS="${CONFIGURED_CORS_ALLOWED_ORIGINS}"
+          test "${CORS_ALLOWED_ORIGINS}" = "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web.vercel.app,https://yapp-plus-admin.vercel.app"
+          printf 'CORS_ALLOWED_ORIGINS=%s\n' "${CORS_ALLOWED_ORIGINS}" >> "${GITHUB_ENV}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -235,9 +458,18 @@ jobs:
           verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
 
-      - name: Apply dev Flyway migrations before application deployment
-        shell: bash
-        run: ./scripts/flyway/migrate.sh
+      - name: Verify dev Firebase runtime Secret
+        if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}
+        env:
+          NOTIFICATION_ENVIRONMENT: dev
+          NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python3 scripts/aws/verify_notification_firebase.py
+
+      - name: Sync dev Apple signing key to runtime Secret
+        if: ${{ env.ENABLE_APPLE_LOGIN == 'true' || env.ENABLE_APPLE_NOTIFICATIONS == 'true' || env.ENABLE_APPLE_REVOKE_WORKER == 'true' }}
+        env:
+          APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}
+        run: python3 scripts/aws/sync_apple_signing_key.py
 
       - name: Deploy the dev stack
         shell: bash
@@ -256,82 +488,50 @@ jobs:
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
-              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              EnableApiSnapStart="${ENABLE_API_SNAPSTART}" \
+              LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi="${ENABLE_PUBLIC_API}"
+              GoogleWebClientId="${GOOGLE_WEB_CLIENT_ID}" \
+              GoogleWebClientSecret="${GOOGLE_WEB_CLIENT_SECRET}" \
+              GoogleRedirectUri="${GOOGLE_REDIRECT_URI}" \
+              EnableAppleLogin="${ENABLE_APPLE_LOGIN}" \
+              EnableAppleBrowserLogin="${ENABLE_APPLE_BROWSER_LOGIN}" \
+              EnableAppleNotifications="${ENABLE_APPLE_NOTIFICATIONS}" \
+              EnableAppleRevokeWorker="${ENABLE_APPLE_REVOKE_WORKER}" \
+              AppleIosClientId="${APPLE_IOS_CLIENT_ID}" \
+              AppleServiceId="${APPLE_SERVICE_ID}" \
+              AppleRedirectUri="${APPLE_REDIRECT_URI}" \
+              AppleTeamId="${APPLE_TEAM_ID}" \
+              AppleKeyId="${APPLE_KEY_ID}" \
+              ApplePrivateKeySecretArn="${APPLE_PRIVATE_KEY_SECRET_ARN}" \
+              AppleCredentialKmsKeyArn="${APPLE_CREDENTIAL_KMS_KEY_ARN}" \
+              EnableNotificationSend="${ENABLE_NOTIFICATION_SEND}" \
+              NotificationKmsKeyArn="${NOTIFICATION_KMS_KEY_ARN}" \
+              NotificationHmacSecretArn="${NOTIFICATION_HMAC_SECRET_ARN}" \
+              NotificationPreviousHmacSecretArn="${NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN}" \
+              NotificationFirebaseSecretArn="${NOTIFICATION_FIREBASE_SECRET_ARN}" \
+              NotificationDevAllowlistSecretArn="${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN}" \
+              NotificationExpectedFirebaseProjectId="${NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID}" \
+              NotificationDevAllowAllRecipients="${NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS}" \
+              WebAppOrigin="${WEB_APP_ORIGIN}" \
+              EnablePublicApi="${ENABLE_PUBLIC_API}" \
+              CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
 
-      - name: Verify the public dev API
-        shell: bash
-        run: |
-          set -euo pipefail
-          api_id="$(aws cloudformation describe-stacks \
-            --stack-name "${STACK_NAME}" \
-            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
-            --output text)"
-          test -n "${api_id}"
-          test "${api_id}" != "None"
-          api_hostname="${api_id}.execute-api.${AWS_REGION}.amazonaws.com"
-          api_base_url="https://${api_hostname}"
-          smoke_url="${api_base_url}/deployment-smoke"
-          echo "::add-mask::${api_id}"
-          echo "::add-mask::${api_hostname}"
-          echo "::add-mask::${api_base_url}"
-          echo "::add-mask::${smoke_url}"
+      - name: Verify dev API SnapStart and database restore
+        run: python3 scripts/aws/verify_dev_snapstart.py
 
-          smoke_status=""
-          for attempt in 1 2 3 4 5; do
-            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
-            if [ "${smoke_status}" = "404" ]; then
-              break
-            fi
-            sleep 5
-          done
-          test "${smoke_status}" = "404"
-
-      - name: Record the dev verification marker
-        shell: bash
-        run: |
-          set -euo pipefail
-          marker_key="verification/dev/${{ needs.build.outputs.commit_sha }}.json"
-          marker_file="$(mktemp)"
-          upload_result="$(mktemp)"
-          upload_error="$(mktemp)"
-          jq -n \
-            --arg result passed \
-            --arg commit_sha "${{ needs.build.outputs.commit_sha }}" \
-            --arg artifact_key "${ARTIFACT_KEY}" \
-            --arg artifact_version "${ARTIFACT_VERSION}" \
-            --arg artifact_digest "${ARTIFACT_DIGEST}" \
-            --arg artifact_code_sha256 "${ARTIFACT_CODE_SHA256}" \
-            '{schema_version:1,result:$result,commit_sha:$commit_sha,artifact_key:$artifact_key,artifact_version:$artifact_version,artifact_digest:$artifact_digest,artifact_code_sha256:$artifact_code_sha256}' \
-            > "${marker_file}"
-
-          if aws s3api put-object \
-            --bucket "${ARTIFACT_BUCKET}" \
-            --key "${marker_key}" \
-            --body "${marker_file}" \
-            --content-type application/json \
-            --if-none-match '*' \
-            --output json >"${upload_result}" 2>"${upload_error}"; then
-            exit 0
-          fi
-
-          if ! grep -qE 'PreconditionFailed|412' "${upload_error}"; then
-            sed 's/.*/Verification marker upload failed; AWS details suppressed./' "${upload_error}" >&2
-            exit 1
-          fi
-
-          existing_marker="$(mktemp)"
-          aws s3api get-object \
-            --bucket "${ARTIFACT_BUCKET}" \
-            --key "${marker_key}" \
-            "${existing_marker}" >/dev/null
-          cmp --silent "${marker_file}" "${existing_marker}"
+      - name: Verify the public dev API and browser CORS
+        run: ./scripts/aws/verify_browser_cors.sh
 
   deploy-prod:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - publish
+      - migrate-prod
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: prod
@@ -343,50 +543,66 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       STACK_NAME: ${{ vars.STACK_NAME }}
       ENABLE_PUBLIC_API: ${{ vars.ENABLE_PUBLIC_API }}
+      ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART || 'false' }}
+      AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN: ${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}
+      CONFIGURED_CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      APPLE_SIGNING_SOURCE_CONFIGURED: ${{ secrets.APPLE_PRIVATE_KEY_P8 != '' }}
+      NOTIFICATION_FIREBASE_SOURCE_CONFIGURED: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
       ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
-      REQUESTED_COMMIT_SHA: ${{ inputs.commit_sha }}
+      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
+      ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
+      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+      ARTIFACT_CODE_SHA256: ${{ needs.build.outputs.artifact_code_sha256 }}
       DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
       DB_USERNAME: ${{ secrets.DB_USERNAME }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      GOOGLE_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+      GOOGLE_REDIRECT_URI: ${{ vars.GOOGLE_REDIRECT_URI }}
+      WEB_APP_ORIGIN: ${{ vars.WEB_APP_ORIGIN }}
+      ENABLE_APPLE_LOGIN: ${{ vars.ENABLE_APPLE_LOGIN || 'false' }}
+      ENABLE_APPLE_BROWSER_LOGIN: ${{ vars.ENABLE_APPLE_BROWSER_LOGIN || 'false' }}
+      ENABLE_APPLE_NOTIFICATIONS: ${{ vars.ENABLE_APPLE_NOTIFICATIONS || 'false' }}
+      ENABLE_APPLE_REVOKE_WORKER: ${{ vars.ENABLE_APPLE_REVOKE_WORKER || 'false' }}
+      APPLE_IOS_CLIENT_ID: ${{ vars.APPLE_IOS_CLIENT_ID }}
+      APPLE_SERVICE_ID: ${{ vars.APPLE_SERVICE_ID }}
+      APPLE_REDIRECT_URI: ${{ vars.APPLE_REDIRECT_URI }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+      APPLE_PRIVATE_KEY_SECRET_ARN: ${{ secrets.APPLE_PRIVATE_KEY_SECRET_ARN }}
+      APPLE_CREDENTIAL_KMS_KEY_ARN: ${{ secrets.APPLE_CREDENTIAL_KMS_KEY_ARN }}
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      ENABLE_NOTIFICATION_SEND: ${{ vars.ENABLE_NOTIFICATION_SEND || 'false' }}
+      NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: ${{ vars.NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS || 'false' }}
+      NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: ${{ vars.NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID }}
+      NOTIFICATION_KMS_KEY_ARN: ${{ secrets.NOTIFICATION_KMS_KEY_ARN }}
+      NOTIFICATION_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_HMAC_SECRET_ARN }}
+      NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: ${{ secrets.NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN }}
+      NOTIFICATION_FIREBASE_SECRET_ARN: ${{ secrets.NOTIFICATION_FIREBASE_SECRET_ARN }}
+      NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: ${{ secrets.NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN }}
+      LAMBDA_PERMISSIONS_BOUNDARY_ARN: ${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}
 
     steps:
-      - name: Validate production request
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "${STACK_NAME}" = "yappplus-prod"
-          test "${ENABLE_PUBLIC_API}" = "true"
-          [[ "${REQUESTED_COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          test -n "${AWS_REGION}"
-          test -n "${ARTIFACT_BUCKET}"
-          test -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}"
-          test -n "${{ secrets.AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN }}"
-          test -n "${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}"
-          test -n "${DB_JDBC_URL}"
-          test -n "${DB_USERNAME}"
-          test -n "${DB_PASSWORD}"
-
-      - name: Check out repository history
+      - name: Check out the built commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
-
-      - name: Require the commit to belong to main
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "${REQUESTED_COMMIT_SHA}" origin/main
-          git checkout --detach "${REQUESTED_COMMIT_SHA}"
+          ref: ${{ needs.build.outputs.commit_sha }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3a # v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Validate production configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/aws/validate_production_deploy.py
+          printf 'CORS_ALLOWED_ORIGINS=%s\n' "${CONFIGURED_CORS_ALLOWED_ORIGINS}" >> "${GITHUB_ENV}"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -395,41 +611,8 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
 
-      - name: Read the dev verification marker
-        id: marker
+      - name: Reverify the exact artifact version
         shell: bash
-        run: |
-          set -euo pipefail
-          marker_file="$(mktemp)"
-          aws s3api get-object \
-            --bucket "${ARTIFACT_BUCKET}" \
-            --key "verification/dev/${REQUESTED_COMMIT_SHA}.json" \
-            "${marker_file}" >/dev/null
-
-          test "$(jq -r '.result' "${marker_file}")" = "passed"
-          test "$(jq -r '.commit_sha' "${marker_file}")" = "${REQUESTED_COMMIT_SHA}"
-          artifact_key="$(jq -r '.artifact_key' "${marker_file}")"
-          artifact_version="$(jq -r '.artifact_version' "${marker_file}")"
-          artifact_digest="$(jq -r '.artifact_digest' "${marker_file}")"
-          artifact_code_sha256="$(jq -r '.artifact_code_sha256' "${marker_file}")"
-          test -n "${artifact_version}"
-          test "${artifact_version}" != "null"
-          [[ "${artifact_digest}" =~ ^[0-9a-f]{64}$ ]]
-          [[ "${artifact_code_sha256}" =~ ^[A-Za-z0-9+/]{43}=$ ]]
-          test "${artifact_key}" = "artifacts/${REQUESTED_COMMIT_SHA}/${artifact_digest}/yappplus-lambda.zip"
-          {
-            echo "artifact_key=${artifact_key}"
-            echo "artifact_version=${artifact_version}"
-            echo "artifact_digest=${artifact_digest}"
-            echo "artifact_code_sha256=${artifact_code_sha256}"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Reverify the dev-approved artifact version
-        shell: bash
-        env:
-          ARTIFACT_KEY: ${{ steps.marker.outputs.artifact_key }}
-          ARTIFACT_VERSION: ${{ steps.marker.outputs.artifact_version }}
-          ARTIFACT_DIGEST: ${{ steps.marker.outputs.artifact_digest }}
         run: |
           set -euo pipefail
           verified_zip="$(mktemp)"
@@ -441,17 +624,21 @@ jobs:
           verified_digest="$(sha256sum "${verified_zip}" | awk '{print $1}')"
           test "${verified_digest}" = "${ARTIFACT_DIGEST}"
 
-      - name: Apply prod Flyway migrations before application deployment
-        shell: bash
-        run: ./scripts/flyway/migrate.sh
-
-      - name: Promote the exact dev-approved ZIP to prod
-        shell: bash
+      - name: Verify production Firebase runtime Secret
+        if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}
         env:
-          ARTIFACT_KEY: ${{ steps.marker.outputs.artifact_key }}
-          ARTIFACT_VERSION: ${{ steps.marker.outputs.artifact_version }}
-          ARTIFACT_DIGEST: ${{ steps.marker.outputs.artifact_digest }}
-          ARTIFACT_CODE_SHA256: ${{ steps.marker.outputs.artifact_code_sha256 }}
+          NOTIFICATION_ENVIRONMENT: prod
+          NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: python3 scripts/aws/verify_notification_firebase.py
+
+      - name: Sync production Apple signing key to runtime Secret
+        if: ${{ env.ENABLE_APPLE_LOGIN == 'true' || env.ENABLE_APPLE_NOTIFICATIONS == 'true' || env.ENABLE_APPLE_REVOKE_WORKER == 'true' }}
+        env:
+          APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}
+        run: python3 scripts/aws/sync_apple_signing_key.py
+
+      - name: Deploy the production stack
+        shell: bash
         run: |
           set -euo pipefail
           aws cloudformation deploy \
@@ -462,41 +649,45 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides \
               Environment=prod \
+              EnableApiSnapStart="${ENABLE_API_SNAPSTART}" \
               ArtifactBucketName="${ARTIFACT_BUCKET}" \
               ArtifactKey="${ARTIFACT_KEY}" \
               ArtifactObjectVersion="${ARTIFACT_VERSION}" \
               ArtifactDigest="${ARTIFACT_DIGEST}" \
               ArtifactCodeSha256="${ARTIFACT_CODE_SHA256}" \
-              LambdaPermissionsBoundaryArn="${{ secrets.LAMBDA_PERMISSIONS_BOUNDARY_ARN }}" \
+              DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              LambdaPermissionsBoundaryArn="${LAMBDA_PERMISSIONS_BOUNDARY_ARN}" \
               DatabaseJdbcUrl="${DB_JDBC_URL}" \
               DatabaseUsername="${DB_USERNAME}" \
               DatabasePassword="${DB_PASSWORD}" \
-              EnablePublicApi="${ENABLE_PUBLIC_API}"
+              GoogleWebClientId="${GOOGLE_WEB_CLIENT_ID}" \
+              GoogleWebClientSecret="${GOOGLE_WEB_CLIENT_SECRET}" \
+              GoogleRedirectUri="${GOOGLE_REDIRECT_URI}" \
+              EnableAppleLogin="${ENABLE_APPLE_LOGIN}" \
+              EnableAppleBrowserLogin="${ENABLE_APPLE_BROWSER_LOGIN}" \
+              EnableAppleNotifications="${ENABLE_APPLE_NOTIFICATIONS}" \
+              EnableAppleRevokeWorker="${ENABLE_APPLE_REVOKE_WORKER}" \
+              AppleIosClientId="${APPLE_IOS_CLIENT_ID}" \
+              AppleServiceId="${APPLE_SERVICE_ID}" \
+              AppleRedirectUri="${APPLE_REDIRECT_URI}" \
+              AppleTeamId="${APPLE_TEAM_ID}" \
+              AppleKeyId="${APPLE_KEY_ID}" \
+              ApplePrivateKeySecretArn="${APPLE_PRIVATE_KEY_SECRET_ARN}" \
+              AppleCredentialKmsKeyArn="${APPLE_CREDENTIAL_KMS_KEY_ARN}" \
+              EnableNotificationSend="${ENABLE_NOTIFICATION_SEND}" \
+              NotificationKmsKeyArn="${NOTIFICATION_KMS_KEY_ARN}" \
+              NotificationHmacSecretArn="${NOTIFICATION_HMAC_SECRET_ARN}" \
+              NotificationPreviousHmacSecretArn="${NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN}" \
+              NotificationFirebaseSecretArn="${NOTIFICATION_FIREBASE_SECRET_ARN}" \
+              NotificationDevAllowlistSecretArn="${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN}" \
+              NotificationExpectedFirebaseProjectId="${NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID}" \
+              NotificationDevAllowAllRecipients="${NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS}" \
+              WebAppOrigin="${WEB_APP_ORIGIN}" \
+              EnablePublicApi="${ENABLE_PUBLIC_API}" \
+              CorsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
 
-      - name: Verify the public prod API
-        shell: bash
-        run: |
-          set -euo pipefail
-          api_id="$(aws cloudformation describe-stacks \
-            --stack-name "${STACK_NAME}" \
-            --query 'Stacks[0].Outputs[?OutputKey==`HttpApiId`].OutputValue | [0]' \
-            --output text)"
-          test -n "${api_id}"
-          test "${api_id}" != "None"
-          api_hostname="${api_id}.execute-api.${AWS_REGION}.amazonaws.com"
-          api_base_url="https://${api_hostname}"
-          smoke_url="${api_base_url}/deployment-smoke"
-          echo "::add-mask::${api_id}"
-          echo "::add-mask::${api_hostname}"
-          echo "::add-mask::${api_base_url}"
-          echo "::add-mask::${smoke_url}"
+      - name: Verify production API SnapStart and database restore
+        run: python3 scripts/aws/verify_dev_snapstart.py
 
-          smoke_status=""
-          for attempt in 1 2 3 4 5; do
-            smoke_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "${smoke_url}" || true)"
-            if [ "${smoke_status}" = "404" ]; then
-              break
-            fi
-            sleep 5
-          done
-          test "${smoke_status}" = "404"
+      - name: Verify the public production API and browser CORS
+        run: ./scripts/aws/verify_browser_cors.sh

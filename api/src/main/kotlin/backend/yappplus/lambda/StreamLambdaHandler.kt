@@ -2,6 +2,7 @@ package backend.yappplus.lambda
 
 import backend.yappplus.YappplusApplication
 import com.amazonaws.serverless.exceptions.ContainerInitializationException
+import com.amazonaws.serverless.proxy.internal.LambdaContainerHandler
 import com.amazonaws.serverless.proxy.model.AwsProxyResponse
 import com.amazonaws.serverless.proxy.model.HttpApiV2ProxyRequest
 import com.amazonaws.serverless.proxy.spring.SpringBootLambdaContainerHandler
@@ -16,6 +17,14 @@ class StreamLambdaHandler : RequestStreamHandler {
     }
 
     companion object {
+        init {
+            LambdaContainerHandler.getContainerConfig().addBinaryContentTypes(
+                "application/javascript",
+                "text/javascript",
+                "text/css",
+            )
+        }
+
         private val handler: SpringBootLambdaContainerHandler<HttpApiV2ProxyRequest, AwsProxyResponse> =
             try {
                 SpringBootLambdaContainerHandler.getHttpApiV2ProxyHandler(YappplusApplication::class.java)

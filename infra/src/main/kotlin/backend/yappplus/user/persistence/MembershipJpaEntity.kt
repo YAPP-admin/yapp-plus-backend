@@ -2,6 +2,7 @@ package backend.yappplus.user.persistence
 
 import backend.yappplus.user.MembershipEntryRole
 import backend.yappplus.user.MembershipStatus
+import backend.yappplus.user.Position
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -21,8 +22,8 @@ import java.time.Instant
     name = "memberships",
     uniqueConstraints = [
         UniqueConstraint(
-            name = "uk_memberships_user_cohort",
-            columnNames = ["user_id", "cohort_id"],
+            name = "uk_memberships_user_generation",
+            columnNames = ["user_id", "generation_id"],
         ),
     ],
 )
@@ -31,9 +32,13 @@ internal class MembershipJpaEntity(
     @JoinColumn(name = "user_id", nullable = false, updatable = false)
     var user: UserJpaEntity,
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "member_id", updatable = false)
+    var member: MemberJpaEntity? = null,
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "cohort_id", nullable = false, updatable = false)
-    var cohort: CohortJpaEntity,
+    @JoinColumn(name = "generation_id", nullable = false, updatable = false)
+    var generation: GenerationJpaEntity,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "joined_as", nullable = false, length = 20)
@@ -43,8 +48,13 @@ internal class MembershipJpaEntity(
     @Column(name = "status", nullable = false, length = 20)
     var status: MembershipStatus,
 
-    @Column(name = "is_admin", nullable = false)
-    var isAdmin: Boolean = false,
+    @Enumerated(EnumType.STRING)
+    @Column(name = "position", length = 20)
+    var position: Position? = null,
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "team_id")
+    var team: TeamJpaEntity? = null,
 
     @Column(name = "joined_at", nullable = false, updatable = false)
     var joinedAt: Instant,

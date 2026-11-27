@@ -1,9 +1,10 @@
 package backend.yappplus.post
 
-import backend.yappplus.user.CohortId
-import backend.yappplus.user.MembershipId
+import backend.yappplus.user.GenerationId
+import backend.yappplus.staff.StaffId
 import java.net.URI
 import java.time.Instant
+import java.time.LocalDate
 
 @JvmInline
 value class PostId(val value: Long) {
@@ -27,24 +28,31 @@ value class PostCategoryCode(val value: String) {
 
         val SESSION = PostCategoryCode("SESSION")
         val ASSIGNMENT = PostCategoryCode("ASSIGNMENT")
+        val OPERATION = PostCategoryCode("OPERATION")
+        /** Legacy database value. New posts must use [OPERATION]. */
         val OTHER = PostCategoryCode("OTHER")
     }
 }
 
 data class AssignmentPostDetails(
-    val deadlineAt: Instant,
+    val deadlineDate: LocalDate,
     val submissionUrl: String,
-    val submissionAudienceSetId: AudienceSetId,
+    val submissionLinkText: String,
 ) {
     init {
         require(submissionUrl.length <= MAX_URL_LENGTH) {
             "Assignment submission URL must be $MAX_URL_LENGTH characters or fewer."
         }
         requireHttpUrl(submissionUrl, "Assignment submission URL")
+        require(submissionLinkText.isNotBlank()) { "Assignment submission link text must not be blank." }
+        require(submissionLinkText.length <= MAX_LINK_TEXT_LENGTH) {
+            "Assignment submission link text must be $MAX_LINK_TEXT_LENGTH characters or fewer."
+        }
     }
 
     private companion object {
         const val MAX_URL_LENGTH = 2_048
+        const val MAX_LINK_TEXT_LENGTH = 200
     }
 }
 
@@ -79,33 +87,69 @@ data class PostImageMetadata(
 
 data class Post(
     val id: PostId? = null,
-    val cohortId: CohortId,
-    val authorMembershipId: MembershipId,
-    val visibilityAudienceSetId: AudienceSetId,
+    val generationId: GenerationId,
+    val authorStaffId: StaffId,
     val categoryCode: PostCategoryCode,
+    val audience: PostAudience,
     val title: String,
+    /** 호환을 위해 기존 필드명을 유지하며 값은 해석하지 않는 일반 텍스트다. */
     val contentMarkdown: String,
+    val createdAt: Instant,
     val publishedAt: Instant,
+    val updatedAt: Instant = createdAt,
     val assignmentDetails: AssignmentPostDetails? = null,
     val images: List<PostImageMetadata> = emptyList(),
 ) {
     init {
+        validateText(title, contentMarkdown)
+        require(createdAt == publishedAt) { "A post must be published immediately when it is created." }
+        require(updatedAt >= createdAt) { "Post update time must not be before its creation time." }
+        when (categoryCode) {
+            PostCategoryCode.ASSIGNMENT -> {
+                require(audience is AssignmentAudience) { "Assignment posts must target positions." }
+                require(assignmentDetails != null) { "Assignment posts must have assignment details." }
+            }
+            PostCategoryCode.SESSION, PostCategoryCode.OPERATION -> {
+                require(audience is GroupAudience) { "Non-assignment posts must target one group." }
+                require(assignmentDetails == null) { "Only assignment posts may have assignment details." }
+            }
+            else -> throw IllegalArgumentException("Unsupported post category: ${categoryCode.value}")
+        }
+        validateImages(images)
+    }
+
+    fun update(
+        title: String,
+        contentMarkdown: String,
+        images: List<PostImageMetadata>,
+        updatedAt: Instant,
+    ): Post {
+        validateText(title, contentMarkdown)
+        require(updatedAt >= this.updatedAt) { "Post updates must be chronological." }
+        validateImages(images)
+        return copy(title = title, contentMarkdown = contentMarkdown, images = images, updatedAt = updatedAt)
+    }
+
+    private fun validateText(title: String, contentMarkdown: String) {
         require(title.isNotBlank()) { "Post title must not be blank." }
         require(title.length <= MAX_TITLE_LENGTH) { "Post title must be $MAX_TITLE_LENGTH characters or fewer." }
         require(contentMarkdown.isNotBlank()) { "Post content must not be blank." }
-        require((categoryCode == PostCategoryCode.ASSIGNMENT) == (assignmentDetails != null)) {
-            "Only assignment posts must have assignment details."
-        }
+    }
+
+    private fun validateImages(images: List<PostImageMetadata>) {
+        require(images.size <= MAX_IMAGE_COUNT) { "A post may contain at most $MAX_IMAGE_COUNT images." }
         require(images.map { it.displayOrder }.distinct().size == images.size) {
             "Post image display orders must not be duplicated."
         }
         require(images.map { it.storageKey }.distinct().size == images.size) {
             "Post image storage keys must not be duplicated."
         }
+
     }
 
     private companion object {
         const val MAX_TITLE_LENGTH = 200
+        const val MAX_IMAGE_COUNT = 20
     }
 }
 

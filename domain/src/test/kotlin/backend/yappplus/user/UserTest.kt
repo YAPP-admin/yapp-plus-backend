@@ -24,11 +24,20 @@ class UserTest : FunSpec({
         }
     }
 
-    test("카카오와 애플만 OIDC 제공자로 사용할 수 있다") {
-        OidcProvider.entries shouldContainExactlyInAnyOrder setOf(OidcProvider.KAKAO, OidcProvider.APPLE)
+    test("이름은 100자까지 허용하고 101자는 거부한다") {
+        UserName("가".repeat(100)).value.length shouldBe 100
+        shouldThrow<IllegalArgumentException> { UserName("가".repeat(101)) }
     }
 
-    test("OIDC subject는 비어 있을 수 없다") {
+    test("카카오, 애플, 구글을 OIDC 제공자로 사용할 수 있다") {
+        OidcProvider.entries shouldContainExactlyInAnyOrder setOf(
+            OidcProvider.KAKAO,
+            OidcProvider.APPLE,
+            OidcProvider.GOOGLE,
+        )
+    }
+
+    test("OIDC 주체 식별자는 비어 있을 수 없다") {
         shouldThrow<IllegalArgumentException> {
             OidcSubject(" ")
         }

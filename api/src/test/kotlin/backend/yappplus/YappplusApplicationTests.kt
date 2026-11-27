@@ -1,20 +1,33 @@
 package backend.yappplus
 
+import backend.yappplus.auth.ApiClientProperties
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 
 @SpringBootTest(
+    classes = [YappplusApplication::class],
     properties = [
-        "spring.autoconfigure.exclude=" +
-            "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration," +
-            "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration," +
-            "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
+        "yappplus.client.web-app-origin=https://web.example.test",
+        "yappplus.client.cors-allowed-origins=https://web.example.test,https://admin.example.test",
+        "yappplus.client.android-auth-return-uri=yappplus://auth/callback",
     ],
 )
+@Import(ApiTestContainerConfiguration::class)
 @ApplyExtension(SpringExtension::class)
-class YappplusApplicationTests : FunSpec({
-    test("application context가 실행된다") {
+class YappplusApplicationTests @Autowired constructor(
+    private val clientProperties: ApiClientProperties,
+) : FunSpec({
+    test("PostgreSQL을 포함한 애플리케이션 컨텍스트가 실행된다") {
+    }
+
+    test("클라이언트 오리진과 반환 URI를 외부 설정으로 주입한다") {
+        clientProperties.webAppOrigin shouldBe "https://web.example.test"
+        clientProperties.corsAllowedOrigins shouldBe "https://web.example.test,https://admin.example.test"
+        clientProperties.androidAuthReturnUri shouldBe "yappplus://auth/callback"
     }
 })

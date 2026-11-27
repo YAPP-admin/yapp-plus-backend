@@ -1,0 +1,238 @@
+package backend.yappplus.afterparty.persistence
+
+import backend.yappplus.afterparty.*
+import backend.yappplus.afterparty.application.*
+import backend.yappplus.notification.persistence.SettlementNotificationPlanner
+import backend.yappplus.user.Position
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Repository
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionException
+import org.springframework.transaction.support.TransactionTemplate
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+
+@Repository
+class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: PlatformTransactionManager, private val clock: Clock,
+    private val notifications: SettlementNotificationPlanner) : SettlementPort {
+    private val reads = TransactionTemplate(manager).apply { isReadOnly=true; isolationLevel=TransactionDefinition.ISOLATION_REPEATABLE_READ }
+    private val writes = TransactionTemplate(manager).apply { isolationLevel=TransactionDefinition.ISOLATION_READ_COMMITTED }
+
+    override fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int, settlementId: Long?): SettlementPeoplePage = read {
+        val creator = partyPerson(afterpartyId,userId)
+        if (settlementId != null) { if(!record(afterpartyId,settlementId,userId).isMe) throw SettlementForbiddenException() }
+        else if (creator.response != "ATTENDING") throw SettlementForbiddenException()
+        val args = mutableListOf<Any>(afterpartyId,userId)
+        val cursor = afterId?.let { args.add(it); " AND r.id>?" }.orEmpty();args.add(limit+1)
+        val people = jdbc.query("$PERSON_SELECT $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id<>? AND r.response='ATTENDING' AND $LIVE $cursor ORDER BY r.id LIMIT ?",
+            { rs,_ -> SettlementPerson(rs.getLong("id"),rs.getLong("user_id"),rs.getLong("membership_id"),rs.getString("name"),
+                rs.getObject("team_id_at_creation")?.let { (it as Number).toLong() },rs.getString("team_name_at_creation"),rs.getString("position")?.let(Position::valueOf)) },*args.toTypedArray())
+        SettlementPeoplePage(people.take(limit),people.take(limit).lastOrNull()?.recipientId?.takeIf { people.size>limit })
+    }
+    override fun create(command: SettlementCreateCommand): SettlementRecord = write {
+        val requested = partyPersons(command.afterpartyId,command.input.recipientIds)
+        val creator = partyPerson(command.afterpartyId,command.userId)
+        lockPeople(requested+creator)
+        val owner = partyPerson(command.afterpartyId,command.userId)
+        if (owner.response != "ATTENDING") throw SettlementForbiddenException()
+        val targets = partyPersons(command.afterpartyId,command.input.recipientIds)
+        require(targets.none { it.userId==command.userId }) { "The creator cannot be a debtor." }
+        targets.forEach { if (it.response!="ATTENDING" || !it.live) throw SettlementForbiddenException() }
+        val now = now()
+        command.input.amounts.receivable(targets.size)
+        val id = jdbc.queryForObject("""INSERT INTO afterparty_settlements(afterparty_id,creator_recipient_id,creator_user_id,creator_membership_id,total_amount,per_person_amount,bank,encrypted_account_payload,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id""",Long::class.java,command.afterpartyId,owner.id,owner.userId,owner.membershipId,
+            command.input.amounts.totalAmount,command.input.amounts.perPersonAmount,command.input.bank.name,command.encryptedAccount,ts(now),ts(now))!!
+        targets.forEach { addTarget(id,command.afterpartyId,it,now) }
+        attachPhotos(id,command.afterpartyId,command.userId,command.input.imageIds,command.inspected)
+        targets.forEach { notifications.created(id,it.userId,now) }
+        record(command.afterpartyId,id,command.userId)
+    }
+    override fun list(afterpartyId: Long,userId: Long,anchor: SettlementAnchor?,limit: Int): SettlementListPage = read {
+        partyPerson(afterpartyId,userId)
+        val args = mutableListOf<Any>(afterpartyId,userId,userId)
+        val cursor = anchor?.let { args.add(ts(it.createdAt));args.add(it.id);" AND (s.created_at,s.id)<(?,?)" }.orEmpty();args.add(limit+1)
+        val ids = jdbc.query("""SELECT s.id FROM afterparty_settlements s
+            JOIN users owner ON owner.id=s.creator_user_id AND owner.deleted_at IS NULL
+            JOIN memberships owner_ms ON owner_ms.id=s.creator_membership_id AND owner_ms.status<>'WITHDRAWN'
+            WHERE s.afterparty_id=? AND s.disabled_at IS NULL AND (s.creator_user_id=? OR EXISTS
+            (SELECT 1 FROM afterparty_settlement_recipients sr JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id
+             WHERE sr.settlement_id=s.id AND sr.user_id=? AND sr.removed_at IS NULL AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN'))
+            $cursor ORDER BY s.created_at DESC,s.id DESC LIMIT ?""",{rs,_->rs.getLong(1)},*args.toTypedArray())
+        val items = ids.take(limit).map { record(afterpartyId,it,userId) }
+        SettlementListPage(items,items.lastOrNull()?.takeIf { ids.size>limit }?.let { SettlementAnchor(it.createdAt,it.settlementId) })
+    }
+    override fun detail(afterpartyId: Long,settlementId: Long,userId: Long,ownerOnly: Boolean): SettlementRecord = read {
+        record(afterpartyId,settlementId,userId).also { if (ownerOnly && !it.isMe) throw SettlementForbiddenException() }
+    }
+    override fun update(command: SettlementUpdateCommand): SettlementRecord = write {
+        val before = record(command.afterpartyId,command.settlementId,command.userId)
+        if (!before.isMe) throw SettlementForbiddenException()
+        val people = partyPersons(command.afterpartyId,before.recipientIds+command.input.recipientIds)+partyPerson(command.afterpartyId,command.userId)
+        lockPeople(people)
+        lockRoot(command.settlementId)
+        val current = record(command.afterpartyId,command.settlementId,command.userId)
+        if (current.revision!=command.expectedRevision) throw SettlementRevisionConflictException()
+        require(command.input.recipientIds.none { id -> people.firstOrNull { it.id==id }?.userId==command.userId })
+        val added = command.input.recipientIds-current.recipientIds
+        partyPersons(command.afterpartyId,added).forEach { if (it.response!="ATTENDING" || !it.live) throw SettlementForbiddenException() }
+        val changed = command.accountChanged || current.bank!=command.input.bank || current.amounts!=command.input.amounts || current.recipientIds!=command.input.recipientIds
+        if (!SettlementPolicy.canEditFinancialFields(changed,current.paidCount)) throw SettlementFinancialEditLockedException()
+        val photoChanged = current.photos.map { it.imageId } != command.input.imageIds
+        if (!changed && !photoChanged) return@write current
+        command.input.amounts.receivable(command.input.recipientIds.size)
+        val now = now()
+        jdbc.update("""UPDATE afterparty_settlements SET total_amount=?,per_person_amount=?,bank=?,encrypted_account_payload=?,revision=revision+1,
+            financial_version=financial_version+?,updated_at=? WHERE id=?""",command.input.amounts.totalAmount,command.input.amounts.perPersonAmount,
+            command.input.bank.name,command.encryptedAccount,if(changed)1 else 0,ts(now),command.settlementId)
+        (current.recipientIds-command.input.recipientIds).forEach { id -> jdbc.update("""UPDATE afterparty_settlement_recipients SET removed_at=?,activation_generation=activation_generation+1,
+            reminder_generation=reminder_generation+1,next_reminder_at=NULL WHERE settlement_id=? AND afterparty_recipient_id=? AND removed_at IS NULL""",ts(now),command.settlementId,id) }
+        partyPersons(command.afterpartyId,added).forEach { addTarget(command.settlementId,command.afterpartyId,it,now) }
+        if (photoChanged) attachPhotos(command.settlementId,command.afterpartyId,command.userId,command.input.imageIds,command.inspected)
+        jdbc.update("INSERT INTO afterparty_settlement_change_histories(settlement_id,actor_user_id,revision,changed_fields,changed_at) VALUES (?,?,?,?,?)",
+            command.settlementId,command.userId,current.revision+1,if(changed)"FINANCIAL,TARGETS" else "PHOTOS",ts(now))
+        if (changed) notifications.refresh(command.settlementId,now)
+        partyPersons(command.afterpartyId,added).forEach { notifications.created(command.settlementId,it.userId,now) }
+        record(command.afterpartyId,command.settlementId,command.userId)
+    }
+    override fun payment(afterpartyId: Long,settlementId: Long,userId: Long,status: SettlementPaymentStatus): SettlementPaymentResult = write {
+        val before = record(afterpartyId,settlementId,userId)
+        if (before.isMe) throw SettlementForbiddenException()
+        lockPeople(listOf(partyPerson(afterpartyId,before.creatorId),partyPerson(afterpartyId,userId)))
+        lockRoot(settlementId)
+        val current = record(afterpartyId,settlementId,userId)
+        if (current.isMe) throw SettlementForbiddenException()
+        val row = jdbc.query("""SELECT id,payment_status,status_changed_at,activation_generation FROM afterparty_settlement_recipients
+            WHERE settlement_id=? AND user_id=? AND removed_at IS NULL FOR UPDATE""",{rs,_-> PaymentRow(rs.getLong(1),SettlementPaymentStatus.valueOf(rs.getString(2)),rs.getTimestamp(3).toInstant(),rs.getLong(4))},settlementId,userId).singleOrNull() ?: throw SettlementNotFoundException()
+        if(row.status==status) return@write SettlementPaymentResult(settlementId,row.id,row.status,row.at)
+        val now = now()
+        jdbc.update("""UPDATE afterparty_settlement_recipients SET payment_status=?,status_changed_at=?,reminder_generation=reminder_generation+1,next_reminder_at=? WHERE id=?""",
+            status.name,ts(now),if(status==SettlementPaymentStatus.UNPAID)ts(SettlementPolicy.nextReminder(now)) else null,row.id)
+        jdbc.update("INSERT INTO afterparty_settlement_payment_histories(recipient_id,actor_user_id,previous_status,status,changed_at,activation_generation) VALUES (?,?,?,?,?,?)",
+            row.id,userId,row.status.name,status.name,ts(now),row.activation)
+        notifications.paymentChanged(settlementId,row.id,now)
+        SettlementPaymentResult(settlementId,row.id,status,now)
+    }
+    override fun recipients(afterpartyId: Long,settlementId: Long,userId: Long,status: SettlementPaymentStatus,afterId: Long?,limit: Int): SettlementPeoplePage = read {
+        if(!record(afterpartyId,settlementId,userId).isMe) throw SettlementForbiddenException()
+        val args = mutableListOf<Any>(settlementId,status.name)
+        val cursor = afterId?.let { args.add(it);" AND sr.id>?" }.orEmpty();args.add(limit+1)
+        val rows = jdbc.query("""SELECT sr.id,sr.user_id,sr.membership_id,u.name,r.team_id_at_creation,r.team_name_at_creation,ms.position,sr.payment_status,sr.status_changed_at
+            FROM afterparty_settlement_recipients sr JOIN afterparty_recipients r ON r.id=sr.afterparty_recipient_id
+            JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id JOIN members m ON m.id=ms.member_id
+            WHERE sr.settlement_id=? AND sr.payment_status=? AND sr.removed_at IS NULL AND $LIVE $cursor ORDER BY sr.id LIMIT ?""",
+            {rs,_->SettlementPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),(rs.getObject(5)as? Number)?.toLong(),rs.getString(6),rs.getString(7)?.let(Position::valueOf),SettlementPaymentStatus.valueOf(rs.getString(8)),rs.getTimestamp(9).toInstant())},*args.toTypedArray())
+        SettlementPeoplePage(rows.take(limit),rows.take(limit).lastOrNull()?.recipientId?.takeIf { rows.size>limit })
+    }
+    /** Called inside the existing withdrawal transaction after its User/membership locks. */
+    internal fun withdraw(userId: Long,now: Instant) {
+        val ids=jdbc.query("""SELECT s.id FROM afterparty_settlements s WHERE s.creator_user_id=? OR EXISTS
+            (SELECT 1 FROM afterparty_settlement_recipients r WHERE r.settlement_id=s.id AND r.user_id=? AND r.removed_at IS NULL)
+            ORDER BY s.id FOR UPDATE""",{rs,_->rs.getLong(1)},userId,userId)
+        ids.forEach { id ->
+            val creator=jdbc.queryForObject("SELECT creator_user_id FROM afterparty_settlements WHERE id=?",Long::class.java,id)!!
+            if(creator==userId) {
+                jdbc.update("UPDATE afterparty_settlements SET disabled_at=COALESCE(disabled_at,?),encrypted_account_payload=NULL,revision=revision+1,updated_at=? WHERE id=?",ts(now),ts(now),id)
+                jdbc.update("UPDATE afterparty_settlement_recipients SET next_reminder_at=NULL,reminder_generation=reminder_generation+1 WHERE settlement_id=?",id)
+                jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=?,title='사용할 수 없는 정산',content='탈퇴한 사용자의 정산입니다.',
+                    push_title=CASE WHEN push_title IS NOT NULL THEN '사용할 수 없는 정산' ELSE NULL END,
+                    push_body=CASE WHEN push_body IS NOT NULL THEN '탈퇴한 사용자의 정산입니다.' ELSE NULL END
+                    WHERE source='SETTLEMENT' AND settlement_id=?""",ts(now),id)
+            } else {
+                jdbc.update("UPDATE afterparty_settlements SET revision=revision+1,updated_at=? WHERE id=?",ts(now),id)
+                jdbc.update("""UPDATE afterparty_settlement_recipients SET removed_at=?,activation_generation=activation_generation+1,
+                    reminder_generation=reminder_generation+1,next_reminder_at=NULL WHERE settlement_id=? AND user_id=? AND removed_at IS NULL""",ts(now),id,userId)
+                jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=? WHERE source='SETTLEMENT' AND settlement_id=?
+                    AND settlement_recipient_id IN (SELECT id FROM afterparty_settlement_recipients WHERE settlement_id=? AND user_id=?)""",ts(now),id,id,userId)
+            }
+        }
+        val photos=jdbc.query("SELECT id FROM settlement_image_uploads WHERE owner_user_id=? AND removed_at IS NULL ORDER BY id FOR UPDATE",{rs,_->rs.getLong(1)},userId)
+        photos.forEach { imageId ->
+            jdbc.update("UPDATE settlement_image_uploads SET removed_at=? WHERE id=?",ts(now),imageId)
+            jdbc.update("INSERT INTO settlement_image_deletion_jobs(image_id,next_retry_at) VALUES (?,?) ON CONFLICT(image_id) DO UPDATE SET next_retry_at=EXCLUDED.next_retry_at,completed_at=NULL",imageId,ts(now))
+        }
+    }
+
+    private fun record(afterpartyId: Long,id: Long,userId: Long): SettlementRecord {
+        val row = jdbc.query("""SELECT s.*,u.name FROM afterparty_settlements s JOIN users u ON u.id=s.creator_user_id
+            JOIN memberships ms ON ms.id=s.creator_membership_id JOIN members m ON m.id=ms.member_id
+            WHERE s.id=? AND s.afterparty_id=? AND s.disabled_at IS NULL AND $LIVE""",{rs,_-> RootRow(rs.getLong("creator_user_id"),rs.getString("name"),
+            SettlementAmounts(rs.getLong("total_amount"),rs.getLong("per_person_amount")),SettlementBank.valueOf(rs.getString("bank")),rs.getBytes("encrypted_account_payload"),rs.getLong("revision"),rs.getTimestamp("created_at").toInstant())},id,afterpartyId).singleOrNull() ?: throw SettlementNotFoundException()
+        val people = jdbc.query("""SELECT sr.afterparty_recipient_id,sr.user_id,sr.payment_status FROM afterparty_settlement_recipients sr
+            JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id JOIN members m ON m.id=ms.member_id
+            WHERE sr.settlement_id=? AND sr.removed_at IS NULL AND $LIVE ORDER BY sr.id""",{rs,_->Triple(rs.getLong(1),rs.getLong(2),SettlementPaymentStatus.valueOf(rs.getString(3)))},id)
+        val own = row.creator==userId
+        val mine = people.firstOrNull { it.second==userId }
+        if(!own && mine==null) throw SettlementNotFoundException()
+        row.amounts.receivable(people.size)
+        val photos = jdbc.query("SELECT id,image_key,verified_version,registered_at,expires_at FROM settlement_image_uploads WHERE settlement_id=? AND removed_at IS NULL ORDER BY display_order,id",
+            {rs,_->SettlementPhoto(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getTimestamp(4)?.toInstant(),rs.getTimestamp(5)?.toInstant())},id)
+        return SettlementRecord(id,afterpartyId,row.creator,row.name,own,row.amounts,row.bank,row.account,people.size,people.count { it.third==SettlementPaymentStatus.PAID },mine?.third,row.created,row.revision,people.map { it.first }.toSet(),photos)
+    }
+    private fun addTarget(id: Long,afterpartyId: Long,p: PartyPerson,now: Instant) {
+        jdbc.update("""INSERT INTO afterparty_settlement_recipients(settlement_id,afterparty_id,afterparty_recipient_id,user_id,membership_id,status_changed_at,added_at,next_reminder_at)
+            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(settlement_id,user_id) DO UPDATE SET removed_at=NULL,payment_status='UNPAID',status_changed_at=EXCLUDED.status_changed_at,
+            added_at=EXCLUDED.added_at,next_reminder_at=EXCLUDED.next_reminder_at,activation_generation=afterparty_settlement_recipients.activation_generation+1,
+            reminder_generation=afterparty_settlement_recipients.reminder_generation+1""",id,afterpartyId,p.id,p.userId,p.membershipId,ts(now),ts(now),ts(SettlementPolicy.nextReminder(now)))
+    }
+    private fun attachPhotos(id: Long,afterpartyId: Long,userId: Long,ids: List<Long>,inspected: List<SettlementInspectedPhoto>) {
+        require(ids.size==inspected.size && ids.toSet()==inspected.map { it.imageId }.toSet())
+        // Lock retained, removed and newly attached images in one global order, then sample time.
+        val rows = jdbc.query("""SELECT id,settlement_id,verified_version,reserved_until,owner_user_id,afterparty_id,removed_at
+            FROM settlement_image_uploads WHERE (settlement_id=? AND removed_at IS NULL)
+            OR id IN (${if(ids.isEmpty()) "NULL" else ids.joinToString(","){"?"}}) ORDER BY id FOR UPDATE""",
+            {rs,_-> ImageAttachment(rs.getLong(1),(rs.getObject(2)as? Number)?.toLong(),rs.getString(3),rs.getTimestamp(4).toInstant(),
+                rs.getLong(5),rs.getLong(6),rs.getTimestamp(7)!=null)},id,*ids.toTypedArray())
+        val now = now()
+        ids.forEach { imageId ->
+            val row = rows.singleOrNull { it.id==imageId && it.owner==userId && it.party==afterpartyId && !it.removed } ?: throw SettlementNotFoundException()
+            if(row.settlement!=null && row.settlement!=id) throw SettlementNotFoundException()
+            if(row.version==null) require(row.reservedUntil>now) { "Upload reservation expired." }
+            if(row.version!=null) require(row.version==inspected.first { it.imageId==imageId }.versionId)
+        }
+        rows.filter { it.settlement==id && !it.removed && it.id !in ids }.forEach { row ->
+            jdbc.update("UPDATE settlement_image_uploads SET removed_at=? WHERE id=?",ts(now),row.id)
+            jdbc.update("INSERT INTO settlement_image_deletion_jobs(image_id,next_retry_at) VALUES (?,?) ON CONFLICT(image_id) DO UPDATE SET next_retry_at=EXCLUDED.next_retry_at,completed_at=NULL",row.id,ts(now))
+        }
+        val expiry = now.atZone(ZoneOffset.UTC).plusMonths(6).toInstant()
+        ids.forEachIndexed { order,imageId ->
+            jdbc.update("""UPDATE settlement_image_uploads SET settlement_id=?,verified_version=?,display_order=?,registered_at=COALESCE(registered_at,?),expires_at=COALESCE(expires_at,?) WHERE id=?""",
+                id,inspected.first { it.imageId==imageId }.versionId,order,ts(now),ts(expiry),imageId)
+        }
+    }
+    private data class ImageAttachment(val id:Long,val settlement:Long?,val version:String?,val reservedUntil:Instant,val owner:Long,val party:Long,val removed:Boolean)
+    private fun partyPerson(afterpartyId: Long,userId: Long): PartyPerson = jdbc.query("SELECT r.id,r.user_id,r.membership_id,r.response,($LIVE) live $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id=? AND $LIVE",
+        {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),rs.getBoolean(5))},afterpartyId,userId).singleOrNull() ?: throw SettlementNotFoundException()
+    private fun partyPersons(afterpartyId: Long,ids: Set<Long>): List<PartyPerson> {
+        if(ids.isEmpty()) return emptyList()
+        val rows = jdbc.query("SELECT r.id,r.user_id,r.membership_id,r.response,($LIVE) live $PARTY_FROM WHERE r.afterparty_id=? AND r.id IN (${ids.joinToString(","){"?"}})",
+            {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),rs.getBoolean(5))},afterpartyId,*ids.toTypedArray())
+        if(rows.size!=ids.size) throw SettlementNotFoundException()
+        return rows
+    }
+    private fun lockPeople(people: List<PartyPerson>) {
+        people.map { it.userId }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM users WHERE id=? FOR UPDATE",it) }
+        people.map { it.membershipId }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM memberships WHERE id=? FOR UPDATE",it) }
+        people.map { it.id }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM afterparty_recipients WHERE id=? FOR UPDATE",it) }
+    }
+    private fun lockRoot(id: Long) { jdbc.queryForList("SELECT id FROM afterparty_settlements WHERE id=? FOR UPDATE",id) }
+    private fun now() = clock.instant().truncatedTo(ChronoUnit.MICROS)
+    private fun <T:Any> read(block:()->T):T = tx(reads,block)
+    private fun <T:Any> write(block:()->T):T = tx(writes) { backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc); block() }
+    private fun <T:Any> tx(template:TransactionTemplate,block:()->T):T = try { requireNotNull(template.execute { block() }) }
+    catch(e:DataAccessException){throw SettlementUnavailableException(e)} catch(e:TransactionException){throw SettlementUnavailableException(e)}
+    private data class PartyPerson(val id:Long,val userId:Long,val membershipId:Long,val response:String,val live:Boolean)
+    private data class RootRow(val creator:Long,val name:String,val amounts:SettlementAmounts,val bank:SettlementBank,val account:ByteArray,val revision:Long,val created:Instant)
+    private data class PaymentRow(val id:Long,val status:SettlementPaymentStatus,val at:Instant,val activation:Long)
+    private companion object {
+        const val LIVE="u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'"
+        const val PARTY_FROM="FROM afterparty_recipients r JOIN users u ON u.id=r.user_id JOIN memberships ms ON ms.id=r.membership_id JOIN members m ON m.id=ms.member_id"
+        const val PERSON_SELECT="SELECT r.id,r.user_id,r.membership_id,u.name,r.team_id_at_creation,r.team_name_at_creation,ms.position"
+        fun ts(value:Instant)=Timestamp.from(value)
+    }
+}
