@@ -117,6 +117,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 photos.countOverdue(Instant.now()) shouldBe 1L
                 photos.markDeleted(key)
                 photos.cleanupCandidates(Instant.now(), 10) shouldBe emptyList()
+                jdbc.update("UPDATE sessions SET deleted_at=clock_timestamp() WHERE id=?", session)
                 val rejectedSession = jdbc.queryForObject(
                     "INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'거절 세션','TEAM',clock_timestamp() - INTERVAL '30 minutes',clock_timestamp() + INTERVAL '30 minutes') RETURNING id",
                     Long::class.java, generation)!!
@@ -212,6 +213,9 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
             fun session(start: String, end: String): Long = jdbc.queryForObject(
                 "INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'창 세션','TEAM',clock_timestamp() + (? || ' minutes')::interval,clock_timestamp() + (? || ' minutes')::interval) RETURNING id",
                 Long::class.java, generation, start, end)!!.also(sessions::add)
+            fun retire(id: Long) {
+                jdbc.update("UPDATE sessions SET deleted_at=clock_timestamp() WHERE id=?", id)
+            }
             fun reserve(id: Long, key: String) = photos.reserve(
                 TeamPhotoPresignCommand(id, UserId(user), "team.png", "image/png", 100, "checksum"), key, dbNow().plusSeconds(900))
             fun submit(id: Long, key: String) = transactions.required {
@@ -226,17 +230,22 @@ internal class TeamAttendancePhotoWindowIntegrationTest @Autowired constructor(
                 (submitted.submittedAt >= jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, early)!!.toInstant()) shouldBe true
                 jdbc.queryForObject("SELECT submitted_at FROM team_attendance_photo_uploads WHERE image_key=?", Timestamp::class.java, earlyKey)!!.toInstant() shouldBe submitted.submittedAt
 
+                retire(early)
                 val tooEarly = session("10", "90")
                 shouldThrow<TeamPhotoUnavailableException> { reserve(tooEarly, "attendance/team/${UUID.randomUUID()}") }
+                retire(tooEarly)
                 val reservedBeforeChange = session("-10", "70")
                 val changedKey = "attendance/team/${UUID.randomUUID()}"
                 reserve(reservedBeforeChange, changedKey)
                 jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()+INTERVAL '30 minutes', ends_at=clock_timestamp()+INTERVAL '90 minutes' WHERE id=?", reservedBeforeChange)
                 shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
+                retire(reservedBeforeChange)
                 val ended = session("-90", "-30")
                 shouldThrow<TeamPhotoUnavailableException> { reserve(ended, "attendance/team/${UUID.randomUUID()}") }
-                jdbc.update("UPDATE sessions SET starts_at=clock_timestamp()-INTERVAL '90 minutes', ends_at=clock_timestamp()-INTERVAL '30 minutes' WHERE id=?", reservedBeforeChange)
+                retire(ended)
+                jdbc.update("UPDATE sessions SET deleted_at=NULL, starts_at=clock_timestamp()-INTERVAL '90 minutes', ends_at=clock_timestamp()-INTERVAL '30 minutes' WHERE id=?", reservedBeforeChange)
                 shouldThrow<TeamPhotoUnavailableException> { submit(reservedBeforeChange, changedKey) }
+                retire(reservedBeforeChange)
                 val closed = session("-10", "50")
                 val closedKey = "attendance/team/${UUID.randomUUID()}"
                 reserve(closed, closedKey)
