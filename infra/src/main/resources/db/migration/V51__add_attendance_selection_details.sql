@@ -3,7 +3,7 @@
 ALTER TABLE attendance_records
     ADD COLUMN staff_selected_selections JSONB,
     DROP CONSTRAINT ck_attendance_records_staff_policy_version,
-    DROP CONSTRAINT ck_attendance_records_state_details,
+    DROP CONSTRAINT IF EXISTS ck_attendance_records_state_details,
     ADD CONSTRAINT ck_attendance_records_staff_policy_version CHECK (
         (staff_override_policy_version IN (1, 2)
             AND staff_selected_statuses IS NULL
@@ -32,7 +32,7 @@ ALTER TABLE attendance_records
 ALTER TABLE attendance_record_histories
     ADD COLUMN previous_staff_selected_selections JSONB,
     ADD COLUMN next_staff_selected_selections JSONB,
-    DROP CONSTRAINT ck_attendance_record_histories_state_details,
+    DROP CONSTRAINT IF EXISTS ck_attendance_record_histories_state_details,
     ADD CONSTRAINT ck_attendance_record_histories_state_details CHECK (
         staff_override_policy_version = 3
         OR (
