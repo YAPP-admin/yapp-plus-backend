@@ -1,6 +1,7 @@
 package backend.yappplus.attendance
 
 import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
+import backend.yappplus.attendance.application.TeamAttendanceCloseBlockedException
 import backend.yappplus.attendance.application.AdminAttendanceRow
 import backend.yappplus.attendance.application.AdminAttendanceService
 import backend.yappplus.attendance.application.AttendanceSessionNotFoundException
@@ -98,7 +99,7 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     fun badge(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable membershipId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long, @RequestBody request: BadgeRequest) =
         service.toggleBadge(GenerationId(generationId), sessionId, MembershipId(membershipId), request.enabled, StaffId(actor))
 
-    @Operation(summary = "세션 출석 마감", description = "판단 대기 TEAM 사진을 자동 승인하며 선택된 참여자는 정상 출석으로 확정한다. 거부된 사진은 바꾸지 않고 운영진 수동 정정이 우선한다.")
+    @Operation(summary = "세션 출석 마감", description = "TEAM은 세션 종료 이후 PENDING 사진이 없을 때만 마감한다. 종료 전은 TEAM_ATTENDANCE_CLOSE_TOO_EARLY, 사진 심사 대기는 TEAM_ATTENDANCE_PENDING으로 거절한다.")
     @PostMapping("/close")
     fun close(@PathVariable generationId: Long, @PathVariable sessionId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) actor: Long) = service.close(GenerationId(generationId), sessionId, StaffId(actor))
 
@@ -108,6 +109,12 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     @ExceptionHandler(AttendanceSessionNotFoundException::class)
     fun sessionNotFound(exception: AttendanceSessionNotFoundException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse("ATTENDANCE_SESSION_NOT_FOUND", exception.message))
+
+    @ExceptionHandler(TeamAttendanceCloseBlockedException::class)
+    fun teamCloseBlocked(exception: TeamAttendanceCloseBlockedException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse(
+            if (exception.beforeEnd) "TEAM_ATTENDANCE_CLOSE_TOO_EARLY" else "TEAM_ATTENDANCE_PENDING", exception.message,
+        ))
 
     @ExceptionHandler(ClosedAttendanceCorrectionException::class)
     fun closed(exception: ClosedAttendanceCorrectionException): ResponseEntity<ErrorResponse> =

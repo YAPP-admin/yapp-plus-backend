@@ -46,3 +46,7 @@ class AdminAttendanceService(private val port: AdminAttendancePort) {
     fun close(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.close(generationId, sessionId, actor)
     fun cancelClose(generationId: GenerationId, sessionId: Long, actor: StaffId) = port.cancelClose(generationId, sessionId, actor)
 }
+
+class TeamAttendanceCloseBlockedException(val beforeEnd: Boolean) : RuntimeException(
+    if (beforeEnd) "팀 세션 종료 후에 출석을 마감할 수 있습니다." else "아직 심사하지 않은 팀 출석 사진이 있습니다.",
+)
