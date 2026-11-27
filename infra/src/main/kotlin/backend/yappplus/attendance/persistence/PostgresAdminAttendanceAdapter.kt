@@ -203,13 +203,13 @@ internal class PostgresAdminAttendanceAdapter(
                     change_reason, changed_by_staff_id, changed_at)
                 SELECT id, generation_id, presence_status, checked_in_at, verification_method,
                     early_leave_at, score_delta, staff_override_status, staff_override_policy_version,
-                    staff_selected_statuses, staff_selected_selections, ?, ?::jsonb, ?, ?, ?, ?
+                    staff_selected_statuses, staff_selected_selections, ?, CAST(? AS jsonb), ?, ?, ?, ?
                 FROM attendance_records WHERE id = ? RETURNING id""", Long::class.java,
                 override?.toStoredSelection(), override?.toStoredSelectionsJson(),
                 reason?.takeIf(String::isNotBlank) ?: "운영진 출결 정정", actor.value, changedAt, previous.recordId)!!
             val updated = jdbc.update("""
                 UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
-                    staff_override_by_staff_id = ?, staff_override_at = ?, staff_override_policy_version = ?, staff_selected_statuses = ?, staff_selected_selections = ?::jsonb,
+                    staff_override_by_staff_id = ?, staff_override_at = ?, staff_override_policy_version = ?, staff_selected_statuses = ?, staff_selected_selections = CAST(? AS jsonb),
                     staff_auto_presence_status = ?, checked_in_at = ?, verification_method = ?, early_leave_at = ?,
                     normal_present_from_team_photo = ?
                 WHERE id = ?

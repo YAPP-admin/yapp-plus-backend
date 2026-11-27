@@ -53,7 +53,14 @@ internal fun StaffAttendanceOverride.toStoredSelection(): String =
     selections.sortedWith(selectionComparator).joinToString(",") { it.legacyCode() }
 
 internal fun StaffAttendanceOverride.toStoredSelectionsJson(): String =
-    selectionMapper.writeValueAsString(selections.sortedWith(selectionComparator))
+    selectionMapper.writeValueAsString(selections.sortedWith(selectionComparator).map { selection ->
+        mapOf(
+            "type" to selection.type.name,
+            "penaltyCategory" to selection.penaltyCategory?.name,
+            "durationBand" to selection.durationBand?.name,
+            "reason" to selection.reason,
+        )
+    })
 
 internal fun Iterable<StaffAttendanceSelection>.sortedForStorage(): List<StaffAttendanceSelection> =
     sortedWith(selectionComparator)
