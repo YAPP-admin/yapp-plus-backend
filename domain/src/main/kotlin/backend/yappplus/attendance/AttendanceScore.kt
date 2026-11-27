@@ -121,8 +121,12 @@ object AttendanceScore {
     }
 
     private fun evaluateStaffOverride(selection: StaffAttendanceOverride): AttendanceScoreEvaluation {
-        val incidents = selection.statuses.sortedBy(StaffAttendanceSelection::ordinal).mapNotNull { status ->
-            status.incident?.let { AttendanceScoreIncident(it, status.deduction) }
+        val incidents = selection.selections.sortedWith(
+            compareBy<StaffAttendanceSelection> { it.type.ordinal }
+                .thenBy { it.penaltyCategory?.ordinal ?: -1 }
+                .thenBy { it.durationBand?.ordinal ?: -1 },
+        ).mapNotNull { status ->
+            status.incident()?.let { AttendanceScoreIncident(it, status.deduction()) }
         }
         val absence = incidents.any { it.type == AttendanceScoreIncidentType.ABSENT }
         return evaluated(

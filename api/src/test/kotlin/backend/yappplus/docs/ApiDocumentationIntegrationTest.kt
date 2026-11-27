@@ -1176,8 +1176,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("STAFF 정정의 복수 선택 및 마감 이후 거절을 OpenAPI에 명시한다") {
         val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val request = doc.path("components").path("schemas").path("OverrideAttendanceRequest")
-        check(request.path("properties").path("statuses").has("items"))
-        check("statuses" in request.path("required").map { it.asText() })
+        check(request.path("properties").path("selections").has("items"))
+        check("selections" in request.path("required").map { it.asText() })
+        val selection = request.path("properties").path("selections").path("items")
+        val selectionSchema = if (selection.has("\$ref")) doc.at(selection.path("\$ref").asText().removePrefix("#")) else selection
+        fun enumValues(name: String) = selectionSchema.path("properties").path(name).let { property ->
+            val resolved = if (property.has("\$ref")) doc.at(property.path("\$ref").asText().removePrefix("#")) else property
+            resolved.findValues("enum").flatMap { it.map { value -> value.asText() } }
+        }
+        check(enumValues("type").containsAll(
+            listOf("PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "UNDECIDED"),
+        ))
+        check(enumValues("penaltyCategory").containsAll(listOf("REGULAR", "UNAUTHORIZED")))
+        check(enumValues("durationBand").containsAll(listOf("ONE_HOUR", "THREE_HOURS")))
         check(!request.path("properties").has("checkedInAt"))
         check(!request.path("properties").has("earlyLeaveAt"))
         val path = doc.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}").path("patch")

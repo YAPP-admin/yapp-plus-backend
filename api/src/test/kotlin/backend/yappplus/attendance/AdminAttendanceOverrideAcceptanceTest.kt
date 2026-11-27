@@ -48,11 +48,18 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                     f.generation, f.session, f.membership, Timestamp.from(start.minusSeconds(60)))
                 fun correct(body: String) = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
                     .contentType("application/json").content(body))
-                correct("""{"statuses":["LATE_THREE_HOUR","UNEXCUSED_EARLY_LEAVE_THREE_HOUR"]}""").andExpect(status().isOk)
+                correct("""{"selections":[
+                    {"type":"LATE","penaltyCategory":"REGULAR","durationBand":"THREE_HOURS","reason":"늦게 도착"},
+                    {"type":"EARLY_LEAVE","penaltyCategory":"UNAUTHORIZED","durationBand":"THREE_HOURS","reason":"먼저 퇴장"}
+                ]}""").andExpect(status().isOk)
                 mvc.perform(get(f.listPath).header("Authorization", "Bearer ${f.token}"))
                     .andExpect(status().isOk)
                     .andExpect(jsonPath("$.items[0].effectiveStatus").value("LATE_AND_EARLY_LEAVE"))
                     .andExpect(jsonPath("$.items[0].scoreDelta").value(-22))
+                    .andExpect(jsonPath("$.items[0].attendanceSelections[0].type").value("LATE"))
+                    .andExpect(jsonPath("$.items[0].attendanceSelections[0].reason").value("늦게 도착"))
+                    .andExpect(jsonPath("$.items[0].attendanceSelections[1].type").value("EARLY_LEAVE"))
+                    .andExpect(jsonPath("$.items[0].selectedStatuses[0]").value("LATE_THREE_HOUR"))
                 val sameTimestamp = jdbc.queryForObject("""SELECT r.staff_override_at=h.changed_at AND e.occurred_at=h.changed_at
                     FROM attendance_records r JOIN attendance_record_histories h ON h.attendance_record_id=r.id
                     JOIN attendance_event_log e ON e.attendance_history_id=h.id WHERE r.id=?""", Boolean::class.java, f.record)

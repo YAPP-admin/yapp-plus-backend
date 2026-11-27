@@ -1,6 +1,6 @@
 package backend.yappplus.attendance
 
-import backend.yappplus.attendance.StaffAttendanceSelection.*
+import backend.yappplus.attendance.StaffAttendanceSelection.Companion.*
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -35,6 +35,25 @@ class StaffExplicitAttendanceScoreTest : FunSpec({
         AttendanceScore.evaluate(both).result shouldBe AttendanceScoreResult(-18, 1, 1, 0, 1)
         AttendanceScore.displayStatus(both) shouldBe AttendanceDisplayStatus.LATE_AND_EARLY_LEAVE
         AttendanceScore.evaluate(input(setOf(LATE_ONE_HOUR))).result shouldBe AttendanceScoreResult(-4, 1, 1, 0, 0)
+    }
+
+    test("새 객체 선택은 선택별 구분과 사유를 보존하고 무단 결석은 -20점이다") {
+        val late = StaffAttendanceSelection(
+            StaffAttendanceSelectionType.LATE,
+            StaffAttendancePenaltyCategory.REGULAR,
+            StaffAttendanceDurationBand.ONE_HOUR,
+            "지각 사유",
+        )
+        val earlyLeave = StaffAttendanceSelection(
+            StaffAttendanceSelectionType.EARLY_LEAVE,
+            StaffAttendancePenaltyCategory.UNAUTHORIZED,
+            StaffAttendanceDurationBand.THREE_HOURS,
+            "조퇴 사유",
+        )
+        val override = StaffAttendanceOverride(setOf(late, earlyLeave), end.plusSeconds(3600))
+        override.selections.map { it.reason } shouldBe listOf("지각 사유", "조퇴 사유")
+        AttendanceScore.delta(input(override.selections)) shouldBe -18
+        AttendanceScore.delta(input(setOf(StaffAttendanceSelection.UNEXCUSED_ABSENT))) shouldBe -20
     }
 
     test("출석과 결석은 단독이며 지각과 조퇴는 각각 한 상태까지만 선택한다") {

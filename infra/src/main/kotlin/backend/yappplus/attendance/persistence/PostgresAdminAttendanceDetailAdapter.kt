@@ -36,7 +36,7 @@ internal class PostgresAdminAttendanceDetailAdapter(
                       cursor: AttendanceDetailCursor?, limit: Int): AttendanceDetailSnapshot? = try {
         readTransaction.execute {
             val summary = jdbc.query(
-                """SELECT m.id AS membership_id,u.name,m.position,ar.presence_status,ar.badge_verified_at,ar.staff_selected_statuses,ar.staff_override_at,
+                """SELECT m.id AS membership_id,u.name,m.position,ar.presence_status,ar.badge_verified_at,ar.staff_selected_statuses,ar.staff_selected_selections,ar.staff_override_at,
                           s.starts_at,s.ends_at,s.attendance_closed_at,
                           r.report_type,r.reason,r.submitted_at,r.report_types
                    FROM memberships m JOIN users u ON u.id=m.user_id AND u.deleted_at IS NULL
@@ -60,7 +60,8 @@ internal class PostgresAdminAttendanceDetailAdapter(
                 """SELECT e.id,e.event_type,e.occurred_at,e.legacy,e.actor_staff_id,e.previous_status,e.next_status,
                           e.checked_in_at,e.early_leave_at,e.badge_distributed,e.photo_id,e.photo_decision,
                           e.photo_selected,e.applied,e.automatic_photo_decision,r.report_type,r.reason AS report_reason,
-                          h.change_reason,h.previous_staff_selected_statuses,h.next_staff_selected_statuses,p.decision_reason
+                          h.change_reason,h.previous_staff_selected_statuses,h.previous_staff_selected_selections,
+                          h.next_staff_selected_statuses,h.next_staff_selected_selections,p.decision_reason
                    FROM attendance_event_log e
                    LEFT JOIN attendance_report_submissions r ON r.id=e.report_submission_id
                    LEFT JOIN attendance_record_histories h ON h.id=e.attendance_history_id
@@ -120,8 +121,10 @@ internal class PostgresAdminAttendanceDetailAdapter(
             photoId = photoId, photoDecision = rs.getString("photo_decision"),
             photoSelected = rs.getBoolean("photo_selected").takeUnless { rs.wasNull() },
             applied = rs.getBoolean("applied").takeUnless { rs.wasNull() }, actorStaffId = actorId,
-            previousSelectedStatuses = decodeStaffSelection(rs.getString("previous_staff_selected_statuses")),
-            nextSelectedStatuses = decodeStaffSelection(rs.getString("next_staff_selected_statuses")),
+            previousSelectedStatuses = rs.getString("previous_staff_selected_selections")?.let(::decodeStaffSelectionsJson)
+                ?: decodeStaffSelection(rs.getString("previous_staff_selected_statuses")),
+            nextSelectedStatuses = rs.getString("next_staff_selected_selections")?.let(::decodeStaffSelectionsJson)
+                ?: decodeStaffSelection(rs.getString("next_staff_selected_statuses")),
             automaticPhotoDecision = rs.getBoolean("automatic_photo_decision"),
         )
     }

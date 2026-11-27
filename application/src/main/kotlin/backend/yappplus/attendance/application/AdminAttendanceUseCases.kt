@@ -21,6 +21,7 @@ data class AdminAttendanceRow(
     val badgeVerified: Boolean,
     val badgeVerifiedAt: Instant?,
     val selectedStatuses: Set<StaffAttendanceSelection> = emptySet(),
+    val attendanceSelections: List<StaffAttendanceSelection> = emptyList(),
     val effectiveStatus: AttendanceDisplayStatus? = null,
     val correctedAt: Instant? = null,
     val latestReportTypes: List<String> = emptyList(),

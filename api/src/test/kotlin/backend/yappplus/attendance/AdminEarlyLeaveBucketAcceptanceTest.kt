@@ -65,15 +65,20 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
         }
     }
     given("실제 OpenAPI의 어드민 출결 정정 및 조회 스키마") {
-        then("새 입력 enum에는 일반·무단 구분을 포함한 열한 선택값을 반환한다") {
+        then("새 입력 객체에는 상태·점수 구분·시간 구간 enum을 반환한다") {
             val doc = JsonMapper.builder().build().readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
-            val field = doc.path("components").path("schemas").path("OverrideAttendanceRequest").path("properties").path("statuses").path("items")
+            val field = doc.path("components").path("schemas").path("OverrideAttendanceRequest").path("properties").path("selections").path("items")
             val schema = if (field.has("\$ref")) doc.at(field.path("\$ref").asText().removePrefix("#")) else field
-            schema.path("enum").map { it.asText() }.toSet() shouldBe setOf(
-                "PRESENT", "ABSENT", "UNEXCUSED_ABSENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR",
-                "UNEXCUSED_LATE_ONE_HOUR", "UNEXCUSED_LATE_THREE_HOUR", "EARLY_LEAVE_ONE_HOUR",
-                "EARLY_LEAVE_THREE_HOUR", "UNEXCUSED_EARLY_LEAVE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR",
-            )
+            fun enumValues(name: String) = schema.path("properties").path(name).let { property ->
+                val resolved = if (property.has("\$ref")) doc.at(property.path("\$ref").asText().removePrefix("#")) else property
+                resolved.findValues("enum").flatMap { it.map { value -> value.asText() } }.toSet()
+            }
+            enumValues("type") shouldBe
+                setOf("PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "UNDECIDED")
+            enumValues("penaltyCategory") shouldBe
+                setOf("REGULAR", "UNAUTHORIZED")
+            enumValues("durationBand") shouldBe
+                setOf("ONE_HOUR", "THREE_HOURS")
             val response = doc.path("components").path("schemas").path("AdminAttendanceRow").path("properties").path("status")
             val responseSchema = if (response.has("\$ref")) doc.at(response.path("\$ref").asText().removePrefix("#")) else response
             check("EARLY_LEAVE_THREE_HOUR" in responseSchema.path("enum").map { it.asText() })

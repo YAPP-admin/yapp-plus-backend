@@ -38,7 +38,8 @@ data class AdminAttendanceDetailSummaryResponse(
     val rawAttendanceStatus: AttendancePresenceStatus?,
     val badgeDistributed: Boolean,
     val badgeDistributedAt: Instant?,
-    val selectedStatuses: Set<StaffAttendanceSelection>,
+    @field:Schema(description = "레거시 호환용 저장 선택 코드 목록")
+    val selectedStatuses: Set<String>,
     val effectiveStatus: AttendanceDisplayStatus?,
     val correctedAt: Instant?,
 )
@@ -61,8 +62,8 @@ data class AdminAttendanceDetailEventResponse(
     val photoSelected: Boolean?,
     val applied: Boolean?,
     val actorStaffId: Long?,
-    val previousSelectedStatuses: Set<StaffAttendanceSelection>,
-    val nextSelectedStatuses: Set<StaffAttendanceSelection>,
+    val previousSelectedStatuses: Set<String>,
+    val nextSelectedStatuses: Set<String>,
     val automaticPhotoDecision: Boolean,
 )
 data class AdminAttendanceDetailResponse(
@@ -114,9 +115,12 @@ private fun AttendanceDetailLatestReport.toResponse() = AdminAttendanceDetailLat
     AttendanceReportRequestType.valueOf(type), reason, submittedAt, types.map(AttendanceReportRequestType::valueOf),
 )
 private fun AttendanceDetailSummary.toResponse() = AdminAttendanceDetailSummaryResponse(
-    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt, selectedStatuses, effectiveStatus, correctedAt,
+    membershipId, name, position, latestReport?.toResponse(), rawAttendanceStatus, badgeDistributed, badgeDistributedAt,
+    selectedStatuses.map(StaffAttendanceSelection::legacyCode).toSet(), effectiveStatus, correctedAt,
 )
 private fun AttendanceDetailEvent.toResponse() = AdminAttendanceDetailEventResponse(
     eventId, type, occurredAt, legacy, reportType?.let(AttendanceReportRequestType::valueOf), reason, checkedInAt, earlyLeaveAt,
-    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId, previousSelectedStatuses, nextSelectedStatuses, automaticPhotoDecision,
+    previousStatus, nextStatus, badgeDistributed, photoId, photoDecision?.let(TeamPhotoDecision::valueOf), photoSelected, applied, actorStaffId,
+    previousSelectedStatuses.map(StaffAttendanceSelection::legacyCode).toSet(),
+    nextSelectedStatuses.map(StaffAttendanceSelection::legacyCode).toSet(), automaticPhotoDecision,
 )
