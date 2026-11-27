@@ -33,9 +33,10 @@ class StaffAttendancePolicyMigrationIntegrationTest : FunSpec({
         fun previousApprovedPhoto(closed: Boolean): Long {
             val teamSession = jdbc.queryForObject(
                 """INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,attendance_closed_at)
-                   VALUES (?,'이전 사진','TEAM',now()-interval '5 hours',now()+interval '1 hour',
+                   VALUES (?,'이전 사진','TEAM',CASE WHEN ? THEN now()-interval '53 hours' ELSE now()-interval '29 hours' END,
+                       CASE WHEN ? THEN now()-interval '47 hours' ELSE now()-interval '23 hours' END,
                        CASE WHEN ? THEN now() ELSE NULL END) RETURNING id""",
-                Long::class.java, generation, closed,
+                Long::class.java, generation, closed, closed, closed,
             )!!
             val key = "attendance/team/legacy-approved-$teamSession"
             val upload = jdbc.queryForObject("""INSERT INTO team_attendance_photo_uploads(
