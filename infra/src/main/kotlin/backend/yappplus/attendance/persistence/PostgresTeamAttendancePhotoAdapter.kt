@@ -18,6 +18,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         val session = session(command.sessionId, lock = true)
         val member = member(session.generationId, command.userId.value)
         requireOpenTeam(session)
+        requireTeamCanSubmit(session, member.teamId, member.id)
         jdbc.update(
             """INSERT INTO team_attendance_photo_uploads(generation_id, session_id, team_id, uploader_membership_id,
                 image_key, content_type, size_bytes, checksum_sha256, expires_at)
@@ -45,6 +46,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         val session = session(command.sessionId, lock = true)
         requireOpenTeam(session)
         val member = member(session.generationId, command.userId.value)
+        requireTeamCanSubmit(session, member.teamId, member.id)
         val reservation = jdbc.query(
             """SELECT id, team_id FROM team_attendance_photo_uploads
                 WHERE image_key = ? AND session_id = ? AND uploader_membership_id = ?
@@ -62,11 +64,10 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
             throw TeamPhotoInvalidException("Selection must include the uploader and only current team members.")
         }
         val current = jdbc.query(
-            "SELECT id, status FROM team_attendance_photos WHERE session_id = ? AND team_id = ? AND status IN ('PENDING','APPROVED') FOR UPDATE",
-            { rs, _ -> rs.getLong(1) to rs.getString(2) }, session.id, member.teamId,
+            "SELECT id FROM team_attendance_photos WHERE session_id = ? AND team_id = ? AND status = 'PENDING' FOR UPDATE",
+            { rs, _ -> rs.getLong(1) }, session.id, member.teamId,
         ).singleOrNull()
-        if (current?.second == "APPROVED") throw TeamPhotoUnavailableException("Approved photo cannot be replaced.")
-        if (current != null) jdbc.update("UPDATE team_attendance_photos SET status = 'REPLACED' WHERE id = ?", current.first)
+        if (current != null) jdbc.update("UPDATE team_attendance_photos SET status = 'REPLACED' WHERE id = ?", current)
         ensureRecords(session)
         val now = requireOpenTeam(session)
         val photoId = jdbc.queryForObject(
@@ -132,8 +133,8 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
         ).singleOrNull() ?: throw TeamPhotoNotFoundException()
         ensureRecords(session)
         val now = dbNow()
-        if (command.decision == TeamPhotoDecision.APPROVED) {
-            jdbc.update(
+        val appliedMemberships = if (command.decision == TeamPhotoDecision.APPROVED) {
+            jdbc.query(
                 """UPDATE attendance_records ar SET
                     presence_status = CASE WHEN pm.selected THEN 'PRESENT' ELSE 'ABSENT' END,
                     checked_in_at = CASE WHEN pm.selected THEN ?::timestamptz ELSE NULL END,
@@ -142,15 +143,23 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
                     updated_at = ?
                     FROM team_attendance_photo_members pm
                     WHERE pm.photo_id = ? AND pm.membership_id = ar.membership_id AND ar.session_id = ?
-                      AND ar.staff_override_status IS NULL""",
+                      AND ar.staff_override_status IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM team_attendance_photos prior
+                          JOIN team_attendance_photo_members previous ON previous.photo_id = prior.id
+                          WHERE prior.session_id = ar.session_id AND prior.status = 'APPROVED'
+                            AND previous.membership_id = ar.membership_id AND NOT previous.selected
+                      )
+                    RETURNING ar.membership_id""",
+                { rs, _ -> rs.getLong(1) },
                 Timestamp.from(photo.second), Timestamp.from(now), command.photoId, session.id,
-            )
-        }
+            ).toSet()
+        } else emptySet()
         jdbc.update(
             """UPDATE team_attendance_photos SET status = ?, decision_by_staff_id = ?, decision_at = ?, decision_reason = ? WHERE id = ?""",
             command.decision.name, command.actor.value, Timestamp.from(now), command.reason, command.photoId,
         )
-        events.photoDecision(command.photoId)
+        events.photoDecision(command.photoId, appliedMemberships)
         return TeamPhotoDecided(command.photoId, command.decision.name, now)
     }
 
@@ -218,6 +227,21 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
                 ON CONFLICT (session_id, membership_id) DO NOTHING""",
             session.generationId, session.id, session.generationId,
         )
+    }
+
+    private fun requireTeamCanSubmit(session: Session, teamId: Long, membershipId: Long) {
+        val lockedByApproval = jdbc.queryForObject(
+            """SELECT EXISTS (
+                   SELECT 1 FROM team_attendance_photos p
+                   WHERE p.session_id = ? AND p.status = 'APPROVED'
+                     AND (p.team_id = ? OR EXISTS (
+                         SELECT 1 FROM team_attendance_photo_members pm
+                         WHERE pm.photo_id = p.id AND pm.membership_id = ? AND NOT pm.selected
+                     ))
+               )""",
+            Boolean::class.java, session.id, teamId, membershipId,
+        ) == true
+        if (lockedByApproval) throw TeamPhotoUnavailableException("Approved photo cannot be replaced.")
     }
 
     private fun requireOpenTeam(session: Session): Instant {

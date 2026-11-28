@@ -741,7 +741,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("photo" in schemas.path("UserTeamPhotoResponse").path("required").map { it.asText() })
         val photo = schemas.path("UserTeamPhotoDetailResponse")
         val required = photo.path("required").map { it.asText() }
-        listOf("photoId", "teamId", "teamName", "status", "rejectionReason", "imageUrl", "imageUrlExpiresAt", "uploadedAt", "uploadedTime", "submittedAt", "uploader", "selectedMemberCount").forEach { check(it in required) }
+        listOf("photoId", "teamId", "teamName", "status", "rejectionReason", "imageUrl", "imageUrlExpiresAt", "uploadedAt", "uploadedTime", "submittedAt", "uploader", "selectedMemberCount", "selectedMe").forEach { check(it in required) }
         check(photo.path("properties").path("status").path("enum").map { it.asText() }.toSet() == setOf("PENDING", "APPROVED", "REJECTED"))
         val rejectionReason = photo.path("properties").path("rejectionReason")
         check(rejectionReason.path("type").map { it.asText() }.toSet() == setOf("string", "null"))
@@ -782,12 +782,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("다음 주 이후" in properties.path("weekEndDate").path("description").asText())
     }
 
-    test("이번 주 세션 출석 UI의 다섯 상태와 TEAM 심사 조건을 OpenAPI에 제공한다") {
+    test("이번 주 세션 출석 UI enum과 TEAM 심사 조건을 OpenAPI에 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
         check(schema.path("properties").path("attendanceStatus").path("enum").map { it.asText() }.toSet() ==
-            setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL"))
-        check("attendanceStatus" in schema.path("required").map { it.asText() })
+            setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL", "ABSENT", "REJECTED"))
+        check(setOf("attendanceStatus", "canSubmitTeamPhoto").all { it in schema.path("required").map { node -> node.asText() } })
         check("checkedInAt" !in schema.path("properties").fieldNames().asSequence().toList())
         check("CHECKED_IN" in document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText())
         val description = document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText()
