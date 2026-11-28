@@ -23,6 +23,8 @@ enum class CurrentWeekAttendanceStatus {
     AVAILABLE,
     CHECKED_IN,
     PENDING_APPROVAL,
+    ABSENT,
+    REJECTED,
 }
 
 data class CurrentWeekSessionView(
@@ -45,6 +47,7 @@ data class CurrentWeekSessionDetailView(
     val longitude: BigDecimal? = null,
     val detailAddress: String? = null,
     val endDate: LocalDate = date,
+    val canSubmitTeamPhoto: Boolean = false,
 )
 
 fun interface FindCurrentWeekSessionUseCase {
@@ -56,6 +59,9 @@ data class CurrentWeekAttendanceSnapshot(
     val checkedIn: Boolean,
     val pendingTeamApproval: Boolean = false,
     val staffOverrideStatus: AttendancePresenceStatus? = null,
+    val approvedWithoutSelection: Boolean = false,
+    val rejectedWithSelection: Boolean = false,
+    val teamAcceptsPhoto: Boolean = false,
 )
 
 interface CurrentWeekSessionQueryPort {
@@ -94,6 +100,8 @@ class CurrentWeekSessionService(
             eligible = attendance.membershipStatus == MembershipStatus.PLAYER,
             checkedIn = attendance.checkedIn,
             pendingTeamApproval = attendance.pendingTeamApproval,
+            approvedWithoutSelection = attendance.approvedWithoutSelection,
+            rejectedWithSelection = attendance.rejectedWithSelection,
             session = session,
             now = now,
             staffOverrideStatus = attendance.staffOverrideStatus,
@@ -116,6 +124,10 @@ class CurrentWeekSessionService(
                 longitude = session.location?.longitude,
                 detailAddress = session.location?.detailAddress,
                 attendanceStatus = attendanceStatus,
+                canSubmitTeamPhoto = session.type == SessionType.TEAM &&
+                    attendance.membershipStatus == MembershipStatus.PLAYER && attendance.teamAcceptsPhoto &&
+                    !attendance.approvedWithoutSelection && session.attendanceClosedAt == null &&
+                    AttendanceVerificationWindow.isOpen(session.type, session.startsAt, session.endsAt, now),
             ),
         )
     }
@@ -124,6 +136,8 @@ class CurrentWeekSessionService(
         eligible: Boolean,
         checkedIn: Boolean,
         pendingTeamApproval: Boolean,
+        approvedWithoutSelection: Boolean,
+        rejectedWithSelection: Boolean,
         session: GenerationSession,
         now: Instant,
         staffOverrideStatus: AttendancePresenceStatus?,
@@ -132,9 +146,13 @@ class CurrentWeekSessionService(
         staffOverrideStatus in setOf(AttendancePresenceStatus.PRESENT, AttendancePresenceStatus.LATE_ONE_HOUR,
             AttendancePresenceStatus.LATE_THREE_HOUR, AttendancePresenceStatus.EARLY_LEAVE,
             AttendancePresenceStatus.EARLY_LEAVE_ONE_HOUR, AttendancePresenceStatus.EARLY_LEAVE_THREE_HOUR) -> CurrentWeekAttendanceStatus.CHECKED_IN
+        session.type == SessionType.TEAM && approvedWithoutSelection && staffOverrideStatus == AttendancePresenceStatus.ABSENT ->
+            CurrentWeekAttendanceStatus.ABSENT
         staffOverrideStatus in setOf(AttendancePresenceStatus.ABSENT, AttendancePresenceStatus.EXCUSED_ABSENCE) -> CurrentWeekAttendanceStatus.NOT_OPEN
         checkedIn -> CurrentWeekAttendanceStatus.CHECKED_IN
+        session.type == SessionType.TEAM && approvedWithoutSelection -> CurrentWeekAttendanceStatus.ABSENT
         session.type == SessionType.TEAM && pendingTeamApproval -> CurrentWeekAttendanceStatus.PENDING_APPROVAL
+        session.type == SessionType.TEAM && rejectedWithSelection -> CurrentWeekAttendanceStatus.REJECTED
         session.attendanceClosedAt == null && AttendanceVerificationWindow.isOpen(session.type, session.startsAt, session.endsAt, now) ->
             CurrentWeekAttendanceStatus.AVAILABLE
         else -> CurrentWeekAttendanceStatus.NOT_OPEN

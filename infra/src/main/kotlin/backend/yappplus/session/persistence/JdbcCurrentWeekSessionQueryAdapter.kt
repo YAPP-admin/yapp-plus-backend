@@ -113,24 +113,45 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         jdbcTemplate.query(
             """
             SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in, ar.staff_override_status,
-                   ar.staff_override_status IS NULL AND EXISTS (
-                       SELECT 1 FROM team_attendance_photos p
-                       JOIN team_attendance_photo_members pm ON pm.photo_id = p.id
-                       WHERE p.session_id = ? AND p.generation_id = m.generation_id
-                         AND pm.membership_id = m.id AND pm.selected = TRUE
-                         AND p.status = 'PENDING' AND p.deleted_at IS NULL
-                   ) AS pending_team_approval
+                   photo.status = 'PENDING' AND photo.deleted_at IS NULL AS pending_team_approval,
+                   EXISTS (
+                       SELECT 1 FROM team_attendance_photos prior
+                       JOIN team_attendance_photo_members previous ON previous.photo_id = prior.id
+                       WHERE prior.session_id = ? AND prior.generation_id = m.generation_id AND prior.status = 'APPROVED'
+                         AND previous.membership_id = m.id AND NOT previous.selected
+                   ) AS approved_without_selection,
+                   photo.status = 'REJECTED' AND photo.selected AS rejected_with_selection,
+                   m.team_id IS NOT NULL AND NOT EXISTS (
+                       SELECT 1 FROM team_attendance_photos approved
+                       WHERE approved.session_id = ? AND approved.team_id = m.team_id
+                         AND approved.status = 'APPROVED'
+                   ) AS team_accepts_photo
             FROM memberships m
             LEFT JOIN attendance_records ar
               ON ar.membership_id = m.id AND ar.generation_id = m.generation_id AND ar.session_id = ?
+            LEFT JOIN LATERAL (
+                SELECT latest.status, latest.deleted_at, pm.selected
+                FROM (
+                    SELECT DISTINCT ON (p.team_id) p.id, p.status, p.deleted_at, p.submitted_at
+                    FROM team_attendance_photos p
+                    WHERE p.session_id = ? AND p.generation_id = m.generation_id AND p.status <> 'REPLACED'
+                    ORDER BY p.team_id, p.submitted_at DESC, p.id DESC
+                ) latest
+                JOIN team_attendance_photo_members pm ON pm.photo_id = latest.id AND pm.membership_id = m.id
+                ORDER BY latest.submitted_at DESC, latest.id DESC
+                LIMIT 1
+            ) photo ON TRUE
             WHERE m.user_id = ? AND m.generation_id = ?
             """.trimIndent(),
             { resultSet, _ -> CurrentWeekAttendanceSnapshot(
                 MembershipStatus.valueOf(resultSet.getString("status")), resultSet.getBoolean("checked_in"),
                 resultSet.getBoolean("pending_team_approval"),
                 resultSet.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf),
+                approvedWithoutSelection = resultSet.getBoolean("approved_without_selection"),
+                rejectedWithSelection = resultSet.getBoolean("rejected_with_selection"),
+                teamAcceptsPhoto = resultSet.getBoolean("team_accepts_photo"),
             ) },
-            sessionId.value, sessionId.value, userId.value, generationId.value,
+            sessionId.value, sessionId.value, sessionId.value, sessionId.value, userId.value, generationId.value,
         ).singleOrNull() ?: CurrentWeekAttendanceSnapshot(null, false)
     }
 

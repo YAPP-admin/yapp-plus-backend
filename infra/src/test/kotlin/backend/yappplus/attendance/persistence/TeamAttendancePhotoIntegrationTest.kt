@@ -88,6 +88,16 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 photos.list(GenerationId(generation), session).single().members.map { it.selected } shouldBe listOf(true, false)
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.first()) shouldBe "PRESENT"
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.last()) shouldBe "ABSENT"
+                val movedTeam = jdbc.queryForObject(
+                    "INSERT INTO teams(generation_id,name) VALUES (?,'이동 팀') RETURNING id",
+                    Long::class.java, generation,
+                )!!
+                jdbc.update("UPDATE memberships SET team_id = ? WHERE id = ?", movedTeam, members.last())
+                shouldThrow<TeamPhotoUnavailableException> {
+                    photos.reserve(presign.copy(userId = UserId(users.last())), "attendance/team/${UUID.randomUUID()}",
+                        Instant.now().plusSeconds(900))
+                }
+                jdbc.update("UPDATE memberships SET team_id = ? WHERE id = ?", team, members.last())
                 val staffGeneration = GenerationId(generation)
                 val attending = MembershipId(members.first())
                 attendance.list(staffGeneration, session, null, 20).items.first().let {

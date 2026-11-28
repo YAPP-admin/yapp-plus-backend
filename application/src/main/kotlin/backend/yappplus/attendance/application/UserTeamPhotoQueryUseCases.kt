@@ -22,6 +22,7 @@ data class UserTeamPhotoRecord(
     val objectVersionId: String,
     val imageDeleted: Boolean,
     val rejectionReason: String?,
+    val selectedMe: Boolean = false,
 )
 
 data class UserTeamPhotoView(
