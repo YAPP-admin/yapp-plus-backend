@@ -113,7 +113,8 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
         jdbcTemplate.query(
             """
             SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in, ar.staff_override_status,
-                   photo.status = 'PENDING' AND photo.deleted_at IS NULL AS pending_team_approval,
+                   ar.staff_override_status IS NULL AND photo.status = 'PENDING'
+                       AND photo.deleted_at IS NULL AS pending_team_approval,
                    EXISTS (
                        SELECT 1 FROM team_attendance_photos prior
                        JOIN team_attendance_photo_members previous ON previous.photo_id = prior.id

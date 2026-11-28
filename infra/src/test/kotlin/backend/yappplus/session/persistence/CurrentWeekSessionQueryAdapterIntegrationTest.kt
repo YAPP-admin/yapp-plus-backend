@@ -249,10 +249,10 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
             }
         }
 
-        then("본인이 미선택이면 대기가 아니며 선택되었을 때만 대기를 조회한다") {
+        then("제출 당시 팀원이면 참석 선택 여부와 무관하게 대기를 조회한다") {
             rollback {
                 val id = photo(selected = false)!!
-                current().pendingTeamApproval shouldBe false
+                current().pendingTeamApproval shouldBe true
                 jdbcTemplate.update("UPDATE team_attendance_photo_members SET selected = TRUE WHERE photo_id = ?", id)
                 current().pendingTeamApproval shouldBe true
             }
