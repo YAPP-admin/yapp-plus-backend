@@ -1657,7 +1657,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
-| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. `cursor` 선택, 20건·후보 ID 오름차순 |
+| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. 후보 ID 오름차순. `cursor` 생략 시 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 해당 ID 이후 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
 | GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |

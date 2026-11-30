@@ -33,7 +33,7 @@ data class SettlementUpdateCommand(val afterpartyId: Long, val settlementId: Lon
 data class SettlementPaymentResult(val settlementId: Long, val recipientId: Long, val paymentStatus: SettlementPaymentStatus, val statusChangedAt: Instant)
 
 interface SettlementPort {
-    fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int, settlementId: Long? = null): SettlementPeoplePage
+    fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int?, settlementId: Long? = null): SettlementPeoplePage
     fun create(command: SettlementCreateCommand): SettlementRecord
     fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?, limit: Int): SettlementListPage
     fun detail(afterpartyId: Long, settlementId: Long, userId: Long, ownerOnly: Boolean = false): SettlementRecord
@@ -43,7 +43,7 @@ interface SettlementPort {
 }
 class SettlementService(private val port: SettlementPort, private val cipher: SettlementAccountCipherPort,
     private val photos: SettlementPhotoService) {
-    fun participants(afterpartyId: Long, userId: Long, afterId: Long?, settlementId: Long? = null) = ids(afterpartyId, userId).let { port.participants(afterpartyId, userId, afterId, 20, settlementId) }
+    fun participants(afterpartyId: Long, userId: Long, afterId: Long?, settlementId: Long? = null) = ids(afterpartyId, userId).let { port.participants(afterpartyId, userId, afterId, afterId?.let { 20 }, settlementId) }
     fun create(afterpartyId: Long, userId: Long, input: SettlementInput): SettlementView {
         ids(afterpartyId, userId)
         port.participants(afterpartyId, userId, null, 1) // Reject unauthorized creation before any S3/KMS call.

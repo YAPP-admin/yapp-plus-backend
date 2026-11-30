@@ -28,7 +28,7 @@ import java.net.URI
 )
 class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
     @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
-    @Operation(summary="정산 대상 선택 후보",description="현재 ATTENDING 참석자 중 본인 제외, ID오름차순20건. 기존creator가후일불참이면settlementId를지정해관리권한사용.")
+    @Operation(summary="정산 대상 선택 후보",description="현재 ATTENDING 참석자 중 본인을 제외하고 ID 오름차순으로 조회한다. cursor를 생략하면 전체 후보와 nextCursor=null을 반환한다. 기존 cursor를 보내면 해당 ID 이후 20건을 반환한다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPeopleResponse::class))])
     fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
         @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementPeopleResponse {
