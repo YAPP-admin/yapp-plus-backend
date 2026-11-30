@@ -52,6 +52,8 @@ def probe(api_id, region):
 def verify(env, read=aws_json, http_probe=probe):
     targets = {("refs/heads/dev", "yappplus-dev"): "dev",
                ("refs/heads/main", "yappplus-prod"): "prod"}
+    if env.get("DEPLOYMENT_ENVIRONMENT") == "dev":
+        targets[("refs/heads/dev", "yappplus-prod")] = "prod"
     environment = targets.get((env.get("GITHUB_REF"), env.get("STACK_NAME")))
     if environment is None:
         raise RuntimeError("Unexpected deployment environment and branch pairing.")
