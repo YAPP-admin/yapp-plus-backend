@@ -106,6 +106,20 @@ internal class StaffPersistenceAdapterIntegrationTest @Autowired constructor(
         }
     }
 
+    given("pgcrypto가 연결 검색 경로에 없는 별도 스키마에 설치된 경우") {
+        then("기존 비밀번호로 세션을 발급하고 잘못된 자격 증명은 거부한다") {
+            val staffId = insertStaff(jdbcTemplate, "SeparateSchemaStaff", "correct-password")
+            jdbcTemplate.execute("CREATE SCHEMA extensions")
+            jdbcTemplate.execute("ALTER EXTENSION pgcrypto SET SCHEMA extensions")
+            jdbcTemplate.execute("SET LOCAL search_path TO public, pg_catalog")
+
+            loginPort.authenticateAndIssue(StaffLoginId("SeparateSchemaStaff"), "correct-password", now)
+                ?.staff?.id shouldBe StaffId(staffId)
+            loginPort.authenticateAndIssue(StaffLoginId("SeparateSchemaStaff"), "wrong-password", now) shouldBe null
+            loginPort.authenticateAndIssue(StaffLoginId("unknown-staff"), "wrong-password", now) shouldBe null
+        }
+    }
+
     given("일반 User access token 문자열") {
         then("Staff 세션에 없으므로 인증하지 않는다") {
             accessTokenPort.authenticate("user-access-token") shouldBe null
