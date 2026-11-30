@@ -311,11 +311,11 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 이 상세 GET의 오류는 미인증·앱 토큰·무효 Staff 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
 
-사건 기록과 출결 변경은 같은 트랜잭션에 저장한다. 운영진 출결 정정 `PATCH .../attendance/{membershipId}` 요청 예시는 `{ "statuses": ["LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR"], "reason": "선택 사유" }`다. `statuses`는 필수이고 전체 선택을 교체한다. 출석·일반 결석·무단 결석은 각각 단독 선택한다. 지각과 조퇴는 각 종류를 한 개씩 조합할 수 있다. 빈 배열은 운영진 정정을 제거하고 자동 판정 및 원본 인증 기록을 복원한다. 기존 단일 `status` 입력이나 시간 지정, 지원하지 않는 값, 중복, 다른 복수 조합은 `400 INVALID_ATTENDANCE_REQUEST`다. 성공은 `200` 빈 본문이며, 마감된 세션은 `409 ATTENDANCE_CORRECTION_CLOSED`다.
+사건 기록과 출결 변경은 같은 트랜잭션에 저장한다. 운영진 출결 정정 `PATCH .../attendance/{membershipId}` 요청 예시는 `{ "statuses": ["LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR"], "reason": "선택 사유" }`다. `statuses`는 필수이고 전체 선택을 교체한다. 출석·일반 결석·무단 결석은 각각 단독 선택한다. 지각과 조퇴는 각 종류를 한 개씩 조합할 수 있다. 빈 배열은 운영진 정정을 제거하고 자동 판정 및 원본 인증 기록을 복원한다. 기존 단일 `status` 입력이나 시간 지정, 지원하지 않는 값, 중복, 다른 복수 조합은 `400 INVALID_ATTENDANCE_REQUEST`다. 성공은 `200` 빈 본문이며, 마감된 세션도 정정 가능하다. 마감 당시 확정된 출결 기록이 없으면 `409 ATTENDANCE_CORRECTION_CLOSED`다.
 
 새 운영진 정정 점수는 선택값으로만 정한다. 사전 보고·원본 인증 시각·운영진 기록 시각은 이 점수를 바꾸지 않는다. `PRESENT` 0점, `ABSENT` -12점, `UNEXCUSED_ABSENT` -20점이다. `LATE_ONE_HOUR`·`EARLY_LEAVE_ONE_HOUR`는 -4점, `LATE_THREE_HOUR`·`EARLY_LEAVE_THREE_HOUR`는 -8점이다. 각각 앞에 `UNEXCUSED_`가 붙으면 1시간은 -10점, 3시간은 -14점이다. 지각 하나와 조퇴 하나를 조합하면 감점을 합산한다. 운영진 정정이 없을 때만 기존 자동 출결과 사전 보고 기준을 적용한다.
 
-기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 이후 모든 상태 정정을 차단하고 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
+기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 후 정정은 마감 시각을 유지하고 대상 회원의 확정 점수만 즉시 갱신한다. 빈 배열로 복원한 자동 상태가 미정이면 결석으로 확정한다. 기존 이력에는 변경 전 점수, 마감 후 정정 이력에는 변경 후 점수도 저장한다. 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
 
 운영진 `POST .../attendance/close`와 세션 종료 후 예약 마감은 같은 트랜잭션에서 출결 및 점수 스냅샷을 확정한다. TEAM은 종료 전 수동 마감에 `409 TEAM_ATTENDANCE_CLOSE_TOO_EARLY`를, 종료 후 PENDING 사진이 남으면 `409 TEAM_ATTENDANCE_PENDING`을 반환한다. 예약 작업은 미심사 사진이 남은 세션을 건너뛰며 마지막 사진을 승인 또는 반려하면 다음 주기에 마감한다. 운영진은 세션 종료 후에도 마감 전까지 심사할 수 있다. 마감 중 저장 실패 시 모두 롤백하여 다시 시도할 수 있다. 이미 마감된 세션 재요청은 기존 결과를 유지한다. 예약 작업은 1분 간격이며 도입 시점 이전에 이미 종료된 세션은 자동으로 소급 마감하지 않는다. 운영진은 그 세션을 수동 마감할 수 있다. 어드민 상세의 TEAM 사진 이력에서 `automaticPhotoDecision=true`는 과거 시스템 판정 기록이며 운영진 ID는 null이다.
 
@@ -344,7 +344,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 사유 생략·null·빈값·공백만·1자/31자 이상·비문자열, type 누락/비문자열/지원하지 않는 값, malformed JSON은 `400 INVALID_ATTENDANCE_REPORT`와 고정 `message: "출결 보고 요청이 올바르지 않습니다."`를 반환하며 요청 원문을 응답하지 않는다. 숫자·boolean을 문자열로 자동 변환하지 않는다. OpenAPI의 reason은 required/nonnullable이며 minLength=2, maxLength=30이다. 기존 401/403/404/409 및 접수·감점 정책은 유지된다.
 
 
-마감 후 가입한 소속은 마감 세션에 출결 행이 존재하더라도 개인 총점과 운영진 총점·통계에서 제외한다. 마감 후 출결 정정은 거절되며 새 행을 만들지 않는다. 중복 마감은 기존 확정 점수를 유지한다.
+마감 후 가입한 소속은 마감 세션에 출결 행이 존재하더라도 개인 총점과 운영진 총점·통계에서 제외한다. 마감 후 가입한 소속의 정정은 거절하며 마감 후 정정으로 새 출결 행을 만들지 않는다. 중복 마감은 기존 확정 점수를 유지한다.
 
 출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 두 사건은 합산한다. 자동 판정에서 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 새 지각·조퇴 보고는 세션 시작 전까지만 접수하며, 감점 인정에는 기존처럼 실제 도착·퇴장보다 앞선 같은 종류의 보고가 필요하다. 결석 보고도 시작 전까지 접수할 수 있지만 48시간 기한 이후 제출은 일반 결석 감점으로 인정하지 않는다. 기존 보고와 확정 점수를 소급 변경하지 않는다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다. 운영진이 PRESENT로 정정하면 과거 실제 시각은 감사용으로 보존하고 감점 0점·출석 1회만 반영한다. 운영진이 LATE 또는 EARLY_LEAVE로 정정한 실제 사건이 3시간을 초과하면 저장 상태를 유지하고 3시간 구간 `-8`/`-14`를 적용한다. 운영진 LATE와 보존된 조퇴 사건은 각각 감점·횟수에 반영한다. `LATE_ONE_HOUR`로 정정한 상태도 실제 도착이 3시간을 초과하면 상태는 유지하고 3시간 구간 점수를 쓴다.
 

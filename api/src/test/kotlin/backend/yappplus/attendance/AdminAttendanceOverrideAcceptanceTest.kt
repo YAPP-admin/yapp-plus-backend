@@ -38,7 +38,7 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
     private val mvc: MockMvc, private val jdbc: JdbcTemplate, private val staffAuth: StaffAuthenticationService,
 ) : BehaviorSpec({
     given("운영진이 현재 세션의 지각·조퇴를 시각 없이 복수 정정하면") {
-        then("동일 정정 시각을 공유하고 선택을 교체하며 마감 후에는 변경을 막는다") {
+        then("선택을 교체하고 마감 후 정정과 해제를 확정 점수에 반영한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
                 val now = requireNotNull(jdbc.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)).toInstant()
                 val start = now.minusSeconds(7200)
@@ -65,11 +65,18 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                 mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
                 f.delta() shouldBe -8
                 f.assertSummaries(mvc, 92)
-                correct("""{"statuses":["PRESENT"]}""").andExpect(status().isConflict)
-                    .andExpect(jsonPath("$.code").value("ATTENDANCE_CORRECTION_CLOSED"))
+                val closedAt = jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, f.session)
+                correct("""{"statuses":["PRESENT"]}""").andExpect(status().isOk)
+                f.delta() shouldBe 0
+                f.assertSummaries(mvc, 100)
+                jdbc.queryForObject("SELECT next_score_delta FROM attendance_record_histories WHERE attendance_record_id=? ORDER BY id DESC LIMIT 1", Int::class.java, f.record) shouldBe 0
+                correct("""{"statuses":[]}""").andExpect(status().isOk)
+                f.delta() shouldBe -20
+                f.assertSummaries(mvc, 80)
                 mvc.perform(post("${f.listPath}/close").header("Authorization", "Bearer ${f.token}")).andExpect(status().isOk)
-                f.delta() shouldBe -8
-                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 2
+                f.delta() shouldBe -20
+                jdbc.queryForObject("SELECT attendance_closed_at FROM sessions WHERE id=?", Timestamp::class.java, f.session) shouldBe closedAt
+                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 4
             }
         }
     }
@@ -122,30 +129,45 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
                     check(ready.await(5, TimeUnit.SECONDS))
                     fire.countDown()
                     close.get(10, TimeUnit.SECONDS) shouldBe 200
-                    val corrected = patch.get(10, TimeUnit.SECONDS)
-                    check(corrected == 200 || corrected == 409)
-                    val expected = if (corrected == 200) 0 else -20
-                    f.delta() shouldBe expected
-                    jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe
-                        if (corrected == 200) 1 else 0
+                    patch.get(10, TimeUnit.SECONDS) shouldBe 200
+                    f.delta() shouldBe 0
+                    jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 1
                 } finally {
                     executor.shutdownNow()
                 }
             }
         }
     }
+    given("마감 후 출결 정정에서 확정 점수 저장이 실패하면") {
+        then("출결 상태와 확정 점수 및 정정 이력을 롤백한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.execute("ALTER TABLE attendance_records ADD CONSTRAINT test_reject_corrected_score CHECK (id <> ${f.record} OR score_delta <> 0)")
+                try {
+                    mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                        .contentType("application/json").content("""{"statuses":["PRESENT"]}"""))
+                        .andExpect(status().isServiceUnavailable)
+                    f.delta() shouldBe -20
+                    jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE id=?", String::class.java, f.record) shouldBe "ABSENT"
+                    jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 0
+                    jdbc.queryForObject("SELECT count(*) FROM attendance_event_log WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 0
+                } finally {
+                    jdbc.execute("ALTER TABLE attendance_records DROP CONSTRAINT test_reject_corrected_score")
+                }
+            }
+        }
+    }
     given("기존 규칙으로 마감된 STAFF 지각 기록") {
-        then("이전 점수와 버전을 보존하고 모든 새 정정을 거절한다") {
+        then("정정 전에는 이전 점수를 사용하고 마감 후 첫 정정에 새 점수를 적용한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
                 jdbc.update("UPDATE attendance_records SET presence_status='LATE_ONE_HOUR',staff_override_status='LATE_ONE_HOUR',staff_override_policy_version=2,score_delta=-10 WHERE id=?", f.record)
                 f.assertSummaries(mvc, 90)
                 listOf("PRESENT", "ABSENT", "UNEXCUSED_ABSENT", "LATE_ONE_HOUR", "EARLY_LEAVE_ONE_HOUR").forEach { selected ->
                     mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
                         .contentType("application/json").content("""{"statuses":["$selected"]}"""))
-                        .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ATTENDANCE_CORRECTION_CLOSED"))
+                        .andExpect(status().isOk)
                 }
-                f.delta() shouldBe -10
-                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 0
+                f.delta() shouldBe -4
+                jdbc.queryForObject("SELECT count(*) FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe 5
             }
         }
     }

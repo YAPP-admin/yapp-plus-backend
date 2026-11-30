@@ -2,7 +2,6 @@ package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.StaffAttendanceSelection
-import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
@@ -11,7 +10,6 @@ import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
-import io.kotest.assertions.throwables.shouldThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
@@ -66,7 +64,7 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             Long::class.java, "override-${UUID.randomUUID()}",
         )!!)
 
-        then("마지막 선택만 반영하고 마감 뒤 정정을 거절한다") {
+        then("마지막 선택만 반영하고 마감 후 정정과 해제로 확정 점수를 갱신한다") {
             val generationId = GenerationId(generation)
             attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR, StaffAttendanceSelection.UNEXCUSED_EARLY_LEAVE_THREE_HOUR), null, staff)
             attendance.list(generationId, session, null, 20).items.single().let {
@@ -77,12 +75,10 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             }
             attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.LATE_THREE_HOUR), null, staff)
             attendance.close(generationId, session, staff)
-            shouldThrow<ClosedAttendanceCorrectionException> {
-                attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.PRESENT), null, staff)
-            }
+            attendance.overrideStatus(generationId, session, member, setOf(StaffAttendanceSelection.PRESENT), null, staff)
             attendance.list(generationId, session, null, 20).items.single().let {
-                it.scoreDelta shouldBe -8
-                it.selectedStatuses shouldBe setOf(StaffAttendanceSelection.LATE_THREE_HOUR)
+                it.scoreDelta shouldBe 0
+                it.selectedStatuses shouldBe setOf(StaffAttendanceSelection.PRESENT)
             }
         }
     }

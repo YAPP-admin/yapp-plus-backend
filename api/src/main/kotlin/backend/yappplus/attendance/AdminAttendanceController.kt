@@ -68,10 +68,10 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     ) =
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
-    @Operation(summary = "회원 출결 상태 정정", description = "선택 상태를 전체 교체한다. 지각과 조퇴는 각각 한 종류까지 함께 선택할 수 있다. 사전 보고·출석 시각·정정 시각과 무관하게 선택별 지정 점수를 적용한다. 빈 배열은 자동 판정으로 복원한다. 마감 이후에는 모든 상태 정정을 거절한다.")
+    @Operation(summary = "회원 출결 상태 정정", description = "선택 상태를 전체 교체한다. 지각과 조퇴는 각각 한 종류까지 함께 선택할 수 있다. 사전 보고·출석 시각·정정 시각과 무관하게 선택별 지정 점수를 적용한다. 빈 배열은 자동 판정으로 복원한다. 마감 후에는 확정 출결 행만 정정할 수 있으며 마감 시각을 유지한 채 해당 회원의 점수를 재계산한다.")
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "출결 정정 성공. 응답 본문 없음."),
-        ApiResponse(responseCode = "409", description = "ATTENDANCE_CORRECTION_CLOSED"),
+        ApiResponse(responseCode = "409", description = "ATTENDANCE_CORRECTION_CLOSED. 마감 당시 해당 회원의 확정 출결 행이 없는 경우"),
     )
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
         content = [Content(schema = Schema(implementation = OverrideAttendanceRequest::class))])
