@@ -155,8 +155,8 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
                     VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
                 """.trimIndent(), Long::class.java, userId, fixture.generationId)!!
                 shouldThrow<ClosedAttendanceCorrectionException> {
-                    admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
-                        setOf(StaffAttendanceSelection.PRESENT), "기존 회원 정정", StaffId(fixture.staffId))
+                    admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(memberId),
+                        setOf(StaffAttendanceSelection.PRESENT), "후가입 회원 정정", StaffId(fixture.staffId))
                 }
                 admin.close(GenerationId(fixture.generationId), fixture.sessionId, StaffId(fixture.staffId))
                 jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=? AND membership_id=?",

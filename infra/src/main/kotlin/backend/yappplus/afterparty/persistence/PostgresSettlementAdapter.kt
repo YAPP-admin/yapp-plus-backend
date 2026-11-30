@@ -23,16 +23,18 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     private val reads = TransactionTemplate(manager).apply { isReadOnly=true; isolationLevel=TransactionDefinition.ISOLATION_REPEATABLE_READ }
     private val writes = TransactionTemplate(manager).apply { isolationLevel=TransactionDefinition.ISOLATION_READ_COMMITTED }
 
-    override fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int, settlementId: Long?): SettlementPeoplePage = read {
+    override fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int?, settlementId: Long?): SettlementPeoplePage = read {
         val creator = partyPerson(afterpartyId,userId)
         if (settlementId != null) { if(!record(afterpartyId,settlementId,userId).isMe) throw SettlementForbiddenException() }
         else if (creator.response != "ATTENDING") throw SettlementForbiddenException()
         val args = mutableListOf<Any>(afterpartyId,userId)
-        val cursor = afterId?.let { args.add(it); " AND r.id>?" }.orEmpty();args.add(limit+1)
-        val people = jdbc.query("$PERSON_SELECT $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id<>? AND r.response='ATTENDING' AND $LIVE $cursor ORDER BY r.id LIMIT ?",
+        val cursor = afterId?.let { args.add(it); " AND r.id>?" }.orEmpty()
+        val limitSql = limit?.let { args.add(it + 1); " LIMIT ?" }.orEmpty()
+        val people = jdbc.query("$PERSON_SELECT $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id<>? AND r.response='ATTENDING' AND $LIVE $cursor ORDER BY r.id$limitSql",
             { rs,_ -> SettlementPerson(rs.getLong("id"),rs.getLong("user_id"),rs.getLong("membership_id"),rs.getString("name"),
                 rs.getObject("team_id_at_creation")?.let { (it as Number).toLong() },rs.getString("team_name_at_creation"),rs.getString("position")?.let(Position::valueOf)) },*args.toTypedArray())
-        SettlementPeoplePage(people.take(limit),people.take(limit).lastOrNull()?.recipientId?.takeIf { people.size>limit })
+        val items = limit?.let(people::take) ?: people
+        SettlementPeoplePage(items, items.lastOrNull()?.recipientId?.takeIf { people.size > items.size })
     }
     override fun create(command: SettlementCreateCommand): SettlementRecord = write {
         val requested = partyPersons(command.afterpartyId,command.input.recipientIds)

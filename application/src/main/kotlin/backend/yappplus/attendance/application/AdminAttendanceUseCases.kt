@@ -29,7 +29,7 @@ data class AdminAttendanceRow(
 
 data class AdminAttendanceList(val items: List<AdminAttendanceRow>, val nextCursor: Long?)
 
-class ClosedAttendanceCorrectionException : RuntimeException("출석이 마감되어 출결 상태를 변경할 수 없습니다.")
+class ClosedAttendanceCorrectionException : RuntimeException("마감 시 확정된 출결 기록이 없어 정정할 수 없습니다.")
 
 interface AdminAttendancePort {
     fun list(generationId: GenerationId, sessionId: Long, cursor: Long?, size: Int): AdminAttendanceList
