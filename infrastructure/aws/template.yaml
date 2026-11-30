@@ -13,6 +13,12 @@ Parameters:
     AllowedValues:
       - dev
       - prod
+    Description: Environment used in existing physical resource names and IAM tags.
+  DeploymentEnvironment:
+    Type: String
+    Default: ""
+    AllowedValues: ["", dev, prod]
+    Description: Runtime environment. Defaults to the physical environment for existing deployments.
   ArtifactBucketName:
     Type: String
     AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
@@ -73,6 +79,11 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
+  PauseNotificationDispatch:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Pauses delivery and its schedule while retaining notification resources.
   EnableAppleLogin:
     Type: String
     Default: "false"
@@ -136,10 +147,24 @@ Parameters:
     Default: ""
   CorsAllowedOrigins:
     Type: String
-    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app)$'
+    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-admin-dev[.]yappplus-official[.]workers[.]dev,https://yapp-plus-web-dev[.]yappplus-official[.]workers[.]dev)$'
     Description: Exact comma-separated browser origins allowed by both the API and image bucket.
 
 Rules:
+  SwitchedDevelopmentConfiguration:
+    RuleCondition: !And [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, dev]]
+    Assertions:
+      - Assert: !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"]
+        AssertDescription: The switched development environment requires the exact admin and web Workers origins.
+      - Assert: !Equals [!Ref AppleIosClientId, org.yapp.yappplus.dev]
+        AssertDescription: The switched development environment requires its own Apple App ID.
+      - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
+        AssertDescription: The switched development environment cannot send notifications to all recipients.
+  WorkersOriginsRequireSwitchedDevelopment:
+    RuleCondition: !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"]
+    Assertions:
+      - Assert: !And [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, dev]]
+        AssertDescription: Workers origins are restricted to the switched development environment.
   AppleLoginNeedsLifecycle:
     RuleCondition: !Equals [!Ref EnableAppleLogin, "true"]
     Assertions:
@@ -186,30 +211,40 @@ Rules:
       - Assert: !Not [!Equals [!Ref NotificationExpectedFirebaseProjectId, ""]]
         AssertDescription: Notification sending requires an expected Firebase project ID.
   NotificationDevRecipientGate:
-    RuleCondition: !And [!Equals [!Ref Environment, dev], !Equals [!Ref EnableNotificationSend, "true"]]
+    RuleCondition: !And
+      - !Or [!Equals [!Ref DeploymentEnvironment, dev], !And [!Equals [!Ref DeploymentEnvironment, ""], !Equals [!Ref Environment, dev]]]
+      - !Equals [!Ref EnableNotificationSend, "true"]
+      - !Equals [!Ref PauseNotificationDispatch, "false"]
     Assertions:
       - Assert: !Or
           - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]
           - !And [!Equals [!Ref NotificationDevAllowAllRecipients, "false"], !Not [!Equals [!Ref NotificationDevAllowlistSecretArn, ""]]]
         AssertDescription: Dev sending requires either an explicit all-recipient mode or an allowlist Secret ARN.
   NotificationProdRecipientIsolation:
-    RuleCondition: !Equals [!Ref Environment, prod]
+    RuleCondition: !Or [!Equals [!Ref DeploymentEnvironment, prod], !And [!Equals [!Ref DeploymentEnvironment, ""], !Equals [!Ref Environment, prod]]]
     Assertions:
       - Assert: !Or
           - !Equals [!Ref EnableNotificationSend, "false"]
-          - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-prod]
-        AssertDescription: Production sending must target the production Firebase project.
+          - !And
+            - !Equals [!Ref Environment, prod]
+            - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-prod]
+          - !And
+            - !Equals [!Ref Environment, dev]
+            - !Equals [!Ref DeploymentEnvironment, prod]
+            - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-dev]
+        AssertDescription: Production sending must preserve the Firebase project paired with the physical stack.
       - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
         AssertDescription: Dev all-recipient mode is forbidden in production.
       - Assert: !Equals [!Ref NotificationDevAllowlistSecretArn, ""]
         AssertDescription: A dev allowlist must not be passed to production.
 
 Conditions:
-  IsDev: !Equals [!Ref Environment, dev]
+  HasDeploymentEnvironment: !Not [!Equals [!Ref DeploymentEnvironment, ""]]
   ApiSnapStart: !Equals [!Ref EnableApiSnapStart, "true"]
-  IsProd: !Equals [!Ref Environment, prod]
+  KeepExtendedLogRetention: !Or [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, prod]]
   PublicApiEnabled: !Equals [!Ref EnablePublicApi, "true"]
   NotificationSendEnabled: !Equals [!Ref EnableNotificationSend, "true"]
+  NotificationDeliveryActive: !And [!Equals [!Ref EnableNotificationSend, "true"], !Equals [!Ref PauseNotificationDispatch, "false"]]
   HasSettlementAccountKey: !Not [!Equals [!Ref NotificationKmsKeyArn, ""]]
   AppleLoginEnabled: !Equals [!Ref EnableAppleLogin, "true"]
   AppleWorkerEnabled: !Equals [!Ref EnableAppleRevokeWorker, "true"]
@@ -271,7 +306,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-lambda"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
       Tags:
         - Key: Project
           Value: yappplus
@@ -282,20 +317,20 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-team-photo-cleanup"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
 
   PostImageDeletionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-post-image-deletion"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
 
   NotificationDispatchLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: NotificationSendEnabled
     Properties:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-notification-dispatch"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
 
   NotificationDispatchDeadLetterQueue:
     Type: AWS::SQS::Queue
@@ -309,7 +344,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/apigateway/yappplus-${Environment}-api"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
       Tags:
         - Key: Project
           Value: yappplus
@@ -477,7 +512,7 @@ Resources:
           APPLE_KEY_ID: !Ref AppleKeyId
           APPLE_PRIVATE_KEY_SECRET_ARN: !Ref ApplePrivateKeySecretArn
           APPLE_CREDENTIAL_KMS_KEY_ARN: !Ref AppleCredentialKmsKeyArn
-          NOTIFICATION_SEND_ENABLED: !Ref EnableNotificationSend
+          NOTIFICATION_SEND_ENABLED: !If [NotificationDeliveryActive, "true", "false"]
           NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
           NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
@@ -485,7 +520,7 @@ Resources:
           NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN: !Ref NotificationDevAllowlistSecretArn
           NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS: !Ref NotificationDevAllowAllRecipients
           NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID: !Ref NotificationExpectedFirebaseProjectId
-          ENVIRONMENT: !Ref Environment
+          ENVIRONMENT: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Tags:
         Project: yappplus
         Environment: !Ref Environment
@@ -572,7 +607,7 @@ Resources:
       Role: !GetAtt TeamPhotoCleanupRole.Arn
       Environment:
         Variables:
-          ENVIRONMENT: !Ref Environment
+          ENVIRONMENT: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
@@ -631,7 +666,7 @@ Resources:
       MetricName: TeamPhotoCleanupOverdue
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Maximum
       Period: 3600
       EvaluationPeriods: 1
@@ -690,7 +725,7 @@ Resources:
       Role: !GetAtt PostImageDeletionRole.Arn
       Environment:
         Variables:
-          ENVIRONMENT: !Ref Environment
+          ENVIRONMENT: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
@@ -790,7 +825,7 @@ Resources:
       Role: !GetAtt NotificationDispatchRole.Arn
       Environment:
         Variables:
-          ENVIRONMENT: !Ref Environment
+          ENVIRONMENT: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername
@@ -804,7 +839,7 @@ Resources:
           GOOGLE_WEB_CLIENT_ID: !Ref GoogleWebClientId
           GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
           GOOGLE_REDIRECT_URI: !Ref GoogleRedirectUri
-          NOTIFICATION_SEND_ENABLED: "true"
+          NOTIFICATION_SEND_ENABLED: !If [NotificationDeliveryActive, "true", "false"]
           NOTIFICATION_KMS_KEY_ARN: !Ref NotificationKmsKeyArn
           NOTIFICATION_HMAC_SECRET_ARN: !Ref NotificationHmacSecretArn
           NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN: !Ref NotificationPreviousHmacSecretArn
@@ -843,6 +878,7 @@ Resources:
     Condition: NotificationSendEnabled
     Properties:
       Name: !Sub "yappplus-${Environment}-notification-dispatch"
+      State: !If [NotificationDeliveryActive, ENABLED, DISABLED]
       FlexibleTimeWindow:
         Mode: "OFF"
       ScheduleExpression: "rate(1 minute)"
@@ -864,7 +900,7 @@ Resources:
       MetricName: NotificationOverdue
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Maximum
       Period: 300
       EvaluationPeriods: 2
@@ -898,7 +934,7 @@ Resources:
       MetricName: NotificationFinalFailures
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -915,7 +951,7 @@ Resources:
       MetricName: NotificationSafetyBlocked
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -932,7 +968,7 @@ Resources:
       MetricName: PostPushOverdue
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Maximum
       Period: 300
       EvaluationPeriods: 2
@@ -949,7 +985,7 @@ Resources:
       MetricName: PostPushFinalFailures
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -966,7 +1002,7 @@ Resources:
       MetricName: PostPushSafetyBlocked
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -983,7 +1019,7 @@ Resources:
       MetricName: PostPushDispatchErrors
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -999,7 +1035,7 @@ Resources:
       MetricName: PostImageDeletionOverdue
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Maximum
       Period: 3600
       EvaluationPeriods: 1
@@ -1015,7 +1051,7 @@ Resources:
       MetricName: PostImageDeletionFailed
       Dimensions:
         - Name: Environment
-          Value: !Ref Environment
+          Value: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
       Statistic: Maximum
       Period: 3600
       EvaluationPeriods: 1
@@ -1028,7 +1064,7 @@ Resources:
     Condition: AppleWorkerEnabled
     Properties:
       LogGroupName: !Sub "/aws/lambda/yappplus-${Environment}-apple-revoke"
-      RetentionInDays: !If [IsProd, 30, 7]
+      RetentionInDays: !If [KeepExtendedLogRetention, 30, 7]
 
   AppleRevokeRole:
     Type: AWS::IAM::Role
@@ -1076,7 +1112,7 @@ Resources:
       Role: !GetAtt AppleRevokeRole.Arn
       Environment:
         Variables:
-          ENVIRONMENT: !Ref Environment
+          ENVIRONMENT: !If [HasDeploymentEnvironment, !Ref DeploymentEnvironment, !Ref Environment]
           SPRING_PROFILES_ACTIVE: db,lambda
           SPRING_DATASOURCE_URL: !Ref DatabaseJdbcUrl
           SPRING_DATASOURCE_USERNAME: !Ref DatabaseUsername

@@ -59,6 +59,41 @@ The publisher role trusts only the explicit `dev` and `main` ref subjects. The
 deployment roles trust only their matching GitHub environment subjects. Do not
 replace these conditions with branch wildcards.
 
+After the `main` workflow publishes and verifies the ZIP, its run summary
+records the release commit, S3 object key and exact version, hex SHA-256 digest,
+and base64 Lambda code digest. Use this record when reviewing a release
+candidate. Resolve the bucket through the deployment configuration. In the S3
+console, select the object version from the run summary and download it. Verify
+the downloaded bytes against the summary from the successful run for the
+approved `main` commit before applying a release:
+
+```sh
+python3 scripts/aws/verify_release_artifact.py <downloaded-zip> \
+  --commit <commit> --object-key <object-key> --object-version <s3-version> \
+  --sha256 <hex-sha256> --lambda-code-sha256 <base64-sha256>
+```
+
+Use the same version as `ArtifactObjectVersion` in the change set. The local
+command checks the downloaded bytes and release record. The operator selects
+and confirms the version in S3 and CloudFormation.
+
+The repository variable `PRODUCTION_DEPLOYMENT_MODE` controls the legacy
+production jobs. An unset value or `legacy` retains the current workflow.
+Set it to `operator` only at the approved handoff, after the operator path
+has passed verification. In operator mode the production preflight, Flyway,
+and stack deployment jobs are skipped. Builds and artifact publication
+continue. Also revoke the legacy runner's AWS and DB write access at handoff
+so earlier workflow revisions cannot apply changes.
+
+In operator mode, pushes to `dev` run Flyway and deploy through the GitHub
+`development` environment. Restrict that environment to the `dev` branch and
+provide its own database secrets and the deployment and execution role ARNs.
+The migration rejects credentials for the live database. The deployment
+retains the current development stack parameters apart from the verified
+artifact and revision. It only executes change sets without resource deletions
+or replacements other than the retained API version. Main publishes a release
+artifact for the operating deployment role.
+
 ## Database gate
 
 Every deployment runs a branch-specific Flyway job before the application stack
@@ -175,6 +210,12 @@ workflow artifacts, or logs.
 
 ## Browser CORS and deferred external authentication
 
+For a deployment with private API documentation, run the browser CORS smoke
+check with `API_DOCS_VISIBILITY=private`. It checks that the unauthenticated
+application returns its expected authentication status and that Swagger UI and
+OpenAPI are inaccessible, then runs the usual API and image bucket preflights.
+The default mode continues to verify publicly accessible Swagger assets.
+
 Set `CORS_ALLOWED_ORIGINS` as a GitHub Environment variable in both `dev` and
 `prod`. The deployment job reads it in its validation step, verifies the exact
 environment-specific CSV below, and exports it through `GITHUB_ENV` for the
@@ -188,6 +229,53 @@ rule.
 | `prod` | `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
 
 Origins omit the trailing slash and do not allow wildcard or preview domains.
+
+The AWS template accepts the switched development configuration when the
+physical `Environment` is `prod` and the runtime `DeploymentEnvironment` is
+`dev`. For that pair, the API and image bucket use these exact origins:
+
+- `https://yapp-plus-admin-dev.yappplus-official.workers.dev`
+- `https://yapp-plus-web-dev.yappplus-official.workers.dev`
+
+The same configuration requires `AppleIosClientId=org.yapp.yappplus.dev`.
+Preserve the currently configured Google OAuth client and confirm that its
+registered callback matches the development API. Confirm that the development
+mobile build uses the configured client ID as the Google token audience.
+The existing workflows omit `DeploymentEnvironment` and continue to use
+their existing settings. Before enabling the switched configuration, verify
+the target stack and DB, IAM policies, external credentials, and a
+CloudFormation change set that preserves the physical resources.
+
+Run `python3 scripts/aws/validate_switched_dev_deploy.py` before preparing the
+switched development change set. Supply these inputs through the operator's
+environment.
+
+| Input | Expected value or use |
+| --- | --- |
+| `AWS_REGION`, `STACK_NAME` | `ap-northeast-2`, `yappplus-prod` |
+| `PHYSICAL_ENVIRONMENT`, `DEPLOYMENT_ENVIRONMENT` | `prod`, `dev`. Map to `Environment`, `DeploymentEnvironment`. |
+| `CORS_ALLOWED_ORIGINS`, `WEB_APP_ORIGIN` | Exact admin-then-web Workers CSV and the web Worker origin. Map to `CorsAllowedOrigins`, `WebAppOrigin`. |
+| `APPLE_IOS_CLIENT_ID` | `org.yapp.yappplus.dev`. Map to `AppleIosClientId`. |
+| `DEV_GOOGLE_WEB_CLIENT_ID`, `DEV_GOOGLE_WEB_CLIENT_SECRET` | Existing client credentials configured for the development API. Map to `GoogleWebClientId`, `GoogleWebClientSecret`. |
+| `LIVE_GOOGLE_WEB_CLIENT_ID` | Existing live client ID. |
+| `DEV_API_ORIGIN`, `LIVE_API_ORIGIN` | Distinct HTTPS API origins verified against the two stack outputs. |
+| `DEV_DB_PROJECT_REF`, `LIVE_DB_PROJECT_REF` | Distinct Supabase project references verified against the two target databases. |
+| `DB_JDBC_URL`, `DB_USERNAME` | Development transaction pooler at port 6543 and the login qualified with the development project reference. |
+| `GOOGLE_REDIRECT_URI` | The development API origin plus `/api/auth/oidc/google/callback`. Map to `GoogleRedirectUri`. |
+| `NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS` | Defaults to `false`. If supplied, map to `NotificationDevAllowAllRecipients`. |
+
+Use the validated values in the change set and retain the configured Google client
+and secret together. The script checks local input consistency and does not
+connect to AWS, the database, or Google. Confirm actual target, credential
+pairing, and OAuth registration separately.
+
+The switched development stack permits notification sends only to an explicit
+allowlist. Set `PauseNotificationDispatch=true` to pause delivery and the
+schedule while retaining the queue, logs, and worker resources. The switch
+keeps the existing 30-day log retention on the physical prod stack. When the current live stack adopts the production runtime role, the
+template keeps its existing Firebase project. Confirm the project actually
+used by the released app and verify a test delivery before enabling sending.
+
 The workflow checks and CloudFormation parameter constraint use the same exact
 CSV values; adding origins requires updating those guards as well as the Environment
 variable. Environment edits take effect in API/S3 CORS only after a deployment
@@ -205,20 +293,23 @@ preflight, and a rejected API/S3 preflight. The CORS value is also included in
 the published Lambda version description so a configuration-only change creates
 a new immutable version before the `live` alias moves.
 
-OIDC is enabled in the Lambda environment. The deploy jobs require one shared
-repository variable `GOOGLE_WEB_CLIENT_ID`, one shared repository secret
-`GOOGLE_WEB_CLIENT_SECRET`, and an environment variable `GOOGLE_REDIRECT_URI`
-and `WEB_APP_ORIGIN` in each of the `dev` and `prod` GitHub environments. The
-web app origin is the absolute browser origin used after the OAuth callback;
-it must have no path or trailing slash. Register both exact HTTPS
-redirect URIs on the same Google Web OAuth client. The Google secret is only
-used by the backend for the browser authorization code exchange; native apps
-receive the Web Client ID and their platform OAuth client ID, never the secret.
+OIDC is enabled in the Lambda environment. The legacy deployment jobs use the
+repository-scoped `GOOGLE_WEB_CLIENT_ID` variable and
+`GOOGLE_WEB_CLIENT_SECRET` secret as shared credentials. Use the configured
+Web Client ID as the audience in the development app. Set `GOOGLE_REDIRECT_URI`
+to the exact HTTPS development API callback registered for that client.
+
+`WEB_APP_ORIGIN` is the browser destination after the OAuth callback. It must
+have no path or trailing slash. The Google secret is used only by the backend
+for the browser authorization code exchange. Native apps receive the Web Client
+ID and their platform OAuth client ID.
 The Google Auth Platform audience must include test users while the app is in
 Testing; public login requires a published app with completed branding.
 Kakao/Apple credentials must still be supplied for their respective flows.
-Browser cookie behavior from localhost also depends on `SameSite`, `Secure`,
-and browser third-party-cookie policy.
+Verify browser login and session refresh from both Workers origins using the
+actual API routing. A passing preflight alone does not verify cross-site
+cookie delivery, which depends on `SameSite`, `Secure`, and browser
+third-party-cookie policy.
 
 ## Apple lifecycle preparation
 
