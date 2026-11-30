@@ -107,7 +107,15 @@ class ProductionPreflightTest(unittest.TestCase):
         migrate = workflow.split("  migrate-prod:\n", 1)[1].split("  deploy-dev:\n", 1)[0]
         deploy = workflow.split("  deploy-prod:\n", 1)[1]
         self.assertIn("name: prod", pre)
-        self.assertIn("if: github.ref == 'refs/heads/main'", pre)
+        legacy_condition = (
+            "if: github.ref == 'refs/heads/main' && "
+            "(vars.PRODUCTION_DEPLOYMENT_MODE == '' || vars.PRODUCTION_DEPLOYMENT_MODE == 'legacy')"
+        )
+        for job in (pre, migrate, deploy):
+            self.assertIn(legacy_condition, job)
+        build_and_publish = workflow.split("  migrate-dev:\n", 1)[0]
+        self.assertIn("if: github.ref == 'refs/heads/main' ||", build_and_publish)
+        self.assertNotIn("PRODUCTION_DEPLOYMENT_MODE", build_and_publish.split("  publish:\n", 1)[1])
         needs = migrate.split("    needs:\n", 1)[1].split("    runs-on:", 1)[0]
         self.assertIn("- preflight-prod", needs)
         self.assertNotIn("always()", migrate)

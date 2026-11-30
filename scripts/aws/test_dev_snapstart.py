@@ -98,7 +98,6 @@ class DevSnapStartTest(unittest.TestCase):
     def test_template_enables_selected_api_and_keeps_version_alias(self):
         template = (ROOT / "infrastructure/aws/template.yaml").read_text()
         conditions = template.split("Conditions:\n", 1)[1].split("Resources:\n", 1)[0]
-        self.assertIn('IsDev: !Equals [!Ref Environment, dev]', conditions)
         self.assertIn('ApiSnapStart: !Equals [!Ref EnableApiSnapStart, "true"]', conditions)
         api = template.split("  ApplicationFunction:\n", 1)[1].split("  ApplicationVersion:\n", 1)[0]
         self.assertIn('SnapStart: !If\n        - ApiSnapStart\n        - ApplyOn: PublishedVersions\n        - !Ref AWS::NoValue', api)

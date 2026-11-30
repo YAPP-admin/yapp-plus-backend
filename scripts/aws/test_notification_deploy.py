@@ -211,6 +211,34 @@ class NotificationDeploymentTest(unittest.TestCase):
         self.assertIn("NotificationDevRecipientGate:", template)
         self.assertIn("NotificationProdRecipientIsolation:", template)
 
+    def test_paused_delivery_keeps_queue_logs_and_schedule(self):
+        template = (HERE.parent.parent / "infrastructure/aws/template.yaml").read_text()
+        schedule = template.split("  NotificationDispatchSchedule:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("State: !If [NotificationDeliveryActive, ENABLED, DISABLED]", schedule)
+        self.assertEqual(template.count('NOTIFICATION_SEND_ENABLED: !If [NotificationDeliveryActive, "true", "false"]'), 2)
+        for name in ("NotificationDispatchDeadLetterQueue", "NotificationDispatchLogGroup", "NotificationDispatchSchedule"):
+            section = template.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("Condition: NotificationSendEnabled", section)
+
+    def test_template_restricts_switched_notification_targets(self):
+        template = (HERE.parent.parent / "infrastructure/aws/template.yaml").read_text()
+        switched_dev = template.split("  SwitchedDevelopmentConfiguration:\n", 1)[1].split(
+            "  WorkersOriginsRequireSwitchedDevelopment:", 1
+        )[0]
+        self.assertIn('!Equals [!Ref NotificationDevAllowAllRecipients, "false"]', switched_dev)
+        production = template.split("  NotificationProdRecipientIsolation:\n", 1)[1].split("\nConditions:", 1)[0]
+        self.assertIn(
+            "- !Equals [!Ref Environment, dev]\n"
+            "            - !Equals [!Ref DeploymentEnvironment, prod]\n"
+            "            - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-dev]",
+            production,
+        )
+        self.assertIn(
+            "- !Equals [!Ref Environment, prod]\n"
+            "            - !Equals [!Ref NotificationExpectedFirebaseProjectId, yappplus-prod]",
+            production,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
