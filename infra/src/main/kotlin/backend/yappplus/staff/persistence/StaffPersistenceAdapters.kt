@@ -27,6 +27,16 @@ internal class PostgresStaffLoginAdapter(
         password: String,
         now: Instant,
     ): StaffLoginResult? {
+        val pgcryptoSchema = checkNotNull(
+            jdbcTemplate.query(
+                """
+                SELECT pg_catalog.quote_ident(n.nspname)
+                FROM pg_catalog.pg_extension e
+                JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'pgcrypto'
+                """.trimIndent(),
+            ) { resultSet, _ -> resultSet.getString(1) }.singleOrNull(),
+        ) { "The pgcrypto extension is required for Staff authentication." }
         val staff = jdbcTemplate.query(
             """
             WITH candidate AS MATERIALIZED (
@@ -36,7 +46,7 @@ internal class PostgresStaffLoginAdapter(
                 FOR UPDATE
             ), checked AS (
                 SELECT id, login_id, display_name,
-                       crypt(?, COALESCE(password_hash, gen_salt('bf', 12))) = COALESCE(password_hash, '') AS matched
+                       ${pgcryptoSchema}.crypt(?, COALESCE(password_hash, ${pgcryptoSchema}.gen_salt('bf', 12))) = COALESCE(password_hash, '') AS matched
                 FROM (
                     SELECT id, login_id, password_hash, display_name FROM candidate
                     UNION ALL
