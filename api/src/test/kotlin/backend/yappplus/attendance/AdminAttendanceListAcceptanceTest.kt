@@ -69,6 +69,8 @@ internal class AdminAttendanceListAcceptanceTest @Autowired constructor(
                     .andReturn().response.contentAsString)
                 val operation = docs.path("paths").path("/api/admin/generations/{generationId}/sessions/{sessionId}/attendance").path("get")
                 operation.path("responses").has("503") shouldBe true
+                docs.path("components").path("schemas").path("AdminAttendanceRow")
+                    .path("properties").path("attendanceRegistered").path("type").asText() shouldBe "boolean"
                 operation.path("parameters").map { it.path("name").asText() }.toSet() shouldBe
                     setOf("generationId", "sessionId", "cursor", "size")
             }
