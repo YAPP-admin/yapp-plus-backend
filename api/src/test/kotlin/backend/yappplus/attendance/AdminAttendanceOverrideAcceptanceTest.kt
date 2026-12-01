@@ -138,6 +138,40 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
             }
         }
     }
+    given("출석 마감 뒤에 가입한 PLAYER의 출결 행이 없으면") {
+        then("명단에서 미등록으로 조회하고 첫 저장부터 해당 세션만 확정 점수에 포함한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("DELETE FROM attendance_records WHERE id=?", f.record)
+                jdbc.update("""UPDATE memberships SET joined_at=statement_timestamp(), status_changed_at=statement_timestamp()
+                    WHERE id=?""", f.membership)
+                val joinedAt = jdbc.queryForObject("SELECT joined_at FROM memberships WHERE id=?", Timestamp::class.java, f.membership)
+                val auth = "Bearer ${f.token}"
+                fun save(statuses: String) = mvc.perform(patch(f.path).header("Authorization", auth)
+                    .contentType("application/json").content("""{"statuses":$statuses}"""))
+
+                mvc.perform(get(f.listPath).header("Authorization", auth))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].attendanceRegistered").value(false))
+                    .andExpect(jsonPath("$.items[0].status").value("UNDECIDED"))
+                f.assertSummaries(mvc, 100)
+                save("[]").andExpect(status().isConflict)
+                save("""["ABSENT"]""").andExpect(status().isOk)
+                mvc.perform(get(f.listPath).header("Authorization", auth))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].attendanceRegistered").value(true))
+                    .andExpect(jsonPath("$.items[0].scoreDelta").value(-12))
+                f.assertSummaries(mvc, 88)
+                save("[]").andExpect(status().isConflict)
+                save("""["PRESENT"]""").andExpect(status().isOk)
+                f.assertSummaries(mvc, 100)
+                jdbc.queryForObject("SELECT joined_at FROM memberships WHERE id=?", Timestamp::class.java, f.membership) shouldBe joinedAt
+                jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=? AND membership_id=? AND retroactively_registered", Int::class.java, f.session, f.membership) shouldBe 1
+                jdbc.queryForObject("""SELECT count(*) FROM attendance_record_histories h JOIN attendance_records a
+                    ON h.attendance_record_id=a.id WHERE a.session_id=? AND a.membership_id=?""",
+                    Int::class.java, f.session, f.membership) shouldBe 2
+            }
+        }
+    }
     given("마감 후 출결 정정에서 확정 점수 저장이 실패하면") {
         then("출결 상태와 확정 점수 및 정정 이력을 롤백한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
@@ -346,8 +380,8 @@ private class ManualAttendanceHttpFixture(private val jdbc: JdbcTemplate, staffA
         jdbc.update("DELETE FROM team_attendance_photo_members WHERE photo_id IN (SELECT id FROM team_attendance_photos WHERE session_id=?)", session)
         jdbc.update("DELETE FROM team_attendance_photos WHERE session_id=?", session)
         jdbc.update("DELETE FROM team_attendance_photo_uploads WHERE session_id=?", session)
-        jdbc.update("DELETE FROM attendance_record_histories WHERE attendance_record_id=?", record)
-        jdbc.update("DELETE FROM attendance_records WHERE id=?", record)
+        jdbc.update("DELETE FROM attendance_record_histories WHERE attendance_record_id IN (SELECT id FROM attendance_records WHERE session_id=?)", session)
+        jdbc.update("DELETE FROM attendance_records WHERE session_id=?", session)
         jdbc.update("DELETE FROM attendance_report_submissions WHERE session_id=?", session)
         jdbc.update("DELETE FROM sessions WHERE id=?", session)
         jdbc.update("DELETE FROM memberships WHERE id=?", membership)
