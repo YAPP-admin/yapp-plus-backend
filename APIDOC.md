@@ -552,7 +552,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 ## 백오피스 공지 관리
 
-공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
 
 ### 이미지 업로드 URL
 

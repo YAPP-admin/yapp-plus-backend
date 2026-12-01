@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.post.AssignmentAudience
 import backend.yappplus.post.AudienceGroup
 import backend.yappplus.post.GroupAudience
 import backend.yappplus.post.Post
@@ -9,6 +10,7 @@ import backend.yappplus.post.application.PersistAdminPostCommand
 import backend.yappplus.post.application.PostIdempotencyConflictException
 import backend.yappplus.post.application.UserPostAccessPort
 import backend.yappplus.user.GenerationId
+import backend.yappplus.user.Position
 import backend.yappplus.staff.StaffId
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.extensions.ApplyExtension
@@ -21,6 +23,7 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Import
+import org.springframework.core.io.ClassPathResource
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -38,6 +41,48 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
     private val userPostPort: UserPostAccessPort,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
+    given("일반 공지의 기수에 앱 STAFF가 소속된 경우") {
+        then("신규 공지와 기존 PLAYER 공지에 해당 기수 운영진만 수신자로 포함한다") {
+            val generationId = insertPostGeneration(jdbc, 461, LocalDate.of(2088, 1, 1))
+            val otherGenerationId = insertPostGeneration(jdbc, 462, LocalDate.of(2089, 1, 1))
+            val actorId = insertPostStaff(jdbc, "app-staff-post-actor")
+            val staffId = insertPostUser(jdbc, "+821046100001", "app-staff-post-reader")
+            val otherStaffId = insertPostUser(jdbc, "+821046100002", "other-app-staff-post-reader")
+            listOf(staffId to generationId, otherStaffId to otherGenerationId).forEach { (userId, generation) ->
+                approveMember(jdbc, userId, actorId)
+                jdbc.update(
+                    "INSERT INTO memberships (user_id, generation_id, joined_as, status, position, joined_at, status_changed_at) VALUES (?, ?, 'STAFF', 'STAFF', 'PM', now(), now())",
+                    userId, generation,
+                )
+            }
+            val now = Instant.now()
+            val audience = GroupAudience(AudienceGroup.PLAYER)
+            val post = Post(
+                generationId = GenerationId(generationId), authorStaffId = StaffId(actorId),
+                categoryCode = PostCategoryCode.SESSION, audience = audience, title = "운영진 열람 공지",
+                contentMarkdown = "본문", createdAt = now, publishedAt = now,
+            )
+            val newId = port.create(PersistAdminPostCommand(post, "idem-app-staff", "b".repeat(64)))
+            val oldId = jdbc.queryForObject(
+                """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind, audience_group,
+                   title, content_markdown, published_at) VALUES (?, ?, 'OPERATION', 'GROUP', 'PLAYER', '기존 공지', '본문', now())
+                   RETURNING id""", Long::class.java, generationId, actorId,
+            )!!
+            userPostPort.canRead(staffId, oldId) shouldBe false
+            val migration = ClassPathResource(
+                "db/migration/V53__include_app_staff_in_existing_player_posts.sql",
+            ).inputStream.bufferedReader().use { it.readText() }
+            repeat(2) { jdbc.execute(migration) }
+
+            listOf(newId, oldId).forEach { id ->
+                userPostPort.canRead(staffId, id) shouldBe true
+                userPostPort.canRead(otherStaffId, id) shouldBe false
+                port.findPostDetail(generationId, id)?.recipientCount shouldBe 1
+            }
+            port.findEligibleRecipients(generationId, AssignmentAudience(setOf(Position.PM))) shouldBe emptyList()
+        }
+    }
+
     given("승인된 PLAYER가 있는 기수") {
         val generationId = insertPostGeneration(jdbc, 401)
         val actorId = insertPostStaff(jdbc, "post-actor")
@@ -282,9 +327,9 @@ internal class AdminPostPersistenceTestApplication {
     fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
 }
 
-private fun insertPostGeneration(jdbc: JdbcTemplate, number: Int): Long = jdbc.queryForObject(
+private fun insertPostGeneration(jdbc: JdbcTemplate, number: Int, start: LocalDate = LocalDate.of(2026, 1, 1)): Long = jdbc.queryForObject(
     "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (?, ?, ?, ?) RETURNING id",
-    Long::class.java, number, "${number}기", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 6, 30),
+    Long::class.java, number, "${number}기", start, start.plusMonths(6).minusDays(1),
 )!!
 
 private fun insertPostUser(jdbc: JdbcTemplate, phone: String, subject: String): Long = jdbc.queryForObject(
