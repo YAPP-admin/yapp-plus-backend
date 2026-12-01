@@ -111,7 +111,7 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
             }
             is GroupAudience -> when (audience.target) {
                 AudienceGroup.PLAYER -> """SELECT DISTINCT m.user_id FROM memberships m JOIN members member ON member.user_id = m.user_id
-                    WHERE member.review_status = 'APPROVED' AND m.generation_id = ? AND m.status = 'PLAYER'""".trimIndent() to listOf(generationId)
+                    WHERE member.review_status = 'APPROVED' AND m.generation_id = ? AND m.status IN ('PLAYER', 'STAFF')""".trimIndent() to listOf(generationId)
                 AudienceGroup.COMPLETED_MEMBER -> """SELECT DISTINCT m.user_id FROM memberships m JOIN members member ON member.user_id = m.user_id
                     WHERE member.review_status = 'APPROVED' AND (m.status = 'COMPLETED_MEMBER' OR EXISTS (
                       SELECT 1 FROM membership_status_histories h WHERE h.membership_id = m.id AND h.changed_status = 'COMPLETED_MEMBER'))""".trimIndent() to emptyList()
