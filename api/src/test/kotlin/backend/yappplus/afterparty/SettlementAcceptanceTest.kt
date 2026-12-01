@@ -43,7 +43,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
 ):BehaviorSpec({
     val mapper=JsonMapper.builder().build();val seq=AtomicInteger(82000)
     fun json(raw:String):JsonNode=mapper.readTree(raw)
-    fun fixture():HttpSettlementFixture{
+    fun fixture(count: Int = 4):HttpSettlementFixture{
         clock.time.set(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
         val n=seq.incrementAndGet();val date=LocalDate.of(3000,1,1).plusDays((n-82000L)*2)
         val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산HTTP기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
@@ -51,7 +51,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))",login)
         val staffToken=json(mvc.perform(post("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON).content("""{"loginId":"$login","password":"test-password"}"""))
             .andExpect(status().isOk).andReturn().response.contentAsString)["accessToken"].asText()
-        val people=(1..4).map{index->val x=seq.incrementAndGet();val user=users.create("정산HTTP회원$index","+8210${x}000",OidcIdentity(OidcProvider.GOOGLE,"settlement-http-$x",null))
+        val people=(1..count).map{index->val x=seq.incrementAndGet();val user=users.create("정산HTTP회원$index","+8210${x}000",OidcIdentity(OidcProvider.GOOGLE,"settlement-http-$x",null))
             jdbc.update("UPDATE members SET review_status='APPROVED',review_source='AUTOMATIC',role='PLAYER',reviewed_at=now() WHERE user_id=?",user.id)
             val member=jdbc.queryForObject("SELECT id FROM members WHERE user_id=?",Long::class.java,user.id)!!
             jdbc.update("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at) VALUES (?,?,?,'PLAYER','PLAYER','SERVER',now(),now())",user.id,member,generation)
@@ -70,6 +70,15 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isCreated).andExpect(header().exists("Location"))
         .andReturn().response.contentAsString)
     given("실제정산HTTP와가짜금융암호화·S3"){
+        then("커서 없이 정산 후보를 조회하면 본인을 제외한 20명 초과 후보를 ID순으로 전부 반환한다") {
+            val f = fixture(count = 24)
+            val result = json(mvc.perform(get("${f.base}/settlement-participants")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people.first().second}"))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            result["items"].map { it["recipientId"].asLong() } shouldBe f.recipients.drop(1).sorted()
+            result["nextCursor"].isNull shouldBe true
+        }
+
         then("독립금액저장·본인목록·계좌조회·정산자권한·본인납부를구분한다"){
             val f=fixture();val created=create(f);val id=created["settlementId"].asLong();val path="${f.base}/settlements/$id"
             created["totalAmount"].asLong() shouldBe 1L

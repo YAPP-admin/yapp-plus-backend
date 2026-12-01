@@ -1,7 +1,6 @@
 package backend.yappplus.attendance.persistence
 
 import backend.yappplus.attendance.StaffAttendanceSelection
-import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.*
 import backend.yappplus.staff.StaffId
@@ -88,6 +87,16 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 photos.list(GenerationId(generation), session).single().members.map { it.selected } shouldBe listOf(true, false)
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.first()) shouldBe "PRESENT"
                 jdbc.queryForObject("SELECT presence_status FROM attendance_records WHERE session_id = ? AND membership_id = ?", String::class.java, session, members.last()) shouldBe "ABSENT"
+                val movedTeam = jdbc.queryForObject(
+                    "INSERT INTO teams(generation_id,name) VALUES (?,'이동 팀') RETURNING id",
+                    Long::class.java, generation,
+                )!!
+                jdbc.update("UPDATE memberships SET team_id = ? WHERE id = ?", movedTeam, members.last())
+                shouldThrow<TeamPhotoUnavailableException> {
+                    photos.reserve(presign.copy(userId = UserId(users.last())), "attendance/team/${UUID.randomUUID()}",
+                        Instant.now().plusSeconds(900))
+                }
+                jdbc.update("UPDATE memberships SET team_id = ? WHERE id = ?", team, members.last())
                 val staffGeneration = GenerationId(generation)
                 val attending = MembershipId(members.first())
                 attendance.list(staffGeneration, session, null, 20).items.first().let {
@@ -106,12 +115,10 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe 0
                 jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.last()) shouldBe -20
                 val historyCount = jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first())
-                shouldThrow<ClosedAttendanceCorrectionException> {
-                    attendance.overrideStatus(GenerationId(generation), session, MembershipId(members.first()),
-                        setOf(StaffAttendanceSelection.PRESENT), "도착 시각 정정", staff)
-                }
-                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe 0
-                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first()) shouldBe historyCount
+                attendance.overrideStatus(GenerationId(generation), session, MembershipId(members.first()),
+                    setOf(StaffAttendanceSelection.ABSENT), "운영진 확인", staff)
+                jdbc.queryForObject("SELECT score_delta FROM attendance_records WHERE session_id = ? AND membership_id = ?", Int::class.java, session, members.first()) shouldBe -12
+                jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_histories WHERE attendance_record_id = (SELECT id FROM attendance_records WHERE session_id = ? AND membership_id = ?)", Long::class.java, session, members.first()) shouldBe requireNotNull(historyCount) + 1
                 jdbc.update("UPDATE team_attendance_photos SET uploaded_at = clock_timestamp() - INTERVAL '7 months' WHERE id = ?", pending.photoId)
                 photos.cleanupCandidates(Instant.now(), 10).map { it.imageKey } shouldBe listOf(key)
                 photos.countOverdue(Instant.now()) shouldBe 1L

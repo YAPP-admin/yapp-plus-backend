@@ -218,7 +218,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 `GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance`는 Staff Bearer 인증을 요구한다. 선택 query `size`는 양수이며 기본 20이다. 선택 query `cursor`는 이전 응답의 `nextCursor`를 사용하며 해당 membershipId보다 큰 회원부터 조회한다. body와 cookie는 없다.
 
-`200` 응답은 `{ "items": [...], "nextCursor": null|number }`다. `items`의 각 항목은 `membershipId`, `userName`, nullable `position`, nullable `latestReportType`, nullable `latestReportReason`, nullable `checkedInAt`, nullable `earlyLeaveAt`, `status`, nullable `scoreDelta`, `badgeVerified`, nullable `badgeVerifiedAt`을 포함한다. 시각은 ISO-8601 UTC다. 지정 기수의 현재 PLAYER를 membershipId 오름차순으로 반환하며 출석 행이 없으면 실제 membershipId와 `UNDECIDED`, null 점수를 반환한다. 보고는 최신 제출 시각과 ID 순으로 선택하고 레거시 지각 종류는 `LATE`로 표시한다. 마감 전에는 예상 점수, 마감 후에는 저장된 확정 점수를 반환한다. 마감 행의 저장 점수가 없으면 기존 예상 점수 계산을 적용한다. 세션 상태·회원 목록·계산용 사전 보고는 같은 읽기 스냅샷에서 조회한다.
+`200` 응답은 `{ "items": [...], "nextCursor": null|number }`다. `items`의 각 항목은 `membershipId`, `userName`, nullable `position`, nullable `latestReportType`, nullable `latestReportReason`, nullable `checkedInAt`, nullable `earlyLeaveAt`, `status`, nullable `scoreDelta`, `badgeVerified`, nullable `badgeVerifiedAt`을 포함한다. 시각은 ISO-8601 UTC다. 지정 기수의 현재 PLAYER를 membershipId 오름차순으로 반환하며 출석 행이 없으면 실제 membershipId와 `UNDECIDED`, null 점수를 반환한다. 보고는 최신 제출 시각과 ID 순으로 선택하고 레거시 지각 종류는 `LATE`로 표시한다. 마감 전에는 예상 점수, 마감 후에는 저장된 확정 점수를 반환한다. `attendanceRegistered`는 출결 행 존재 여부다. `false`이면 출결 미등록으로 표시할 수 있으며 누적 점수에는 포함되지 않는다. 세션 상태·회원 목록·계산용 사전 보고는 같은 읽기 스냅샷에서 조회한다.
 
 추가 페이지가 있으면 `nextCursor`는 마지막 반환 항목의 membershipId이며, 마지막 페이지와 빈 페이지에서는 null이다. 정상 응답에 추가 header는 없다. 잘못된 형식의 query/path 또는 양수가 아닌 size는 `400`, 유효하지 않은 Staff 인증은 `401 STAFF_AUTHENTICATION_FAILED`, 기수에 속한 유효한 세션이 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`, 저장소 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`로 응답한다. size 검증 오류의 코드는 `INVALID_ATTENDANCE_REQUEST`다.
 
@@ -311,11 +311,11 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 이 상세 GET의 오류는 미인증·앱 토큰·무효 Staff 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
 
-사건 기록과 출결 변경은 같은 트랜잭션에 저장한다. 운영진 출결 정정 `PATCH .../attendance/{membershipId}` 요청 예시는 `{ "statuses": ["LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR"], "reason": "선택 사유" }`다. `statuses`는 필수이고 전체 선택을 교체한다. 출석·일반 결석·무단 결석은 각각 단독 선택한다. 지각과 조퇴는 각 종류를 한 개씩 조합할 수 있다. 빈 배열은 운영진 정정을 제거하고 자동 판정 및 원본 인증 기록을 복원한다. 기존 단일 `status` 입력이나 시간 지정, 지원하지 않는 값, 중복, 다른 복수 조합은 `400 INVALID_ATTENDANCE_REQUEST`다. 성공은 `200` 빈 본문이며, 마감된 세션은 `409 ATTENDANCE_CORRECTION_CLOSED`다.
+사건 기록과 출결 변경은 같은 트랜잭션에 저장한다. 운영진 출결 정정 `PATCH .../attendance/{membershipId}` 요청 예시는 `{ "statuses": ["LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR"], "reason": "선택 사유" }`다. `statuses`는 필수이고 전체 선택을 교체한다. 출석·일반 결석·무단 결석은 각각 단독 선택한다. 지각과 조퇴는 각 종류를 한 개씩 조합할 수 있다. 빈 배열은 운영진 정정을 제거하고 자동 판정 및 원본 인증 기록을 복원한다. 기존 단일 `status` 입력이나 시간 지정, 지원하지 않는 값, 중복, 다른 복수 조합은 `400 INVALID_ATTENDANCE_REQUEST`다. 성공은 `200` 빈 본문이며, 마감된 세션도 정정 가능하다. 확정 출결이 없고 소급 등록 대상이 아니거나 소급 등록에 빈 선택을 보내면 `409 ATTENDANCE_CORRECTION_CLOSED`다.
 
 새 운영진 정정 점수는 선택값으로만 정한다. 사전 보고·원본 인증 시각·운영진 기록 시각은 이 점수를 바꾸지 않는다. `PRESENT` 0점, `ABSENT` -12점, `UNEXCUSED_ABSENT` -20점이다. `LATE_ONE_HOUR`·`EARLY_LEAVE_ONE_HOUR`는 -4점, `LATE_THREE_HOUR`·`EARLY_LEAVE_THREE_HOUR`는 -8점이다. 각각 앞에 `UNEXCUSED_`가 붙으면 1시간은 -10점, 3시간은 -14점이다. 지각 하나와 조퇴 하나를 조합하면 감점을 합산한다. 운영진 정정이 없을 때만 기존 자동 출결과 사전 보고 기준을 적용한다.
 
-기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 이후 모든 상태 정정을 차단하고 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
+기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 후 정정은 마감 시각을 유지하고 대상 회원의 확정 점수만 즉시 갱신한다. 마감 후 가입한 해당 기수의 현재 PLAYER에게 출결 행이 없으면 비어 있지 않은 선택으로 확정 출결을 소급 등록한다. 가입 시각을 유지하며 해당 세션의 확정 점수만 앱과 어드민 집계에 포함한다. 소급 등록에 빈 선택을 보내면 `409 ATTENDANCE_CORRECTION_CLOSED`를 반환한다. 빈 배열로 복원한 자동 상태가 미정이면 결석으로 확정한다. 기존 이력에는 변경 전 점수, 마감 후 정정 이력에는 변경 후 점수도 저장한다. 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
 
 운영진 `POST .../attendance/close`와 세션 종료 후 예약 마감은 같은 트랜잭션에서 출결 및 점수 스냅샷을 확정한다. TEAM은 종료 전 수동 마감에 `409 TEAM_ATTENDANCE_CLOSE_TOO_EARLY`를, 종료 후 PENDING 사진이 남으면 `409 TEAM_ATTENDANCE_PENDING`을 반환한다. 예약 작업은 미심사 사진이 남은 세션을 건너뛰며 마지막 사진을 승인 또는 반려하면 다음 주기에 마감한다. 운영진은 세션 종료 후에도 마감 전까지 심사할 수 있다. 마감 중 저장 실패 시 모두 롤백하여 다시 시도할 수 있다. 이미 마감된 세션 재요청은 기존 결과를 유지한다. 예약 작업은 1분 간격이며 도입 시점 이전에 이미 종료된 세션은 자동으로 소급 마감하지 않는다. 운영진은 그 세션을 수동 마감할 수 있다. 어드민 상세의 TEAM 사진 이력에서 `automaticPhotoDecision=true`는 과거 시스템 판정 기록이며 운영진 ID는 null이다.
 
@@ -344,7 +344,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 사유 생략·null·빈값·공백만·1자/31자 이상·비문자열, type 누락/비문자열/지원하지 않는 값, malformed JSON은 `400 INVALID_ATTENDANCE_REPORT`와 고정 `message: "출결 보고 요청이 올바르지 않습니다."`를 반환하며 요청 원문을 응답하지 않는다. 숫자·boolean을 문자열로 자동 변환하지 않는다. OpenAPI의 reason은 required/nonnullable이며 minLength=2, maxLength=30이다. 기존 401/403/404/409 및 접수·감점 정책은 유지된다.
 
 
-마감 후 가입한 소속은 마감 세션에 출결 행이 존재하더라도 개인 총점과 운영진 총점·통계에서 제외한다. 마감 후 출결 정정은 거절되며 새 행을 만들지 않는다. 중복 마감은 기존 확정 점수를 유지한다.
+마감 후 가입한 소속은 마감 세션에 출결 행이 존재하더라도 개인 총점과 운영진 총점·통계에서 제외한다. 마감 후 가입한 소속의 정정은 거절하며 마감 후 정정으로 새 출결 행을 만들지 않는다. 중복 마감은 기존 확정 점수를 유지한다.
 
 출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 두 사건은 합산한다. 자동 판정에서 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 새 지각·조퇴 보고는 세션 시작 전까지만 접수하며, 감점 인정에는 기존처럼 실제 도착·퇴장보다 앞선 같은 종류의 보고가 필요하다. 결석 보고도 시작 전까지 접수할 수 있지만 48시간 기한 이후 제출은 일반 결석 감점으로 인정하지 않는다. 기존 보고와 확정 점수를 소급 변경하지 않는다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다. 운영진이 PRESENT로 정정하면 과거 실제 시각은 감사용으로 보존하고 감점 0점·출석 1회만 반영한다. 운영진이 LATE 또는 EARLY_LEAVE로 정정한 실제 사건이 3시간을 초과하면 저장 상태를 유지하고 3시간 구간 `-8`/`-14`를 적용한다. 운영진 LATE와 보존된 조퇴 사건은 각각 감점·횟수에 반영한다. `LATE_ONE_HOUR`로 정정한 상태도 실제 도착이 3시간을 초과하면 상태는 유지하고 3시간 구간 점수를 쓴다.
 
@@ -412,12 +412,13 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
     "uploadedTime": "10:59",
     "submittedAt": "2026-11-23T02:00:00Z",
     "uploader": { "userId": 1, "name": "제출자" },
-    "selectedMemberCount": 4
+    "selectedMemberCount": 4,
+    "selectedMe": true
   }
 }
 ```
 
-해당 세션 기수의 현재 PLAYER이며 사진 제출 당시 전체 팀원 스냅샷에 포함된 사용자만 조회한다. 참석 미선택자도 허용하며 팀 이동 후에도 스냅샷 권한을 유지한다. 신규 합류자에게 과거 사진 권한을 부여하지 않는다. 팀별 최신 제출을 먼저 선정한 뒤 권한을 확인하므로, 최신 명단에 없으면 이전 사진으로 돌아가지 않는다. 여러 과거 팀의 사진에 권한이 있으면 그중 가장 최근 제출 한 건을 반환한다. `REPLACED`는 제외하며 `PENDING`, `APPROVED`, `REJECTED`는 조회 가능하다. UI는 `PENDING`일 때 확인 중 화면을 표시한다. 업로드 URL 발급·S3 PUT만으로는 사진이 제출된 것이 아니다.
+해당 세션 기수의 현재 PLAYER이며 사진 제출 당시 전체 팀원 스냅샷에 포함된 사용자만 조회한다. 참석 미선택자도 허용하며 팀 이동 후에도 스냅샷 권한을 유지한다. 신규 합류자에게 과거 사진 권한을 부여하지 않는다. 팀별 최신 제출을 먼저 선정한 뒤 권한을 확인하므로, 최신 명단에 없으면 이전 사진으로 돌아가지 않는다. 여러 과거 팀의 사진에 권한이 있으면 그중 가장 최근 제출 한 건을 반환한다. `REPLACED`는 제외하며 `PENDING`, `APPROVED`, `REJECTED`는 조회 가능하다. UI는 `PENDING`일 때 확인 중 화면을 표시한다. `photo.selectedMe`는 반환된 사진에 본인이 참석자로 선택됐는지를 나타내며, 반려 안내는 `REJECTED`이면서 `selectedMe=true`일 때 표시한다. 업로드 URL 발급·S3 PUT만으로는 사진이 제출된 것이 아니다.
 
 `rejectionReason`은 사진이 `REJECTED`이고 운영진이 반려 사유를 저장했을 때만 그 문자열이다. `PENDING`·`APPROVED`에서는 DB에 기존 사유가 남아 있어도 `null`이고, 사유를 저장하지 않은 기존 `REJECTED` 사진도 `null`이다. 사진 객체가 있으면 이 필드는 항상 존재한다. `uploadedAt`은 실제 S3 업로드 시각, `uploadedTime`은 이를 한국 시간 `HH:mm`으로 표시한 값이다. `submittedAt`은 최종 제출 시각으로 선택된 팀원의 공통 출석 시각이며 실제 업로드 시각과 다를 수 있다. `selectedMemberCount`는 제출 당시 선택 인원이고 현재 팀원 수가 아니다. `uploader.userId`와 `name`은 업로드 주체이며 탈퇴 비식별화된 이름은 null이다. 모든 예시 필드는 항상 존재하며 `imageUrl`·`imageUrlExpiresAt`은 nullable이다. 버전 고정 URL은 최대 5분이며 업로드 후 6개월을 넘지 않는다. 기한 경과·객체 삭제 후에는 메타데이터를 보존하고 두 URL 필드는 null이다. 기존 발급 URL은 만료까지 접근될 수 있으며 만료 후 재조회하여 새 URL을 받는다.
 
@@ -480,7 +481,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 }
 ```
 
-`attendanceStatus`는 현재 기수 자격 → 운영진의 최종 인정·결석·공결 상태 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 대기 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
+`attendanceStatus`는 현재 기수 자격 → 운영진의 최종 인정·결석·공결 상태 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 결과 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
 
 | 값 | 의미 |
 | --- | --- |
@@ -488,9 +489,11 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 | `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증 상태에서 출석 시간이 아니거나 출석이 마감된 경우 |
 | `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증·미마감 상태이며 REGULAR는 시작 20분 전부터, TEAM은 시작 정각부터 종료 직전까지 |
 | `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·공결은 제외하고 종료 후에도 유지 |
-| `PENDING_APPROVAL` | TEAM에서 본인이 참석자로 선택된 유효한 최종 제출 사진이 `PENDING`이고 개인 STAFF 정정이 없음. 시간창보다 우선하며 종료 후에도 유지 |
+| `PENDING_APPROVAL` | TEAM의 유효한 최신 사진이 검토 중인 제출 당시 팀원. 참석 선택 여부와 관계없이 종료 후에도 유지 |
+| `ABSENT` | TEAM 승인 사진의 제출 당시 팀원이지만 참석 미선택. 운영진 문의 안내 |
+| `REJECTED` | TEAM 최신 반려 사진에서 참석 선택. 상세 조회로 반려 사유 확인 |
 
-TEAM 사진 제출·선택만으로 `CHECKED_IN`이 되지 않으며, 운영진 승인 등으로 현재 체크인 기록이 생성된 뒤 반영된다. STAFF 정정의 현재 최종 상태를 따르며, 출석 계열 인정은 실제 시각 없이도 완료다. 과거 감사 이력만으로 완료를 복원하지 않는다. 자동 지각·결석 판정이어도 인증 시각이 남아 있으면 `CHECKED_IN`이다. 현재 PLAYER가 아니면 인증 이력보다 `NOT_ELIGIBLE`이 우선한다. 사진의 `PENDING`은 사진 한 건의 심사 상태이고 `PENDING_APPROVAL`은 선택된 사용자별 UI 상태다. 업로드 URL 발급·S3 업로드만 완료한 경우나 미선택자, 거절·교체·삭제된 사진은 대기 근거가 아니다. 제출 당시 회원 명단을 기준으로 하며, 현재 팀 이동으로 아직 심사 중인 제출 명단을 무효화하지 않는다. 승인으로 현재 체크인이 생성되면 `CHECKED_IN`으로 전환한다. `REGULAR`에서는 공통 enum에 값이 있어도 `PENDING_APPROVAL`을 반환하지 않는다. 개인 STAFF 정정과 현재 체크인은 대기보다 우선한다. OpenAPI로 코드를 생성하는 클라이언트는 enum에 `CHECKED_IN`과 `PENDING_APPROVAL`을 반영해야 한다.
+TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원으로 포함된 가장 최근 사진으로 판단한다. 승인 사진 미선택으로 결석 처리된 팀원은 `ABSENT`이며 팀 이동 후 다른 사진으로 자동 정정되지 않는다, `REJECTED` 사진의 선택자는 `REJECTED`이며 종료 후에도 유지한다. 반려 사진의 미선택자는 기존 시간창에 따라 `AVAILABLE` 또는 `NOT_OPEN`을 받는다. 제출 후 새로 합류한 팀원에게 과거 사진의 개인 상태를 적용하지 않는다. 승인으로 체크인이 반영되면 `CHECKED_IN`이다. 개인 수동 정정과 현재 체크인이 사진 상태보다 우선한다. `session.canSubmitTeamPhoto`는 항상 boolean이며 TEAM의 현재 팀 소속 PLAYER가 진행 시간 내, 출석 미마감, 팀 승인 사진 없음 조건을 충족하면 true다. 승인 사진의 미선택자와 REGULAR는 false다.
 
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
@@ -1654,7 +1657,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
-| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. `cursor` 선택, 20건·후보 ID 오름차순 |
+| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. 후보 ID 오름차순. `cursor` 생략 시 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 해당 ID 이후 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
 | GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |

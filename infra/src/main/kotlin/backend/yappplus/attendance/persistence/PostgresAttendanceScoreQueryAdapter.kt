@@ -67,7 +67,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             FROM memberships m JOIN sessions s ON s.generation_id = m.generation_id
             LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = m.id
             WHERE m.id IN ($placeholders) AND s.generation_id = ? AND s.deleted_at IS NULL AND s.attendance_closed_at IS NOT NULL
-              AND m.joined_at <= s.attendance_closed_at
+              AND (m.joined_at <= s.attendance_closed_at OR ar.retroactively_registered)
             ORDER BY m.id, s.id
             """.trimIndent(),
             { rs, _ ->
@@ -155,7 +155,7 @@ internal class PostgresAttendanceScoreQueryAdapter(private val jdbc: JdbcTemplat
             FROM sessions s
             LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = ?
             WHERE s.generation_id = ? AND s.deleted_at IS NULL AND s.attendance_closed_at IS NOT NULL
-              AND s.attendance_closed_at >= ?
+              AND (s.attendance_closed_at >= ? OR ar.retroactively_registered)
             ORDER BY s.id
             """.trimIndent(),
             { rs, _ ->

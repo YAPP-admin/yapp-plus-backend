@@ -220,9 +220,10 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             jdbcTemplate.update("INSERT INTO staff_sessions(session_id, staff_id, access_token_hash, created_at) VALUES (?, ?, ?, ?)",
                 UUID.randomUUID(), actor, sha256ForTest("pending-staff-token"), Timestamp.from(FIXED_NOW))
         }
-        fun expectState(expected: String, token: String = "player-access-token") {
+        fun expectState(expected: String, token: String = "player-access-token", canSubmit: Boolean? = null) {
             mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value(expected))
+                .also { if (canSubmit != null) it.andExpect(jsonPath("$.session.canSubmitTeamPhoto").value(canSubmit)) }
         }
         fun decide(photo: Long, decision: String) {
             mockMvc.perform(post("/api/admin/generations/$currentGenerationId/sessions/$currentSessionId/team-attendance-photos/$photo/decision")
@@ -242,7 +243,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             }
         }
 
-        then("PENDING 사진의 선택자만 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
+        then("PENDING 사진의 제출 당시 팀원은 모두 확인 중이고 REGULAR은 해당 상태가 나오지 않는다") {
             rollback {
                 submittedPhoto()
                 mockMvc.perform(get("/api/sessions/current-week")
@@ -251,7 +252,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.session.type").value("TEAM"))
                     .andExpect(jsonPath("$.session.endTime").value("18:00:00"))
                 expectState("PENDING_APPROVAL")
-                expectState("AVAILABLE", "pending-other-token")
+                expectState("PENDING_APPROVAL", "pending-other-token", canSubmit = true)
                 jdbcTemplate.update("UPDATE sessions SET session_type = 'REGULAR', location_name = '테스트 장소' WHERE id = ?", currentSessionId)
                 expectState("AVAILABLE")
             }
@@ -264,7 +265,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                 expectState("PENDING_APPROVAL")
                 decide(photo, "APPROVED")
                 expectState("CHECKED_IN")
-                expectState("AVAILABLE", "pending-other-token")
+                expectState("ABSENT", "pending-other-token", canSubmit = false)
             }
         }
 
@@ -273,7 +274,12 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                 val photo = submittedPhoto()
                 staff()
                 decide(photo, "REJECTED")
-                expectState("AVAILABLE")
+                expectState("REJECTED", canSubmit = true)
+                expectState("AVAILABLE", "pending-other-token", canSubmit = true)
+                jdbcTemplate.update("UPDATE sessions SET ends_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), currentSessionId)
+                expectState("REJECTED", canSubmit = false)
+                expectState("NOT_OPEN", "pending-other-token", canSubmit = false)
+                jdbcTemplate.update("UPDATE sessions SET ends_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW.plusSeconds(3600)), currentSessionId)
                 jdbcTemplate.update("UPDATE team_attendance_photos SET status = 'REPLACED' WHERE id = ?", photo)
                 expectState("AVAILABLE")
                 jdbcTemplate.update("UPDATE team_attendance_photos SET status = 'PENDING', deleted_at = ? WHERE id = ?", Timestamp.from(FIXED_NOW), photo)

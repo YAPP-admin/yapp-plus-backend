@@ -154,15 +154,15 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
                     INSERT INTO memberships(user_id, generation_id, joined_as, status, joined_at, status_changed_at)
                     VALUES (?, ?, 'PLAYER', 'PLAYER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
                 """.trimIndent(), Long::class.java, userId, fixture.generationId)!!
-                shouldThrow<ClosedAttendanceCorrectionException> {
-                    admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(fixture.membershipId),
-                        setOf(StaffAttendanceSelection.PRESENT), "기존 회원 정정", StaffId(fixture.staffId))
-                }
                 admin.close(GenerationId(fixture.generationId), fixture.sessionId, StaffId(fixture.staffId))
                 jdbc.queryForObject("SELECT count(*) FROM attendance_records WHERE session_id=? AND membership_id=?",
                     Int::class.java, fixture.sessionId, memberId) shouldBe 0
                 jdbc.update("INSERT INTO attendance_records(generation_id,session_id,membership_id) VALUES (?,?,?)",
                     fixture.generationId, fixture.sessionId, memberId)
+                shouldThrow<ClosedAttendanceCorrectionException> {
+                    admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(memberId),
+                        setOf(StaffAttendanceSelection.PRESENT), "후가입 회원 정정", StaffId(fixture.staffId))
+                }
                 val score = service.getMine(UserId(userId))
                 score.totalScore shouldBe 100
                 score.absentCount shouldBe 0

@@ -96,6 +96,7 @@ jobs:
           backup_tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/yappplus-db-backup.XXXXXXXX")
           trap 'rm -rf -- "$backup_tmp"' EXIT
           certificate="$backup_tmp/recipient.pem"
+          supabase_ca="$backup_tmp/supabase-ca.crt"
           ciphertext="$backup_tmp/operating-db.dump.cms"
           printf '%s\n' "$BACKUP_PUBLIC_CERTIFICATE" > "$certificate"
           recipient=$(openssl x509 -in "$certificate" -noout -fingerprint -sha256)
@@ -105,8 +106,17 @@ jobs:
               exit 1
           fi
 
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 20 \
+              'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt' \
+              --output "$supabase_ca"
+          ca_fingerprint=$(openssl x509 -in "$supabase_ca" -noout -fingerprint -sha256)
+          if [[ "${ca_fingerprint#*=}" != '80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA' ]]; then
+              echo 'The Supabase TLS CA does not match the verified dashboard certificate.' >&2
+              exit 1
+          fi
+
           export PGHOST="$pg_host" PGPORT=5432 PGDATABASE=postgres PGUSER="$DB_USERNAME" PGPASSWORD="$DB_PASSWORD"
-          export PGSSLMODE=verify-full PGSSLROOTCERT=system PGCONNECT_TIMEOUT=15
+          export PGSSLMODE=verify-full PGSSLROOTCERT=/tmp/yappplus-supabase-ca.crt PGCONNECT_TIMEOUT=15
           export PGOPTIONS='-c default_transaction_read_only=on'
           unset DB_PASSWORD DB_JDBC_URL DB_USERNAME
 
@@ -115,6 +125,7 @@ jobs:
               local executable=$1
               shift
               docker run --rm --read-only --entrypoint "$executable" \
+                  --mount "type=bind,source=$supabase_ca,target=$PGSSLROOTCERT,readonly" \
                   --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD \
                   --env PGSSLMODE --env PGSSLROOTCERT --env PGCONNECT_TIMEOUT --env PGOPTIONS \
                   "$pg_image" "$@"
@@ -127,9 +138,19 @@ jobs:
               AND NOT EXISTS (SELECT 1 FROM public.flyway_schema_history WHERE NOT success)
               AND (SELECT count(*) FROM public.flyway_schema_history
                   WHERE script = 'R__dev_test_user_personal_cascade.devsql' AND success AND checksum = 1336557268) = 1"
-          if ! approved_source=$(run_pg psql -X -A -t -q -w -v ON_ERROR_STOP=1 -c "$preflight_sql" 2>"$backup_tmp/db.log") ||
-              [[ "$approved_source" != t ]]; then
-              echo 'Could not verify the expected live database, authenticated TLS, or pre-cutover Flyway state.' >&2
+          if ! approved_source=$(run_pg psql -X -A -t -q -w -v ON_ERROR_STOP=1 \
+              -c 'BEGIN READ ONLY' -c "$preflight_sql" -c 'ROLLBACK' 2>"$backup_tmp/db.log"); then
+              if grep -Eiq 'certificate|TLS|SSL' "$backup_tmp/db.log"; then
+                  echo 'PostgreSQL TLS connection or certificate verification failed.' >&2
+              elif grep -Eiq 'authentication|password|role.+does not exist' "$backup_tmp/db.log"; then
+                  echo 'The configured database credentials were rejected.' >&2
+              else
+                  echo 'The PostgreSQL connection or preflight query failed.' >&2
+              fi
+              exit 1
+          fi
+          if [[ "$approved_source" != t ]]; then
+              echo 'The connected database did not match the read-only pre-cutover Flyway baseline.' >&2
               exit 1
           fi
 

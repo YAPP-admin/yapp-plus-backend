@@ -43,6 +43,8 @@ data class UserTeamPhotoDetailResponse(
     val uploader: UserTeamPhotoUploaderResponse,
     @field:Schema(minimum = "0", description = "제출 당시 참석자로 선택한 인원 수")
     val selectedMemberCount: Int,
+    @field:Schema(description = "본인이 사진의 참석자로 선택됐는지 여부", requiredMode = Schema.RequiredMode.REQUIRED)
+    val selectedMe: Boolean,
 )
 
 @RestController
@@ -65,7 +67,7 @@ internal class UserTeamPhotoQueryController(private val service: UserTeamPhotoQu
         val detail = photo?.let { view -> view.record.let { record ->
             UserTeamPhotoDetailResponse(record.photoId, record.teamId, record.teamName, record.status, record.rejectionReason, view.imageUrl,
                 view.imageUrlExpiresAt, record.uploadedAt, record.uploadedAt.atZone(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm")),
-                record.submittedAt, UserTeamPhotoUploaderResponse(record.uploaderUserId, record.uploaderName), record.selectedMemberCount)
+                record.submittedAt, UserTeamPhotoUploaderResponse(record.uploaderUserId, record.uploaderName), record.selectedMemberCount, record.selectedMe)
         } }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(UserTeamPhotoResponse(detail))
     }
