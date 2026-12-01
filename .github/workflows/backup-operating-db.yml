@@ -117,6 +117,7 @@ jobs:
 
           export PGHOST="$pg_host" PGPORT=5432 PGDATABASE=postgres PGUSER="$DB_USERNAME" PGPASSWORD="$DB_PASSWORD"
           export PGSSLMODE=verify-full PGSSLROOTCERT=/tmp/yappplus-supabase-ca.crt PGCONNECT_TIMEOUT=15
+          export PGOPTIONS='-c default_transaction_read_only=on'
           unset DB_PASSWORD DB_JDBC_URL DB_USERNAME
 
           pg_image='docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73'
@@ -126,7 +127,7 @@ jobs:
               docker run --rm --read-only --entrypoint "$executable" \
                   --mount "type=bind,source=$supabase_ca,target=$PGSSLROOTCERT,readonly" \
                   --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD \
-                  --env PGSSLMODE --env PGSSLROOTCERT --env PGCONNECT_TIMEOUT \
+                  --env PGSSLMODE --env PGSSLROOTCERT --env PGCONNECT_TIMEOUT --env PGOPTIONS \
                   "$pg_image" "$@"
           }
 
