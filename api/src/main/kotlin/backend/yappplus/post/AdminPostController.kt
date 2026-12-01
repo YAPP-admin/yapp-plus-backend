@@ -187,7 +187,7 @@ internal class AdminPostController(private val service: AdminPostService) {
     ).let { PresignPostImageResponse(it.imageKey, it.uploadUrl, it.requiredHeaders, it.expiresAt) }
 
     @PostMapping("/posts")
-    @Operation(summary = "공지 작성", description = "Idempotency-Key로 즉시 게시하고 발행 당시 열람자의 공지 앱 푸시 작업을 원자적으로 저장한다. 201은 FCM 수락·단말 표시를 뜻하지 않는다. 푸시 data의 postId로 사용자 상세로 이동하며 일반 알림 목록에는 포함되지 않는다.")
+    @Operation(summary = "공지 작성", description = "Idempotency-Key로 즉시 게시하고 발행 당시 열람자의 공지 앱 푸시 작업을 원자적으로 저장한다. 일반 공지의 PLAYER 대상에는 같은 기수의 승인된 앱 STAFF도 포함한다. 201은 FCM 수락·단말 표시를 뜻하지 않는다. 푸시 data의 postId로 사용자 상세로 이동하며 일반 알림 목록에는 포함되지 않는다.")
     @ApiResponses(ApiResponse(responseCode = "201"), ApiResponse(responseCode = "400"), ApiResponse(responseCode = "409"), ApiResponse(responseCode = "503"))
     fun create(
         @PathVariable generationId: Long,
