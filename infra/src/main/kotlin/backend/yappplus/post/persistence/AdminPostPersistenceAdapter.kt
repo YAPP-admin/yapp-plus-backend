@@ -106,7 +106,8 @@ internal class AdminPostPersistenceAdapter(private val jdbc: JdbcTemplate) : Adm
                 val positions = audience.positions.map(Position::name)
                 val placeholders = positions.joinToString(",") { "?" }
                 """SELECT DISTINCT m.user_id FROM memberships m JOIN members member ON member.user_id = m.user_id
-                    WHERE member.review_status = 'APPROVED' AND m.generation_id = ? AND m.status = 'PLAYER' AND m.position IN ($placeholders)""".trimIndent() to
+                    WHERE member.review_status = 'APPROVED' AND m.generation_id = ?
+                      AND (m.status = 'STAFF' OR (m.status = 'PLAYER' AND m.position IN ($placeholders)))""".trimIndent() to
                     listOf(generationId) + positions
             }
             is GroupAudience -> when (audience.target) {

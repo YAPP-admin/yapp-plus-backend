@@ -552,7 +552,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 ## 백오피스 공지 관리
 
-공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수의 선택된 직군에 속한 승인된 `PLAYER`와 직군에 관계없이 해당 기수의 승인된 앱 `STAFF`에게 노출된다. 기존에 발행된 미삭제 과제 공지에도 마이그레이션 당시의 해당 기수 승인 앱 `STAFF`를 수신자로 추가하며 과거 알림은 생성하지 않는다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
 
 ### 이미지 업로드 URL
 
@@ -617,7 +617,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 }
 ```
 
-과제의 `audience.positions`는 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`를 받는다. `{"type":"POSITION","positions":["ALL"]}`, `{"type":"POSITION","positions":[]}`, `{"type":"POSITION"}`는 모두 전체 직군이다. `ALL`과 개별 직군을 함께 보내도 전체로 처리한다. 저장 및 운영진 목록·상세 응답은 `ALL` 대신 실제 직군 8개로 정규화하며, 명시적인 8개 선택도 같은 멱등 요청이다. 전체 직군은 해당 기수의 승인된 PLAYER 중 직군이 일치하는 사용자에 대한 발행 당시 수신자 확정이며, 다른 역할이나 향후 가입자를 포함하지 않는다. 개별 직군 선택은 기존대로 유지한다. `positions: null`, null 원소·숫자·객체·미지원 enum은 `400 INVALID_POST_REQUEST`다. `GROUP` 대상은 `positions`를 생략하거나 빈 배열로 보내며 `ALL`을 포함한 비어 있지 않은 배열은 허용하지 않는다.
+과제의 `audience.positions`는 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`를 받는다. `{"type":"POSITION","positions":["ALL"]}`, `{"type":"POSITION","positions":[]}`, `{"type":"POSITION"}`는 모두 전체 직군이다. `ALL`과 개별 직군을 함께 보내도 전체로 처리한다. 저장 및 운영진 목록·상세 응답은 `ALL` 대신 실제 직군 8개로 정규화하며, 명시적인 8개 선택도 같은 멱등 요청이다. 개별 직군과 전체 직군 모두 발행 당시 수신자를 확정한다. 승인된 PLAYER에는 선택된 직군을 적용하고, 같은 기수의 승인된 앱 STAFF는 선택된 직군과 관계없이 포함한다. `positions: null`, null 원소·숫자·객체·미지원 enum은 `400 INVALID_POST_REQUEST`다. `GROUP` 대상은 `positions`를 생략하거나 빈 배열로 보내며 `ALL`을 포함한 비어 있지 않은 배열은 허용하지 않는다.
 
 과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문은 일반 TEXT이며 `contentMarkdown` 필드명은 호환을 위해 유지한다. `post-image://{imageKey}`를 포함한 문자열도 변환·참조 해석 없이 원문 그대로 저장한다. 이미지는 본문 참조 없이 `imageKeys`로 별도 첨부하고, 중복 없이 최대 20개를 받는다. `imageKeys` 요청 배열 순서대로 0부터 `displayOrder`를 저장하며 사용자·어드민 상세 `images`를 이 순서로 반환한다. 클라이언트는 TEXT 본문 최하단에 첨부 이미지를 순서대로 표시한다. 본문의 참조 문자열 유무·등장 순서는 첨부 목록과 관계없다. 성공 응답은 `201 Created`와 `postId`다.
 
