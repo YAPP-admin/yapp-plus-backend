@@ -720,6 +720,43 @@ jobs:
       - name: Verify the public production API and browser CORS
         run: bash scripts/aws/verify_browser_cors.sh
 
+  migrate-operating:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOYMENT_MODE == 'operator'
+    needs: [build, publish]
+    uses: ./.github/workflows/migrate-operating.yml
+
+  deploy-operating:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOYMENT_MODE == 'operator'
+    needs: [build, publish, migrate-operating]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-northeast-2
+      ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
+      ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
+      ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}
+      ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+      ARTIFACT_CODE_SHA256: ${{ needs.build.outputs.artifact_code_sha256 }}
+    steps:
+      - name: Check out the verified release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.build.outputs.commit_sha }}
+      - name: Configure the operating deployment role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_OPERATING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Prepare and validate the operating change set
+        run: bash scripts/aws/deploy_operating_release.sh prepare
+      - name: Apply the change set and verify the live Lambda
+        run: bash scripts/aws/deploy_operating_release.sh apply
+
   deploy-development:
     if: github.ref == 'refs/heads/dev' && vars.PRODUCTION_DEPLOYMENT_MODE == 'operator'
     needs: [build, publish, migrate-dev]

@@ -81,8 +81,8 @@ The repository variable `PRODUCTION_DEPLOYMENT_MODE` controls the legacy
 production jobs. An unset value or `legacy` retains the current workflow.
 Set it to `operator` only at the approved handoff, after the operator path
 has passed verification. In operator mode the production preflight, Flyway,
-and stack deployment jobs are skipped. Builds and artifact publication
-continue. Also revoke the legacy runner's AWS and DB write access at handoff
+and stack deployment jobs are skipped for the legacy path. Builds and artifact publication
+continue, and a manual main run uses the operating release path below. Also revoke the legacy runner's AWS and DB write access at handoff
 so earlier workflow revisions cannot apply changes.
 
 In operator mode, pushes to `dev` run Flyway and deploy through the GitHub
@@ -556,3 +556,28 @@ inline 정책을 재선언·덮어쓰지 않는다. 아래 리소스 **선언 �
 
 공식 근거: [Secret metadata와 암호화 키](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DescribeSecret.html),
 [빈 Secret 생성](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-secretsmanager-secret.html).
+
+### Manual operating release
+
+In operator mode, a push to main publishes a release artifact. For an operating
+release, use **Deploy → Run workflow → main**. The build and publish jobs call
+the reusable operating database workflow, which applies and validates Flyway.
+Only a successful database workflow enables the operating change set. A failed
+migration ends the release before Lambda changes.
+
+Configure these GitHub environments with deployment restricted to main:
+
+| Environment | Configuration |
+| --- | --- |
+| production-database | Secrets `FLYWAY_JDBC_URL` (session pooler port 5432, without query parameters), `FLYWAY_USERNAME`, and `FLYWAY_PASSWORD` for the migration role on the live Supabase project. |
+| production | Variable `AWS_OPERATING_DEPLOY_ROLE_ARN` and secret `AWS_ARTIFACT_BUCKET_NAME`. |
+
+Protect both environments using required reviewers where supported. The
+deployment OIDC trust must be limited to this repository and the production
+environment. Grant the role versioned artifact access, operating stack change
+set operations, and Lambda alias and configuration reads. The runtime Lambda
+database role is separate from the migration role. The operating workflow
+validates the pinned Supabase CA, binds the release to the live API and stack,
+and uses the existing CloudFormation template and non-release parameters.
+The existing dev-origin Flyway repeatable is resolved only as already-applied
+history, and a missing or changed row blocks the workflow.
