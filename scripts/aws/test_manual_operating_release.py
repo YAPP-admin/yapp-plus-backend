@@ -20,6 +20,8 @@ class ManualOperatingReleaseTest(unittest.TestCase):
         self.assertIn("ref: ${{ needs.build.outputs.commit_sha }}", migrate)
         self.assertIn("needs: [build, publish, migrate-operating]", deploy)
         self.assertNotIn("FLYWAY_PASSWORD", deploy)
+        self.assertIn("    environment: prod\n", deploy)
+        self.assertIn("role-to-assume: ${{ vars.AWS_OPERATING_DEPLOY_ROLE_ARN }}", deploy)
 
     def test_migration_uses_prod_environment_and_tls(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text().split("  migrate-operating:\n", 1)[1].split("  deploy-operating:\n", 1)[0]
