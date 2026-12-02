@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
-      name: production-database
+      name: prod
       deployment: false
     steps:
       - name: Check out the release commit
@@ -41,12 +41,12 @@ jobs:
           ENVIRONMENT: prod
         run: |
           set -euo pipefail
-          : "${DB_JDBC_URL:?production-database DB_JDBC_URL is required}"
-          : "${DB_USERNAME:?production-database DB_USERNAME is required}"
-          : "${DB_PASSWORD:?production-database DB_PASSWORD is required}"
+          : "${DB_JDBC_URL:?prod DB_JDBC_URL is required}"
+          : "${DB_USERNAME:?prod DB_USERNAME is required}"
+          : "${DB_PASSWORD:?prod DB_PASSWORD is required}"
           pooler_pattern='^(jdbc:postgresql://aws-[0-9]+-ap-northeast-2[.]pooler[.]supabase[.]com):6543/postgres([?][^[:space:]#]*)?$'
           if [[ ! "$DB_JDBC_URL" =~ $pooler_pattern ]]; then
-            echo '::error::production-database DB_JDBC_URL must use the Seoul Supabase transaction pooler on port 6543.'
+            echo '::error::prod DB_JDBC_URL must use the Seoul Supabase transaction pooler on port 6543.'
             exit 1
           fi
           export FLYWAY_JDBC_URL="${BASH_REMATCH[1]}:5432/postgres?sslmode=verify-full&sslrootcert=$RUNNER_TEMP/yappplus-operating-db-ca.crt"
