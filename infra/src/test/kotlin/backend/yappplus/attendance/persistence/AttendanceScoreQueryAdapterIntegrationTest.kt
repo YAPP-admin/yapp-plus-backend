@@ -144,7 +144,7 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
             }
         }
         `when`("출석 마감 뒤에 PLAYER가 가입하면") {
-            then("가입 전 마감 세션은 미확정 행이 있어도 총점과 횟수에서 제외한다") {
+            then("가입 전 마감 세션은 미정 상태에서 제외하고 운영진이 확정한 뒤 집계한다") {
                 val suffix = scoreSequence.incrementAndGet()
                 val userId = jdbc.queryForObject("""
                     INSERT INTO users(name, phone_number, oidc_provider, oidc_subject)
@@ -161,13 +161,24 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
                     fixture.generationId, fixture.sessionId, memberId)
                 shouldThrow<ClosedAttendanceCorrectionException> {
                     admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(memberId),
-                        setOf(StaffAttendanceSelection.PRESENT), "후가입 회원 정정", StaffId(fixture.staffId))
+                        emptySet(), "후가입 회원 자동 판정 복원", StaffId(fixture.staffId))
                 }
                 val score = service.getMine(UserId(userId))
                 score.totalScore shouldBe 100
                 score.absentCount shouldBe 0
                 score.attendanceCount shouldBe 0
                 query.adminScore(memberId, fixture.generationId) shouldBe 100
+                admin.overrideStatus(GenerationId(fixture.generationId), fixture.sessionId, MembershipId(memberId),
+                    setOf(StaffAttendanceSelection.ABSENT), "후가입 회원 정정", StaffId(fixture.staffId))
+                val correctedScore = service.getMine(UserId(userId))
+                correctedScore.totalScore shouldBe 88
+                correctedScore.absentCount shouldBe 1
+                correctedScore.attendanceCount shouldBe 0
+                query.adminScore(memberId, fixture.generationId) shouldBe 88
+                jdbc.update("""DELETE FROM attendance_event_log WHERE attendance_record_id IN
+                    (SELECT id FROM attendance_records WHERE session_id=? AND membership_id=?)""", fixture.sessionId, memberId)
+                jdbc.update("""DELETE FROM attendance_record_histories WHERE attendance_record_id IN
+                    (SELECT id FROM attendance_records WHERE session_id=? AND membership_id=?)""", fixture.sessionId, memberId)
                 jdbc.update("DELETE FROM attendance_records WHERE session_id=? AND membership_id=?", fixture.sessionId, memberId)
             }
         }
