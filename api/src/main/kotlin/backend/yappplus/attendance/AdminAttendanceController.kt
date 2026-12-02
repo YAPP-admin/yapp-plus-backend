@@ -68,7 +68,7 @@ internal class AdminAttendanceController(private val service: AdminAttendanceSer
     ) =
         service.list(GenerationId(generationId), sessionId, cursor, size).let { AdminAttendanceListResponse(it.items, it.nextCursor) }
 
-    @Operation(summary = "회원 출결 상태 정정", description = "선택 상태를 전체 교체한다. 지각과 조퇴는 각각 한 종류까지 함께 선택할 수 있다. 사전 보고·출석 시각·정정 시각과 무관하게 선택별 지정 점수를 적용한다. 빈 배열은 자동 판정으로 복원한다. 마감 후에는 확정 출결을 정정하거나 마감 뒤 가입한 현재 PLAYER의 미등록 출결을 선택 상태로 소급 등록한다. 마감 시각을 유지한 채 해당 회원의 점수를 확정한다.")
+    @Operation(summary = "회원 출결 상태 정정", description = "선택 상태를 전체 교체한다. 지각과 조퇴는 각각 한 종류까지 함께 선택할 수 있다. 사전 보고·출석 시각·정정 시각과 무관하게 선택별 지정 점수를 적용한다. 빈 배열은 자동 판정으로 복원한다. 마감 후에는 확정 출결을 정정하거나 마감 뒤 가입한 현재 PLAYER의 미등록 출결 또는 확정 점수가 없는 미정 출결을 선택 상태로 소급 확정한다. 마감 시각을 유지한 채 해당 회원의 점수를 확정한다.")
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "출결 정정 성공. 응답 본문 없음."),
         ApiResponse(responseCode = "409", description = "ATTENDANCE_CORRECTION_CLOSED. 확정 출결을 정정할 수 없거나 소급 등록에 빈 선택을 보낸 경우"),
