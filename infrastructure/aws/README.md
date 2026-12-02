@@ -565,15 +565,14 @@ prod environment secrets and applies and validates Flyway. Only a successful
 migration job enables the operating change set. A failed
 migration ends the release before Lambda changes.
 
-Configure these GitHub environments with deployment restricted to main:
+Configure the GitHub `prod` Environment with deployment restricted to main:
 
 | Environment | Configuration |
 | --- | --- |
-| prod | Secrets `DB_JDBC_URL` (live Seoul Supabase transaction pooler on port 6543), `DB_USERNAME`, and `DB_PASSWORD` for a role authorized to migrate the live database. The migration job uses port 5432 and replaces the connection query with pinned-CA TLS verification settings. |
-| production | Variable `AWS_OPERATING_DEPLOY_ROLE_ARN` and secret `AWS_ARTIFACT_BUCKET_NAME`. |
+| prod | Secrets `DB_JDBC_URL` (live Seoul Supabase transaction pooler on port 6543), `DB_USERNAME`, and `DB_PASSWORD` for a role authorized to migrate the live database. The migration job uses port 5432 and replaces the connection query with pinned-CA TLS verification settings. Also configure variable `AWS_OPERATING_DEPLOY_ROLE_ARN` and secret `AWS_ARTIFACT_BUCKET_NAME`. |
 
-Protect both environments using required reviewers where supported. The
-deployment OIDC trust must be limited to this repository and the production
+Protect the environment using required reviewers where supported. The
+deployment OIDC trust must be limited to this repository and the `prod`
 environment. Grant the role versioned artifact access, operating stack change
 set operations, and Lambda alias and configuration reads. The runtime Lambda
 database role is separate from the migration role. The operating workflow
