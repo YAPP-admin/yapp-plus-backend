@@ -569,7 +569,7 @@ Configure these GitHub environments with deployment restricted to main:
 
 | Environment | Configuration |
 | --- | --- |
-| production-database | Secrets `DB_JDBC_URL` (live Seoul Supabase transaction pooler on port 6543), `DB_USERNAME`, and `DB_PASSWORD` for a role authorized to migrate the live database. The migration job uses port 5432 and replaces the connection query with pinned-CA TLS verification settings. |
+| prod | Secrets `DB_JDBC_URL` (live Seoul Supabase transaction pooler on port 6543), `DB_USERNAME`, and `DB_PASSWORD` for a role authorized to migrate the live database. The migration job uses port 5432 and replaces the connection query with pinned-CA TLS verification settings. |
 | production | Variable `AWS_OPERATING_DEPLOY_ROLE_ARN` and secret `AWS_ARTIFACT_BUCKET_NAME`. |
 
 Protect both environments using required reviewers where supported. The
