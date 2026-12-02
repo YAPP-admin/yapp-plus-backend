@@ -88,6 +88,19 @@ internal class DevPersonalCascadeIntegrationTest : FunSpec({
         }
     }
 
+    test("운영 마이그레이션은 이미 적용된 개발 이력을 재실행하지 않고 체크섬 불일치를 차단한다") {
+        val (url, jdbc) = database()
+        fun operatingFlyway() = configuredMigrationFlyway(url, postgres.username, postgres.password, false, operatingHistory = true)
+
+        defaultFlyway(url).migrate()
+        shouldThrow<IllegalStateException> { operatingFlyway() }
+        devFlyway(url).migrate()
+        executeFlywayOperation(operatingFlyway(), FlywayOperation.MIGRATE)
+        jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE script LIKE '%.devsql'", Int::class.java) shouldBe 1
+        jdbc.update("UPDATE flyway_schema_history SET checksum = 0 WHERE script LIKE '%.devsql'")
+        shouldThrow<IllegalStateException> { operatingFlyway() }
+    }
+
     test("공유 TEAM 사진과 정산이 참조하는 사용자는 삭제되지 않고 공유 행도 보존된다") {
         val (url, jdbc) = database()
         devFlyway(url).migrate()

@@ -1,6 +1,7 @@
 package backend.yappplus.migration
 
 import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.MigrationState
 import java.sql.Connection
 
 private const val DEV_CASCADE_SCRIPT = "R__dev_test_user_personal_cascade.devsql"
@@ -13,7 +14,15 @@ fun main() {
     val password = requiredEnvironmentVariable("FLYWAY_PASSWORD")
     val operation = FlywayOperation.valueOf(requiredEnvironmentVariable("FLYWAY_OPERATION").uppercase())
     val devCascade = devCascadeEnabled(System.getenv("ENVIRONMENT"), System.getenv(DEV_CASCADE_FLAG))
-    val flyway = configuredMigrationFlyway(jdbcUrl, username, password, devCascade)
+    val operatingHistory = System.getenv("FLYWAY_OPERATING_HISTORY") == "true"
+    if (operatingHistory) {
+        require(!devCascade && System.getenv("ENVIRONMENT") == "prod" &&
+            System.getenv("GITHUB_REF") == "refs/heads/main" &&
+            System.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" &&
+            username.endsWith(".qujrioktbgiboetdhyui")
+        ) { "The operating history mode requires a manual main release targeting the live database." }
+    }
+    val flyway = configuredMigrationFlyway(jdbcUrl, username, password, devCascade, operatingHistory)
 
     executeFlywayOperation(flyway, operation)
     if (devCascade) {
@@ -23,11 +32,18 @@ fun main() {
     println("Flyway ${operation.name.lowercase()} completed successfully.")
 }
 
-internal fun configuredMigrationFlyway(jdbcUrl: String, username: String, password: String, devCascade: Boolean): Flyway {
+internal fun configuredMigrationFlyway(
+    jdbcUrl: String,
+    username: String,
+    password: String,
+    devCascade: Boolean,
+    operatingHistory: Boolean = false,
+): Flyway {
     val flyway = Flyway.configure()
         .dataSource(jdbcUrl, username, password)
         .locations("classpath:db/migration")
-        .sqlMigrationSuffixes(*(if (devCascade) arrayOf(".sql", ".devsql") else arrayOf(".sql")))
+        .sqlMigrationSuffixes(*(if (devCascade || operatingHistory) arrayOf(".sql", ".devsql") else arrayOf(".sql")))
+        .group(operatingHistory)
         .load()
 
     if (devCascade) {
@@ -38,6 +54,12 @@ internal fun configuredMigrationFlyway(jdbcUrl: String, username: String, passwo
         check(devScripts == listOf(DEV_CASCADE_SCRIPT)) {
             "Unexpected dev-only migration scripts."
         }
+    }
+    if (operatingHistory) {
+        val historical = flyway.info().all().filter { it.script?.endsWith(".devsql") == true }
+        check(historical.size == 1 && historical.single().let {
+            it.script == DEV_CASCADE_SCRIPT && it.state == MigrationState.SUCCESS && it.checksum == 1336557268
+        }) { "The operating database must already contain the unchanged historical repeatable migration." }
     }
     return flyway
 }
