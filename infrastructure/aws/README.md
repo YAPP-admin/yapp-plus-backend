@@ -560,9 +560,9 @@ inline 정책을 재선언·덮어쓰지 않는다. 아래 리소스 **선언 �
 ### Manual operating release
 
 In operator mode, a push to main publishes a release artifact. For an operating
-release, use **Deploy → Run workflow → main**. The build and publish jobs call
-the reusable operating database workflow, which applies and validates Flyway.
-Only a successful database workflow enables the operating change set. A failed
+release, use **Deploy → Run workflow → main**. After build and publish, the operating database job in Deploy reads the
+prod environment secrets and applies and validates Flyway. Only a successful
+migration job enables the operating change set. A failed
 migration ends the release before Lambda changes.
 
 Configure these GitHub environments with deployment restricted to main:

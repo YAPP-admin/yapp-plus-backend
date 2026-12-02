@@ -8,27 +8,29 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class ManualOperatingReleaseTest(unittest.TestCase):
-    def test_manual_main_release_has_hard_dependency_on_reusable_migration(self):
+    def test_manual_main_release_has_hard_dependency_on_operating_migration(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
         migrate, deploy = workflow.split("  migrate-operating:\n", 1)[1].split("  deploy-operating:\n", 1)
         deploy = deploy.split("  deploy-development:\n", 1)[0]
         for job in (migrate, deploy):
             self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", job)
             self.assertNotIn("always()", job)
-        self.assertIn("uses: ./.github/workflows/migrate-operating.yml", migrate)
+        self.assertIn("needs: [build, publish]", migrate)
+        self.assertIn("runs-on: ubuntu-latest", migrate)
+        self.assertIn("ref: ${{ needs.build.outputs.commit_sha }}", migrate)
         self.assertIn("needs: [build, publish, migrate-operating]", deploy)
         self.assertNotIn("FLYWAY_PASSWORD", deploy)
 
     def test_migration_uses_prod_environment_and_tls(self):
-        workflow = (ROOT / ".github/workflows/migrate-operating.yml").read_text()
-        self.assertIn("workflow_call:", workflow)
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text().split("  migrate-operating:\n", 1)[1].split("  deploy-operating:\n", 1)[0]
+        self.assertNotIn("deployment: false", workflow)
         self.assertIn("name: prod", workflow)
         self.assertIn("sslmode=verify-full", workflow)
         self.assertIn(":infra:flywayMigrate", workflow)
         self.assertNotIn("id-token: write", workflow)
 
     def test_migration_converts_app_credentials_and_rejects_invalid_connections(self):
-        workflow = (ROOT / ".github/workflows/migrate-operating.yml").read_text()
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text().split("  migrate-operating:\n", 1)[1].split("  deploy-operating:\n", 1)[0]
         step = workflow.split("Apply and validate operating Flyway migrations", 1)[1]
         for key in ("DB_JDBC_URL", "DB_USERNAME", "DB_PASSWORD"):
             self.assertIn(f"secrets.{key}", step)
