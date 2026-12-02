@@ -172,6 +172,29 @@ internal class AdminAttendanceOverrideAcceptanceTest @Autowired constructor(
             }
         }
     }
+    given("마감 후 가입한 PLAYER에게 확정 점수가 없는 미정 출결 행이 있으면") {
+        then("빈 선택을 거절하고 수동 결석 선택은 기존 행에 확정 점수와 이력을 저장한다") {
+            ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->
+                jdbc.update("""UPDATE memberships SET joined_at=statement_timestamp(), status_changed_at=statement_timestamp()
+                    WHERE id=?""", f.membership)
+                val joinedAt = jdbc.queryForObject("SELECT joined_at FROM memberships WHERE id=?", Timestamp::class.java, f.membership)
+                jdbc.update("""UPDATE attendance_records
+                    SET presence_status='UNDECIDED', score_delta=NULL, close_generated_at=NULL WHERE id=?""", f.record)
+                fun save(statuses: String) = mvc.perform(patch(f.path).header("Authorization", "Bearer ${f.token}")
+                    .contentType("application/json").content("""{"statuses":$statuses}"""))
+
+                f.assertSummaries(mvc, 100)
+                save("[]").andExpect(status().isConflict)
+                save("""["ABSENT"]""").andExpect(status().isOk)
+                f.delta() shouldBe -12
+                f.assertSummaries(mvc, 88)
+                jdbc.queryForObject("SELECT retroactively_registered FROM attendance_records WHERE id=?", Boolean::class.java, f.record) shouldBe true
+                jdbc.queryForObject("SELECT joined_at FROM memberships WHERE id=?", Timestamp::class.java, f.membership) shouldBe joinedAt
+                jdbc.queryForObject("SELECT next_score_delta FROM attendance_record_histories WHERE attendance_record_id=?", Int::class.java, f.record) shouldBe -12
+                save("[]").andExpect(status().isConflict)
+            }
+        }
+    }
     given("마감 후 출결 정정에서 확정 점수 저장이 실패하면") {
         then("출결 상태와 확정 점수 및 정정 이력을 롤백한다") {
             ManualAttendanceHttpFixture(jdbc, staffAuth).use { f ->

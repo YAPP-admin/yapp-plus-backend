@@ -41,8 +41,8 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
     private val userPostPort: UserPostAccessPort,
     private val jdbc: JdbcTemplate,
 ) : BehaviorSpec({
-    given("일반 공지의 기수에 앱 STAFF가 소속된 경우") {
-        then("신규 공지와 기존 PLAYER 공지에 해당 기수 운영진만 수신자로 포함한다") {
+    given("공지의 기수에 승인된 앱 STAFF가 소속된 경우") {
+        then("일반 공지와 과제 공지의 수신자에 해당 기수 운영진만 추가한다") {
             val generationId = insertPostGeneration(jdbc, 461, LocalDate.of(2088, 1, 1))
             val otherGenerationId = insertPostGeneration(jdbc, 462, LocalDate.of(2089, 1, 1))
             val actorId = insertPostStaff(jdbc, "app-staff-post-actor")
@@ -79,7 +79,22 @@ internal class AdminPostPersistenceAdapterIntegrationTest @Autowired constructor
                 userPostPort.canRead(otherStaffId, id) shouldBe false
                 port.findPostDetail(generationId, id)?.recipientCount shouldBe 1
             }
-            port.findEligibleRecipients(generationId, AssignmentAudience(setOf(Position.PM))) shouldBe emptyList()
+            val assignmentAudience = AssignmentAudience(setOf(Position.DESIGN))
+            port.findEligibleRecipients(generationId, assignmentAudience).map { it.userId } shouldBe listOf(staffId)
+            val assignmentId = jdbc.queryForObject(
+                """INSERT INTO posts (generation_id, author_staff_id, category_code, audience_kind,
+                   title, content_markdown, published_at) VALUES (?, ?, 'ASSIGNMENT', 'POSITIONS', '기존 과제', '본문', now())
+                   RETURNING id""", Long::class.java, generationId, actorId,
+            )!!
+            jdbc.update("INSERT INTO post_audience_positions (post_id, position) VALUES (?, 'DESIGN')", assignmentId)
+            val assignmentMigration = ClassPathResource(
+                "db/migration/V54__include_app_staff_in_existing_assignment_posts.sql",
+            ).inputStream.bufferedReader().use { it.readText() }
+            userPostPort.canRead(staffId, assignmentId) shouldBe false
+            repeat(2) { jdbc.execute(assignmentMigration) }
+            userPostPort.canRead(staffId, assignmentId) shouldBe true
+            userPostPort.canRead(otherStaffId, assignmentId) shouldBe false
+            jdbc.queryForObject("SELECT count(*) FROM post_recipients WHERE post_id = ?", Long::class.java, assignmentId) shouldBe 1L
         }
     }
 

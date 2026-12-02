@@ -315,7 +315,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 새 운영진 정정 점수는 선택값으로만 정한다. 사전 보고·원본 인증 시각·운영진 기록 시각은 이 점수를 바꾸지 않는다. `PRESENT` 0점, `ABSENT` -12점, `UNEXCUSED_ABSENT` -20점이다. `LATE_ONE_HOUR`·`EARLY_LEAVE_ONE_HOUR`는 -4점, `LATE_THREE_HOUR`·`EARLY_LEAVE_THREE_HOUR`는 -8점이다. 각각 앞에 `UNEXCUSED_`가 붙으면 1시간은 -10점, 3시간은 -14점이다. 지각 하나와 조퇴 하나를 조합하면 감점을 합산한다. 운영진 정정이 없을 때만 기존 자동 출결과 사전 보고 기준을 적용한다.
 
-기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 후 정정은 마감 시각을 유지하고 대상 회원의 확정 점수만 즉시 갱신한다. 마감 후 가입한 해당 기수의 현재 PLAYER에게 출결 행이 없으면 비어 있지 않은 선택으로 확정 출결을 소급 등록한다. 가입 시각을 유지하며 해당 세션의 확정 점수만 앱과 어드민 집계에 포함한다. 소급 등록에 빈 선택을 보내면 `409 ATTENDANCE_CORRECTION_CLOSED`를 반환한다. 빈 배열로 복원한 자동 상태가 미정이면 결석으로 확정한다. 기존 이력에는 변경 전 점수, 마감 후 정정 이력에는 변경 후 점수도 저장한다. 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
+기존 규칙 및 확정 점수는 유지한다. 마감 전 `scoreDelta`는 예상값, 마감 시점에는 최종 확정값을 저장한다. 마감 후 정정은 마감 시각을 유지하고 대상 회원의 확정 점수만 즉시 갱신한다. 마감 후 가입한 해당 기수의 현재 PLAYER에게 출결 행이 없거나 기존 행이 `UNDECIDED`이고 `scoreDelta`가 null이면 비어 있지 않은 선택으로 출결을 소급 확정한다. 기존 미정 행이 있으면 같은 행 ID를 사용한다. 가입 시각을 유지하며 해당 세션의 확정 점수만 앱과 어드민 집계에 포함한다. 소급 등록에 빈 선택을 보내면 `409 ATTENDANCE_CORRECTION_CLOSED`를 반환한다. 빈 배열로 복원한 자동 상태가 미정이면 결석으로 확정한다. 기존 이력에는 변경 전 점수, 마감 후 정정 이력에는 변경 후 점수도 저장한다. 같은 마감 요청의 재시도는 점수를 바꾸지 않는다. 운영진 목록과 상세 요약의 새 `selectedStatuses`는 마지막 정정에서 선택한 상태, `effectiveStatus`는 계산 결과(두 사건 적용 시 `LATE_AND_EARLY_LEAVE`, 3시간 초과 시 `ABSENT`), `correctedAt`은 정정이 기록된 시각이다. 정정 이력에는 `previousSelectedStatuses`와 `nextSelectedStatuses`를 추가한다. 기존 단일 응답 `status`·`rawAttendanceStatus`와 이전 사건의 단일 상태는 호환 형식을 유지한다.
 
 운영진 `POST .../attendance/close`와 세션 종료 후 예약 마감은 같은 트랜잭션에서 출결 및 점수 스냅샷을 확정한다. TEAM은 종료 전 수동 마감에 `409 TEAM_ATTENDANCE_CLOSE_TOO_EARLY`를, 종료 후 PENDING 사진이 남으면 `409 TEAM_ATTENDANCE_PENDING`을 반환한다. 예약 작업은 미심사 사진이 남은 세션을 건너뛰며 마지막 사진을 승인 또는 반려하면 다음 주기에 마감한다. 운영진은 세션 종료 후에도 마감 전까지 심사할 수 있다. 마감 중 저장 실패 시 모두 롤백하여 다시 시도할 수 있다. 이미 마감된 세션 재요청은 기존 결과를 유지한다. 예약 작업은 1분 간격이며 도입 시점 이전에 이미 종료된 세션은 자동으로 소급 마감하지 않는다. 운영진은 그 세션을 수동 마감할 수 있다. 어드민 상세의 TEAM 사진 이력에서 `automaticPhotoDecision=true`는 과거 시스템 판정 기록이며 운영진 ID는 null이다.
 
@@ -552,7 +552,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 ## 백오피스 공지 관리
 
-공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수 `PLAYER` 중 하나 이상의 `Position`을 선택하며 노출 대상과 제출 대상은 같다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수의 선택된 직군에 속한 승인된 `PLAYER`와 직군에 관계없이 해당 기수의 승인된 앱 `STAFF`에게 노출된다. 기존에 발행된 미삭제 과제 공지에도 마이그레이션 당시의 해당 기수 승인 앱 `STAFF`를 수신자로 추가하며 과거 알림은 생성하지 않는다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
 
 ### 이미지 업로드 URL
 
@@ -617,7 +617,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 }
 ```
 
-과제의 `audience.positions`는 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`를 받는다. `{"type":"POSITION","positions":["ALL"]}`, `{"type":"POSITION","positions":[]}`, `{"type":"POSITION"}`는 모두 전체 직군이다. `ALL`과 개별 직군을 함께 보내도 전체로 처리한다. 저장 및 운영진 목록·상세 응답은 `ALL` 대신 실제 직군 8개로 정규화하며, 명시적인 8개 선택도 같은 멱등 요청이다. 전체 직군은 해당 기수의 승인된 PLAYER 중 직군이 일치하는 사용자에 대한 발행 당시 수신자 확정이며, 다른 역할이나 향후 가입자를 포함하지 않는다. 개별 직군 선택은 기존대로 유지한다. `positions: null`, null 원소·숫자·객체·미지원 enum은 `400 INVALID_POST_REQUEST`다. `GROUP` 대상은 `positions`를 생략하거나 빈 배열로 보내며 `ALL`을 포함한 비어 있지 않은 배열은 허용하지 않는다.
+과제의 `audience.positions`는 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`를 받는다. `{"type":"POSITION","positions":["ALL"]}`, `{"type":"POSITION","positions":[]}`, `{"type":"POSITION"}`는 모두 전체 직군이다. `ALL`과 개별 직군을 함께 보내도 전체로 처리한다. 저장 및 운영진 목록·상세 응답은 `ALL` 대신 실제 직군 8개로 정규화하며, 명시적인 8개 선택도 같은 멱등 요청이다. 개별 직군과 전체 직군 모두 발행 당시 수신자를 확정한다. 승인된 PLAYER에는 선택된 직군을 적용하고, 같은 기수의 승인된 앱 STAFF는 선택된 직군과 관계없이 포함한다. `positions: null`, null 원소·숫자·객체·미지원 enum은 `400 INVALID_POST_REQUEST`다. `GROUP` 대상은 `positions`를 생략하거나 빈 배열로 보내며 `ALL`을 포함한 비어 있지 않은 배열은 허용하지 않는다.
 
 과제 공지는 `audience`를 `{ "type": "POSITION", "positions": ["PM", "DESIGN"] }`으로 보내고 `assignment`에 `deadlineDate`, `submissionUrl`, `submissionLinkText`를 포함한다. 본문은 일반 TEXT이며 `contentMarkdown` 필드명은 호환을 위해 유지한다. `post-image://{imageKey}`를 포함한 문자열도 변환·참조 해석 없이 원문 그대로 저장한다. 이미지는 본문 참조 없이 `imageKeys`로 별도 첨부하고, 중복 없이 최대 20개를 받는다. `imageKeys` 요청 배열 순서대로 0부터 `displayOrder`를 저장하며 사용자·어드민 상세 `images`를 이 순서로 반환한다. 클라이언트는 TEXT 본문 최하단에 첨부 이미지를 순서대로 표시한다. 본문의 참조 문자열 유무·등장 순서는 첨부 목록과 관계없다. 성공 응답은 `201 Created`와 `postId`다.
 

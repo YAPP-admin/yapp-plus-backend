@@ -172,14 +172,17 @@ internal class PostgresAdminAttendanceAdapter(
             val session = requireSession(generationId, sessionId, forUpdate = true)
             if (session.closedAt == null) ensureRecords(session)
             require(reason == null || reason.length <= 500) { "Override reason must be 500 characters or fewer." }
-            // The placeholder and its first correction are written in the same transaction.
-            val registered = session.closedAt != null && statuses.isNotEmpty() && jdbc.update(
+            // Prepare the missing or undecided record and apply its first correction in one transaction.
+            val preparedRetroactiveRecord = session.closedAt != null && statuses.isNotEmpty() && jdbc.update(
                 """INSERT INTO attendance_records (generation_id, session_id, membership_id, presence_status, retroactively_registered)
                    SELECT m.generation_id, ?, m.id, 'UNDECIDED', TRUE
                    FROM memberships m JOIN users u ON u.id = m.user_id
                    WHERE m.generation_id = ? AND m.id = ? AND m.status = 'PLAYER'
                      AND u.deleted_at IS NULL AND m.joined_at > ?
-                   ON CONFLICT (session_id, membership_id) DO NOTHING""",
+                   ON CONFLICT (session_id, membership_id) DO UPDATE SET retroactively_registered = TRUE
+                   WHERE attendance_records.presence_status = 'UNDECIDED'
+                     AND attendance_records.score_delta IS NULL
+                     AND NOT attendance_records.retroactively_registered""",
                 sessionId, generationId.value, membershipId.value, Timestamp.from(session.closedAt),
             ) == 1
             val previous = jdbc.query(
@@ -200,7 +203,7 @@ internal class PostgresAdminAttendanceAdapter(
                         ?.let { current.copy(status = AttendancePresenceStatus.valueOf(it)) }
                         ?: current.copy(status = AttendancePresenceStatus.UNDECIDED).takeIf { rs.getTimestamp("close_generated_at") != null }
                     PriorAttendance(rs.getLong("id"), current, rs.getString("staff_override_status") != null, baseline)
-                }, sessionId, membershipId.value, *session.closedAt?.let { arrayOf(Timestamp.from(it), registered) }.orEmpty(),
+                }, sessionId, membershipId.value, *session.closedAt?.let { arrayOf(Timestamp.from(it), preparedRetroactiveRecord) }.orEmpty(),
             ).singleOrNull()
             if (session.closedAt != null && previous == null) throw ClosedAttendanceCorrectionException()
             requireNotNull(previous) { "Membership is not in this attendance roster." }
@@ -221,7 +224,7 @@ internal class PostgresAdminAttendanceAdapter(
                 SELECT id, generation_id, presence_status, checked_in_at, verification_method,
                     early_leave_at, score_delta, staff_override_status, staff_override_policy_version, staff_selected_statuses, ?, ?, ?, ?
                 FROM attendance_records WHERE id = ? RETURNING id""", Long::class.java,
-                override?.toStoredSelection(), reason?.takeIf(String::isNotBlank) ?: if (registered) "운영진 과거 출결 등록" else "운영진 출결 정정",
+                override?.toStoredSelection(), reason?.takeIf(String::isNotBlank) ?: if (preparedRetroactiveRecord) "운영진 과거 출결 등록" else "운영진 출결 정정",
                 actor.value, changedAt, previous.recordId)!!
             val updated = jdbc.update("""
                 UPDATE attendance_records SET presence_status = ?, staff_override_status = ?, staff_override_reason = ?,
