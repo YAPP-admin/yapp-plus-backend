@@ -19,10 +19,10 @@ class ManualOperatingReleaseTest(unittest.TestCase):
         self.assertIn("needs: [build, publish, migrate-operating]", deploy)
         self.assertNotIn("FLYWAY_PASSWORD", deploy)
 
-    def test_migration_uses_separate_environment_and_tls(self):
+    def test_migration_uses_prod_environment_and_tls(self):
         workflow = (ROOT / ".github/workflows/migrate-operating.yml").read_text()
         self.assertIn("workflow_call:", workflow)
-        self.assertIn("name: production-database", workflow)
+        self.assertIn("name: prod", workflow)
         self.assertIn("sslmode=verify-full", workflow)
         self.assertIn(":infra:flywayMigrate", workflow)
         self.assertNotIn("id-token: write", workflow)
