@@ -34,13 +34,23 @@ jobs:
       - name: Apply and validate operating Flyway migrations
         shell: bash
         env:
-          OPERATING_JDBC_URL: ${{ secrets.FLYWAY_JDBC_URL }}
-          FLYWAY_USERNAME: ${{ secrets.FLYWAY_USERNAME }}
-          FLYWAY_PASSWORD: ${{ secrets.FLYWAY_PASSWORD }}
+          DB_JDBC_URL: ${{ secrets.DB_JDBC_URL }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           FLYWAY_OPERATING_HISTORY: "true"
           ENVIRONMENT: prod
         run: |
           set -euo pipefail
-          [[ "$OPERATING_JDBC_URL" =~ ^jdbc:postgresql://aws-[0-9]+-ap-northeast-2[.]pooler[.]supabase[.]com:5432/postgres$ ]]
-          export FLYWAY_JDBC_URL="$OPERATING_JDBC_URL?sslmode=verify-full&sslrootcert=$RUNNER_TEMP/yappplus-operating-db-ca.crt"
+          : "${DB_JDBC_URL:?production-database DB_JDBC_URL is required}"
+          : "${DB_USERNAME:?production-database DB_USERNAME is required}"
+          : "${DB_PASSWORD:?production-database DB_PASSWORD is required}"
+          pooler_pattern='^(jdbc:postgresql://aws-[0-9]+-ap-northeast-2[.]pooler[.]supabase[.]com):6543/postgres([?][^[:space:]#]*)?$'
+          if [[ ! "$DB_JDBC_URL" =~ $pooler_pattern ]]; then
+            echo '::error::production-database DB_JDBC_URL must use the Seoul Supabase transaction pooler on port 6543.'
+            exit 1
+          fi
+          export FLYWAY_JDBC_URL="${BASH_REMATCH[1]}:5432/postgres?sslmode=verify-full&sslrootcert=$RUNNER_TEMP/yappplus-operating-db-ca.crt"
+          echo "::add-mask::$FLYWAY_JDBC_URL"
+          export FLYWAY_USERNAME="$DB_USERNAME"
+          export FLYWAY_PASSWORD="$DB_PASSWORD"
           ./gradlew --no-daemon --no-configuration-cache :infra:flywayMigrate
