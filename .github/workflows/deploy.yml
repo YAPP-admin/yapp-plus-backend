@@ -778,7 +778,7 @@ jobs:
     needs: [build, publish, migrate-operating]
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: production
+    environment: prod
     permissions:
       contents: read
       id-token: write
@@ -794,6 +794,15 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.build.outputs.commit_sha }}
+      - name: Validate the operating deployment role
+        shell: bash
+        env:
+          OPERATING_ROLE_ARN: ${{ vars.AWS_OPERATING_DEPLOY_ROLE_ARN }}
+        run: |
+          if [[ ! "$OPERATING_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/.+$ ]]; then
+            echo '::error::Set AWS_OPERATING_DEPLOY_ROLE_ARN in the prod GitHub Environment.'
+            exit 1
+          fi
       - name: Configure the operating deployment role
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
