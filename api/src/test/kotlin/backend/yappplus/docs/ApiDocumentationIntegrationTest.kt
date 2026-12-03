@@ -942,13 +942,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.at("/responses/409/description").asText() == "ACTIVE_GENERATION_CONFLICT")
         check(operation.at("/responses/503/description").asText() == "USER_PROFILE_UNAVAILABLE")
         val schema = document.path("components").path("schemas").path("UserProfileResponse")
-        val fields = setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position")
+        val fields = setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position", "team")
         check(schema.path("required").map { it.asText() }.toSet() == fields)
         check(schema.path("properties").fieldNames().asSequence().toSet() == fields)
-        listOf("membershipStatus", "generationId", "generationNumber", "position").forEach { field ->
+        listOf("membershipStatus", "generationId", "generationNumber", "position", "team").forEach { field ->
             val property = schema.path("properties").path(field)
             check(property.toString().contains("null")) { "$field is not nullable: $property" }
         }
+        val teamSchema = document.at("/components/schemas/UserProfileTeamResponse")
+        check(teamSchema.path("required").map { it.asText() }.toSet() == setOf("teamId", "teamName"))
+        check(schema.at("/properties/team").toString().contains("#/components/schemas/UserProfileTeamResponse"))
         val membershipProperty = schema.at("/properties/membershipStatus")
         val membershipValues = membershipProperty.path("oneOf").flatMap { it.path("enum").map { value -> value.asText() } }.toSet() +
             membershipProperty.path("enum").map { it.asText() }
