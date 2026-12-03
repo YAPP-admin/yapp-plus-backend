@@ -102,7 +102,7 @@ class PostgresAfterpartyAdapterIntegrationTest @Autowired constructor(
             port.attendees(p.afterpartyId, f.users[0], null, 20).page.items.size shouldBe 20
             shouldThrow<AfterpartyResponseRequiredException> { port.attendees(p.afterpartyId, f.users.last(), null, 20) }
         }
-        then("기수·사용자·시작 시각 필터와 같은 시각 ID 커서로 20건을 조회한다") {
+        then("기수·사용자·투표 마감 필터와 같은 시각 ID 커서로 20건을 조회한다") {
             clock.time.set(BASE)
             val f = fixture(jdbc)
             val ids = (1..21).map { port.create(f.command()).afterpartyId }
@@ -113,6 +113,12 @@ class PostgresAfterpartyAdapterIntegrationTest @Autowired constructor(
             clock.time.set(BASE.plusSeconds(3600))
             port.appList(f.users[0], AfterpartyAppFilter.OPEN, null, 20).items shouldBe emptyList()
             port.appList(f.users[0], AfterpartyAppFilter.CLOSED, null, 20).items.first().state shouldBe AfterpartyState.CLOSED
+            port.adminList(f.generationId, AfterpartyPeriod.UPCOMING, null, 20).items shouldBe emptyList()
+            val closed = port.adminList(f.generationId, AfterpartyPeriod.PAST, null, 20)
+            closed.items.map { it.afterpartyId } shouldBe ids.reversed().take(20)
+            closed.items.first().state shouldBe AfterpartyState.CLOSED
+            port.adminList(f.generationId, AfterpartyPeriod.PAST, closed.nextAnchor, 20).items
+                .map { it.afterpartyId } shouldBe listOf(ids.first())
             clock.time.set(BASE.plusSeconds(7200))
             port.adminList(f.generationId, AfterpartyPeriod.PAST, null, 20).items.first().state shouldBe AfterpartyState.ENDED
         }
