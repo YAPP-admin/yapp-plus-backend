@@ -57,7 +57,10 @@ internal class UserProfileAcceptanceTest @Autowired constructor(
             jdbc.update("DELETE FROM members WHERE user_id = ?", id)
             jdbc.update("DELETE FROM users WHERE id = ?", id)
         }
-        generationIds.forEach { jdbc.update("DELETE FROM generations WHERE id = ?", it) }
+        generationIds.forEach {
+            jdbc.update("DELETE FROM teams WHERE generation_id = ?", it)
+            jdbc.update("DELETE FROM generations WHERE id = ?", it)
+        }
     }
 
     given("Bearer access token을 가진 사용자") {
@@ -70,8 +73,8 @@ internal class UserProfileAcceptanceTest @Autowired constructor(
                 json.path("userId").asLong() shouldBe userId
                 json.path("name").asText() shouldBe "프로필 사용자"
                 json.fieldNames().asSequence().toSet() shouldBe
-                    setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position")
-                listOf("membershipStatus", "generationId", "generationNumber", "position")
+                    setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position", "team")
+                listOf("membershipStatus", "generationId", "generationNumber", "position", "team")
                     .forEach { json.path(it).isNull shouldBe true }
             }
         }
@@ -94,8 +97,13 @@ internal class UserProfileAcceptanceTest @Autowired constructor(
                 jdbc.update("""INSERT INTO memberships(user_id, generation_id, joined_as, status, position,
                     joined_at, status_changed_at) VALUES (?, ?, 'PLAYER', 'PLAYER', 'SERVER', now(), now())""".trimIndent(),
                     userId, generationId)
+                val teamId = jdbc.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, ?) RETURNING id",
+                    Long::class.java, generationId, "프로필 팀")!!
+                jdbc.update("UPDATE memberships SET team_id = ? WHERE user_id = ? AND generation_id = ?", teamId, userId, generationId)
                 mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                     .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.team.teamId").value(teamId))
+                    .andExpect(jsonPath("$.team.teamName").value("프로필 팀"))
                     .andExpect(jsonPath("$.userId").value(userId))
                     .andExpect(jsonPath("$.membershipStatus").value("PLAYER"))
                     .andExpect(jsonPath("$.generationId").value(generationId))

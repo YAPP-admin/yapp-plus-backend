@@ -1528,7 +1528,7 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 
 `GET /api/users/me`
 
-`Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 여섯 키가 항상 존재하며 추가 응답 header·cookie는 없다.
+`Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 일곱 키가 항상 존재하며 추가 응답 header·cookie는 없다.
 
 ```json
 {
@@ -1537,13 +1537,14 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
   "membershipStatus": "PLAYER",
   "generationId": 12,
   "generationNumber": 26,
-  "position": "SERVER"
+  "position": "SERVER",
+  "team": { "teamId": 3, "teamName": "프로필 팀" }
 }
 ```
 
 `userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
 
-유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 네 키의 값은 명시적인 `null`이다.
+유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 및 `team`은 명시적인 `null`이다. `team`은 선택된 소속과 같은 기수의 비삭제 팀 정보이며 팀 미배정 시 `null`이다.
 
 - `401 AUTHENTICATION_FAILED`: Bearer token 누락·무효·만료·폐기, 삭제된 계정 또는 모든 기수 소속이 `WITHDRAWN`인 사용자
 - `409 ACTIVE_GENERATION_CONFLICT`: 한 사용자에게 현재 활동 기간의 유효 소속이 둘 이상인 데이터 충돌

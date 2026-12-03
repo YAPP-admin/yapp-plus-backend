@@ -7,6 +7,8 @@ import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
 
+data class UserProfileTeam(val id: Long, val name: String)
+
 data class UserProfileMembership(
     val generationId: Long,
     val generationNumber: Int,
@@ -14,6 +16,7 @@ data class UserProfileMembership(
     val activityEndedAt: LocalDate,
     val status: MembershipStatus,
     val position: Position?,
+    val team: UserProfileTeam? = null,
 )
 
 data class UserProfileRecord(
@@ -30,6 +33,7 @@ data class UserProfileView(
     val generationId: Long?,
     val generationNumber: Int?,
     val position: Position?,
+    val team: UserProfileTeam? = null,
 )
 
 fun interface FindUserProfileUseCase {
@@ -65,6 +69,7 @@ class UserProfileService(
             generationId = selected?.generationId,
             generationNumber = selected?.generationNumber,
             position = selected?.position,
+            team = selected?.team,
         )
     }
 
