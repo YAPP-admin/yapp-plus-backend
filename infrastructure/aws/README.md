@@ -586,7 +586,6 @@ history, and a missing or changed row blocks the workflow.
 The `development` GitHub Environment controls dispatch for the logical dev
 stack. Set `PAUSE_NOTIFICATION_DISPATCH=false` to enable dispatch on the next
 dev deployment. The deployment requires the existing Firebase configuration
-for `yappplus-prod` and the existing KMS and HMAC configuration. It uses the
-QA recipient allowlist already configured on the stack, or the Secret ARN in
-the optional `NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN` Environment variable.
+for `yappplus-prod` and the existing KMS and HMAC configuration. Dispatch uses the recipients selected for each notification or notice and the
+devices registered in development. No per-user allowlist is required.
 Set `PAUSE_NOTIFICATION_DISPATCH=true` to pause delivery again.

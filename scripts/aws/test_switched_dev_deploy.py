@@ -43,7 +43,9 @@ class SwitchedDevDeployTest(unittest.TestCase):
         self.assertIn("needs: [build, publish, migrate-dev]", new_deploy)
         self.assertIn("scripts/aws/deploy_switched_development.sh", new_deploy)
         self.assertIn("vars.PAUSE_NOTIFICATION_DISPATCH || 'true'", new_deploy)
-        self.assertIn("vars.NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN", new_deploy)
+        script = Path(__file__).with_name("deploy_switched_development.sh").read_text()
+        self.assertIn('NotificationDevAllowAllRecipients: "true", NotificationDevAllowlistSecretArn: ""', script)
+        self.assertNotIn("NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN", new_deploy)
         self.assertNotIn("PAUSE_NOTIFICATION_DISPATCH:", workflow.split("  deploy-operating:\n", 1)[1].split("  deploy-development:\n", 1)[0])
 
     def test_rejects_invalid_dispatch_flag_before_aws(self):

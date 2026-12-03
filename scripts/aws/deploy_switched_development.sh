@@ -26,8 +26,7 @@ jq -e --arg dev_origin "${DEV_API_ORIGIN}" --arg prod_origin "${LIVE_API_ORIGIN}
     (.Parameters | map({key: .ParameterKey, value: .ParameterValue}) | from_entries |
       .Environment == "prod" and .DeploymentEnvironment == "dev" and
       .CorsAllowedOrigins == $cors and .WebAppOrigin == $web and .AppleIosClientId == $apple and
-      .GoogleRedirectUri == ($dev_origin + "/api/auth/oidc/google/callback") and
-      .NotificationDevAllowAllRecipients == "false")
+      .GoogleRedirectUri == ($dev_origin + "/api/auth/oidc/google/callback"))
   ' "${work_dir}/stack.json" > /dev/null
 
 notification_overrides="$(jq -n --arg pause "$pause_dispatch" '{PauseNotificationDispatch: $pause}')"
@@ -42,19 +41,9 @@ if [[ "$pause_dispatch" == false ]]; then
     exit 1
   fi
 
-  allowlist_arn="${NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN:-}"
-  if [[ -z "$allowlist_arn" ]]; then
-    allowlist_arn="$(jq -r '.Parameters[] | select(.ParameterKey == "NotificationDevAllowlistSecretArn").ParameterValue' "${work_dir}/stack.json")"
-  fi
-  stack_account="${AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN#arn:aws:iam::}"
-  stack_account="${stack_account%%:*}"
-  allowlist_pattern="^arn:aws:secretsmanager:${AWS_REGION}:${stack_account}:secret:yappplus-(dev|prod)-notification-allowlist(-[A-Za-z0-9/_+=.@-]+)?-[A-Za-z0-9]{6}$"
-  if [[ ! "$allowlist_arn" =~ $allowlist_pattern ]]; then
-    echo '::error::Configure a development QA recipient allowlist Secret ARN before enabling dispatch.'
-    exit 1
-  fi
-  notification_overrides="$(jq -n --arg pause "$pause_dispatch" --arg allowlist "$allowlist_arn" '
-    {PauseNotificationDispatch: $pause, EnableNotificationSend: "true", NotificationDevAllowlistSecretArn: $allowlist}
+  notification_overrides="$(jq -n '
+    {PauseNotificationDispatch: "false", EnableNotificationSend: "true",
+     NotificationDevAllowAllRecipients: "true", NotificationDevAllowlistSecretArn: ""}
   ')"
 fi
 
