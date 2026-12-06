@@ -132,7 +132,9 @@ to hide it. The deployed API Lambdas keep Flyway disabled. If a local process
 connects to dev, disable its automatic Flyway validation or provide the same
 dev suffix configuration.
 
-The migration changes only the 36 reviewed personal FK paths. A user tied to
+Before V51, the dev-only repeatable changed 36 reviewed personal FK paths.
+After V51 removes four empty legacy report tables, it changes 32 personal FK
+paths; the 12 protected FK definitions remain unchanged. A user tied to
 a TEAM photo, shared afterparty settlement, settlement image, or another
 person's settlement audit record still cannot be physically deleted; PostgreSQL
 rolls back the entire DELETE. This is a schema preparation step only: the
@@ -146,7 +148,7 @@ physical user deletion and rolls back the transaction. This migration leaves
 that Apple lifecycle rule unchanged; unlinking it needs a separate decision.
 
 Before applying this dev-only DDL, preserve the reviewed definitions of the
-36 original FK constraints and the tested reverse DDL. The migration checks
+32 current original FK constraints and the tested reverse DDL. The migration checks
 all original or already-correct definitions before changing any FK, uses a
 short lock timeout, and verifies the final definitions. Recovery requires a
 reviewed forward dev-only migration restoring the original definitions while

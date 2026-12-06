@@ -57,14 +57,19 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
         .plugin(KotlinPlugin())
         .build()
 
-    given("1차 코드 참조 제거 후 JPA 검증 컨텍스트") {
-        then("구형 네 테이블은 유지하지만 ORM 엔티티로 관리하지 않는다") {
+    given("구형 출결 보고 테이블 제거 후 JPA 검증 컨텍스트") {
+        then("구형 네 테이블은 제거되고 ORM 엔티티로 관리하지 않는다") {
             val entities = entityManagerFactory.metamodel.entities.map { it.javaType.simpleName }.toSet()
             ("AttendanceRecordJpaEntity" in entities) shouldBe true
             listOf("AttendanceReportJpaEntity", "AttendanceReportItemJpaEntity", "AttendanceReportHistoryJpaEntity", "AttendanceReportHistoryItemJpaEntity").forEach {
                 (it in entities) shouldBe false
             }
-            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('attendance_reports','attendance_report_items','attendance_report_histories','attendance_report_history_items')", Long::class.java) shouldBe 4L
+            jdbcTemplate.queryForObject(
+                """SELECT COUNT(*) FROM information_schema.tables
+                   WHERE table_schema='public' AND table_name IN
+                   ('attendance_reports','attendance_report_items','attendance_report_histories','attendance_report_history_items')""",
+                Long::class.java,
+            ) shouldBe 0L
         }
     }
 
@@ -87,10 +92,6 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                           'attendance_incidents',
                           'attendance_record_histories',
                           'attendance_record_history_incidents',
-                          'attendance_reports',
-                          'attendance_report_items',
-                          'attendance_report_histories',
-                          'attendance_report_history_items',
                           'post_categories',
                           'audience_sets',
                           'audience_role_targets',
@@ -114,7 +115,7 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     Int::class.java,
                 )
 
-                tableCount shouldBe 32
+                tableCount shouldBe 28
             }
         }
 
@@ -204,9 +205,6 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             ('audience_sets', 'created_by_staff_id'),
                             ('posts', 'author_staff_id'),
                             ('attendance_record_histories', 'changed_by_staff_id'),
-                            ('attendance_reports', 'resolved_by_staff_id'),
-                            ('attendance_report_histories', 'resolved_by_staff_id'),
-                            ('attendance_report_histories', 'changed_by_staff_id'),
                             ('attendance_records', 'excused_by_staff_id'),
                             ('attendance_record_histories', 'excused_by_staff_id'),
                             ('post_image_uploads', 'owner_staff_id'),
@@ -259,10 +257,10 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 )
 
                 legacyColumnCount shouldBe 0
-                staffActorColumnCount shouldBe 20
+                staffActorColumnCount shouldBe 17
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 27
+                staffForeignKeyCount shouldBe 24
                 jdbcTemplate.queryForObject(
                     """SELECT count(*) FROM pg_constraint
                        WHERE contype='f' AND conrelid='user_admin_name_changes'::regclass
@@ -394,35 +392,6 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                     attendanceRecordId,
                     attendanceRecordId,
                 ) shouldBe 2
-            }
-        }
-    }
-
-    given("미배정 출결 보고") {
-        `when`("대상 세션만 임의로 저장하면") {
-            then("배정 상태 CHECK가 저장을 거부한다") {
-                val generationId = insertGeneration(jdbcTemplate, 32)
-                val userId = insertUserAndReturnId(jdbcTemplate, "+821033333333", "report-user")
-                val membershipId = insertMembership(jdbcTemplate, userId, generationId)
-                val sessionId = insertSession(jdbcTemplate, generationId)
-
-                shouldThrow<DataIntegrityViolationException> {
-                    jdbcTemplate.update(
-                        """
-                        INSERT INTO attendance_reports (
-                            generation_id,
-                            membership_id,
-                            reporting_week_start,
-                            resolution_status,
-                            target_session_id,
-                            submitted_at
-                        ) VALUES (?, ?, DATE '2026-10-12', 'PENDING', ?, CURRENT_TIMESTAMP)
-                        """.trimIndent(),
-                        generationId,
-                        membershipId,
-                        sessionId,
-                    )
-                }
             }
         }
     }
