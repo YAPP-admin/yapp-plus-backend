@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RestController
 
+data class UserProfileTeamResponse(val teamId: Long, val teamName: String)
+
 data class UserProfileResponse(
     val userId: Long,
     val name: String,
@@ -33,6 +35,8 @@ data class UserProfileResponse(
     @field:Schema(description = "선택된 기수의 직군. 기록이 없거나 유효 소속이 없으면 null", nullable = true,
         allowableValues = ["PM", "DESIGN", "WEB", "MOBILE", "ANDROID", "IOS", "SERVER", "AI_NATIVE"])
     val position: Position?,
+    @field:Schema(description = "선택된 기수의 팀. 팀 소속이 없으면 null", nullable = true, requiredMode = Schema.RequiredMode.REQUIRED)
+    val team: UserProfileTeamResponse?,
 )
 
 @RestController
@@ -50,7 +54,8 @@ internal class UserProfileController(private val findUserProfile: FindUserProfil
     fun find(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long): UserProfileResponse =
         findUserProfile.find(UserId(userId)).let { result ->
             UserProfileResponse(result.userId, result.name, result.membershipStatus,
-                result.generationId, result.generationNumber, result.position)
+                result.generationId, result.generationNumber, result.position,
+                result.team?.let { UserProfileTeamResponse(it.id, it.name) })
         }
 
     @ExceptionHandler(UserProfileNotFoundException::class)

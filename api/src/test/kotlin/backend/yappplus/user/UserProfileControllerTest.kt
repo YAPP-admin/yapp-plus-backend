@@ -16,14 +16,14 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 
 class UserProfileControllerTest : FunSpec({
     val mapper = JsonMapper.builder().build()
-    test("무소속 사용자 응답에 여섯 키를 모두 표시하고 네 값을 명시적으로 null로 둔다") {
+    test("무소속 사용자 응답에 일곱 키를 모두 표시하고 다섯 값을 명시적으로 null로 둔다") {
         val controller = UserProfileController(FindUserProfileUseCase { UserProfileView(7, "홍길동", null, null, null, null) })
         val result = MockMvcBuilders.standaloneSetup(controller).build()
             .perform(get("/api/users/me").requestAttr(AUTHENTICATED_USER_ID_ATTRIBUTE, 7L))
             .andExpect(status().isOk).andReturn()
         val json = mapper.readTree(result.response.contentAsString)
-        json.fieldNames().asSequence().toSet() shouldBe setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position")
-        listOf("membershipStatus", "generationId", "generationNumber", "position").forEach { json.path(it).isNull shouldBe true }
+        json.fieldNames().asSequence().toSet() shouldBe setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position", "team")
+        listOf("membershipStatus", "generationId", "generationNumber", "position", "team").forEach { json.path(it).isNull shouldBe true }
     }
     test("두 활동 기수 소속의 충돌을 409로 변환한다") {
         val controller = UserProfileController(FindUserProfileUseCase { throw UserProfileGenerationConflictException() })
