@@ -1,6 +1,5 @@
 package backend.yappplus.attendance.persistence
 
-import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.application.AttendanceHistoryService
 import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
 import backend.yappplus.attendance.application.TeamAttendanceDecisionStatus
@@ -75,7 +74,7 @@ internal class AttendanceHistoryQueryAdapterIntegrationTest @Autowired construct
                 result.summary.startedSessionCount shouldBe 2
                 result.items.map { it.sessionId } shouldBe listOf(team, regular)
                 result.items.first().staffDecisionStatus shouldBe TeamAttendanceDecisionStatus.NOT_SUBMITTED
-                result.items.last().attendanceStatus shouldBe AttendanceDisplayStatus.PRESENT
+                result.items.last().attendanceDetails shouldBe listOf("PRESENT")
                 result.nextCursor shouldBe null
 
                 val teamId = jdbc.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '이력 팀') RETURNING id", Long::class.java, generation)!!

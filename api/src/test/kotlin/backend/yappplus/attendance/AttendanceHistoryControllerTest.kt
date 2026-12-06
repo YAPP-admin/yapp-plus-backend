@@ -41,7 +41,7 @@ internal class AttendanceHistoryControllerTest @Autowired constructor(
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.summary.totalSessionCount").value(3))
             .andExpect(jsonPath("$.summary.startedSessionCount").value(2))
-            .andExpect(jsonPath("$.items[0].attendanceStatus").value("PRESENT"))
+            .andExpect(jsonPath("$.items[0].attendanceDetails[0]").value("PRESENT"))
             .andExpect(jsonPath("$.items[0].staffDecisionStatus").value("APPROVED"))
         useCase.lastUserId shouldBe UserId(7)
     }
@@ -83,7 +83,7 @@ internal class StubAttendanceHistoryUseCase : FindAttendanceHistoryUseCase {
         failure?.let { throw it }
         return AttendanceHistoryView(
             AttendanceHistorySummary(3, 2),
-            listOf(AttendanceHistoryItem(1, "팀 세션", AttendanceDisplayStatus.PRESENT, backend.yappplus.attendance.application.TeamAttendanceDecisionStatus.APPROVED)),
+            listOf(AttendanceHistoryItem(1, "팀 세션", listOf("PRESENT"), backend.yappplus.attendance.application.TeamAttendanceDecisionStatus.APPROVED)),
             null,
         )
     }
