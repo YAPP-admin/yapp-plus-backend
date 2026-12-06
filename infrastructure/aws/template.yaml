@@ -158,8 +158,6 @@ Rules:
         AssertDescription: The switched development environment requires the exact admin and web Workers origins.
       - Assert: !Equals [!Ref AppleIosClientId, org.yapp.yappplus.dev]
         AssertDescription: The switched development environment requires its own Apple App ID.
-      - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
-        AssertDescription: The switched development environment cannot send notifications to all recipients.
   WorkersOriginsRequireSwitchedDevelopment:
     RuleCondition: !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"]
     Assertions:

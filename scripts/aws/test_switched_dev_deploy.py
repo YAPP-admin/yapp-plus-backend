@@ -81,6 +81,15 @@ class SwitchedDevDeployTest(unittest.TestCase):
     def test_accepts_the_switched_target_with_its_registered_callback(self):
         validate(CONFIG)
 
+    def test_switched_dev_allows_selected_audiences_and_prod_keeps_its_recipient_guard(self):
+        validate(CONFIG | {"NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS": "true"})
+        root = Path(__file__).resolve().parents[2]
+        template = (root / "infrastructure/aws/template.yaml").read_text()
+        switched_rule = template.split("  SwitchedDevelopmentConfiguration:\n", 1)[1].split("  WorkersOriginsRequireSwitchedDevelopment:\n", 1)[0]
+        self.assertNotIn("NotificationDevAllowAllRecipients", switched_rule)
+        self.assertIn('!And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]', template)
+        self.assertIn('Dev all-recipient mode is forbidden in production.', template)
+
     def test_accepts_an_existing_shared_client_with_the_development_callback(self):
         validate(CONFIG | {"DEV_GOOGLE_WEB_CLIENT_ID": CONFIG["LIVE_GOOGLE_WEB_CLIENT_ID"]})
 
@@ -94,7 +103,7 @@ class SwitchedDevDeployTest(unittest.TestCase):
             ("CORS_ALLOWED_ORIGINS", CONFIG["CORS_ALLOWED_ORIGINS"].split(",")[0], "INVALID_SWITCHED_DEV_CORS"),
             ("WEB_APP_ORIGIN", "https://web.example.test", "INVALID_SWITCHED_DEV_WEB_ORIGIN"),
             ("APPLE_IOS_CLIENT_ID", "org.yapp.yappplus", "INVALID_SWITCHED_DEV_APPLE_APP_ID"),
-            ("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "true", "INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS"),
+            ("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "invalid", "INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS"),
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
                 validate(CONFIG | {key: value})
