@@ -6,6 +6,12 @@ test "${STACK_NAME}" = yappplus-prod
 test "${AWS_REGION}" = ap-northeast-2
 [[ "${AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN}" =~ ^arn:aws:iam::[0-9]{12}:role/yappplus-prod-cloudformation-execution$ ]]
 
+pause_dispatch="${PAUSE_NOTIFICATION_DISPATCH:-true}"
+if [[ "$pause_dispatch" != true && "$pause_dispatch" != false ]]; then
+  echo '::error::PAUSE_NOTIFICATION_DISPATCH must be true or false.'
+  exit 1
+fi
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf "${work_dir}"' EXIT
 
@@ -20,9 +26,26 @@ jq -e --arg dev_origin "${DEV_API_ORIGIN}" --arg prod_origin "${LIVE_API_ORIGIN}
     (.Parameters | map({key: .ParameterKey, value: .ParameterValue}) | from_entries |
       .Environment == "prod" and .DeploymentEnvironment == "dev" and
       .CorsAllowedOrigins == $cors and .WebAppOrigin == $web and .AppleIosClientId == $apple and
-      .GoogleRedirectUri == ($dev_origin + "/api/auth/oidc/google/callback") and
-      .PauseNotificationDispatch == "true" and .NotificationDevAllowAllRecipients == "false")
+      .GoogleRedirectUri == ($dev_origin + "/api/auth/oidc/google/callback"))
   ' "${work_dir}/stack.json" > /dev/null
+
+notification_overrides="$(jq -n --arg pause "$pause_dispatch" '{PauseNotificationDispatch: $pause}')"
+if [[ "$pause_dispatch" == false ]]; then
+  if ! jq -e '
+    (.Parameters | map({key: .ParameterKey, value: .ParameterValue}) | from_entries |
+      .NotificationExpectedFirebaseProjectId == "yappplus-prod" and
+      ([.NotificationKmsKeyArn, .NotificationHmacSecretArn, .NotificationFirebaseSecretArn] |
+        all(type == "string" and length > 0)))
+  ' "${work_dir}/stack.json" > /dev/null; then
+    echo '::error::The development stack requires its existing Firebase, KMS and HMAC configuration before enabling dispatch.'
+    exit 1
+  fi
+
+  notification_overrides="$(jq -n '
+    {PauseNotificationDispatch: "false", EnableNotificationSend: "true",
+     NotificationDevAllowAllRecipients: "true", NotificationDevAllowlistSecretArn: ""}
+  ')"
+fi
 
 aws s3api get-object --bucket "${ARTIFACT_BUCKET}" --key "${ARTIFACT_KEY}" \
   --version-id "${ARTIFACT_VERSION}" "${work_dir}/artifact.zip" > /dev/null
@@ -30,11 +53,11 @@ python3 scripts/aws/verify_release_artifact.py "${work_dir}/artifact.zip" \
   --commit "${GITHUB_SHA}" --object-key "${ARTIFACT_KEY}" --object-version "${ARTIFACT_VERSION}" \
   --sha256 "${ARTIFACT_DIGEST}" --lambda-code-sha256 "${ARTIFACT_CODE_SHA256}"
 
-jq --arg bucket "${ARTIFACT_BUCKET}" --arg key "${ARTIFACT_KEY}" --arg version "${ARTIFACT_VERSION}" \
+jq --argjson notifications "$notification_overrides" --arg bucket "${ARTIFACT_BUCKET}" --arg key "${ARTIFACT_KEY}" --arg version "${ARTIFACT_VERSION}" \
   --arg digest "${ARTIFACT_DIGEST}" --arg code_sha "${ARTIFACT_CODE_SHA256}" \
   --arg revision "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" '
   {ArtifactBucketName: $bucket, ArtifactKey: $key, ArtifactObjectVersion: $version,
-   ArtifactDigest: $digest, ArtifactCodeSha256: $code_sha, DeploymentRevision: $revision} as $release |
+   ArtifactDigest: $digest, ArtifactCodeSha256: $code_sha, DeploymentRevision: $revision} + $notifications as $release |
   .Parameters | map(.ParameterKey as $name |
     if $release[$name] then {ParameterKey: $name, ParameterValue: $release[$name]}
     else {ParameterKey: $name, UsePreviousValue: true} end)

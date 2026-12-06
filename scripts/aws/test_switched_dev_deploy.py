@@ -42,6 +42,23 @@ class SwitchedDevDeployTest(unittest.TestCase):
         self.assertIn("environment: development", new_deploy)
         self.assertIn("needs: [build, publish, migrate-dev]", new_deploy)
         self.assertIn("scripts/aws/deploy_switched_development.sh", new_deploy)
+        self.assertIn("vars.PAUSE_NOTIFICATION_DISPATCH || 'true'", new_deploy)
+        script = Path(__file__).with_name("deploy_switched_development.sh").read_text()
+        self.assertIn('NotificationDevAllowAllRecipients: "true", NotificationDevAllowlistSecretArn: ""', script)
+        self.assertNotIn("NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN", new_deploy)
+        self.assertNotIn("PAUSE_NOTIFICATION_DISPATCH:", workflow.split("  deploy-operating:\n", 1)[1].split("  deploy-development:\n", 1)[0])
+
+    def test_rejects_invalid_dispatch_flag_before_aws(self):
+        script = Path(__file__).with_name("deploy_switched_development.sh")
+        result = subprocess.run(
+            ["bash", str(script)], env=os.environ | CONFIG | {
+                "GITHUB_REF": "refs/heads/dev",
+                "AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN": "arn:aws:iam::123456789012:role/yappplus-prod-cloudformation-execution",
+                "PAUSE_NOTIFICATION_DISPATCH": "invalid",
+            }, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PAUSE_NOTIFICATION_DISPATCH must be true or false", result.stdout)
 
     def test_rejects_live_database_credentials_at_the_development_gate(self):
         development = "a" * 20

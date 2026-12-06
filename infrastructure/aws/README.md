@@ -580,3 +580,12 @@ validates the pinned Supabase CA, binds the release to the live API and stack,
 and uses the existing CloudFormation template and non-release parameters.
 The existing dev-origin Flyway repeatable is resolved only as already-applied
 history, and a missing or changed row blocks the workflow.
+
+### FCM dispatch in the switched development environment
+
+The `development` GitHub Environment controls dispatch for the logical dev
+stack. Set `PAUSE_NOTIFICATION_DISPATCH=false` to enable dispatch on the next
+dev deployment. The deployment requires the existing Firebase configuration
+for `yappplus-prod` and the existing KMS and HMAC configuration. Dispatch uses the recipients selected for each notification or notice and the
+devices registered in development. No per-user allowlist is required.
+Set `PAUSE_NOTIFICATION_DISPATCH=true` to pause delivery again.
