@@ -1609,7 +1609,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 |---|---|---|
 | GET | `/api/admin/generations/{generationId}/afterparties/recipient-count` | 필수 `roles` 복수 query. `200 {generationId, invitationRoles, recipientCount}`. 생성 직전 재계산되므로 미리보기 인원과 달라질 수 있다. |
 | POST | `/api/admin/generations/{generationId}/afterparties` | 공통 생성 본문. `201` 생성된 기본 상세와 `Location: /api/admin/afterparties/{afterpartyId}`. |
-| GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 startsAt>now, 시작 시각·ID 오름차순. PAST는 startsAt<=now, 내림차순. `200 {items, nextCursor}`. |
+| GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 투표 마감 전(deadline>now), 시작 시각·ID 오름차순. PAST는 투표 마감 시각부터(deadline<=now), 시작 시각·ID 내림차순. `200 {items, nextCursor}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}` | `200` 기본 상세. |
 | GET | `/api/admin/afterparties/{afterpartyId}/team-responses` | `200 {afterpartyId, groups:[{groupId, kind, teamId, name, counts}]}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}/recipients` | `response=ALL`(기본)/`ATTENDING`/`NOT_ATTENDING`/`UNANSWERED`, 선택 cursor. `200 {afterpartyId, totalCount, items, nextCursor}`. totalCount는 필터와 무관한 전체 유효 초대 인원 수다. |

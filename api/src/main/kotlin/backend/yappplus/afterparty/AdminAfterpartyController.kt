@@ -42,7 +42,7 @@ class AdminAfterpartyController(private val service: AfterpartyService) {
     }
 
     @GetMapping("/api/admin/generations/{generationId}/afterparties")
-    @Operation(summary = "Afterparty 목록", description = "UPCOMING: startsAt>now, 시각·ID 오름차순. PAST: startsAt<=now, 내림차순. 20건 커서. 페이지 사이 변경에 따른 중복/누락 허용.")
+    @Operation(summary = "Afterparty 목록", description = "UPCOMING: deadline>now, 시작 시각·ID 오름차순. PAST: deadline<=now, 내림차순. 20건 커서. 페이지 사이 변경에 따른 중복/누락 허용.")
     @ApiResponse(responseCode = "200", description = "성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AdminAfterpartyPageResponse::class))])
     fun list(@PathVariable generationId: Long, @RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long,
         @RequestParam(defaultValue = "UPCOMING") period: AfterpartyPeriod, @RequestParam(required = false) cursor: String?): AdminAfterpartyPageResponse {

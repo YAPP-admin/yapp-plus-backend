@@ -64,7 +64,7 @@ class PostgresAfterpartyAdapter(
             " AND (a.starts_at,a.id) ${if (future) ">" else "<"} (?,?)"
         }.orEmpty()
         args.add(limit + 1)
-        val rows = jdbc.query("$SUMMARY_SQL WHERE a.generation_id=? AND a.starts_at ${if (future) ">" else "<="} ? $cursor ORDER BY a.starts_at ${if (future) "ASC" else "DESC"}, a.id ${if (future) "ASC" else "DESC"} LIMIT ?",
+        val rows = jdbc.query("$SUMMARY_SQL WHERE a.generation_id=? AND a.deadline ${if (future) ">" else "<="} ? $cursor ORDER BY a.starts_at ${if (future) "ASC" else "DESC"}, a.id ${if (future) "ASC" else "DESC"} LIMIT ?",
             { rs, _ -> summaryRow(rs, now) }, *args.toTypedArray())
         listPage(rows, limit)
     }
