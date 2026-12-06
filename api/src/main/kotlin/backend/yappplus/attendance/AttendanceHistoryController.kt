@@ -33,8 +33,17 @@ data class AttendanceHistorySummaryResponse(val totalSessionCount: Int, val star
 data class AttendanceHistoryItemResponse(
     val sessionId: Long,
     val sessionName: String,
-    @field:Schema(allowableValues = ["UNDECIDED", "PRESENT", "LATE", "EARLY_LEAVE", "LATE_AND_EARLY_LEAVE", "ABSENT", "EXCUSED_ABSENCE"])
-    val attendanceStatus: String,
+    @field:io.swagger.v3.oas.annotations.media.ArraySchema(
+        schema = Schema(allowableValues = [
+            "UNDECIDED", "EXCUSED_ABSENCE", "PRESENT", "ABSENT", "UNEXCUSED_ABSENT",
+            "LATE_ONE_HOUR", "LATE_THREE_HOUR", "UNEXCUSED_LATE_ONE_HOUR", "UNEXCUSED_LATE_THREE_HOUR",
+            "EARLY_LEAVE_ONE_HOUR", "EARLY_LEAVE_THREE_HOUR",
+            "UNEXCUSED_EARLY_LEAVE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR",
+        ]),
+        minItems = 1,
+        maxItems = 2,
+    )
+    val attendanceDetails: List<String>,
     @field:Schema(description = "TEAM의 최신 사진 판정. REGULAR이면 null", nullable = true,
         allowableValues = ["NOT_SUBMITTED", "NOT_SELECTED", "PENDING", "APPROVED", "REJECTED"])
     val staffDecisionStatus: String?,
@@ -45,7 +54,7 @@ data class AttendanceHistoryItemResponse(
 @SecurityRequirement(name = "userBearerAuth")
 internal class AttendanceHistoryController(private val useCase: FindAttendanceHistoryUseCase) {
     @Operation(summary = "현재 기수 본인 출석 이력과 세션 진행 요약 조회",
-        description = "현재 기수 PLAYER의 시작된 세션만 최신순으로 조회한다. 현재 기수 또는 PLAYER 자격이 없으면 빈 이력과 0/0 요약을 반환한다. 수동 PRESENT 정정이어도 지각·조퇴 시각이 모두 남아 있으면 LATE_AND_EARLY_LEAVE로 표시한다.")
+        description = "현재 기수 PLAYER의 시작된 세션만 최신순으로 조회한다. 현재 기수 또는 PLAYER 자격이 없으면 빈 이력과 0/0 요약을 반환한다. 운영진 정정 또는 자동 판정에 따른 상세 출결 상태를 반환한다. 지각과 조퇴가 함께 있으면 두 값을 반환한다.")
     @ApiResponses(value = [
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = AttendanceHistoryResponse::class))]),
         ApiResponse(responseCode = "400", description = "INVALID_ATTENDANCE_HISTORY_CURSOR", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
@@ -69,6 +78,6 @@ internal class AttendanceHistoryController(private val useCase: FindAttendanceHi
 
 private fun AttendanceHistoryView.toResponse() = AttendanceHistoryResponse(
     AttendanceHistorySummaryResponse(summary.totalSessionCount, summary.startedSessionCount),
-    items.map { AttendanceHistoryItemResponse(it.sessionId, it.sessionName, it.attendanceStatus.name, it.staffDecisionStatus?.name) },
+    items.map { AttendanceHistoryItemResponse(it.sessionId, it.sessionName, it.attendanceDetails, it.staffDecisionStatus?.name) },
     nextCursor,
 )

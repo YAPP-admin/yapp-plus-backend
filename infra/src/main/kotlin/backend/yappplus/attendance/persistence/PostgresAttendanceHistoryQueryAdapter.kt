@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.attendance.AttendanceReportTimes
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.AttendanceHistoryAnchor
 import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
@@ -55,7 +56,7 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
             { rs, _ -> AttendanceHistorySummary(rs.getInt(1), rs.getInt(2)) }, Timestamp.from(now), generationId,
         )
         val keyset = if (anchor == null) "" else "AND (s.starts_at, s.id) < (?, ?)"
-        val params = mutableListOf<Any>(membershipId, membershipId, generationId, Timestamp.from(now))
+        val params = mutableListOf<Any>(membershipId, membershipId, membershipId, generationId, Timestamp.from(now))
         if (anchor != null) {
             params += Timestamp.from(anchor.startsAt)
             params += anchor.sessionId
@@ -64,7 +65,8 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
         val rows = jdbc.query(
             """SELECT s.id, s.name, s.session_type, s.starts_at, s.ends_at, s.attendance_closed_at,
                       ar.presence_status, ar.staff_override_status, ar.staff_override_policy_version, ar.staff_selected_statuses, ar.staff_override_at, ar.normal_present_from_team_photo, ar.checked_in_at, ar.early_leave_at,
-                      photo.status AS photo_status, photo.selected AS photo_selected
+                      photo.status AS photo_status, photo.selected AS photo_selected,
+                      reports.late_at, reports.early_at, reports.absent_at
                FROM sessions s
                LEFT JOIN attendance_records ar ON ar.session_id = s.id AND ar.membership_id = ?
                LEFT JOIN LATERAL (
@@ -73,6 +75,13 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
                    WHERE pm.membership_id = ? AND p.session_id = s.id AND p.status <> 'REPLACED'
                    ORDER BY p.submitted_at DESC, p.id DESC LIMIT 1
                ) photo ON s.session_type = 'TEAM'
+               LEFT JOIN LATERAL (
+                   SELECT max(submitted_at) FILTER (WHERE report_type IN ('LATE', 'ONE_HOUR_LATE', 'THREE_HOUR_LATE')) AS late_at,
+                          max(submitted_at) FILTER (WHERE report_type = 'EARLY_LEAVE') AS early_at,
+                          max(submitted_at) FILTER (WHERE report_type = 'ABSENT') AS absent_at
+                   FROM active_attendance_report_submissions
+                   WHERE session_id = s.id AND membership_id = ?
+               ) reports ON TRUE
                WHERE s.generation_id = ? AND s.deleted_at IS NULL AND s.starts_at <= ? $keyset
                ORDER BY s.starts_at DESC, s.id DESC LIMIT ?""",
             { rs, _ -> AttendanceHistoryRow(
@@ -90,7 +99,12 @@ internal class PostgresAttendanceHistoryQueryAdapter(private val jdbc: JdbcTempl
                 photoSelected = rs.getObject("photo_selected") as? Boolean,
                 staffOverridePolicyVersion = attendanceScorePolicyVersion((rs.getObject("staff_override_policy_version") as? Number)?.toInt()),
                 explicitStaffOverride = rs.explicitStaffOverride(),
-                            normalPresentFromTeamPhoto = rs.getBoolean("normal_present_from_team_photo"),
+                normalPresentFromTeamPhoto = rs.getBoolean("normal_present_from_team_photo"),
+                reports = AttendanceReportTimes(
+                    rs.getTimestamp("late_at")?.toInstant(),
+                    rs.getTimestamp("early_at")?.toInstant(),
+                    rs.getTimestamp("absent_at")?.toInstant(),
+                ),
             ) },
             *params.toTypedArray(),
         )
