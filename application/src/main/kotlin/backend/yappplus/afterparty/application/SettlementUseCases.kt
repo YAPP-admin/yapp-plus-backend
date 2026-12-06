@@ -22,6 +22,7 @@ data class SettlementRecord(
     val amounts: SettlementAmounts, val bank: SettlementBank, val encryptedAccount: ByteArray,
     val debtorCount: Int, val paidCount: Int, val paymentStatus: SettlementPaymentStatus?,
     val createdAt: Instant, val revision: Long, val recipientIds: Set<Long>, val photos: List<SettlementPhoto>,
+    val statusChangedAt: Instant? = null,
 )
 data class SettlementView(val record: SettlementRecord, val account: SettlementAccount)
 data class SettlementListPage(val items: List<SettlementRecord>, val nextAnchor: SettlementAnchor?)

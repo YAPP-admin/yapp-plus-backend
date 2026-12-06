@@ -165,16 +165,17 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
             JOIN memberships ms ON ms.id=s.creator_membership_id JOIN members m ON m.id=ms.member_id
             WHERE s.id=? AND s.afterparty_id=? AND s.disabled_at IS NULL AND $LIVE""",{rs,_-> RootRow(rs.getLong("creator_user_id"),rs.getString("name"),
             SettlementAmounts(rs.getLong("total_amount"),rs.getLong("per_person_amount")),SettlementBank.valueOf(rs.getString("bank")),rs.getBytes("encrypted_account_payload"),rs.getLong("revision"),rs.getTimestamp("created_at").toInstant())},id,afterpartyId).singleOrNull() ?: throw SettlementNotFoundException()
-        val people = jdbc.query("""SELECT sr.afterparty_recipient_id,sr.user_id,sr.payment_status FROM afterparty_settlement_recipients sr
+        val people = jdbc.query("""SELECT sr.afterparty_recipient_id,sr.user_id,sr.payment_status,sr.status_changed_at FROM afterparty_settlement_recipients sr
             JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id JOIN members m ON m.id=ms.member_id
-            WHERE sr.settlement_id=? AND sr.removed_at IS NULL AND $LIVE ORDER BY sr.id""",{rs,_->Triple(rs.getLong(1),rs.getLong(2),SettlementPaymentStatus.valueOf(rs.getString(3)))},id)
+            WHERE sr.settlement_id=? AND sr.removed_at IS NULL AND $LIVE ORDER BY sr.id""",{rs,_->DetailRecipient(rs.getLong(1), rs.getLong(2), SettlementPaymentStatus.valueOf(rs.getString(3)), rs.getTimestamp(4).toInstant())},id)
         val own = row.creator==userId
-        val mine = people.firstOrNull { it.second==userId }
+        val mine = people.firstOrNull { it.userId==userId }
         if(!own && mine==null) throw SettlementNotFoundException()
         row.amounts.receivable(people.size)
         val photos = jdbc.query("SELECT id,image_key,verified_version,registered_at,expires_at FROM settlement_image_uploads WHERE settlement_id=? AND removed_at IS NULL ORDER BY display_order,id",
             {rs,_->SettlementPhoto(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getTimestamp(4)?.toInstant(),rs.getTimestamp(5)?.toInstant())},id)
-        return SettlementRecord(id,afterpartyId,row.creator,row.name,own,row.amounts,row.bank,row.account,people.size,people.count { it.third==SettlementPaymentStatus.PAID },mine?.third,row.created,row.revision,people.map { it.first }.toSet(),photos)
+        return SettlementRecord(id,afterpartyId,row.creator,row.name,own,row.amounts,row.bank,row.account,people.size,people.count { it.paymentStatus==SettlementPaymentStatus.PAID },mine?.paymentStatus,row.created,row.revision,people.map { it.afterpartyRecipientId }.toSet(),photos,
+            statusChangedAt = mine?.statusChangedAt.takeUnless { own })
     }
     private fun addTarget(id: Long,afterpartyId: Long,p: PartyPerson,now: Instant) {
         jdbc.update("""INSERT INTO afterparty_settlement_recipients(settlement_id,afterparty_id,afterparty_recipient_id,user_id,membership_id,status_changed_at,added_at,next_reminder_at)
@@ -230,6 +231,8 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     catch(e:DataAccessException){throw SettlementUnavailableException(e)} catch(e:TransactionException){throw SettlementUnavailableException(e)}
     private data class PartyPerson(val id:Long,val userId:Long,val membershipId:Long,val response:String,val live:Boolean)
     private data class RootRow(val creator:Long,val name:String,val amounts:SettlementAmounts,val bank:SettlementBank,val account:ByteArray,val revision:Long,val created:Instant)
+    private data class DetailRecipient(val afterpartyRecipientId: Long, val userId: Long,
+        val paymentStatus: SettlementPaymentStatus, val statusChangedAt: Instant)
     private data class PaymentRow(val id:Long,val status:SettlementPaymentStatus,val at:Instant,val activation:Long)
     private companion object {
         const val LIVE="u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'"
