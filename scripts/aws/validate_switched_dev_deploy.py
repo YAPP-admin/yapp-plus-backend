@@ -58,7 +58,7 @@ def validate(env):
         raise ValueError("INVALID_SWITCHED_DEV_WEB_ORIGIN")
     if env.get("APPLE_IOS_CLIENT_ID") != DEV_APPLE_APP_ID:
         raise ValueError("INVALID_SWITCHED_DEV_APPLE_APP_ID")
-    if env.get("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "false") != "false":
+    if env.get("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "false") not in ("true", "false"):
         raise ValueError("INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS")
 
     dev_client_id = env.get("DEV_GOOGLE_WEB_CLIENT_ID", "")

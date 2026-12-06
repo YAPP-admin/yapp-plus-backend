@@ -225,7 +225,7 @@ class NotificationDeploymentTest(unittest.TestCase):
         switched_dev = template.split("  SwitchedDevelopmentConfiguration:\n", 1)[1].split(
             "  WorkersOriginsRequireSwitchedDevelopment:", 1
         )[0]
-        self.assertIn('!Equals [!Ref NotificationDevAllowAllRecipients, "false"]', switched_dev)
+        self.assertNotIn('!Equals [!Ref NotificationDevAllowAllRecipients, "false"]', switched_dev)
         production = template.split("  NotificationProdRecipientIsolation:\n", 1)[1].split("\nConditions:", 1)[0]
         self.assertIn(
             "- !Equals [!Ref Environment, dev]\n"
