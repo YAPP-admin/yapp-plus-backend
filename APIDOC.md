@@ -356,6 +356,9 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 
 팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 인증된 모든 Staff가 `staffBearerAuth`로 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl` (탈퇴자의 이름은 `null`)과 `members[]`의 회원 ID·이름 (탈퇴자는 `null`)·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. 사진은 제출 시각·사진 ID 내림차순이고 팀원은 `membershipId` 오름차순이며, 교체·거절된 사진도 기존처럼 포함한다. 사진이 없으면 `200 { "items": [] }`다. 보고는 회원별·정규화한 종류별 최신 제출 시각·ID 기준이며 기존 지각 종류는 LATE로 합친다. 보고의 사유가 null이어도 기록이 있으면 `reported=true`다. 6개월이 지난 사진은 `readUrl=null`이다. 미인증·사용자 토큰은 `401 STAFF_AUTHENTICATION_FAILED`, 세션 없음·기수 불일치는 `404 TEAM_PHOTO_NOT_FOUND`, DB 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`, URL 발급 실패는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 조회는 세션→사진→팀원·출결→최신 보고를 순차 배치로 처리하고 DB 연결을 반환한 뒤 기존 S3 URL을 발급한다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 제출 시간창을 지켜 접수한 사진을 승인하면 사진 제출 시각을 보존하면서 선택된 팀원을 지각 없이 정상 출석(0점)으로 처리한다. 미선택 회원은 사진에 의한 정상 출석 대상이 아니며 운영진의 개인별 정정이 우선한다. REGULAR 출결 규칙과 기존에 확정된 점수는 유지한다. 판단 대기(`PENDING`) 사진은 운영진이 승인·반려해야 한다. 사진 파일 보관 기간이 지나도 판단 대기 기록은 마감을 막는다. 미심사 건수는 사진 목록의 `PENDING` 항목 수로 확인할 수 있다.
 
+팀 사진 승인 시 사진에 참석자로 선택됐으며 해당 기수의 승인된 현재 `PLAYER`이고 최종 출결이 출석·지각·조퇴로 인정된 사용자에게 알림을 한 번 생성한다. 앱 알림 목록에는 `type=GENERAL`, `navigationTarget=HOME`, 해당 `sessionId`와 날짜가 포함된 본문이 내려간다. FCM 제목은 ‘팀 세션 출석이 확인됐어요’이며 실제 전송은 등록된 기기와 발송 환경에 따른다. 기기 미등록 또는 푸시 실패 시에도 목록에 표시된다.
+
+
 운영진 출결 정정의 최종 선택과 고정 점수 계산은 위 어드민 출석 운영 계약을 적용한다. 출결 목록의 `scoreDelta`는 미마감 예상값과 마감 후 확정값을 구분하며, 기존 버전의 명시 구간 상태는 읽기 응답에 남는다.
 
 ### 사용자 앱 출석 이력 및 진행 요약

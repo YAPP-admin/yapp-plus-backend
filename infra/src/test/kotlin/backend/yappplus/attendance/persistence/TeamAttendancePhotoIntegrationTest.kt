@@ -66,6 +66,10 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
         val staff = StaffId(jdbc.queryForObject(
             "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
             Long::class.java, "attendance-${UUID.randomUUID()}")!!)
+        users.forEach { userId ->
+            jdbc.update("""INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at)
+                VALUES (?,'APPROVED','STAFF','PLAYER',?,CURRENT_TIMESTAMP)""", userId, staff.value)
+        }
         val key = "attendance/team/${UUID.randomUUID()}"
         val presign = TeamPhotoPresignCommand(session, UserId(users.first()), "team.png", "image/png", 100, "checksum")
         photos.reserve(presign, key, Instant.now().plusSeconds(900))
@@ -81,6 +85,12 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
             then("운영진 승인 시 시작 후 3시간이 지나도 선택된 팀원은 정상 출석 처리한다") {
                 val service = TeamAttendancePhotoService(photos, UnusedTeamPhotoStorage(), transactionRunner, Clock.systemUTC())
                 service.decide(TeamPhotoDecisionCommand(GenerationId(generation), session, pending.photoId, TeamPhotoDecision.APPROVED, null, staff)).status shouldBe "APPROVED"
+                jdbc.query("""SELECT r.user_id, j.push_title, j.navigation_target
+                    FROM notification_jobs j JOIN notification_recipients r ON r.job_id = j.id
+                    WHERE j.source='TEAM_PHOTO_APPROVAL' AND j.idempotency_key=?""",
+                    { rs, _ -> Triple(rs.getLong(1), rs.getString(2), rs.getString(3)) },
+                    "team-photo-approval:${pending.photoId}") shouldBe
+                    listOf(Triple(users.first(), "팀 세션 출석이 확인됐어요", "HOME"))
                 val decisions = jdbc.query("SELECT membership_id,photo_selected,applied,next_status FROM attendance_event_log WHERE photo_id=? ORDER BY membership_id",
                     { rs, _ -> listOf(rs.getLong(1), rs.getBoolean(2), rs.getBoolean(3), rs.getString(4)) }, pending.photoId)
                 decisions shouldBe listOf(listOf(members.first(), true, true, "PRESENT"), listOf(members.last(), false, true, "ABSENT"))

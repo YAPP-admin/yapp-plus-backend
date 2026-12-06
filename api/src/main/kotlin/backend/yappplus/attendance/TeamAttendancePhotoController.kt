@@ -73,7 +73,7 @@ internal class AdminTeamAttendancePhotoController(private val service: TeamAtten
         TeamPhotoListResponse(service.list(GenerationId(generationId), sessionId))
 
     @PostMapping("/{photoId}/decision")
-    @Operation(summary = "팀 출석 사진 승인 또는 거절", description = "승인된 사진의 선택 회원은 사진 제출 시각을 유지하며 지각 없이 정상 출석(0점)으로 처리한다. 운영진의 별도 출결 정정은 우선한다.")
+    @Operation(summary = "팀 출석 사진 승인 또는 거절", description = "승인된 사진의 선택 회원은 사진 제출 시각을 유지하며 지각 없이 정상 출석(0점)으로 처리한다. 운영진의 별도 출결 정정은 우선한다. 사진에 선택되고 최종 출석이 인정된 해당 기수의 승인된 PLAYER에게 앱 알림과 FCM 발송 작업을 생성한다.")
     fun decide(@PathVariable generationId: Long, @PathVariable sessionId: Long, @PathVariable photoId: Long,
                @RequestAttribute(STAFF_ID_ATTRIBUTE) staffId: Long, @RequestBody request: DecideTeamPhotoRequest): TeamPhotoDecided =
         service.decide(TeamPhotoDecisionCommand(GenerationId(generationId), sessionId, photoId, request.decision, request.reason, StaffId(staffId)))
