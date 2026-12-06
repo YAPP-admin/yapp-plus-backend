@@ -1080,6 +1080,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             check(!dto.path("properties").has("me"))
         }
         mapOf("SettlementPhotoResponse" to listOf("readUrl","expiresAt","retentionExpiresAt"),
+            "SettlementDetailResponse" to listOf("statusChangedAt"),
             "SettlementPersonResponse" to listOf("teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
             val dto=schemas.path(name)
             fields.forEach{field->check(field in dto.path("required").map{it.asText()})

@@ -105,6 +105,6 @@ class SettlementController(private val service:SettlementService,private val pho
         val r=record
         return SettlementDetailResponse(r.settlementId,r.afterpartyId,r.creatorId,r.creatorName,r.isMe,r.amounts.totalAmount,r.amounts.perPersonAmount,
             r.bank,account.number,account.holder,r.debtorCount+1,r.debtorCount,r.paidCount,if(r.isMe)0 else r.amounts.perPersonAmount,r.paymentStatus,
-            if(r.isMe)r.recipientIds else emptySet(),r.photos.map { photos.read(it).response() },r.revision,r.createdAt)
+            if(r.isMe)r.recipientIds else emptySet(),r.photos.map { photos.read(it).response() },r.revision,r.createdAt,r.statusChangedAt)
     }
 }

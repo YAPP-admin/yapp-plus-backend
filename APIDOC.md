@@ -1661,7 +1661,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
 | GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
-| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세. `statusChangedAt`은 로그인한 송금 대상자의 현재 송금 상태 시각(ISO-8601 UTC)이며 정산자는 null. `PAID`일 때만 송금 완료 날짜로 표시한다. |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit` | 200 | 정산자 전용 전체 수정 원본 및 revision |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 정산자 전용 전체 덮어쓰기 |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment` | 200 | 대상자 본인만 `paymentStatus=PAID/UNPAID` 표시 |

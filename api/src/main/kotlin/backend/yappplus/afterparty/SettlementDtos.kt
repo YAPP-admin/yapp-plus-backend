@@ -46,7 +46,9 @@ class SettlementDetailResponse(val settlementId:Long,val afterpartyId:Long,val c
     val totalAmount:Long,val perPersonAmount:Long,val bank:SettlementBank,val accountNumber:String,val accountHolder:String,
     val participantCount:Int,val debtorCount:Int,val paidCount:Int,val myAmount:Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
-    val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant)
+    val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant,
+    @field:Schema(description = "본인의 현재 송금 상태 시각(UTC). 정산자는 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val statusChangedAt: Instant?)
 data class SettlementSummaryResponse(val settlementId:Long,val expectedReceivableAmount:Long,val perPersonAmount:Long,val debtorCount:Int,val paidCount:Int)
 data class SettlementPeopleResponse(val afterpartyId:Long,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val settlementId:Long?,
     val items:List<SettlementPersonResponse>,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val nextCursor:String?)

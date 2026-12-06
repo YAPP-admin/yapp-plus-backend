@@ -110,6 +110,13 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
             payment["paymentStatus"].asText() shouldBe "PAID"
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.statusChangedAt").value(payment["statusChangedAt"].asText()))
+            val creatorDetail = json(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            creatorDetail.path("statusChangedAt").isNull shouldBe true
             mvc.perform(get("$path/recipients").param("paymentStatus","PAID").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
             mvc.perform(get("/api/users/me/notifications").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
