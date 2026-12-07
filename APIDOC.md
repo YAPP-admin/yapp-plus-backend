@@ -1663,7 +1663,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
-| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. 후보 ID 오름차순. `cursor` 생략 시 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 해당 ID 이후 20건 |
+| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 본인을 제외한 승인·미탈퇴 회원 후보(타 기수·미초대 포함). 기존 정산자 관리 시 `settlementId` 선택. `cursor` 생략 시 userId 오름차순 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 레거시 참석자 목록의 다음 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
 | GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
@@ -1674,7 +1674,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary` | 200 | 정산자 전용 수금 요약 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients` | 200 | 정산자 전용 `paymentStatus` 필수 PAID/UNPAID 명단, cursor 선택·20건·대상 ID 오름차순 |
 
-생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `recipientIds`, `imageIds` 모두 필수다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새로 추가하는 대상만 현재 ATTENDING을 검사한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
+생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `imageIds`가 필수다. 대상은 승인·미탈퇴 회원의 `recipientUserIds` 또는 기존 초대 대상의 `recipientIds` 중 하나로 지정한다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새 대상은 승인·미탈퇴 상태를 검사한다. 초대 여부와 참석 응답은 대상 검증에 사용하지 않는다. 미초대 대상이 있는 정산을 수정할 때는 `recipientUserIds`를 사용한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
 
 계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.
 
@@ -1682,7 +1682,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
 
-상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientIds`(정산자만 제공, 대상자에게 빈 배열), `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
+상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
 
 현재 PAID인 유효 대상자가 한 명이라도 있으면 실제 금액·대상·은행·계좌·예금주 변경은 409다. 사진만 변경할 수 있다. 전원이 UNPAID로 돌아오면 다시 금융 수정이 가능하다. 완전히 동일한 PUT은 revision/수정 시각을 유지한다. 변경된 PUT은 revision을 증가시킨다. 본인 납부 PUT의 동일 값 재요청은 기존 표시 시각을 유지한다. 대상 제거/재추가 시 내부 대상 ID와 감사 기록은 보존하고 UNPAID와 24시간 리마인드 기한을 새로 시작한다. 표시 시각은 UTC ISO-8601, 화면 날짜는 클라이언트에서 KST로 변환한다. 원본 테이블 커서 조회이므로 페이지 이동 중 변경에 따른 중복·누락은 허용된다.
 
@@ -1708,7 +1708,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | FORESTRY | 산림조합 | CREDIT_UNION | 신협 |
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
-정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
+정산 생성·수정의 `recipientUserIds`에는 후보의 `userId`를 전달한다. 후보의 `recipientId`는 기존 Afterparty 초대 대상 ID이며 미초대 후보는 null이다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
 
 
 ## FCM 푸시 전용 스냅샷과 목록 이동 계약

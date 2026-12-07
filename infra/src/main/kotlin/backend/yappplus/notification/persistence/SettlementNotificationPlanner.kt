@@ -50,7 +50,7 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
             val people=prepared+listOf(owner)
             people.map { it[1] }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM users WHERE id=? FOR UPDATE",it) }
             people.map { it[2] }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM memberships WHERE id=? FOR UPDATE",it) }
-            people.map { it[3] }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM afterparty_recipients WHERE id=? FOR UPDATE",it) }
+            people.map { it[3] }.filter { it > 0 }.distinct().sorted().forEach { jdbc.queryForList("SELECT id FROM afterparty_recipients WHERE id=? FOR UPDATE",it) }
             jdbc.queryForList("SELECT id FROM afterparty_settlements WHERE id=? FOR UPDATE",id)
             prepared.forEach { candidate ->
                 val recipient=candidate[0]
