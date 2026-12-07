@@ -119,33 +119,20 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         self.assertIn('>> "${GITHUB_STEP_SUMMARY}"', summary)
         self.assertNotIn("secrets.", summary)
 
-    def test_both_manual_deploy_jobs_pass_unique_run_attempt(self):
-        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
-        dev = workflow.split("  deploy-dev:\n", 1)[1].split("\n  deploy-prod:", 1)[0]
-        prod = workflow.split("  deploy-prod:\n", 1)[1]
-        expected = 'DeploymentRevision="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
-        self.assertEqual(dev.count(expected), 1)
-        self.assertEqual(prod.count(expected), 1)
-        for job in (dev, prod):
-            self.assertRegex(job, re.compile(r'ArtifactCodeSha256="\$\{ARTIFACT_CODE_SHA256\}"'))
+    def test_active_development_deployment_passes_unique_run_attempt(self):
+        script = (ROOT / "scripts/aws/deploy_switched_development.sh").read_text()
+        self.assertIn('--arg revision "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"', script)
+        self.assertIn("ArtifactCodeSha256: $code_sha", script)
 
-    def test_dev_key_sync_runs_after_artifact_verification_before_deploy(self):
+    def test_legacy_production_key_sync_runs_after_artifact_verification(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
-        dev = workflow.split("  deploy-dev:\n", 1)[1].split("\n  deploy-prod:", 1)[0]
-        verify = dev.index("- name: Reverify the exact artifact version")
-        sync = dev.index("- name: Sync dev Apple signing key to runtime Secret")
-        deploy = dev.index("- name: Deploy the dev stack")
-        self.assertLess(verify, sync)
-        self.assertLess(sync, deploy)
-        self.assertEqual(dev.count("APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}"), 1)
         prod = workflow.split("  deploy-prod:\n", 1)[1]
         self.assertLess(prod.index("Reverify the exact artifact version"), prod.index("Sync production Apple signing key"))
         self.assertLess(prod.index("Sync production Apple signing key"), prod.index("Deploy the production stack"))
         self.assertEqual(prod.count("APPLE_PRIVATE_KEY_P8: ${{ secrets.APPLE_PRIVATE_KEY_P8 }}"), 1)
-        for job in (dev, prod):
-            job_env = job.split("    env:\n", 1)[1].split("    steps:\n", 1)[0]
-            self.assertNotRegex(job_env, r"(?m)^\s+APPLE_PRIVATE_KEY_P8:")
-            self.assertNotRegex(job_env, r"(?m)^\s+NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON:")
+        job_env = prod.split("    env:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertNotRegex(job_env, r"(?m)^\s+APPLE_PRIVATE_KEY_P8:")
+        self.assertNotRegex(job_env, r"(?m)^\s+NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON:")
 
 
 if __name__ == "__main__":

@@ -85,8 +85,9 @@ and stack deployment jobs are skipped for the legacy path. Builds and artifact p
 continue, and a manual main run uses the operating release path below. Also revoke the legacy runner's AWS and DB write access at handoff
 so earlier workflow revisions cannot apply changes.
 
-In operator mode, pushes to `dev` run Flyway and deploy through the GitHub
-`development` environment. Restrict that environment to the `dev` branch and
+Pushes to `dev` run Flyway and deploy through the GitHub `development`
+Environment. This is the single source for active development deployment settings.
+The pre-cutover backup workflow and legacy dev deploy job are retired. Restrict that environment to the `dev` branch and
 provide its own database secrets and the deployment and execution role ARNs.
 The migration rejects credentials for the live database. The deployment
 retains the current development stack parameters apart from the verified
@@ -190,7 +191,7 @@ Repository-level publisher settings:
 | Repository | Secret | `AWS_ARTIFACT_BUCKET_NAME` | Bootstrap output |
 | Repository | Secret | `AWS_ARTIFACT_PUBLISHER_ROLE_ARN` | Bootstrap output |
 
-Settings required in both `dev` and `prod` environments:
+Settings required in both `development` and `prod` environments:
 
 | Kind | Name | Source |
 | --- | --- | --- |
@@ -216,7 +217,7 @@ application returns its expected authentication status and that Swagger UI and
 OpenAPI are inaccessible, then runs the usual API and image bucket preflights.
 The default mode continues to verify publicly accessible Swagger assets.
 
-Set `CORS_ALLOWED_ORIGINS` as a GitHub Environment variable in both `dev` and
+Set `CORS_ALLOWED_ORIGINS` as a GitHub Environment variable in both `development` and
 `prod`. The deployment job reads it in its validation step, verifies the exact
 environment-specific CSV below, and exports it through `GITHUB_ENV` for the
 application stack. A missing or different value fails validation. The stack uses that single parameter for both the Lambda
@@ -225,7 +226,7 @@ rule.
 
 | Environment | Allowed browser origins |
 | --- | --- |
-| `dev` | `http://localhost:3000` through `http://localhost:3004`, `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
+| `development` | `https://yapp-plus-admin-dev.yappplus-official.workers.dev`, `https://yapp-plus-web-dev.yappplus-official.workers.dev`, `http://localhost:3000`–`:3004` |
 | `prod` | `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
 
 Origins omit the trailing slash and do not allow wildcard or preview domains.
@@ -320,17 +321,10 @@ combinations when enabled. Current GitHub environment settings remain inactive.
 Enabling the feature requires a separately approved environment change and real
 Apple account verification.
 
-For each environment, configure `APPLE_IOS_CLIENT_ID`, `APPLE_TEAM_ID`, and
-`APPLE_KEY_ID` as GitHub environment variables. Configure
-`APPLE_PRIVATE_KEY_SECRET_ARN` and
-`APPLE_CREDENTIAL_KMS_KEY_ARN` as environment secrets. For dev, store the `.p8`
-source as the encrypted `APPLE_PRIVATE_KEY_P8` secret in the GitHub **dev**
-Environment. The manual dev deploy job copies it to the exact dev Secrets
-Manager runtime Secret when an Apple flag is enabled; the application reads
-only that Secret ARN. The key content is never a CloudFormation parameter,
-Lambda environment value, or deploy artifact. Production key management is a
-separate procedure. The KMS key must permit the
-API Lambda to generate data keys and the revoke Lambda to decrypt them.
+Development reads the Apple App ID from GitHub `development` and preserves
+the existing AWS runtime key and KMS parameters on redeploy. Key material stays
+in Secrets Manager at runtime. The legacy production job can sync the encrypted
+`APPLE_PRIVATE_KEY_P8` source from GitHub `prod` to its configured runtime secret.
 
 The iOS native flow uses the Bundle ID and does not require a Services ID or
 browser redirect URI. Keep `ENABLE_APPLE_BROWSER_LOGIN=false` for native-only
@@ -444,9 +438,7 @@ never be edited. Stack deletion is not a rollback mechanism.
 
 공지 최초 발행의 앱 푸시는 같은 notification dispatch Lambda/Scheduler와 `EnableNotificationSend` 게이트를 사용한다. 비활성화 상태에서는 공지 작성과 영속 푸시 작업 기록은 성공하지만 FCM을 호출하지 않아 대기 작업이 누적된다. 활성화하면 삭제되지 않은 대기 작업부터 처리한다. 공지 작업을 각 호출에서 일반 알림보다 먼저 처리하고 양쪽을 번갈아 실행한다. 공지 새 발송은 Lambda 남은 시간이 120초를 넘을 때만 시작해 일반 알림 처리 예산을 남긴다. 전체 남은 시간이 60초 이하이면 새 배치를 시작하지 않는다. 외부 호출 한 건이 오래 걸리면 일반 배치가 실행되지 않을 수 있고 다음 주기에서 재시도한다. `PostPushOverdue`, `PostPushFinalFailures`, `PostPushSafetyBlocked`, `PostPushDispatchErrors`를 별도 지표·경보로 본다. 공지 배치 DB 오류가 발생해도 일반 배치를 실행한 뒤 Lambda 오류로 전파해 로그·경보에서 추적한다. 공지 삭제 시 아직 시작하지 않은 푸시·재시도는 중단하지만 이미 시작된 FCM 호출은 철회할 수 없다.
 
-알림 발송은 `EnableNotificationSend=false`가 기본값이다. 배포 workflow는 각 GitHub Environment의 `ENABLE_NOTIFICATION_SEND`, `NOTIFICATION_EXPECTED_FIREBASE_PROJECT_ID`, `NOTIFICATION_KMS_KEY_ARN`, `NOTIFICATION_HMAC_SECRET_ARN`, 선택적인 `NOTIFICATION_PREVIOUS_HMAC_SECRET_ARN`, `NOTIFICATION_FIREBASE_SECRET_ARN`, dev 전용 `NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN`, `NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS`를 CloudFormation 매개변수에 연결한다. prod 발송은 명시적으로 켤 수 있으며 `yappplus-prod` Firebase 프로젝트와 prod Secret/KMS 및 activation boundary가 필요하다. prod에서는 dev allowlist와 dev 전체 수신자 모드를 거부한다. dev 활성화에는 KMS/HMAC/Firebase Secret ARN과 기대 Firebase 프로젝트 ID가 필수이며, 기본 수신자 정책은 승인된 User ID의 쉼표 구분 allowlist Secret을 요구한다. dev에서 `NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS=true`를 명시할 때는 allowlist ARN을 비워야 하며 모든 정상 수신자를 대상으로 한다. 이때도 서비스 계정 프로젝트 ID가 기대값과 일치해야 한다. 불일치하면 최초 수신자 확정 및 재시도 포함 각 기기 전송 직전에 작업을 실패 처리하고 안전 경보를 발생시킨다.
-
-dev 발송을 켠 배포 job은 artifact 버전 재검증 후 GitHub dev Environment의 `NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON`과 `yappplus-dev-notification-firebase` AWS Secret의 현재 값을 읽기 전용으로 비교한다. Secret 이름·ARN·리전·`Project`/`Environment` 태그·서비스 계정 프로젝트·RSA 키를 확인하며 없거나 다르면 배포를 중단한다. 이 단계는 Secret을 쓰거나 회전하지 않는다. dev deploy role에는 해당 Firebase Secret 하나의 `DescribeSecret`·`GetSecretValue`만 필요하다. HMAC Secret은 Base64로 인코딩한 32바이트 키이고, 실제 JSON/키 값은 CloudFormation 매개변수나 Lambda 환경 변수에 넣지 않는다. 알림 관련 Secret 이름은 `yappplus-<environment>-notification-` 접두사를 사용해야 permissions boundary가 허용한다. KMS key policy와 Lambda 실행 역할도 API·dispatch 경로의 데이터 키 생성·복호화 및 지정 Secret 읽기를 허용해야 한다.
+현재 개발 배포는 GitHub `development`의 `PAUSE_NOTIFICATION_DISPATCH`로 FCM 발송을 제어한다. 개발 스택의 기존 Firebase, KMS 및 HMAC 연결을 재사용한다. 운영 배포의 설정 관리는 GitHub `prod`와 운영 스택의 기존 파라미터를 따른다.
 활성화된 dev에는 1분 주기 Scheduler, 별도 dispatch Lambda, 실패 호출용 SQS DLQ 및 지연·DLQ 경보가 생성된다. 활성화 직전 기존 `notification_jobs`·`post_push_jobs` 대기 건수를 다시 확인한다. 기존 미발송 작업이 있으면 사용자 결정에 맞게 이력·수신 기록을 보존하며 안전하게 종결한 뒤 배포한다. 없으면 DB를 수정하지 않는다. Lambda 역할·permissions boundary·KMS key policy·CloudFormation 변화와 경보를 확인한 뒤 클라이언트 QA에서 기기 등록과 실제 수신을 검증한다. FCM 응답 수락은 단말 표시 확인이 아니다.
 
 ## API SnapStart (dev / prod)
