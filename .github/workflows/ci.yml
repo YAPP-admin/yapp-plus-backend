@@ -29,6 +29,8 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) }}
 
       - name: Test and package
         run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1

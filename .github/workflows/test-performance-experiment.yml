@@ -32,9 +32,17 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/codex/20261207-test-performance' }}
+
+      - name: Change an API test input on one repeat
+        if: ${{ github.run_attempt != '1' && matrix.sample == 3 }}
+        run: |
+          mkdir -p api/src/test/resources
+          printf '%s\n' 'API test cache invalidation measurement' > api/src/test/resources/ci-cache-invalidation-marker.txt
 
       - name: Test and package
-        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1 --no-build-cache --profile --console=plain
+        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1 --build-cache --profile --console=plain
 
       - name: Summarize test measurements
         if: always()
