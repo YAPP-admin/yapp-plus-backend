@@ -404,6 +404,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "현재 기수 전체 일정 200 응답 schema가 누락되었습니다."
         }
         val itemSchema = document.at("/components/schemas/CurrentGenerationSessionItemResponse")
+        check(itemSchema.at("/properties/endDate/format").asText() == "date")
+        check(itemSchema.path("required").any { it.asText() == "endDate" })
         val locationTypes = itemSchema.at("/properties/location/type").map { it.asText() }
         check("null" in locationTypes) { "TEAM 세션의 nullable location 계약이 OpenAPI에 반영되지 않았습니다." }
         val sessionTypeValues = itemSchema.at("/properties/type/enum").map { it.asText() }

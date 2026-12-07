@@ -34,6 +34,8 @@ data class CurrentGenerationSessionItemResponse(
     val sessionId: Long,
     val name: String,
     val date: LocalDate,
+    @field:Schema(description = "세션 종료 날짜(Asia/Seoul). 당일 일정이면 date와 같다.", requiredMode = Schema.RequiredMode.REQUIRED)
+    val endDate: LocalDate,
     val dayOfWeek: DayOfWeek,
     @field:Schema(description = "세션 장소. TEAM이면 null", nullable = true)
     val location: String?,
@@ -115,6 +117,7 @@ private fun CurrentGenerationSessionItemView.toResponse() = CurrentGenerationSes
     sessionId = sessionId,
     name = name,
     date = date,
+    endDate = endDate,
     dayOfWeek = dayOfWeek,
     location = location,
     roadAddress = roadAddress,

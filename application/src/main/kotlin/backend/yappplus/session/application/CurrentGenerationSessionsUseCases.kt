@@ -21,6 +21,7 @@ data class CurrentGenerationSessionItemView(
     val sessionId: Long,
     val name: String,
     val date: LocalDate,
+    val endDate: LocalDate,
     val dayOfWeek: DayOfWeek,
     val location: String?,
     val startTime: LocalTime,
@@ -57,10 +58,12 @@ class CurrentGenerationSessionsService(
             generationNumber = generation.number,
             sessions = port.findActiveSessions(generationId).map { session ->
                 val startsAt = session.startsAt.atZone(SESSION_ZONE)
+                val endsAt = session.endsAt.atZone(SESSION_ZONE)
                 CurrentGenerationSessionItemView(
                     sessionId = requireNotNull(session.id).value,
                     name = session.name,
                     date = startsAt.toLocalDate(),
+                    endDate = endsAt.toLocalDate(),
                     dayOfWeek = startsAt.dayOfWeek,
                     location = session.location?.name,
                     roadAddress = session.location?.roadAddress,
@@ -68,7 +71,7 @@ class CurrentGenerationSessionsService(
                     longitude = session.location?.longitude,
                     detailAddress = session.location?.detailAddress,
                     startTime = startsAt.toLocalTime(),
-                    endTime = session.endsAt.atZone(SESSION_ZONE).toLocalTime(),
+                    endTime = endsAt.toLocalTime(),
                     type = session.type,
                 )
             },
