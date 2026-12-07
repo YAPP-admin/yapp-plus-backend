@@ -1,15 +1,11 @@
 package backend.yappplus.user
 
-import backend.yappplus.ApiTestContainerConfiguration
-import backend.yappplus.YappplusApplication
+import backend.yappplus.ApiAcceptanceTest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
-import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
@@ -20,25 +16,30 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import tools.jackson.databind.ObjectMapper
 import java.time.LocalDate
 
-@SpringBootTest(classes = [YappplusApplication::class])
-@AutoConfigureMockMvc
-@Import(ApiTestContainerConfiguration::class)
+@ApiAcceptanceTest
 @ApplyExtension(SpringExtension::class)
 internal class GenerationRosterRegistrationAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val jdbc: JdbcTemplate,
     private val objectMapper: ObjectMapper,
 ) : BehaviorSpec({
+    var fixtureStaffId: Long? = null
+    val fixtureGenerationIds = mutableListOf<Long>()
+
+    afterSpec {
+        deleteRosterAcceptanceFixtures(jdbc, fixtureGenerationIds, fixtureStaffId)
+    }
+
     given("로그인한 Staff와 등록 대상 기수") {
         val actorId = requireNotNull(jdbc.queryForObject(
             "INSERT INTO staff (login_id, password_hash) VALUES ('roster-acceptance-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id",
             Long::class.java,
-        ))
+        )).also { fixtureStaffId = it }
         val generationId = requireNotNull(jdbc.queryForObject(
             """INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
                VALUES (9921, '9921기', ?, ?) RETURNING id""".trimIndent(),
             Long::class.java, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31),
-        ))
+        )).also(fixtureGenerationIds::add)
         val loginResponse = mockMvc.perform(post("/api/admin/auth/sessions")
             .contentType(MediaType.APPLICATION_JSON)
             .content("""{"loginId":"roster-acceptance-staff","password":"test-password"}"""))

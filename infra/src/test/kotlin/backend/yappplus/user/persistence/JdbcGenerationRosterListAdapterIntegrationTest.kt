@@ -9,20 +9,14 @@ import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.SpringBootConfiguration
-import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 
 @SpringBootTest(
-    classes = [JdbcGenerationRosterListAdapterIntegrationTest.TestApplication::class],
+    classes = [GenerationRosterTestApplication::class],
     properties = ["spring.config.import=classpath:application-db.yml"],
 )
 @ApplyExtension(SpringExtension::class)
@@ -91,13 +85,4 @@ internal class JdbcGenerationRosterListAdapterIntegrationTest @Autowired constru
             }
         }
     }
-}) {
-    @SpringBootConfiguration
-    @EnableAutoConfiguration
-    @Import(JdbcGenerationRosterListAdapter::class)
-    class TestApplication {
-        @Bean
-        @ServiceConnection
-        fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-    }
-}
+})

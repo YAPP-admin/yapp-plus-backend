@@ -1,15 +1,11 @@
 package backend.yappplus.user
 
-import backend.yappplus.ApiTestContainerConfiguration
-import backend.yappplus.YappplusApplication
+import backend.yappplus.ApiAcceptanceTest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
-import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
@@ -23,22 +19,27 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 
-@SpringBootTest(classes = [YappplusApplication::class])
-@AutoConfigureMockMvc
-@Import(ApiTestContainerConfiguration::class)
+@ApiAcceptanceTest
 @ApplyExtension(SpringExtension::class)
 internal class GenerationRosterListAcceptanceTest @Autowired constructor(
     private val mockMvc: MockMvc,
     private val jdbc: JdbcTemplate,
     private val objectMapper: ObjectMapper,
 ) : BehaviorSpec({
+    var fixtureStaffId: Long? = null
+    val fixtureGenerationIds = mutableListOf<Long>()
+
+    afterSpec {
+        deleteRosterAcceptanceFixtures(jdbc, fixtureGenerationIds, fixtureStaffId)
+    }
+
     given("같은 시각에 등록된 기수 명단 21건") {
         val staffId = requireNotNull(jdbc.queryForObject(
             "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id",
             Long::class.java,
-        ))
-        val generationId = rosterListGeneration(jdbc, 9977)
-        val otherGenerationId = rosterListGeneration(jdbc, 9978)
+        )).also { fixtureStaffId = it }
+        val generationId = rosterListGeneration(jdbc, 9977).also(fixtureGenerationIds::add)
+        val otherGenerationId = rosterListGeneration(jdbc, 9978).also(fixtureGenerationIds::add)
         val token = objectMapper.readTree(mockMvc.perform(post("/api/admin/auth/sessions")
             .contentType(MediaType.APPLICATION_JSON)
             .content("""{"loginId":"roster-list-staff","password":"test-password"}"""))

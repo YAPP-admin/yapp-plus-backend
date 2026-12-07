@@ -1,14 +1,10 @@
 package backend.yappplus.session
 
-import backend.yappplus.ApiTestContainerConfiguration
-import backend.yappplus.YappplusApplication
+import backend.yappplus.ApiAcceptanceTest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
-import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
@@ -25,9 +21,7 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
-@SpringBootTest(classes = [YappplusApplication::class])
-@AutoConfigureMockMvc
-@Import(ApiTestContainerConfiguration::class)
+@ApiAcceptanceTest
 @ApplyExtension(SpringExtension::class)
 internal class SessionAttendanceSummaryAcceptanceTest @Autowired constructor(
     private val mvc: MockMvc,
