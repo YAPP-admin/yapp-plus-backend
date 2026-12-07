@@ -504,7 +504,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 `GET /api/generations/current/sessions`
 
-`Authorization: Bearer <access-token>`이 필요하다. 사용자 Membership과 무관하게 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 현재 Generation의 모든 active 세션을 페이지네이션 없이 시작 시각·ID 오름차순으로 반환한다.
+`Authorization: Bearer <access-token>`이 필요하다. 사용자 Membership과 무관하게 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 현재 Generation의 모든 active 세션을 페이지네이션 없이 시작 시각·ID 오름차순으로 반환한다. `date`는 시작 날짜, `endDate`는 종료 날짜이며 둘 다 KST의 `yyyy-MM-dd`로 반환한다. 당일 일정이면 두 값이 같다.
 
 ```json
 {
@@ -515,6 +515,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
       "sessionId": 42,
       "name": "기획 세션",
       "date": "2026-10-24",
+      "endDate": "2026-10-24",
       "dayOfWeek": "SATURDAY",
       "location": "DMC 첨단산업센터",
       "roadAddress": "서울특별시 마포구 월드컵북로 396",
@@ -529,6 +530,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
       "sessionId": 43,
       "name": "팀 세션",
       "date": "2026-10-31",
+      "endDate": "2026-10-31",
       "dayOfWeek": "SATURDAY",
       "location": null,
       "roadAddress": null,
