@@ -1072,7 +1072,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             }
         }
         val create=schemas.path("SettlementWriteRequest")
-        check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","recipientIds","imageIds")))
+        check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","imageIds")))
+        listOf("SettlementWriteRequest", "SettlementUpdateRequest", "SettlementDetailResponse").forEach { name ->
+            val dto = schemas.path(name)
+            check(dto.at("/properties/recipientUserIds/items/format").asText() == "int64")
+            check(dto.path("properties").has("recipientIds"))
+        }
+        check(create.path("required").none { it.asText() in setOf("recipientIds", "recipientUserIds") })
         check(!create.path("properties").has("expectedRevision"))
         check(schemas.path("SettlementUpdateRequest").path("required").map{it.asText()}.contains("expectedRevision"))
         check(create.at("/properties/accountNumber/type").asText()=="string")
@@ -1086,7 +1092,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
         mapOf("SettlementPhotoResponse" to listOf("readUrl","expiresAt","retentionExpiresAt"),
             "SettlementDetailResponse" to listOf("statusChangedAt"),
-            "SettlementPersonResponse" to listOf("teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
+            "SettlementPersonResponse" to listOf("recipientId","teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
             val dto=schemas.path(name)
             fields.forEach{field->check(field in dto.path("required").map{it.asText()})
                 val p=dto.path("properties").path(field);check(p.path("nullable").asBoolean() || p.toString().contains("\"null\"")) { "$name $field" }}

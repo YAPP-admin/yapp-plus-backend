@@ -28,7 +28,7 @@ import java.net.URI
 )
 class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
     @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
-    @Operation(summary="정산 대상 선택 후보",description="현재 ATTENDING 참석자 중 본인을 제외하고 ID 오름차순으로 조회한다. cursor를 생략하면 전체 후보와 nextCursor=null을 반환한다. 기존 cursor를 보내면 해당 ID 이후 20건을 반환한다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
+    @Operation(summary="정산 대상 선택 후보",description="본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. 탈퇴자는 제외한다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPeopleResponse::class))])
     fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
         @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementPeopleResponse {
@@ -46,7 +46,7 @@ class SettlementController(private val service:SettlementService,private val pho
         return photos.presign(afterpartyId,userId,settlementId,body.string("filename"),body.string("contentType"),body.requiredLong("sizeBytes"),body.string("checksumSha256")).response()
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlements")
-    @Operation(summary="정산 생성",description="시작 전후 제한 없음. 현재 ATTENDING 정산자,현재ATTENDING 대상(본인제외). totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
+    @Operation(summary="정산 생성",description="시작 전후 제한 없음. 현재 ATTENDING 정산자, 본인 제외 승인 회원 대상. recipientUserIds 또는 기존 recipientIds 중 하나 필수. totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementWriteRequest::class))])
     @ApiResponse(responseCode="201",description="생성",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun create(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):ResponseEntity<SettlementDetailResponse> {
@@ -74,7 +74,7 @@ class SettlementController(private val service:SettlementService,private val pho
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun edit(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long)=service.detail(afterpartyId,settlementId,userId,true).response()
     @PutMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}")
-    @Operation(summary="정산 전체 덮어쓰기",description="creator전용·expectedRevision필수.현재PAID한명있으면금융/대상변경409·사진만허용. 동일PUT는revision/시각불변.전원UNPAID복귀후수정가능.유지대상은후일불참이어도유지,신규추가만ATTENDING.")
+    @Operation(summary="정산 전체 덮어쓰기",description="creator전용·expectedRevision필수.현재PAID한명있으면금융/대상변경409·사진만허용. 동일PUT는revision/시각불변.전원UNPAID복귀후수정가능.유지 대상은 이후 투표 변경과 무관하다. 신규 대상은 승인·미탈퇴 상태여야 한다. recipientUserIds 또는 기존 recipientIds 중 하나 필수.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementUpdateRequest::class))])
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun update(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode)=
@@ -105,6 +105,7 @@ class SettlementController(private val service:SettlementService,private val pho
         val r=record
         return SettlementDetailResponse(r.settlementId,r.afterpartyId,r.creatorId,r.creatorName,r.isMe,r.amounts.totalAmount,r.amounts.perPersonAmount,
             r.bank,account.number,account.holder,r.debtorCount+1,r.debtorCount,r.paidCount,if(r.isMe)0 else r.amounts.perPersonAmount,r.paymentStatus,
-            if(r.isMe)r.recipientIds else emptySet(),r.photos.map { photos.read(it).response() },r.revision,r.createdAt,r.statusChangedAt)
+            if(r.isMe)r.recipientIds else emptySet(),r.photos.map { photos.read(it).response() },r.revision,r.createdAt,r.statusChangedAt,
+            if(r.isMe)r.recipientUserIds else emptySet())
     }
 }
