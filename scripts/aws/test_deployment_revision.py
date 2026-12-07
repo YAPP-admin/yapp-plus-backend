@@ -67,9 +67,12 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         rules = template.split("Rules:\n", 1)[1].split("  AppleLoginNeedsLifecycle:", 1)[0]
         switched_target = "!And [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, dev]]"
         self.assertIn(f"RuleCondition: {switched_target}", rules)
-        self.assertIn(f'Assert: !Equals [!Ref CorsAllowedOrigins, "{workers}"]', rules)
+        dev_cors = workers + ",http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"
+        self.assertIsNotNone(re.fullmatch(allowed_pattern.group(1), dev_cors))
+        expected_origins = f'!Or [!Equals [!Ref CorsAllowedOrigins, "{workers}"], !Equals [!Ref CorsAllowedOrigins, "{dev_cors}"]]'
+        self.assertIn(f"Assert: {expected_origins}", rules)
         self.assertIn("Assert: !Equals [!Ref AppleIosClientId, org.yapp.yappplus.dev]", rules)
-        self.assertIn(f'RuleCondition: !Equals [!Ref CorsAllowedOrigins, "{workers}"]', rules)
+        self.assertIn(f"RuleCondition: {expected_origins}", rules)
         self.assertIn(f"Assert: {switched_target}", rules)
         self.assertIn('AllowedOrigins: !Split [",", !Ref CorsAllowedOrigins]', template)
         self.assertIn("CORS_ALLOWED_ORIGINS: !Ref CorsAllowedOrigins", template)
