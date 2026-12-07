@@ -35,10 +35,12 @@ class SwitchedDevDeployTest(unittest.TestCase):
     def test_switched_workflow_checks_database_before_migration_and_uses_new_environment(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
         migrate = workflow.split("  migrate-dev:\n", 1)[1].split("  preflight-prod:\n", 1)[0]
-        self.assertIn("'operator' && 'development'", migrate)
+        self.assertIn("name: development", migrate)
+        self.assertNotIn("  deploy-dev:\n", workflow)
+        self.assertNotRegex(workflow, r"(?m)^\s+(?:name|environment): dev$")
         self.assertLess(migrate.index("--database-only"), migrate.index("run: ./scripts/flyway/migrate.sh"))
         new_deploy = workflow.split("  deploy-development:\n", 1)[1]
-        self.assertIn("github.ref == 'refs/heads/dev' && vars.PRODUCTION_DEPLOYMENT_MODE == 'operator'", new_deploy)
+        self.assertIn("if: github.ref == 'refs/heads/dev'", new_deploy)
         self.assertIn("environment: development", new_deploy)
         self.assertIn("needs: [build, publish, migrate-dev]", new_deploy)
         self.assertIn("scripts/aws/deploy_switched_development.sh", new_deploy)

@@ -231,6 +231,8 @@ resume_condition: <developer decision or existing task completion>
 - 배포와 운영 환경 변경은 별도 사용자 승인 및 저장소 규칙이 있을 때만 수행한다.
 - git 의 커밋 메시지는 '커밋 타입: 타이틀'의 형태로 작성하되 커밋 타입은 영어로, 타이틀은 해당 커밋 작업의 핵심 내용을 한글로 작성한다.
 
+개발 배포 설정의 원본은 GitHub Actions의 `development` Environment다. `dev`는 Git 브랜치 이름으로 사용한다. 운영 배포는 `prod` Environment를 사용한다. 환경별 값을 저장소에 복제하지 않는다.
+
 ## 12. API 문서화와 변경 영향 전파
 
 - 공개 HTTP API의 계약 원본은 Controller/HTTP DTO와 Swagger(OpenAPI) annotation이며, 사람과 타 개발팀 AI agent를 위한 저장소 루트 `APIDOC.md`를 함께 유지한다.

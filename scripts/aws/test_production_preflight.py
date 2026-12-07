@@ -104,7 +104,7 @@ class ProductionPreflightTest(unittest.TestCase):
     def test_preflight_uses_prod_settings_and_is_hard_dependency(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
         pre = workflow.split("  preflight-prod:\n", 1)[1].split("  migrate-prod:\n", 1)[0]
-        migrate = workflow.split("  migrate-prod:\n", 1)[1].split("  deploy-dev:\n", 1)[0]
+        migrate = workflow.split("  migrate-prod:\n", 1)[1].split("  deploy-prod:\n", 1)[0]
         deploy = workflow.split("  deploy-prod:\n", 1)[1]
         self.assertIn("name: prod", pre)
         legacy_condition = (

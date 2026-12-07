@@ -182,28 +182,14 @@ class NotificationDeploymentTest(unittest.TestCase):
                     verify_module.AwsCli().call("describe-secret", "--secret-id", FIREBASE)
                 self.assertNotIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON", run.call_args.kwargs["env"])
 
-    def test_workflow_verifies_dev_secret_after_artifact_and_before_stack(self):
+    def test_legacy_production_verifies_firebase_secret_before_stack(self):
         workflow = (HERE.parent.parent / ".github/workflows/deploy.yml").read_text()
-        dev = workflow.split("  deploy-dev:\n", 1)[1].split("\n  deploy-prod:", 1)[0]
-        prod = workflow.split("  deploy-prod:\n", 1)[1]
-        self.assertLess(dev.index("- name: Reverify the exact artifact version"),
-                        dev.index("- name: Verify dev Firebase runtime Secret"))
-        self.assertLess(dev.index("- name: Verify dev Firebase runtime Secret"),
-                        dev.index("- name: Deploy the dev stack"))
-        self.assertIn("if: ${{ env.ENABLE_NOTIFICATION_SEND == 'true' }}", dev)
-        self.assertIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}", dev)
+        prod = workflow.split("  deploy-prod:\n", 1)[1].split("  migrate-operating:\n", 1)[0]
         self.assertIn("NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.NOTIFICATION_FIREBASE_SERVICE_ACCOUNT_JSON }}", prod)
         self.assertIn("NOTIFICATION_ENVIRONMENT: prod", prod)
+        self.assertLess(prod.index("Reverify the exact artifact version"), prod.index("Verify production Firebase runtime Secret"))
         self.assertLess(prod.index("Verify production Firebase runtime Secret"), prod.index("Deploy the production stack"))
-        self.assertNotIn("Verify dev Firebase runtime Secret", prod)
-        self.assertIn("python3 scripts/aws/validate_notification_deploy.py", dev)
         self.assertIn("python3 scripts/aws/validate_production_deploy.py", prod)
-        for job in (dev, prod):
-            for parameter in ("EnableNotificationSend", "NotificationKmsKeyArn", "NotificationHmacSecretArn",
-                              "NotificationPreviousHmacSecretArn", "NotificationFirebaseSecretArn",
-                              "NotificationDevAllowlistSecretArn", "NotificationDevAllowAllRecipients",
-                              "NotificationExpectedFirebaseProjectId"):
-                self.assertEqual(job.count(parameter + '="${'), 1)
 
     def test_template_passes_recipient_gate_to_both_lambdas(self):
         template = (HERE.parent.parent / "infrastructure/aws/template.yaml").read_text()
