@@ -54,6 +54,8 @@ internal class CurrentGenerationSessionsControllerTest @Autowired constructor(
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.generationNumber").value(29))
+            .andExpect(jsonPath("$.sessions[0].endDate").value("2026-10-25"))
+            .andExpect(jsonPath("$.sessions[1].endDate").value("2026-10-24"))
             .andExpect(jsonPath("$.sessions[0].dayOfWeek").value("SATURDAY"))
             .andExpect(jsonPath("$.sessions[0].type").value("REGULAR"))
             .andExpect(jsonPath("$.sessions[0].roadAddress").value("도로명주소"))
@@ -159,6 +161,7 @@ private fun item(id: Long, type: SessionType, location: String?) = CurrentGenera
     sessionId = id,
     name = if (type == SessionType.REGULAR) "정규 세션" else "팀 세션",
     date = LocalDate.of(2026, 10, 24),
+    endDate = LocalDate.of(2026, 10, if (type == SessionType.REGULAR) 25 else 24),
     dayOfWeek = DayOfWeek.SATURDAY,
     location = location,
     startTime = LocalTime.of(14, 0),
