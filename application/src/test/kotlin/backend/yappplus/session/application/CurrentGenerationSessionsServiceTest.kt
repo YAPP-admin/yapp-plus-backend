@@ -22,7 +22,7 @@ class CurrentGenerationSessionsServiceTest : BehaviorSpec({
             listOf(generation),
             listOf(
                 session(1, SessionType.REGULAR, "2026-10-17T05:00:00Z", SessionLocation("DMC")),
-                session(2, SessionType.TEAM, "2026-10-24T04:00:00Z", null),
+                session(2, SessionType.TEAM, "2026-10-24T14:30:00Z", null),
             ),
         )
 
@@ -34,6 +34,9 @@ class CurrentGenerationSessionsServiceTest : BehaviorSpec({
             result.sessions.first().dayOfWeek shouldBe DayOfWeek.SATURDAY
             result.sessions.first().location shouldBe "DMC"
             result.sessions.last().location shouldBe null
+            result.sessions.first().endDate shouldBe result.sessions.first().date
+            result.sessions.last().date shouldBe LocalDate.of(2026, 10, 24)
+            result.sessions.last().endDate shouldBe LocalDate.of(2026, 10, 25)
         }
     }
 
