@@ -246,6 +246,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
 | `GET` | `/api/attendance-reports/current-week` | 홈 선택 세션의 본인 최신 사전 출결 보고 조회 |
@@ -502,6 +503,14 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
 - `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 Generation이 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
 - `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
+
+## 사용자 앱 전체 기수 목록
+
+`GET /api/generations`
+
+사용자 Bearer 토큰과 `APPROVED` 승인이 필요하다. 요청 body와 query parameter는 없다. 본인 소속 여부나 활동 기간과 관계없이 과거·현재·미래 기수를 기수 번호 내림차순으로 모두 반환한다. 정상 응답은 `200 {"generations":[{"generationId":7,"generationNumber":29,"generationName":"29기"}]}`이며, 기수가 없으면 `generations`는 빈 배열이다.
+
+오류 응답은 `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `500 GENERATION_QUERY_FAILED`이며 공통 `ErrorResponse` 형식을 사용한다.
 
 ## 사용자 앱 현재 기수 전체 세션 일정
 

@@ -126,6 +126,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
             "/api/sessions/{sessionId}/team-members",
+            "/api/generations",
             "/api/generations/current/sessions",
             "/api/attendance-history",
             "/api/attendance-reports",
@@ -173,6 +174,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             check(!item.path("properties").path(field).toString().contains("\"null\""))
         }
         check("GENERATION_QUERY_FAILED" in schemas.path("ErrorResponse").at("/properties/code/enum").map { it.asText() })
+    }
+
+    test("앱 전체 기수 목록의 사용자 인증과 오류 응답을 OpenAPI에 반영한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/generations").path("get")
+        check(operation.path("security").any { it.has("userBearerAuth") })
+        check(operation.at("/responses/200/content/application~1json/schema/${'$'}ref").asText() ==
+            "#/components/schemas/UserGenerationListResponse")
+        mapOf(
+            "401" to "AUTHENTICATION_FAILED",
+            "403" to "MEMBER_APPROVAL_REQUIRED",
+            "500" to "GENERATION_QUERY_FAILED",
+            "503" to "MEMBER_APPROVAL_CHECK_UNAVAILABLE",
+        ).forEach { (status, code) ->
+            check(operation.at("/responses/$status/description").asText().contains(code))
+            check(operation.at("/responses/$status/content/application~1json/schema/${'$'}ref").asText() ==
+                "#/components/schemas/ErrorResponse")
+        }
     }
 
     test("Apple native만 활성화하면 browser 시작과 callback은 503이며 redirect와 cookie가 없다") {
