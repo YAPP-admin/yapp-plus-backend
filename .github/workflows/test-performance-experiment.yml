@@ -9,13 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  test-and-package:
+  test-lanes:
+    name: ${{ matrix.lane }} (${{ matrix.sample }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         sample: [1, 2, 3]
+        lane: [api, infra]
 
     steps:
       - name: Check out repository
@@ -32,17 +34,14 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/codex/20261207-test-performance' }}
 
-      - name: Change an API test input on one repeat
-        if: ${{ github.run_attempt != '1' && matrix.sample == 3 }}
-        run: |
-          mkdir -p api/src/test/resources
-          printf '%s\n' 'API test cache invalidation measurement' > api/src/test/resources/ci-cache-invalidation-marker.txt
+      - name: Run API tests and package
+        if: matrix.lane == 'api'
+        run: ./gradlew :api:test :application:test :domain:test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1 --no-build-cache --profile --console=plain
 
-      - name: Test and package
-        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1 --build-cache --profile --console=plain
+      - name: Run infrastructure tests
+        if: matrix.lane == 'infra'
+        run: ./gradlew :infra:test --max-workers=1 --no-build-cache --profile --console=plain
 
       - name: Summarize test measurements
         if: always()
@@ -104,3 +103,13 @@ jobs:
               digest = hashlib.sha256(json.dumps(sorted(identities)).encode()).hexdigest()
               print(f"TESTS | {module} | {json.dumps(dict(result), sort_keys=True)} | {digest}")
           PYTHON
+
+  test-and-package:
+    needs: test-lanes
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all test jobs to succeed
+        env:
+          TEST_RESULT: ${{ needs.test-lanes.result }}
+        run: test "$TEST_RESULT" = success

@@ -10,13 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  test-and-package:
+  api-and-unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
@@ -33,4 +35,22 @@ jobs:
           cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) }}
 
       - name: Test and package
-        run: ./gradlew test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1
+        run: ./gradlew :api:test :application:test :domain:test :api:bootJar :api:lambdaZip :api:verifyLambdaZip --max-workers=1
+
+  infra-tests:
+    uses: ./.github/workflows/infra-tests.yml
+    with:
+      cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) }}
+
+  test-and-package:
+    needs: [api-and-unit-tests, infra-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both test jobs to succeed
+        env:
+          API_AND_UNIT_RESULT: ${{ needs.api-and-unit-tests.result }}
+          INFRA_RESULT: ${{ needs.infra-tests.result }}
+        run: |
+          test "$API_AND_UNIT_RESULT" = success
+          test "$INFRA_RESULT" = success
