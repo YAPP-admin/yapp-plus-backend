@@ -24,7 +24,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ matrix.variant == 'before' && 'c69f70d0d8699d747b12aeda21a84d28aa63fe6c' || github.sha }}
+          ref: ${{ matrix.variant == 'before' && '5d7901ec0367fabceb8130f24ff40234971ddec4' || github.sha }}
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
@@ -94,17 +94,22 @@ jobs:
                   continue
               result = Counter()
               identities = []
+              baseline_identities = []
               for report in reports:
                   suite = ET.parse(report).getroot()
                   for key in ("tests", "failures", "errors", "skipped"):
                       result[key] += int(suite.get(key, "0"))
                   for case in suite.findall("testcase"):
-                      identities.append((case.get("classname"), case.get("name")))
+                      identity = (case.get("classname"), case.get("name"))
+                      identities.append(identity)
+                      if not suite.get("name", "").endswith(".ClonedPostgresIntegrationTest"):
+                          baseline_identities.append(identity)
                   output = (suite.findtext("system-out") or "") + (suite.findtext("system-err") or "")
                   result["postgres_starts"] += len(re.findall(r"Container postgres:17-alpine started in", output))
                   result["flyway_applies"] += len(re.findall(r"Successfully applied \d+ migration", output))
               digest = hashlib.sha256(json.dumps(sorted(identities)).encode()).hexdigest()
               print(f"TESTS | {module} | {json.dumps(dict(result), sort_keys=True)} | {digest}")
+              print(f"BASELINE-TESTS | {module} | {len(baseline_identities)} | {hashlib.sha256(json.dumps(sorted(baseline_identities)).encode()).hexdigest()}")
           PYTHON
 
   test-and-package:

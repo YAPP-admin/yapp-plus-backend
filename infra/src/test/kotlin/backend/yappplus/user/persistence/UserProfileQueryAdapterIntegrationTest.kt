@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
@@ -12,11 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -92,10 +90,8 @@ internal class UserProfileQueryAdapterIntegrationTest @Autowired constructor(
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(JdbcUserProfileQueryAdapter::class)
-internal class UserProfileQueryTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, JdbcUserProfileQueryAdapter::class)
+internal class UserProfileQueryTestApplication
 
 private val profileFixtureSequence = AtomicInteger(80_000)
 private fun profileUser(jdbc: JdbcTemplate): Long {

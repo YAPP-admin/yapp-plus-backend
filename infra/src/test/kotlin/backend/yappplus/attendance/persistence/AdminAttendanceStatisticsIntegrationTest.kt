@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsGenerationNotFoundException
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsMembershipNotFoundException
@@ -16,13 +17,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -119,9 +118,8 @@ internal class AdminAttendanceStatisticsIntegrationTest @Autowired constructor(
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceStatisticsAdapter::class)
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceStatisticsAdapter::class)
 internal class AdminAttendanceStatisticsTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
     @Bean @Primary fun jdbc(dataSource: DataSource) = StatisticsBarrierJdbcTemplate(dataSource)
 }
 

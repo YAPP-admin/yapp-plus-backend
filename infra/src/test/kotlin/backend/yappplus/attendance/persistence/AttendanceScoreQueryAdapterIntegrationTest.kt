@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
@@ -20,13 +21,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -210,9 +209,8 @@ internal class AttendanceScoreQueryAdapterIntegrationTest @Autowired constructor
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
 internal class AttendanceScoreQueryTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
     @Bean @Primary fun jdbc(dataSource: DataSource) = BarrierJdbcTemplate(dataSource)
 }
 

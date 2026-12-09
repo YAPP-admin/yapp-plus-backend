@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.persistence.PostgresAttendanceScoreQueryAdapter
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
@@ -20,13 +21,10 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
@@ -279,10 +277,8 @@ internal class AdminMemberManagementAdapterIntegrationTest @Autowired constructo
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminMemberManagementAdapter::class)
-internal class AdminMemberManagementTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceScoreQueryAdapter::class, PostgresAdminMemberManagementAdapter::class)
+internal class AdminMemberManagementTestApplication
 
 private data class AdminMemberFixture(val generationId: Long, val staffId: Long, val teamId: Long,
     val obMemberId: Long, val playerMemberId: Long)
