@@ -139,7 +139,10 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/infra-tests.yml", infra_call)
         self.assertIn("ref: ${{ github.sha }}", build)
         self.assertIn("ref: ${{ github.sha }}", infra)
-        self.assertIn("run: ./gradlew :infra:test --max-workers=1", infra)
+        self.assertIn("shard: [attendance-and-membership, remaining]", infra)
+        self.assertNotRegex(infra, r"(?m)^\s+continue-on-error:")
+        self.assertIn("INFRA_TEST_SHARD: ${{ matrix.shard }}", infra)
+        self.assertIn('run: ./gradlew :infra:test --max-workers=1 -PinfraTestShard="$INFRA_TEST_SHARD"', infra)
 
     def test_main_release_summary_uses_the_verified_artifact(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
