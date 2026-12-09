@@ -251,9 +251,12 @@ class AttendanceCommandAdapterIntegrationTest @Autowired constructor(
         val fixture = createFixture(jdbcTemplate, generationNumber = 104, subjectPrefix = "concurrent")
         insertMember(jdbcTemplate, fixture.generationId, "concurrent-player", "PLAYER")
         val backendProcessIds = ConcurrentHashMap.newKeySet<Int>()
+        val connectionsReady = CountDownLatch(2)
         val recordingRunner = object : TransactionRunner {
             override fun <T : Any> required(block: () -> T): T = transactionRunner.required {
                 backendProcessIds += jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!
+                connectionsReady.countDown()
+                check(connectionsReady.await(5, TimeUnit.SECONDS))
                 block()
             }
         }
