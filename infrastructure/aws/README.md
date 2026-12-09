@@ -227,7 +227,16 @@ rule.
 | Environment | Allowed browser origins |
 | --- | --- |
 | `development` | `https://yapp-plus-admin-dev.yappplus-official.workers.dev`, `https://yapp-plus-web-dev.yappplus-official.workers.dev`, `http://localhost:3000`–`:3004` |
-| `prod` | `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app` |
+| `prod` | `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app`, plus exact `http://localhost:3000`–`http://localhost:3004` |
+
+For the operating release that enables localhost origins, set `prod` →
+`CORS_ALLOWED_ORIGINS` to the following CSV after the deployment code reaches
+`main`, then run the approved operating deployment. The previous Vercel-only
+value remains available for a configuration rollback.
+
+```text
+http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web.vercel.app,https://yapp-plus-admin.vercel.app
+```
 
 Origins omit the trailing slash and do not allow wildcard or preview domains.
 

@@ -47,6 +47,9 @@ class ProductionPreflightTest(unittest.TestCase):
             with self.subTest(change=list(change)), self.assertRaises(module.ValidationError):
                 module.validate({**self.env, **change})
 
+    def test_production_cors_accepts_both_domains_and_exactly_five_localhost_ports(self):
+        module.validate({**self.env, "CONFIGURED_CORS_ALLOWED_ORIGINS": module.PROD_ORIGINS_WITH_LOCALHOST})
+
     def test_invalid_web_or_callback_or_cors_is_rejected(self):
         for change in [
             {"WEB_APP_ORIGIN": "http://localhost:3000"},
@@ -54,6 +57,8 @@ class ProductionPreflightTest(unittest.TestCase):
             {"WEB_APP_ORIGIN": "https://user:pass@app.example.test"},
             {"GOOGLE_REDIRECT_URI": "https://api.example.test/wrong"},
             {"CONFIGURED_CORS_ALLOWED_ORIGINS": "http://localhost:3000"},
+            {"CONFIGURED_CORS_ALLOWED_ORIGINS": module.PROD_ORIGINS_WITH_LOCALHOST.replace(":3004", ":3005")},
+            {"CONFIGURED_CORS_ALLOWED_ORIGINS": module.PROD_ORIGINS_WITH_LOCALHOST + ",*"},
         ]:
             with self.subTest(change=list(change)), self.assertRaises(module.ValidationError):
                 module.validate({**self.env, **change})
