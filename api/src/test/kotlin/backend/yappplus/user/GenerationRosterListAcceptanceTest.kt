@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiAcceptanceTest
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -35,7 +36,7 @@ internal class GenerationRosterListAcceptanceTest @Autowired constructor(
 
     given("같은 시각에 등록된 기수 명단 21건") {
         val staffId = requireNotNull(jdbc.queryForObject(
-            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-staff', '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java,
         )).also { fixtureStaffId = it }
         val generationId = rosterListGeneration(jdbc, 9977).also(fixtureGenerationIds::add)

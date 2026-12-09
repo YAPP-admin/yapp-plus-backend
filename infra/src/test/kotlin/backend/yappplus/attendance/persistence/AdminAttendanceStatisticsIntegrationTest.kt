@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsGenerationNotFoundException
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsMembershipNotFoundException
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsService
@@ -155,7 +156,7 @@ private fun statisticsFixture(jdbc: JdbcTemplate): StatisticsFixture {
         VALUES (?, '통계 테스트 기수', ?, ?) RETURNING id""".trimIndent(), Long::class.java,
         suffix, generationStart, generationStart.plusDays(59))!!
     val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java, "stats-$suffix")!!
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java, "stats-$suffix")!!
     val members = listOf(
         Triple("A PLAYER", "PLAYER", "PM"), Triple("B OB", "OB", "PM"),
         Triple("C 수료", "COMPLETED_MEMBER", "DESIGN"), Triple("D 유예", "DEFERRED", "SERVER"),

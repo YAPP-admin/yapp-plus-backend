@@ -1,5 +1,6 @@
 package backend.yappplus.user
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import io.kotest.core.extensions.ApplyExtension
@@ -44,7 +45,7 @@ internal class AdminGenerationListAcceptanceTest @Autowired constructor(
     }
 
     fun staffToken(): String {
-        jdbc.update("INSERT INTO staff(login_id, password_hash) VALUES ('generation-list-test', crypt('test-password', gen_salt('bf', 12)))")
+        jdbc.update("INSERT INTO staff(login_id, password_hash) VALUES ('generation-list-test', '$STAFF_TEST_PASSWORD_HASH')")
         val response = mvc.perform(post("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON)
             .content("""{"loginId":"generation-list-test","password":"test-password"}"""))
             .andExpect(status().isOk).andReturn().response.contentAsString

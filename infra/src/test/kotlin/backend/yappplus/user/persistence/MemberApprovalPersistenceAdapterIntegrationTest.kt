@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberConflictException
@@ -406,7 +407,7 @@ private fun insertApprovalUser(jdbcTemplate: JdbcTemplate, phoneNumber: String, 
 
 private fun insertApprovalStaff(jdbcTemplate: JdbcTemplate, loginId: String): Long =
     jdbcTemplate.queryForObject(
-        "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+        "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
         Long::class.java,
         loginId,
     )!!

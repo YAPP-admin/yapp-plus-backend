@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.post.application.UserPostAcknowledgementPort
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -32,7 +33,7 @@ internal class UserPostAcknowledgementAdapterIntegrationTest @Autowired construc
     given("발행 당시 수신자와 신규 승인 회원이 있는 공지") {
         val marker = UUID.randomUUID().toString().replace("-", "").take(12)
         val staffId = jdbc.queryForObject(
-            "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "ack-$marker",
         )!!
         val generationId = jdbc.queryForObject(

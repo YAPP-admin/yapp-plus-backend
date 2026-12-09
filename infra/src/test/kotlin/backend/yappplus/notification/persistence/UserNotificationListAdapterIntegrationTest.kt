@@ -1,5 +1,6 @@
 package backend.yappplus.notification.persistence
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.notification.application.UserNotificationAnchor
 import backend.yappplus.notification.application.POST_NOTIFICATION_CONTENT
 import backend.yappplus.notification.application.UserNotificationType
@@ -27,7 +28,7 @@ internal class UserNotificationListAdapterIntegrationTest : BehaviorSpec({
 
     given("기기 등록과 전송 상태가 서로 다른 사용자별 수신 기록") {
         then("본인 기록만 생성 시각·ID 역순으로 페이지를 나누고 발송 결과로 거르지 않는다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-list-staff',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-list-staff','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('목록회원','+821099998901','APPLE','notify-list-user') RETURNING id""".trimIndent(), Long::class.java)!!
             val other = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)

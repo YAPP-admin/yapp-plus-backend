@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.AttendanceCode
 import backend.yappplus.attendance.application.AttendanceAlreadyStartedException
@@ -450,7 +451,7 @@ private fun insertStaff(jdbcTemplate: JdbcTemplate, loginId: String): Long =
     jdbcTemplate.queryForObject(
         """
         INSERT INTO staff (login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12)))
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH')
         RETURNING id
         """.trimIndent(),
         Long::class.java,

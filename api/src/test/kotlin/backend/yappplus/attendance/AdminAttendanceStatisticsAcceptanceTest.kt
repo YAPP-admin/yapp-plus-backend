@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -36,7 +37,7 @@ internal class AdminAttendanceStatisticsAcceptanceTest @Autowired constructor(
             val generationId = jdbc.queryForObject("""INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
                 VALUES (83001, '통계 인수 기수', DATE '2050-01-01', DATE '2050-02-28') RETURNING id""".trimIndent(), Long::class.java)!!
             val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-                VALUES ('statistics-acceptance-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(),
+                VALUES ('statistics-acceptance-staff', '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(),
                 Long::class.java)!!
             val userId = jdbc.queryForObject("""INSERT INTO users(name, phone_number, oidc_provider, oidc_subject)
                 VALUES ('통계회원', '+821088883001', 'APPLE', 'statistics-acceptance') RETURNING id""".trimIndent(),

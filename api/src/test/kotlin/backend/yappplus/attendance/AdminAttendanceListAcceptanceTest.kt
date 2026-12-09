@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -81,7 +82,7 @@ internal class AdminAttendanceListAcceptanceTest @Autowired constructor(
 private class AttendanceListHttpFixture(private val jdbc: JdbcTemplate, staffAuth: StaffAuthenticationService) : AutoCloseable {
     private val marker = UUID.randomUUID().toString()
     private val login = "list-$marker"
-    private val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, login)!!
+    private val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, login)!!
     private val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (82168,'목록 HTTP','2026-01-01','2026-12-31') RETURNING id", Long::class.java)!!
     private val start = Instant.parse("2026-11-21T04:00:00Z")
     private val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name) VALUES (?,'목록 HTTP 세션','REGULAR',?,?,'장소') RETURNING id", Long::class.java, generation, Timestamp.from(start), Timestamp.from(start.plusSeconds(7200)))!!

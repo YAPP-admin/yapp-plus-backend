@@ -1,5 +1,6 @@
 package backend.yappplus.notification.persistence
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.notification.*
 import backend.yappplus.notification.application.*
 import backend.yappplus.notification.crypto.DigestPair
@@ -48,7 +49,7 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
 
     given("승인된 회원과 예약된 알림") {
         then("취소한 알림은 수신자를 만들지 않고 같은 키의 다른 요청은 거부한다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-1',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-1','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             val draft = NotificationDraft(NotificationContent("공지"), NotificationAudience(NotificationTargetRole.ALL_USERS), now.plusSeconds(60), now)
             try {
                 val created = adapter.create(staff, "same-key", draft)
@@ -70,7 +71,7 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
 
     given("수신자가 없는 즉시 알림") {
         then("대상자 없음 상태와 상태 이력을 남긴다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-2',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-2','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             try {
                 val job = adapter.create(staff, "empty-key", NotificationDraft(NotificationContent("공지"), NotificationAudience(NotificationTargetRole.PLAYER), null, now))
                 adapter.dispatchDue(now.plusSeconds(1), 100, PushSenderPort { PushResult.ACCEPTED })
@@ -86,7 +87,7 @@ internal class NotificationPersistenceAdapterIntegrationTest : BehaviorSpec({
 
     given("현재 기수에 승인된 PLAYER 회원이 있지만 등록 기기가 없으면") {
         then("사용자 수신 기록을 남기고 기기 없음으로 확정한다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-3',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-3','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             val today = LocalDate.ofInstant(now, ZoneId.of("Asia/Seoul"))
             val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
                 VALUES (86001,'알림 기수',?,?) RETURNING id""".trimIndent(), Long::class.java,

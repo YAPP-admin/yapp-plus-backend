@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.notification.application.NotificationSafetyDecision
 import backend.yappplus.notification.application.NotificationSendSafetyPort
 import backend.yappplus.notification.application.PushResult
@@ -43,7 +44,7 @@ internal class PostPushPersistenceAdapterIntegrationTest : BehaviorSpec({
     afterSpec { postgres.stop() }
 
     fun createPost(seed: String): Triple<Long, Long, Long> {
-        val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+        val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",
             Long::class.java, "push-$seed")!!
         val year = 2030 + seed.last().digitToInt()
         val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)

@@ -1,5 +1,6 @@
 package backend.yappplus.member
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
@@ -60,7 +61,7 @@ internal class AppStaffMembershipAcceptanceTest @Autowired constructor(
     beforeSpec {
         val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
         generationId = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES(99331,'앱 STAFF 기수',?,?) RETURNING id", Long::class.java, today, today)!!
-        staffId = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES('app-staff-operator',crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+        staffId = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES('app-staff-operator','$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java)!!
         staffToken = staffAuth.login(StaffLoginCommand("app-staff-operator", "test-password")).accessToken
     }
     afterSpec {

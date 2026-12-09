@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.GenerationRosterRole
@@ -244,7 +245,7 @@ private fun batch(generationId: Long, actorId: Long, vararg rows: ValidatedGener
     GenerationRosterBatch(GenerationId(generationId), StaffId(actorId), rows.toList())
 
 private fun insertRosterStaff(jdbc: JdbcTemplate, loginId: String): Long = requireNotNull(jdbc.queryForObject(
-    "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+    "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
     Long::class.java, loginId,
 ))
 

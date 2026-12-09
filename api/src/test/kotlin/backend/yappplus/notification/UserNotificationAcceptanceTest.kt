@@ -1,5 +1,6 @@
 package backend.yappplus.notification
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -39,7 +40,7 @@ internal class UserNotificationAcceptanceTest @Autowired constructor(
 ) : BehaviorSpec({
     given("본인 수신 기록과 다른 사용자의 기록이 있으면") {
         then("HTTP에서 본인 20건 커서·날짜를 제공하고 인증과 커서 오류를 구분한다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-list-http',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-list-http','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             val user = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)
                 VALUES ('목록 HTTP','+821099998911','APPLE','notify-list-http-user') RETURNING id""".trimIndent(), Long::class.java)!!
             val other = jdbc.queryForObject("""INSERT INTO users(name,phone_number,oidc_provider,oidc_subject)

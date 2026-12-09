@@ -1,5 +1,6 @@
 package backend.yappplus.post
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -46,7 +47,7 @@ internal class AdminPostPushAcceptanceTest @Autowired constructor(
     given("승인된 독자가 있는 공지를 Staff가 최초 작성하면") {
         then("HTTP 재요청·수정은 푸시를 중복 생성하지 않고 삭제는 대기 푸시를 중단한다") {
             val marker = UUID.randomUUID().toString().replace("-", "").take(10)
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",
                 Long::class.java, "post-push-$marker")!!
             val year = 2200 + (staff % 200).toInt()
             val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)

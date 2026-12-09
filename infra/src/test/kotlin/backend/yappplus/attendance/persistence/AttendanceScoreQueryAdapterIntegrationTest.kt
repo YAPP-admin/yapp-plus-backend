@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.application.ClosedAttendanceCorrectionException
 import backend.yappplus.attendance.AttendancePresenceStatus
@@ -249,7 +250,7 @@ private fun scoreFixture(jdbc: JdbcTemplate): ScoreFixture {
     """.trimIndent(), Long::class.java, userId, generationId)!!
     val staffId = jdbc.queryForObject("""
         INSERT INTO staff(login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id
     """.trimIndent(), Long::class.java, "score-staff-$suffix")!!
     val sessionId = jdbc.queryForObject("""
         INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at, location_name, location_url)

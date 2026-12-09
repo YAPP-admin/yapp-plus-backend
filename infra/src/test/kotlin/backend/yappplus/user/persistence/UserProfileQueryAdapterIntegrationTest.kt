@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.UserProfileQueryPort
@@ -125,7 +126,7 @@ private fun profileMember(jdbc: JdbcTemplate, userId: Long, status: String) {
     } else {
         val staffId = jdbc.queryForObject(
             """INSERT INTO staff(login_id, password_hash)
-               VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(),
+               VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(),
             Long::class.java, "profile-staff-${profileFixtureSequence.incrementAndGet()}",
         )!!
         jdbc.update("""INSERT INTO members(user_id, review_status, review_source, reviewed_by_staff_id,

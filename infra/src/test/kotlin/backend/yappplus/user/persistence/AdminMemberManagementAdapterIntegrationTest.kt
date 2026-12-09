@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.persistence.PostgresAttendanceScoreQueryAdapter
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
 import backend.yappplus.member.application.AdminMemberGenerationNotFoundException
@@ -292,7 +293,7 @@ private fun memberFixture(jdbc: JdbcTemplate): AdminMemberFixture {
     val generationId = jdbc.queryForObject("""INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
         VALUES (?, '관리 기수', ?, ?) RETURNING id""".trimIndent(), Long::class.java, suffix, activityStart, activityStart.plusDays(3))!!
     val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java, "admin-member-$suffix")!!
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java, "admin-member-$suffix")!!
     val teamId = jdbc.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '첫 팀') RETURNING id",
         Long::class.java, generationId)!!
     fun insert(status: String, joinedAs: String, name: String): Long {

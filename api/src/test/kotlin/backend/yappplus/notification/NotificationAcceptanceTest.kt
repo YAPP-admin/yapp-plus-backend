@@ -1,5 +1,6 @@
 package backend.yappplus.notification
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -41,7 +42,7 @@ internal class NotificationAcceptanceTest @Autowired constructor(
 ) : BehaviorSpec({
     given("Staff 인증과 미래 예약 요청이 있으면") {
         then("HTTP에서 예약 생성·멱등 재시도·취소를 제공한다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-http',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-http','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             try {
                 val token = staffAuth.login(StaffLoginCommand("notify-http", "secret")).accessToken
                 val body = """{"content":"테스트 알림","targetRole":"ALL_USERS","position":"ALL","scheduledAt":"2040-01-01T10:00:00+09:00"}"""
@@ -70,7 +71,7 @@ internal class NotificationAcceptanceTest @Autowired constructor(
     given("전체와 개별 직군을 선택하는 운영진 알림") {
         then("모든 역할과 9개 직군의 조합을 저장하고 전체 직군은 내부 NULL로 보존한다") {
             val login="notify-position-${UUID.randomUUID()}"
-            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",Long::class.java,login)!!
+            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",Long::class.java,login)!!
             try {
                 val token=staffAuth.login(StaffLoginCommand(login,"secret")).accessToken
                 val roles=listOf("ALL_USERS","PLAYER","OB_AND_PLAYER","COMPLETED_MEMBER")
@@ -103,7 +104,7 @@ internal class NotificationAcceptanceTest @Autowired constructor(
         }
         then("누락·NULL·잘못된 문자열과 모든 비문자열은 400이며 작업을 생성하지 않는다") {
             val login="notify-invalid-position-${UUID.randomUUID()}"
-            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",Long::class.java,login)!!
+            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",Long::class.java,login)!!
             try {
                 val token=staffAuth.login(StaffLoginCommand(login,"secret")).accessToken
                 val values=listOf<String?>(null,"null","\"UNKNOWN\"","\"all\"","\" ALL \"","\"\"","0","1","0.0","true","{}","[]","[\"ALL\"]")

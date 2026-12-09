@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.post.AudienceGroup
 import backend.yappplus.post.GroupAudience
 import backend.yappplus.post.PostCategoryCode
@@ -48,7 +49,7 @@ internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
         then("두 요청은 같은 공지 ID를 받고 공지 푸시 작업은 하나만 남긴다") {
             val seed = UUID.randomUUID().toString().replace("-", "").take(12)
             val now = Instant.parse("2026-11-02T12:00:00Z")
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",
                 Long::class.java, "concurrent-$seed")!!
             val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
                 VALUES (?,?,?,?) RETURNING id""".trimIndent(), Long::class.java, 30000 + staff.toInt(), "경합 $seed",
@@ -108,7 +109,7 @@ internal class AdminPostImageIdempotencyConcurrencyTest @Autowired constructor(
         then("공지와 푸시 작업 및 멱등 요청을 함께 롤백한다") {
             val seed = UUID.randomUUID().toString().replace("-", "").take(12)
             val now = Instant.parse("2026-11-02T12:00:00Z")
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",
                 Long::class.java, "rollback-$seed")!!
             val generation = jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
                 VALUES (?,?,?,?) RETURNING id""".trimIndent(), Long::class.java, 40000 + staff.toInt(), "롤백 $seed",

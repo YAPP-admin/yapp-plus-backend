@@ -1,5 +1,6 @@
 package backend.yappplus.post
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.post.application.InspectedPostImage
@@ -53,7 +54,7 @@ internal class PostPlainTextImageAcceptanceTest @Autowired constructor(
         try {
             val marker=UUID.randomUUID().toString()
             val login="plain-post-$marker"
-            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",Long::class.java,login)!!
+            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",Long::class.java,login)!!
             val gen=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'일반 본문 기수',?,?) RETURNING id",Long::class.java,
                 410000+staff.toInt(),LocalDate.of(2350,1,1),LocalDate.of(2350,6,30))!!
             val user=jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('일반 본문 독자',?,'GOOGLE',?) RETURNING id",Long::class.java,

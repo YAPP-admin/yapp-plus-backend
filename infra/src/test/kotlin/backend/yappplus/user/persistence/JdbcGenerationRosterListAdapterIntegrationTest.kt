@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.application.GenerationRosterListPort
 import backend.yappplus.user.application.GenerationRosterNotFoundException
@@ -36,7 +37,7 @@ internal class JdbcGenerationRosterListAdapterIntegrationTest @Autowired constru
             Long::class.java, LocalDate.of(1831, 1, 1), LocalDate.of(1831, 12, 31),
         ))
         val staffId = requireNotNull(jdbc.queryForObject(
-            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-infra', crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-infra', '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java,
         ))
         val createdAt = Timestamp.from(Instant.parse("2026-11-01T10:00:00.123456Z"))

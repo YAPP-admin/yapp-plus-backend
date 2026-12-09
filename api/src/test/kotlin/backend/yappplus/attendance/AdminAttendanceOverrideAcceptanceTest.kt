@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -359,7 +360,7 @@ private class ManualAttendanceHttpFixture(private val jdbc: JdbcTemplate, staffA
     val start = Instant.now().atZone(ZoneId.of("Asia/Seoul")).toLocalDate().atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant()
     val end = start.plusSeconds(5 * 3600)
     val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'수동 정정 검증',CURRENT_DATE-30,CURRENT_DATE+30) RETURNING id", Long::class.java, 189000 + kotlin.math.abs(marker.hashCode() % 100000))!!
-    val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, "manual-$marker")!!
+    val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, "manual-$marker")!!
     val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('정정 회원',?,'GOOGLE',?) RETURNING id", Long::class.java, "+8210${10000000 + kotlin.math.abs(marker.hashCode() % 80000000)}", marker)!!
     val member = jdbc.queryForObject("INSERT INTO members(user_id,review_status,review_source,role,reviewed_at) VALUES (?,'APPROVED','AUTOMATIC','PLAYER',now()) RETURNING id", Long::class.java, user)!!
     val membership = jdbc.queryForObject("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,joined_at,status_changed_at) VALUES (?,?,?,'PLAYER','PLAYER',now()-interval '2 days',now()-interval '2 days') RETURNING id", Long::class.java, user, member, generation)!!

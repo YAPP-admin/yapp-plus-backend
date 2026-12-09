@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -83,7 +84,7 @@ internal class AdminEarlyLeaveBucketAcceptanceTest @Autowired constructor(
 
 private class EarlyLeaveHttpFixture(private val jdbc: JdbcTemplate, staffAuth: StaffAuthenticationService) : AutoCloseable {
     private val marker = UUID.randomUUID().toString()
-    private val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, "early-$marker")!!
+    private val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, "early-$marker")!!
     val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (84001,'조퇴 구간',CURRENT_DATE - 10,CURRENT_DATE + 10) RETURNING id", Long::class.java)!!
     private val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('조퇴회원',?,'APPLE',?) RETURNING id", Long::class.java, "+8210${marker.filter(Char::isDigit).padEnd(8, '0').take(8)}", marker)!!
     private val member = jdbc.queryForObject("INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at) VALUES (?,'APPROVED','STAFF','PLAYER',?,now()) RETURNING id", Long::class.java, user, staff)!!
