@@ -209,4 +209,4 @@ resume_condition: <developer decision or existing task completion>
 - Swagger UI와 OpenAPI JSON/YAML의 노출 범위는 보안 정책을 따른다. 운영 노출 정책이 바뀌면 관련 설정, 배포 문서와 `APIDOC.md` 접근 안내를 함께 갱신한다.
 
 - API 변경을 운영으로 승격할 때 직전 운영 OpenAPI와 비교하고 배포된 iOS·AOS 앱의 요청, 응답 및 동작 호환성을 검증한다. 기존 경로에 호환되지 않는 변경을 적용하려면 승인된 전환 계획이 필요하다.
-- 릴리스 PR은 [API 및 릴리스 정책](docs/engineering/api-release-policy.md)에 따라 버전 유형과 표 형식의 클라이언트 전달문을 준비한다. [패치노트](CHANGELOG.md)는 실제 운영 배포 결과를 기준으로 확정한다.
+- 담당자가 대상 커밋으로 패치노트 작성을 요청하면 [API 및 릴리스 정책](docs/engineering/api-release-policy.md)에 따라 직전 안내 SHA부터 지정한 SHA까지의 사전 전달문을 준비한다. [패치노트](CHANGELOG.md)는 실제 운영 배포 결과를 기준으로 확정한다.
