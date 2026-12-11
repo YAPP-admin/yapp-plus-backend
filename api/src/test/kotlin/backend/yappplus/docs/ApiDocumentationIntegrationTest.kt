@@ -53,6 +53,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         org.junit.jupiter.api.Assertions.assertFalse(schemas.path("PostAudienceRequest").path("required").iterator().asSequence().any { it.asText() == "positions" })
         org.junit.jupiter.api.Assertions.assertTrue(positions.path("description").asText().contains("빈 배열"))
     }
+    test("최소 빌드 조회의 공개 인증 범위와 응답을 OpenAPI에 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/app-versions/minimum").path("get")
+        check(operation.path("security").size() == 0)
+        val platform = operation.path("parameters").single { it.path("name").asText() == "platform" }
+        check(platform.path("required").asBoolean())
+        check(platform.path("schema").path("enum").map { it.asText() } == listOf("android", "ios"))
+        val build = document.at("/components/schemas/MinimumBuildVersionResponse/properties/minimumBuildVersion")
+        check(build.path("format").asText() == "int64")
+        listOf("200", "400", "503").forEach { status ->
+            check(operation.at("/responses/$status/headers/Cache-Control").isObject)
+        }
+    }
+
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",
@@ -127,6 +142,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/sessions/current-week",
             "/api/sessions/{sessionId}/team-members",
             "/api/generations",
+            "/api/app-versions/minimum",
             "/api/generations/current/sessions",
             "/api/attendance-history",
             "/api/attendance-reports",
