@@ -11,7 +11,7 @@ class HomeSessionConfigurationContractTest(unittest.TestCase):
             self.assertNotIn("DEV_QA_CURRENT_WEEK_SESSION_ID", text)
             self.assertNotIn("DevQaCurrentWeekSessionId", text)
         self.assertIn("EnableApiSnapStart", template)
-        self.assertIn("Environment=dev", workflow)
+        self.assertIn("environment: development", workflow)
         self.assertIn("Environment=prod", workflow)
 
     def test_서비스_조립은_환경별_QA_설정없이_포트와_시계를_주입한다(self):

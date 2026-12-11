@@ -59,6 +59,8 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
 
+허용된 브라우저 Origin에는 인증 필터가 반환하는 `401`, `403`, `503`에도 `Access-Control-Allow-Origin`과 `Access-Control-Allow-Credentials: true`가 포함된다. 미허용 Origin의 CORS 요청은 허용 헤더 없이 거부된다.
+
 ### 세션 자동 알림과 일정 화면 이동
 
 `GET /api/users/me/notifications`의 `type`은 `GENERAL|POST|SESSION_REMINDER`다. 기존 `postId`와 함께 `sessionId`·`reminderKind`·`navigationTarget`도 항상 응답하고, 세션 자동 알림 외에는 신규 세 필드가 null이다. 자동 알림은 `postId=null`, `sessionId`는 일정 조회에 사용할 세션 ID, `navigationTarget=SESSION_SCHEDULE`이며 별도 알림 상세·읽음 API는 없다.
@@ -246,6 +248,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
 | `GET` | `/api/attendance-reports/current-week` | 홈 선택 세션의 본인 최신 사전 출결 보고 조회 |
@@ -356,13 +359,16 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 
 팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 인증된 모든 Staff가 `staffBearerAuth`로 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl` (탈퇴자의 이름은 `null`)과 `members[]`의 회원 ID·이름 (탈퇴자는 `null`)·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. 사진은 제출 시각·사진 ID 내림차순이고 팀원은 `membershipId` 오름차순이며, 교체·거절된 사진도 기존처럼 포함한다. 사진이 없으면 `200 { "items": [] }`다. 보고는 회원별·정규화한 종류별 최신 제출 시각·ID 기준이며 기존 지각 종류는 LATE로 합친다. 보고의 사유가 null이어도 기록이 있으면 `reported=true`다. 6개월이 지난 사진은 `readUrl=null`이다. 미인증·사용자 토큰은 `401 STAFF_AUTHENTICATION_FAILED`, 세션 없음·기수 불일치는 `404 TEAM_PHOTO_NOT_FOUND`, DB 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`, URL 발급 실패는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 조회는 세션→사진→팀원·출결→최신 보고를 순차 배치로 처리하고 DB 연결을 반환한 뒤 기존 S3 URL을 발급한다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 제출 시간창을 지켜 접수한 사진을 승인하면 사진 제출 시각을 보존하면서 선택된 팀원을 지각 없이 정상 출석(0점)으로 처리한다. 미선택 회원은 사진에 의한 정상 출석 대상이 아니며 운영진의 개인별 정정이 우선한다. REGULAR 출결 규칙과 기존에 확정된 점수는 유지한다. 판단 대기(`PENDING`) 사진은 운영진이 승인·반려해야 한다. 사진 파일 보관 기간이 지나도 판단 대기 기록은 마감을 막는다. 미심사 건수는 사진 목록의 `PENDING` 항목 수로 확인할 수 있다.
 
+팀 사진 승인 시 사진에 참석자로 선택됐으며 해당 기수의 승인된 현재 `PLAYER`이고 최종 출결이 출석·지각·조퇴로 인정된 사용자에게 알림을 한 번 생성한다. 앱 알림 목록에는 `type=GENERAL`, `navigationTarget=HOME`, 해당 `sessionId`와 날짜가 포함된 본문이 내려간다. FCM 제목은 ‘팀 세션 출석이 확인됐어요’이며 실제 전송은 등록된 기기와 발송 환경에 따른다. 기기 미등록 또는 푸시 실패 시에도 목록에 표시된다.
+
+
 운영진 출결 정정의 최종 선택과 고정 점수 계산은 위 어드민 출석 운영 계약을 적용한다. 출결 목록의 `scoreDelta`는 미마감 예상값과 마감 후 확정값을 구분하며, 기존 버전의 명시 구간 상태는 읽기 응답에 남는다.
 
 ### 사용자 앱 출석 이력 및 진행 요약
 
 `GET /api/attendance-history?cursor={cursor}`는 `Authorization: Bearer <access-token>`이 필수이며 요청 body, cookie, 사용자 ID parameter는 없다. `cursor`는 선택 사항인 URL-safe 불투명 문자열이다. 성공하면 `200 OK`, `Content-Type: application/json`을 반환하며 전용 응답 header나 cookie는 없다. 기본 페이지 크기는 20건이고 `startsAt DESC, sessionId DESC` 순서다. `nextCursor`가 `null`이면 마지막 페이지다. cursor는 요청 사용자와 기수에 묶이며 형식·대상·세션 기준점이 맞지 않으면 `400 INVALID_ATTENDANCE_HISTORY_CURSOR`다. 페이지 사이에 세션 시작 또는 출결 정정이 발생할 수 있으므로 새로고침은 첫 페이지부터 시작한다.
 
-`summary.totalSessionCount`는 현재 기수의 삭제되지 않은 REGULAR·TEAM 전체 세션 수이고 `startedSessionCount`는 그중 서버 조회 시각에 시작한 세션 수다. `items`에는 시작한 세션의 `{sessionId,sessionName,attendanceStatus,staffDecisionStatus}`만 담는다. `attendanceStatus`는 `UNDECIDED|PRESENT|LATE|EARLY_LEAVE|LATE_AND_EARLY_LEAVE|ABSENT|EXCUSED_ABSENCE`다. STAFF가 수동 정정했다면 그 최종 상태가 표시와 감점에 우선한다. 수동 `PRESENT`는 과거 사건 시각이 남아 있어도 이력에 `PRESENT`를 표시하고 감점은 0점이다. 새 수동 정정은 최종 선택과 판정 결과를 표시하며 이전 정정에서 제외된 사건은 감점하지 않는다. 수동 정정이 없으면 실제 지각·조퇴 사건을 조합하고, 최종 결석은 `ABSENT`다. REGULAR의 `staffDecisionStatus`는 `null`; TEAM은 최신 유효 사진에 따라 `NOT_SUBMITTED|NOT_SELECTED|PENDING|APPROVED|REJECTED`다. 사진, URL, 점수와 보고 사유는 반환하지 않는다.
+`summary.totalSessionCount`는 현재 기수의 삭제되지 않은 REGULAR·TEAM 전체 세션 수이고 `startedSessionCount`는 그중 서버 조회 시각에 시작한 세션 수다. `items`에는 시작한 세션의 `{sessionId,sessionName,attendanceDetails,staffDecisionStatus}`를 담는다. `attendanceDetails`는 `PRESENT`, `ABSENT`, `UNEXCUSED_ABSENT`, `LATE_ONE_HOUR`, `LATE_THREE_HOUR`, `UNEXCUSED_LATE_ONE_HOUR`, `UNEXCUSED_LATE_THREE_HOUR`, `EARLY_LEAVE_ONE_HOUR`, `EARLY_LEAVE_THREE_HOUR`, `UNEXCUSED_EARLY_LEAVE_ONE_HOUR`, `UNEXCUSED_EARLY_LEAVE_THREE_HOUR`, `UNDECIDED`, `EXCUSED_ABSENCE` 중 하나 또는 지각·조퇴 조합을 배열로 반환한다. 운영진의 최종 수동 선택을 우선하고, 자동 판정은 출결 시각과 활성 사전 보고에 점수 정책을 적용한다. 기존 기록에 상세 판정 근거가 부족하면 `UNDECIDED`를 반환한다. REGULAR의 `staffDecisionStatus`는 `null`; TEAM은 최신 유효 사진에 따라 `NOT_SUBMITTED|NOT_SELECTED|PENDING|APPROVED|REJECTED`다. 사진, URL, 점수와 보고 사유는 반환하지 않는다.
 
 현재 활성 기수가 없거나 해당 기수의 요청자 Membership이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
@@ -499,6 +505,14 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
 - `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 Generation이 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
 - `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
+
+## 사용자 앱 전체 기수 목록
+
+`GET /api/generations`
+
+사용자 Bearer 토큰과 `APPROVED` 승인이 필요하다. 요청 body와 query parameter는 없다. 본인 소속 여부나 활동 기간과 관계없이 과거·현재·미래 기수를 기수 번호 내림차순으로 모두 반환한다. 정상 응답은 `200 {"generations":[{"generationId":7,"generationNumber":29,"generationName":"29기"}]}`이며, 기수가 없으면 `generations`는 빈 배열이다.
+
+오류 응답은 `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `500 GENERATION_QUERY_FAILED`이며 공통 `ErrorResponse` 형식을 사용한다.
 
 ## 사용자 앱 현재 기수 전체 세션 일정
 
@@ -1530,7 +1544,7 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 
 `GET /api/users/me`
 
-`Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 여섯 키가 항상 존재하며 추가 응답 header·cookie는 없다.
+`Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 일곱 키가 항상 존재하며 추가 응답 header·cookie는 없다.
 
 ```json
 {
@@ -1539,13 +1553,14 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
   "membershipStatus": "PLAYER",
   "generationId": 12,
   "generationNumber": 26,
-  "position": "SERVER"
+  "position": "SERVER",
+  "team": { "teamId": 3, "teamName": "프로필 팀" }
 }
 ```
 
 `userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
 
-유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 네 키의 값은 명시적인 `null`이다.
+유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 및 `team`은 명시적인 `null`이다. `team`은 선택된 소속과 같은 기수의 비삭제 팀 정보이며 팀 미배정 시 `null`이다.
 
 - `401 AUTHENTICATION_FAILED`: Bearer token 누락·무효·만료·폐기, 삭제된 계정 또는 모든 기수 소속이 `WITHDRAWN`인 사용자
 - `409 ACTIVE_GENERATION_CONFLICT`: 한 사용자에게 현재 활동 기간의 유효 소속이 둘 이상인 데이터 충돌
@@ -1610,7 +1625,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 |---|---|---|
 | GET | `/api/admin/generations/{generationId}/afterparties/recipient-count` | 필수 `roles` 복수 query. `200 {generationId, invitationRoles, recipientCount}`. 생성 직전 재계산되므로 미리보기 인원과 달라질 수 있다. |
 | POST | `/api/admin/generations/{generationId}/afterparties` | 공통 생성 본문. `201` 생성된 기본 상세와 `Location: /api/admin/afterparties/{afterpartyId}`. |
-| GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 startsAt>now, 시작 시각·ID 오름차순. PAST는 startsAt<=now, 내림차순. `200 {items, nextCursor}`. |
+| GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 투표 마감 전(deadline>now), 시작 시각·ID 오름차순. PAST는 투표 마감 시각부터(deadline<=now), 시작 시각·ID 내림차순. `200 {items, nextCursor}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}` | `200` 기본 상세. |
 | GET | `/api/admin/afterparties/{afterpartyId}/team-responses` | `200 {afterpartyId, groups:[{groupId, kind, teamId, name, counts}]}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}/recipients` | `response=ALL`(기본)/`ATTENDING`/`NOT_ATTENDING`/`UNANSWERED`, 선택 cursor. `200 {afterpartyId, totalCount, items, nextCursor}`. totalCount는 필터와 무관한 전체 유효 초대 인원 수다. |
@@ -1659,18 +1674,18 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
-| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 현재 참석자 중 본인 제외 후보. 기존 정산자 관리 시 `settlementId` 선택. 후보 ID 오름차순. `cursor` 생략 시 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 해당 ID 이후 20건 |
+| GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 본인을 제외한 승인·미탈퇴 회원 후보(타 기수·미초대 포함). 기존 정산자 관리 시 `settlementId` 선택. `cursor` 생략 시 userId 오름차순 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 레거시 참석자 목록의 다음 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
 | GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
-| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세 |
+| GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세. `statusChangedAt`은 로그인한 송금 대상자의 현재 송금 상태 시각(ISO-8601 UTC)이며 정산자는 null. `PAID`일 때만 송금 완료 날짜로 표시한다. |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit` | 200 | 정산자 전용 전체 수정 원본 및 revision |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 정산자 전용 전체 덮어쓰기 |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment` | 200 | 대상자 본인만 `paymentStatus=PAID/UNPAID` 표시 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary` | 200 | 정산자 전용 수금 요약 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients` | 200 | 정산자 전용 `paymentStatus` 필수 PAID/UNPAID 명단, cursor 선택·20건·대상 ID 오름차순 |
 
-생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `recipientIds`, `imageIds` 모두 필수다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새로 추가하는 대상만 현재 ATTENDING을 검사한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
+생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `imageIds`가 필수다. 대상은 승인·미탈퇴 회원의 `recipientUserIds` 또는 기존 초대 대상의 `recipientIds` 중 하나로 지정한다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새 대상은 승인·미탈퇴 상태를 검사한다. 초대 여부와 참석 응답은 대상 검증에 사용하지 않는다. 미초대 대상이 있는 정산을 수정할 때는 `recipientUserIds`를 사용한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
 
 계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.
 
@@ -1678,7 +1693,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
 
-상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientIds`(정산자만 제공, 대상자에게 빈 배열), `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
+상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
 
 현재 PAID인 유효 대상자가 한 명이라도 있으면 실제 금액·대상·은행·계좌·예금주 변경은 409다. 사진만 변경할 수 있다. 전원이 UNPAID로 돌아오면 다시 금융 수정이 가능하다. 완전히 동일한 PUT은 revision/수정 시각을 유지한다. 변경된 PUT은 revision을 증가시킨다. 본인 납부 PUT의 동일 값 재요청은 기존 표시 시각을 유지한다. 대상 제거/재추가 시 내부 대상 ID와 감사 기록은 보존하고 UNPAID와 24시간 리마인드 기한을 새로 시작한다. 표시 시각은 UTC ISO-8601, 화면 날짜는 클라이언트에서 KST로 변환한다. 원본 테이블 커서 조회이므로 페이지 이동 중 변경에 따른 중복·누락은 허용된다.
 
@@ -1704,7 +1719,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | FORESTRY | 산림조합 | CREDIT_UNION | 신협 |
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
-정산 후보의 `recipientId`는 Afterparty 초대 대상 ID이며 생성/수정의 `recipientIds`에는 이 값을 전달한다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
+정산 생성·수정의 `recipientUserIds`에는 후보의 `userId`를 전달한다. 후보의 `recipientId`는 기존 Afterparty 초대 대상 ID이며 미초대 후보는 null이다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
 
 
 ## FCM 푸시 전용 스냅샷과 목록 이동 계약
@@ -1741,3 +1756,15 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 후속 새 source/kind 이벤트를 활성화하기 전에 **dev·prod 각 환경에 이 공통 호환 기반을 먼저 배포한 사실을 확인**해야 한다. dev 적용 확인만으로 prod에서 두 단계 변경을 한 번에 활성화하지 않는다. 이번 V50은 production 허용 source/kind를 확장하지 않는다. 미래 스키마를 가정하는 CHECK 확장은 격리 Testcontainers fixture에서만 수행한다.
 
 운영 전환 순서는 [FCM payload rolling 전환 runbook](docs/runbooks/fcm-payload-rolling-transition.md)을 따른다.
+
+## 앱 최소 지원 빌드
+
+`GET /api/app-versions/minimum?platform=android`
+
+로그인 전에 호출할 수 있는 공개 읽기 API다. 필수 쿼리 `platform`은 `android` 또는 `ios`이며 요청 본문은 없다. 모든 응답에 `Cache-Control: no-store`를 반환한다.
+
+- `200`: `{"platform":"android","minimumBuildVersion":100}`. `minimumBuildVersion`은 0 이상의 정수이고, 0이면 강제 업데이트를 적용하지 않는다.
+- `400 INVALID_APP_PLATFORM`: 플랫폼 누락 또는 미지원.
+- `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
+
+앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.

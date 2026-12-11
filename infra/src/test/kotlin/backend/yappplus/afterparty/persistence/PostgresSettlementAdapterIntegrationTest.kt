@@ -51,7 +51,7 @@ internal class PostgresSettlementAdapterIntegrationTest @Autowired constructor(
             shouldThrow<SettlementForbiddenException>{port.detail(f.afterpartyId,first.settlementId,f.users[1],true)}
             shouldThrow<SettlementForbiddenException>{port.payment(f.afterpartyId,first.settlementId,f.users[0],SettlementPaymentStatus.PAID)}
         }
-        then("참석응답이바뀌어도기존정산접근과수정대상은보존하고새대상만현재참석을요구한다"){
+        then("참석응답이바뀌어도기존 정산 접근을 유지하고 불참 응답자도 새 정산 대상으로 추가한다"){
             val f=settlementFixture(jdbc,afterparties,clock)
             val record=create(f)
             afterparties.respond(f.afterpartyId,f.users[0],AfterpartyResponse.NOT_ATTENDING)
@@ -62,8 +62,9 @@ internal class PostgresSettlementAdapterIntegrationTest @Autowired constructor(
             val changed=port.update(SettlementUpdateCommand(f.afterpartyId,record.settlementId,f.users[0],record.revision,input,byteArrayOf(1,2,3),false,emptyList()))
             changed.amounts.totalAmount shouldBe 7L
             afterparties.respond(f.afterpartyId,f.users[3],AfterpartyResponse.NOT_ATTENDING)
-            shouldThrow<SettlementForbiddenException>{port.update(SettlementUpdateCommand(f.afterpartyId,record.settlementId,f.users[0],changed.revision,
-                input.copy(recipientIds=input.recipientIds+f.recipients[3]),byteArrayOf(1,2,3),false,emptyList()))}
+            val expanded = port.update(SettlementUpdateCommand(f.afterpartyId,record.settlementId,f.users[0],changed.revision,
+                input.copy(recipientIds=input.recipientIds+f.recipients[3]),byteArrayOf(1,2,3),false,emptyList()))
+            expanded.debtorCount shouldBe 3
         }
     }
     given("본인납부표시와정산전체수정"){

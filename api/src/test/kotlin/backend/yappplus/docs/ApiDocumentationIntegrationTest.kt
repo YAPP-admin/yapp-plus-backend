@@ -53,6 +53,36 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         org.junit.jupiter.api.Assertions.assertFalse(schemas.path("PostAudienceRequest").path("required").iterator().asSequence().any { it.asText() == "positions" })
         org.junit.jupiter.api.Assertions.assertTrue(positions.path("description").asText().contains("빈 배열"))
     }
+    test("최소 빌드 조회의 공개 인증 범위와 응답을 OpenAPI에 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/app-versions/minimum").path("get")
+        check(operation.path("security").size() == 0)
+        val platform = operation.path("parameters").single { it.path("name").asText() == "platform" }
+        check(platform.path("required").asBoolean())
+        check(platform.path("schema").path("enum").map { it.asText() } == listOf("android", "ios"))
+        val build = document.at("/components/schemas/MinimumBuildVersionResponse/properties/minimumBuildVersion")
+        check(build.path("format").asText() == "int64")
+        listOf("200", "400", "503").forEach { status ->
+            check(operation.at("/responses/$status/headers/Cache-Control").isObject)
+        }
+    }
+
+    test("인증 필터 오류의 조건부 CORS 헤더 계약을 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        fun verify(path: String, errors: List<String>) {
+            val responses = document.path("paths").path(path).path("get").path("responses")
+            errors.forEach { code ->
+                val headers = responses.path(code).path("headers")
+                check(headers.has(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
+                check(headers.has(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS))
+            }
+        }
+        verify("/api/admin/generations", listOf("401"))
+        verify("/api/generations", listOf("401", "403", "503"))
+    }
+
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",
@@ -126,6 +156,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue",
             "/api/sessions/current-week",
             "/api/sessions/{sessionId}/team-members",
+            "/api/generations",
+            "/api/app-versions/minimum",
             "/api/generations/current/sessions",
             "/api/attendance-history",
             "/api/attendance-reports",
@@ -173,6 +205,25 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             check(!item.path("properties").path(field).toString().contains("\"null\""))
         }
         check("GENERATION_QUERY_FAILED" in schemas.path("ErrorResponse").at("/properties/code/enum").map { it.asText() })
+    }
+
+    test("앱 전체 기수 목록의 사용자 인증과 오류 응답을 OpenAPI에 반영한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = document.path("paths").path("/api/generations").path("get")
+        check(operation.path("security").any { it.has("userBearerAuth") })
+        check(operation.at("/responses/200/content/application~1json/schema/${'$'}ref").asText() ==
+            "#/components/schemas/UserGenerationListResponse")
+        mapOf(
+            "401" to "AUTHENTICATION_FAILED",
+            "403" to "MEMBER_APPROVAL_REQUIRED",
+            "500" to "GENERATION_QUERY_FAILED",
+            "503" to "MEMBER_APPROVAL_CHECK_UNAVAILABLE",
+        ).forEach { (status, code) ->
+            check(operation.at("/responses/$status/description").asText().contains(code))
+            check(operation.at("/responses/$status/content/application~1json/schema/${'$'}ref").asText() ==
+                "#/components/schemas/ErrorResponse")
+        }
     }
 
     test("Apple native만 활성화하면 browser 시작과 callback은 503이며 redirect와 cookie가 없다") {
@@ -944,13 +995,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(operation.at("/responses/409/description").asText() == "ACTIVE_GENERATION_CONFLICT")
         check(operation.at("/responses/503/description").asText() == "USER_PROFILE_UNAVAILABLE")
         val schema = document.path("components").path("schemas").path("UserProfileResponse")
-        val fields = setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position")
+        val fields = setOf("userId", "name", "membershipStatus", "generationId", "generationNumber", "position", "team")
         check(schema.path("required").map { it.asText() }.toSet() == fields)
         check(schema.path("properties").fieldNames().asSequence().toSet() == fields)
-        listOf("membershipStatus", "generationId", "generationNumber", "position").forEach { field ->
+        listOf("membershipStatus", "generationId", "generationNumber", "position", "team").forEach { field ->
             val property = schema.path("properties").path(field)
             check(property.toString().contains("null")) { "$field is not nullable: $property" }
         }
+        val teamSchema = document.at("/components/schemas/UserProfileTeamResponse")
+        check(teamSchema.path("required").map { it.asText() }.toSet() == setOf("teamId", "teamName"))
+        check(schema.at("/properties/team").toString().contains("#/components/schemas/UserProfileTeamResponse"))
         val membershipProperty = schema.at("/properties/membershipStatus")
         val membershipValues = membershipProperty.path("oneOf").flatMap { it.path("enum").map { value -> value.asText() } }.toSet() +
             membershipProperty.path("enum").map { it.asText() }
@@ -1069,7 +1123,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             }
         }
         val create=schemas.path("SettlementWriteRequest")
-        check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","recipientIds","imageIds")))
+        check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","imageIds")))
+        listOf("SettlementWriteRequest", "SettlementUpdateRequest", "SettlementDetailResponse").forEach { name ->
+            val dto = schemas.path(name)
+            check(dto.at("/properties/recipientUserIds/items/format").asText() == "int64")
+            check(dto.path("properties").has("recipientIds"))
+        }
+        check(create.path("required").none { it.asText() in setOf("recipientIds", "recipientUserIds") })
         check(!create.path("properties").has("expectedRevision"))
         check(schemas.path("SettlementUpdateRequest").path("required").map{it.asText()}.contains("expectedRevision"))
         check(create.at("/properties/accountNumber/type").asText()=="string")
@@ -1082,7 +1142,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             check(!dto.path("properties").has("me"))
         }
         mapOf("SettlementPhotoResponse" to listOf("readUrl","expiresAt","retentionExpiresAt"),
-            "SettlementPersonResponse" to listOf("teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
+            "SettlementDetailResponse" to listOf("statusChangedAt"),
+            "SettlementPersonResponse" to listOf("recipientId","teamId","teamName","position","paymentStatus","statusChangedAt")).forEach{(name,fields)->
             val dto=schemas.path(name)
             fields.forEach{field->check(field in dto.path("required").map{it.asText()})
                 val p=dto.path("properties").path(field);check(p.path("nullable").asBoolean() || p.toString().contains("\"null\"")) { "$name $field" }}

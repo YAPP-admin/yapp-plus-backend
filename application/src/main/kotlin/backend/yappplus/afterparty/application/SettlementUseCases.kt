@@ -5,15 +5,16 @@ import backend.yappplus.user.Position
 import java.time.Instant
 
 data class SettlementInput(val bank: SettlementBank, val account: SettlementAccount, val amounts: SettlementAmounts,
-    val recipientIds: Set<Long>, val imageIds: List<Long>) {
+    val recipientIds: Set<Long>, val imageIds: List<Long>, val recipientUserIds: Set<Long>? = null) {
     init {
-        require(recipientIds.all { it > 0 } && imageIds.all { it > 0 })
+        require(recipientUserIds == null || recipientIds.isEmpty())
+        require((recipientUserIds ?: recipientIds).all { it > 0 } && imageIds.all { it > 0 })
         require(imageIds.size <= 5 && imageIds.distinct().size == imageIds.size)
-        amounts.receivable(recipientIds.size)
+        amounts.receivable((recipientUserIds ?: recipientIds).size)
     }
 }
 data class SettlementAnchor(val createdAt: Instant, val id: Long)
-data class SettlementPerson(val recipientId: Long, val userId: Long, val membershipId: Long, val name: String,
+data class SettlementPerson(val recipientId: Long?, val userId: Long, val membershipId: Long, val name: String,
     val teamId: Long?, val teamName: String?, val position: Position?, val paymentStatus: SettlementPaymentStatus? = null,
     val statusChangedAt: Instant? = null)
 data class SettlementPhoto(val imageId: Long, val key: String, val versionId: String, val registeredAt: Instant?, val expiresAt: Instant?, val removed: Boolean = false)
@@ -22,6 +23,8 @@ data class SettlementRecord(
     val amounts: SettlementAmounts, val bank: SettlementBank, val encryptedAccount: ByteArray,
     val debtorCount: Int, val paidCount: Int, val paymentStatus: SettlementPaymentStatus?,
     val createdAt: Instant, val revision: Long, val recipientIds: Set<Long>, val photos: List<SettlementPhoto>,
+    val statusChangedAt: Instant? = null,
+    val recipientUserIds: Set<Long> = emptySet(),
 )
 data class SettlementView(val record: SettlementRecord, val account: SettlementAccount)
 data class SettlementListPage(val items: List<SettlementRecord>, val nextAnchor: SettlementAnchor?)

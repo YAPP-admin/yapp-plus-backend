@@ -147,21 +147,19 @@ Parameters:
     Default: ""
   CorsAllowedOrigins:
     Type: String
-    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-admin-dev[.]yappplus-official[.]workers[.]dev,https://yapp-plus-web-dev[.]yappplus-official[.]workers[.]dev)$'
+    AllowedPattern: '^(http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-web[.]vercel[.]app,https://yapp-plus-admin[.]vercel[.]app|https://yapp-plus-admin-dev[.]yappplus-official[.]workers[.]dev,https://yapp-plus-web-dev[.]yappplus-official[.]workers[.]dev(,http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004)?)$'
     Description: Exact comma-separated browser origins allowed by both the API and image bucket.
 
 Rules:
   SwitchedDevelopmentConfiguration:
     RuleCondition: !And [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, dev]]
     Assertions:
-      - Assert: !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"]
+      - Assert: !Or [!Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"], !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev,http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"]]
         AssertDescription: The switched development environment requires the exact admin and web Workers origins.
       - Assert: !Equals [!Ref AppleIosClientId, org.yapp.yappplus.dev]
         AssertDescription: The switched development environment requires its own Apple App ID.
-      - Assert: !Equals [!Ref NotificationDevAllowAllRecipients, "false"]
-        AssertDescription: The switched development environment cannot send notifications to all recipients.
   WorkersOriginsRequireSwitchedDevelopment:
-    RuleCondition: !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"]
+    RuleCondition: !Or [!Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev"], !Equals [!Ref CorsAllowedOrigins, "https://yapp-plus-admin-dev.yappplus-official.workers.dev,https://yapp-plus-web-dev.yappplus-official.workers.dev,http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"]]
     Assertions:
       - Assert: !And [!Equals [!Ref Environment, prod], !Equals [!Ref DeploymentEnvironment, dev]]
         AssertDescription: Workers origins are restricted to the switched development environment.

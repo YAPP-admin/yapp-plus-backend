@@ -48,6 +48,7 @@ internal val expectedDevPersonalFks: List<ExpectedDevFk> = listOf(
 )
 
 internal val expectedDevProtectedFks: List<ExpectedDevFk> = listOf(
+    ExpectedDevFk("afterparty_settlement_recipients", "fk_settlement_recipient_membership_identity", "FOREIGN KEY (membership_id, user_id) REFERENCES memberships(id, user_id)", "a"),
     ExpectedDevFk("afterparty_settlement_recipients", "afterparty_settlement_recipie_afterparty_recipient_id_afte_fkey", "FOREIGN KEY (afterparty_recipient_id, afterparty_id, user_id, membership_id) REFERENCES afterparty_recipients(id, afterparty_id, user_id, membership_id)", "a"),
     ExpectedDevFk("afterparty_settlements", "afterparty_settlements_creator_recipient_id_afterparty_id__fkey", "FOREIGN KEY (creator_recipient_id, afterparty_id, creator_user_id, creator_membership_id) REFERENCES afterparty_recipients(id, afterparty_id, user_id, membership_id)", "a"),
     ExpectedDevFk("team_attendance_photo_members", "team_attendance_photo_members_membership_id_fkey", "FOREIGN KEY (membership_id) REFERENCES memberships(id)", "a"),

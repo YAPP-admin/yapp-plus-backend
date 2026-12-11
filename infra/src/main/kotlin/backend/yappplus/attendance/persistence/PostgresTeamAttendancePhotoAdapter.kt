@@ -1,5 +1,11 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.notification.persistence.NotificationMutationGate
+import java.security.MessageDigest
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 import backend.yappplus.attendance.AttendanceVerificationWindow
 import backend.yappplus.session.SessionType
 import backend.yappplus.attendance.application.*
@@ -124,6 +130,7 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
     }
 
     override fun decide(command: TeamPhotoDecisionCommand): TeamPhotoDecided {
+        if (command.decision == TeamPhotoDecision.APPROVED) NotificationMutationGate.actor(jdbc)
         val session = session(command.sessionId, lock = true)
         if (session.generationId != command.generationId.value) throw TeamPhotoNotFoundException()
         if (session.closedAt != null) throw TeamPhotoUnavailableException("Attendance is closed.")
@@ -160,7 +167,47 @@ internal class PostgresTeamAttendancePhotoAdapter(private val jdbc: JdbcTemplate
             command.decision.name, command.actor.value, Timestamp.from(now), command.reason, command.photoId,
         )
         events.photoDecision(command.photoId, appliedMemberships)
+        if (command.decision == TeamPhotoDecision.APPROVED) {
+            enqueueApprovalNotification(session.id, command.photoId, now)
+        }
         return TeamPhotoDecided(command.photoId, command.decision.name, now)
+    }
+
+    private fun enqueueApprovalNotification(sessionId: Long, photoId: Long, now: Instant) {
+        val recipients = jdbc.query(
+            """SELECT DISTINCT m.user_id
+               FROM team_attendance_photo_members pm
+               JOIN attendance_records ar ON ar.session_id = ? AND ar.membership_id = pm.membership_id
+               JOIN memberships m ON m.id = pm.membership_id AND m.generation_id = ar.generation_id AND m.status = 'PLAYER'
+               JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+               JOIN members account ON account.user_id = u.id AND account.review_status = 'APPROVED'
+               WHERE pm.photo_id = ? AND pm.selected
+                 AND ar.presence_status IN ('PRESENT', 'LATE_ONE_HOUR', 'LATE_THREE_HOUR',
+                    'EARLY_LEAVE', 'EARLY_LEAVE_ONE_HOUR', 'EARLY_LEAVE_THREE_HOUR')
+               ORDER BY m.user_id""",
+            { rs, _ -> rs.getLong(1) }, sessionId, photoId,
+        )
+        if (recipients.isEmpty()) return
+        val startsAt = jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id = ?", Timestamp::class.java, sessionId)!!
+        val date = DateTimeFormatter.ofPattern("M월 d일(E)", Locale.KOREAN)
+            .withZone(ZoneId.of("Asia/Seoul")).format(startsAt.toInstant())
+        val body = "$date 팀 세션"
+        val key = "team-photo-approval:$photoId"
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val createdAt = Timestamp.from(now)
+        val jobId = jdbc.query(
+            """INSERT INTO notification_jobs(source, session_id, idempotency_key, request_fingerprint, content,
+                   target_role, status, created_at, push_title, push_body, navigation_target)
+               VALUES ('TEAM_PHOTO_APPROVAL', ?, ?, ?, ?, 'PLAYER', 'QUEUED', ?, '팀 세션 출석이 확인됐어요', ?, 'HOME')
+               ON CONFLICT (idempotency_key) WHERE source='TEAM_PHOTO_APPROVAL' DO NOTHING RETURNING id""",
+            { rs, _ -> rs.getLong(1) }, sessionId, key, fingerprint, body, createdAt, body,
+        ).singleOrNull() ?: return
+        jdbc.batchUpdate(
+            "INSERT INTO notification_recipients(job_id, user_id, created_at) VALUES (?,?,?)",
+            recipients.map { arrayOf<Any>(jobId, it, createdAt) },
+        )
+        jdbc.update("INSERT INTO notification_status_history(job_id,status,changed_at) VALUES (?,'QUEUED',?)", jobId, createdAt)
     }
 
     override fun cleanupCandidates(now: Instant, limit: Int): List<TeamPhotoCleanupCandidate> = jdbc.query(

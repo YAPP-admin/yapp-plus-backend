@@ -75,8 +75,40 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             val result = json(mvc.perform(get("${f.base}/settlement-participants")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people.first().second}"))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
-            result["items"].map { it["recipientId"].asLong() } shouldBe f.recipients.drop(1).sorted()
+            val items = result["items"].toList()
+            items.map { it["userId"].asLong() }.let { it shouldBe it.sorted() }
+            items.filter { it["userId"].asLong() in f.people.map { person -> person.first } }
+                .map { it["recipientId"].asLong() } shouldBe f.recipients.drop(1)
             result["nextCursor"].isNull shouldBe true
+        }
+
+        then("타 기수의 미초대 승인 회원에게 정산 접근과 본인 송금을 허용하고 승인 대기 회원은 후보에서 제외한다") {
+            val f = fixture()
+            val other = fixture()
+            val target = other.people[0]
+            val pending = users.create("승인대기", "+821099998877", OidcIdentity(OidcProvider.GOOGLE, "settlement-pending", null))
+            val ownerAuth = "Bearer ${f.people[0].second}"
+            val targetAuth = "Bearer ${target.second}"
+            val candidates = json(mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION, ownerAuth))
+                .andExpect(status().isOk).andReturn().response.contentAsString)["items"]
+            candidates.single { it["userId"].asLong() == target.first }["recipientId"].isNull shouldBe true
+            candidates.none { it["userId"].asLong() == pending.id } shouldBe true
+
+            val body = f.body(ids = emptyList()).replace("\"recipientIds\":[]", "\"recipientUserIds\":[${target.first}]")
+            val created = json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION, ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString)
+            created["recipientUserIds"].single().asLong() shouldBe target.first
+            val path = "${f.base}/settlements/${created["settlementId"].asLong()}"
+            mvc.perform(get("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION, targetAuth))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, targetAuth))
+                .andExpect(status().isOk).andExpect(jsonPath("$.accountNumber").value("001-234"))
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer ${other.people[1].second}"))
+                .andExpect(status().isNotFound)
+            mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION, targetAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                .andExpect(status().isOk).andExpect(jsonPath("$.paymentStatus").value("PAID"))
         }
 
         then("독립금액저장·본인목록·계좌조회·정산자권한·본인납부를구분한다"){
@@ -86,7 +118,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             created["isMe"].asBoolean() shouldBe true
             mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.items[0].isMe").value(false))
-                .andExpect(jsonPath("$.items[0].recipientId").value(f.recipients[1]))
+                .andExpect(jsonPath("$.items[?(@.userId == ${f.people[1].first})].recipientId").isNotEmpty)
             mvc.perform(get("$path/recipients").param("paymentStatus","UNPAID").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.items[0].isMe").value(false))
                 .andExpect(jsonPath("$.items[0].paymentStatus").value("UNPAID"))
@@ -110,6 +142,13 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
             payment["paymentStatus"].asText() shouldBe "PAID"
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.statusChangedAt").value(payment["statusChangedAt"].asText()))
+            val creatorDetail = json(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            creatorDetail.path("statusChangedAt").isNull shouldBe true
             mvc.perform(get("$path/recipients").param("paymentStatus","PAID").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(1))
             mvc.perform(get("/api/users/me/notifications").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[1].second}"))
@@ -161,7 +200,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .contentType(MediaType.APPLICATION_JSON).content("""{"response":"NOT_ATTENDING"}""" )).andExpect(status().isOk)
             mvc.perform(get("${f.base}/settlement-participants").param("settlementId",id.toString())
                 .header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
-                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(status().isOk).andExpect(jsonPath("$.nextCursor").isEmpty)
             mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk)
             mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")

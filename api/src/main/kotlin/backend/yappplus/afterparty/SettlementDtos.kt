@@ -17,8 +17,9 @@ class SettlementWriteRequest(
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="trim 후1~100코드포인트") val accountHolder:String,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64",description="클라이언트 원문 총액. 인당금액과 일치 검증하지 않음") val totalAmount:Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64",description="클라이언트 원문 인당금액. 서버 분할계산 없음") val perPersonAmount:Long,
-    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val recipientIds:Set<Long>,
+    @field:Schema(description="기존 초대 대상 ID. recipientUserIds와 동시에 보낼 수 없음") val recipientIds:Set<Long>?,
     @field:ArraySchema(maxItems=5,arraySchema=Schema(requiredMode=Schema.RequiredMode.REQUIRED)) val imageIds:List<Long>,
+    @field:Schema(description="정산 대상 userId. recipientIds와 둘 중 하나를 반드시 입력") val recipientUserIds:Set<Long>?,
 )
 class SettlementUpdateRequest(
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val bank:SettlementBank,
@@ -26,8 +27,9 @@ class SettlementUpdateRequest(
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,description="trim후1~100코드포인트") val accountHolder:String,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64") val totalAmount:Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="1",format="int64") val perPersonAmount:Long,
-    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED) val recipientIds:Set<Long>,
+    @field:Schema(description="기존 초대 대상 ID. recipientUserIds와 동시에 보낼 수 없음") val recipientIds:Set<Long>?,
     @field:ArraySchema(maxItems=5,arraySchema=Schema(requiredMode=Schema.RequiredMode.REQUIRED)) val imageIds:List<Long>,
+    @field:Schema(description="정산 대상 userId. recipientIds와 둘 중 하나를 반드시 입력") val recipientUserIds:Set<Long>?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,minimum="0",format="int64") val expectedRevision:Long,
 )
 data class SettlementPresignRequest(val filename:String,val contentType:String,val sizeBytes:Long,val checksumSha256:String,
@@ -46,7 +48,10 @@ class SettlementDetailResponse(val settlementId:Long,val afterpartyId:Long,val c
     val totalAmount:Long,val perPersonAmount:Long,val bank:SettlementBank,val accountNumber:String,val accountHolder:String,
     val participantCount:Int,val debtorCount:Int,val paidCount:Int,val myAmount:Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
-    val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant)
+    val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant,
+    @field:Schema(description = "본인의 현재 송금 상태 시각(UTC). 정산자는 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val statusChangedAt: Instant?,
+    val recipientUserIds: Set<Long>)
 data class SettlementSummaryResponse(val settlementId:Long,val expectedReceivableAmount:Long,val perPersonAmount:Long,val debtorCount:Int,val paidCount:Int)
 data class SettlementPeopleResponse(val afterpartyId:Long,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val settlementId:Long?,
     val items:List<SettlementPersonResponse>,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val nextCursor:String?)
@@ -55,7 +60,7 @@ data class SettlementPhotoResponse(val imageId:Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val expiresAt:Instant?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val retentionExpiresAt:Instant?)
 data class SettlementPersonResponse(
-    @field:Schema(description="후보 API는 Afterparty 초대 대상 ID, 납부 명단 API는 Settlement 대상 ID. 생성/수정 입력에는 항상 후보 ID 사용") val recipientId:Long,val userId:Long,val membershipId:Long,val name:String,
+    @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true,description="후보의 기존 초대 대상 ID(미초대자는 null). 납부 명단에서는 정산 대상 행 ID") val recipientId:Long?,val userId:Long,val membershipId:Long,val name:String,
     @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED) val isMe:Boolean,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val teamId:Long?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val teamName:String?,
@@ -80,8 +85,11 @@ internal fun JsonNode.ids(name:String):List<Long> {
 }
 internal fun JsonNode.settlementInput():SettlementInput {
     require(isObject)
+    val useUserIds = has("recipientUserIds")
+    require(useUserIds != has("recipientIds"))
     return SettlementInput(SettlementBank.valueOf(string("bank")),SettlementAccount(string("accountNumber").trim(),string("accountHolder").trim()),
-        SettlementAmounts(requiredLong("totalAmount"),requiredLong("perPersonAmount")),ids("recipientIds").toSet(),ids("imageIds"))
+        SettlementAmounts(requiredLong("totalAmount"),requiredLong("perPersonAmount")),if (useUserIds) emptySet() else ids("recipientIds").toSet(),ids("imageIds"),
+        if (useUserIds) ids("recipientUserIds").toSet() else null)
 }
 internal object SettlementCursor {
     private fun scope(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}

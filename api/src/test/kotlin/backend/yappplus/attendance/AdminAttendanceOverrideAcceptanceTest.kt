@@ -406,6 +406,10 @@ private class ManualAttendanceHttpFixture(private val jdbc: JdbcTemplate, staffA
         jdbc.update("DELETE FROM attendance_record_histories WHERE attendance_record_id IN (SELECT id FROM attendance_records WHERE session_id=?)", session)
         jdbc.update("DELETE FROM attendance_records WHERE session_id=?", session)
         jdbc.update("DELETE FROM attendance_report_submissions WHERE session_id=?", session)
+        val approvalJobs = "SELECT id FROM notification_jobs WHERE session_id=? AND source='TEAM_PHOTO_APPROVAL'"
+        jdbc.update("DELETE FROM notification_recipients WHERE job_id IN ($approvalJobs)", session)
+        jdbc.update("DELETE FROM notification_status_history WHERE job_id IN ($approvalJobs)", session)
+        jdbc.update("DELETE FROM notification_jobs WHERE session_id=? AND source='TEAM_PHOTO_APPROVAL'", session)
         jdbc.update("DELETE FROM sessions WHERE id=?", session)
         jdbc.update("DELETE FROM memberships WHERE id=?", membership)
         jdbc.update("DELETE FROM teams WHERE generation_id=?", generation)

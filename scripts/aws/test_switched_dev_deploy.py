@@ -35,13 +35,32 @@ class SwitchedDevDeployTest(unittest.TestCase):
     def test_switched_workflow_checks_database_before_migration_and_uses_new_environment(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
         migrate = workflow.split("  migrate-dev:\n", 1)[1].split("  preflight-prod:\n", 1)[0]
-        self.assertIn("'operator' && 'development'", migrate)
+        self.assertIn("name: development", migrate)
+        self.assertNotIn("  deploy-dev:\n", workflow)
+        self.assertNotRegex(workflow, r"(?m)^\s+(?:name|environment): dev$")
         self.assertLess(migrate.index("--database-only"), migrate.index("run: ./scripts/flyway/migrate.sh"))
         new_deploy = workflow.split("  deploy-development:\n", 1)[1]
-        self.assertIn("github.ref == 'refs/heads/dev' && vars.PRODUCTION_DEPLOYMENT_MODE == 'operator'", new_deploy)
+        self.assertIn("if: github.ref == 'refs/heads/dev'", new_deploy)
         self.assertIn("environment: development", new_deploy)
         self.assertIn("needs: [build, publish, migrate-dev]", new_deploy)
         self.assertIn("scripts/aws/deploy_switched_development.sh", new_deploy)
+        self.assertIn("vars.PAUSE_NOTIFICATION_DISPATCH || 'true'", new_deploy)
+        script = Path(__file__).with_name("deploy_switched_development.sh").read_text()
+        self.assertIn('NotificationDevAllowAllRecipients: "true", NotificationDevAllowlistSecretArn: ""', script)
+        self.assertNotIn("NOTIFICATION_DEV_ALLOWLIST_SECRET_ARN", new_deploy)
+        self.assertNotIn("PAUSE_NOTIFICATION_DISPATCH:", workflow.split("  deploy-operating:\n", 1)[1].split("  deploy-development:\n", 1)[0])
+
+    def test_rejects_invalid_dispatch_flag_before_aws(self):
+        script = Path(__file__).with_name("deploy_switched_development.sh")
+        result = subprocess.run(
+            ["bash", str(script)], env=os.environ | CONFIG | {
+                "GITHUB_REF": "refs/heads/dev",
+                "AWS_CLOUDFORMATION_EXECUTION_ROLE_ARN": "arn:aws:iam::123456789012:role/yappplus-prod-cloudformation-execution",
+                "PAUSE_NOTIFICATION_DISPATCH": "invalid",
+            }, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PAUSE_NOTIFICATION_DISPATCH must be true or false", result.stdout)
 
     def test_rejects_live_database_credentials_at_the_development_gate(self):
         development = "a" * 20
@@ -64,6 +83,15 @@ class SwitchedDevDeployTest(unittest.TestCase):
     def test_accepts_the_switched_target_with_its_registered_callback(self):
         validate(CONFIG)
 
+    def test_switched_dev_allows_selected_audiences_and_prod_keeps_its_recipient_guard(self):
+        validate(CONFIG | {"NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS": "true"})
+        root = Path(__file__).resolve().parents[2]
+        template = (root / "infrastructure/aws/template.yaml").read_text()
+        switched_rule = template.split("  SwitchedDevelopmentConfiguration:\n", 1)[1].split("  WorkersOriginsRequireSwitchedDevelopment:\n", 1)[0]
+        self.assertNotIn("NotificationDevAllowAllRecipients", switched_rule)
+        self.assertIn('!And [!Equals [!Ref NotificationDevAllowAllRecipients, "true"], !Equals [!Ref NotificationDevAllowlistSecretArn, ""]]', template)
+        self.assertIn('Dev all-recipient mode is forbidden in production.', template)
+
     def test_accepts_an_existing_shared_client_with_the_development_callback(self):
         validate(CONFIG | {"DEV_GOOGLE_WEB_CLIENT_ID": CONFIG["LIVE_GOOGLE_WEB_CLIENT_ID"]})
 
@@ -77,7 +105,7 @@ class SwitchedDevDeployTest(unittest.TestCase):
             ("CORS_ALLOWED_ORIGINS", CONFIG["CORS_ALLOWED_ORIGINS"].split(",")[0], "INVALID_SWITCHED_DEV_CORS"),
             ("WEB_APP_ORIGIN", "https://web.example.test", "INVALID_SWITCHED_DEV_WEB_ORIGIN"),
             ("APPLE_IOS_CLIENT_ID", "org.yapp.yappplus", "INVALID_SWITCHED_DEV_APPLE_APP_ID"),
-            ("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "true", "INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS"),
+            ("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "invalid", "INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS"),
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
                 validate(CONFIG | {key: value})

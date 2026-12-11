@@ -1,6 +1,8 @@
 package backend.yappplus.attendance.application
 
 import backend.yappplus.attendance.AttendanceDisplayStatus
+import backend.yappplus.attendance.AttendanceReportTimes
+import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.AttendanceScore
 import backend.yappplus.attendance.AttendanceScorePolicyVersion
@@ -20,7 +22,7 @@ enum class TeamAttendanceDecisionStatus { NOT_SUBMITTED, NOT_SELECTED, PENDING, 
 data class AttendanceHistoryItem(
     val sessionId: Long,
     val sessionName: String,
-    val attendanceStatus: AttendanceDisplayStatus,
+    val attendanceDetails: List<String>,
     val staffDecisionStatus: TeamAttendanceDecisionStatus?,
 )
 
@@ -45,6 +47,7 @@ data class AttendanceHistoryRow(
     val staffOverridePolicyVersion: AttendanceScorePolicyVersion = AttendanceScorePolicyVersion.LEGACY,
     val explicitStaffOverride: StaffAttendanceOverride? = null,
     val normalPresentFromTeamPhoto: Boolean = false,
+    val reports: AttendanceReportTimes = AttendanceReportTimes(),
 )
 
 data class AttendanceHistoryQueryResult(
@@ -77,10 +80,10 @@ class AttendanceHistoryService(
                 AttendanceHistoryItem(
                     row.sessionId,
                     row.sessionName,
-                    AttendanceScore.displayStatus(
+                    details(
                         AttendanceScoreInput(
                             row.startsAt, row.endsAt, row.presenceStatus, row.checkedInAt,
-                            row.earlyLeaveAt, closed = row.closed, staffOverrideStatus = row.staffOverrideStatus,
+                            row.earlyLeaveAt, reports = row.reports, closed = row.closed, staffOverrideStatus = row.staffOverrideStatus,
                             staffOverridePolicyVersion = row.staffOverridePolicyVersion,
                             explicitStaffOverride = row.explicitStaffOverride,
                             normalPresentFromTeamPhoto = row.normalPresentFromTeamPhoto,
@@ -97,6 +100,22 @@ class AttendanceHistoryService(
                 encode(AttendanceHistoryAnchor(userId.value, requireNotNull(result.generationId), row.startsAt, row.sessionId))
             } else null,
         )
+    }
+
+    private fun details(input: AttendanceScoreInput): List<String> {
+        input.explicitStaffOverride?.let { return it.statuses.sortedBy { status -> status.ordinal }.map { status -> status.name } }
+        val summary = AttendanceScore.displayStatus(input)
+        if (summary == AttendanceDisplayStatus.EXCUSED_ABSENCE || summary == AttendanceDisplayStatus.UNDECIDED) {
+            return listOf(summary.name)
+        }
+        val incidents = AttendanceScore.evaluate(input).incidents
+        return if (incidents.isNotEmpty()) {
+            incidents.map { incident ->
+                StaffAttendanceSelection.entries.single { it.incident == incident.type && it.deduction == incident.delta }.name
+            }
+        } else {
+            listOf(if (summary == AttendanceDisplayStatus.PRESENT) "PRESENT" else "UNDECIDED")
+        }
     }
 
     private fun decode(value: String): AttendanceHistoryAnchor {

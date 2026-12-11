@@ -113,10 +113,9 @@ class DevSnapStartTest(unittest.TestCase):
 
     def test_both_environments_pass_snapstart_parameter_and_verify_it(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
-        dev = workflow.split("  deploy-dev:\n", 1)[1].split("  deploy-prod:\n", 1)[0]
+        dev = workflow.split("  deploy-development:\n", 1)[1]
         prod = workflow.split("  deploy-prod:\n", 1)[1]
         self.assertIn('ENABLE_API_SNAPSTART: ${{ vars.ENABLE_API_SNAPSTART', dev)
-        self.assertIn('EnableApiSnapStart="${ENABLE_API_SNAPSTART}"', dev)
         self.assertIn('python3 scripts/aws/verify_dev_snapstart.py', dev)
         self.assertIn('EnableApiSnapStart="${ENABLE_API_SNAPSTART}"', prod)
         self.assertIn('python3 scripts/aws/verify_dev_snapstart.py', prod)

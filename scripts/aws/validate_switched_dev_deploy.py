@@ -52,13 +52,13 @@ def validate(env):
         env.get("DEPLOYMENT_ENVIRONMENT"),
     ) != ("ap-northeast-2", "yappplus-prod", "prod", "dev"):
         raise ValueError("INVALID_SWITCHED_DEV_TARGET")
-    if env.get("CORS_ALLOWED_ORIGINS") != DEV_CORS_ORIGINS:
+    if env.get("CORS_ALLOWED_ORIGINS") not in (DEV_CORS_ORIGINS, DEV_CORS_ORIGINS + ",http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004"):
         raise ValueError("INVALID_SWITCHED_DEV_CORS")
     if env.get("WEB_APP_ORIGIN") != DEV_WEB_ORIGIN:
         raise ValueError("INVALID_SWITCHED_DEV_WEB_ORIGIN")
     if env.get("APPLE_IOS_CLIENT_ID") != DEV_APPLE_APP_ID:
         raise ValueError("INVALID_SWITCHED_DEV_APPLE_APP_ID")
-    if env.get("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "false") != "false":
+    if env.get("NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS", "false") not in ("true", "false"):
         raise ValueError("INVALID_SWITCHED_DEV_NOTIFICATION_RECIPIENTS")
 
     dev_client_id = env.get("DEV_GOOGLE_WEB_CLIENT_ID", "")
