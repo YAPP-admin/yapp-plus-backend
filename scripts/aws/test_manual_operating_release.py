@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 from tempfile import TemporaryDirectory
 from textwrap import dedent
@@ -22,6 +23,36 @@ class ManualOperatingReleaseTest(unittest.TestCase):
         self.assertNotIn("FLYWAY_PASSWORD", deploy)
         self.assertIn("    environment: prod\n", deploy)
         self.assertIn("role-to-assume: ${{ vars.AWS_OPERATING_DEPLOY_ROLE_ARN }}", deploy)
+
+    def test_operator_passes_configured_cors_and_allows_only_bucket_cors_change(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        deploy = workflow.split("  deploy-operating:\n", 1)[1].split("  deploy-development:\n", 1)[0]
+        self.assertIn("CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}", deploy)
+        script = (ROOT / "scripts/aws/deploy_operating_release.sh").read_text()
+        arguments = script.split('jq --arg cors ', 1)[1]
+        parameters = arguments.split("'", 2)[1]
+        result = subprocess.run(
+            ["jq", "--arg", "cors", "fixture-allowed-origins", *[
+                argument for name in ("key", "version", "digest", "code_sha", "revision")
+                for argument in ("--arg", name, "fixture")
+            ], parameters],
+            text=True, capture_output=True, check=True,
+            input=json.dumps({"Parameters": [{"ParameterKey": "CorsAllowedOrigins"}, {"ParameterKey": "Environment"}]}),
+        )
+        self.assertEqual(json.loads(result.stdout), [
+            {"ParameterKey": "CorsAllowedOrigins", "ParameterValue": "fixture-allowed-origins"},
+            {"ParameterKey": "Environment", "UsePreviousValue": True},
+        ])
+        guard = script.rsplit("jq -e '", 1)[1].split("'", 1)[0]
+        version = {"LogicalResourceId": "ApplicationVersion", "Action": "Modify", "Replacement": "True"}
+        bucket = {"LogicalResourceId": "ImageBucket", "ResourceType": "AWS::S3::Bucket",
+                  "Action": "Modify", "Replacement": "False"}
+        for property_name in ("CorsConfiguration", "PublicAccessBlockConfiguration"):
+            result = subprocess.run(["jq", "-e", guard], text=True, capture_output=True,
+                                    input=json.dumps([version, {**bucket, "Details": [{
+                                        "Target": {"Attribute": "Properties", "Name": property_name},
+                                    }]}]))
+            self.assertEqual(result.returncode == 0, property_name == "CorsConfiguration")
 
     def test_migration_uses_prod_environment_and_tls(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text().split("  migrate-operating:\n", 1)[1].split("  deploy-operating:\n", 1)[0]
