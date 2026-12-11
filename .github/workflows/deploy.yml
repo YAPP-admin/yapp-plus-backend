@@ -581,6 +581,7 @@ jobs:
       id-token: write
     env:
       AWS_REGION: ap-northeast-2
+      CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
       ARTIFACT_BUCKET: ${{ secrets.AWS_ARTIFACT_BUCKET_NAME }}
       ARTIFACT_KEY: ${{ needs.build.outputs.artifact_key }}
       ARTIFACT_VERSION: ${{ needs.publish.outputs.artifact_version }}

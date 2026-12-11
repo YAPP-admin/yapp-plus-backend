@@ -59,6 +59,8 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
 
+허용된 브라우저 Origin에는 인증 필터가 반환하는 `401`, `403`, `503`에도 `Access-Control-Allow-Origin`과 `Access-Control-Allow-Credentials: true`가 포함된다. 미허용 Origin의 CORS 요청은 허용 헤더 없이 거부된다.
+
 ### 세션 자동 알림과 일정 화면 이동
 
 `GET /api/users/me/notifications`의 `type`은 `GENERAL|POST|SESSION_REMINDER`다. 기존 `postId`와 함께 `sessionId`·`reminderKind`·`navigationTarget`도 항상 응답하고, 세션 자동 알림 외에는 신규 세 필드가 null이다. 자동 알림은 `postId=null`, `sessionId`는 일정 조회에 사용할 세션 ID, `navigationTarget=SESSION_SCHEDULE`이며 별도 알림 상세·읽음 API는 없다.
@@ -1754,3 +1756,15 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 후속 새 source/kind 이벤트를 활성화하기 전에 **dev·prod 각 환경에 이 공통 호환 기반을 먼저 배포한 사실을 확인**해야 한다. dev 적용 확인만으로 prod에서 두 단계 변경을 한 번에 활성화하지 않는다. 이번 V50은 production 허용 source/kind를 확장하지 않는다. 미래 스키마를 가정하는 CHECK 확장은 격리 Testcontainers fixture에서만 수행한다.
 
 운영 전환 순서는 [FCM payload rolling 전환 runbook](docs/runbooks/fcm-payload-rolling-transition.md)을 따른다.
+
+## 앱 최소 지원 빌드
+
+`GET /api/app-versions/minimum?platform=android`
+
+로그인 전에 호출할 수 있는 공개 읽기 API다. 필수 쿼리 `platform`은 `android` 또는 `ios`이며 요청 본문은 없다. 모든 응답에 `Cache-Control: no-store`를 반환한다.
+
+- `200`: `{"platform":"android","minimumBuildVersion":100}`. `minimumBuildVersion`은 0 이상의 정수이고, 0이면 강제 업데이트를 적용하지 않는다.
+- `400 INVALID_APP_PLATFORM`: 플랫폼 누락 또는 미지원.
+- `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
+
+앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.

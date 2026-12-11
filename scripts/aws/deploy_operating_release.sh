@@ -16,6 +16,15 @@ if [[ "${1:-}" == apply ]]; then
   exit
 fi
 test "${1:-}" = prepare
+: "${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in the prod GitHub Environment.}"
+PYTHONPATH=scripts/aws python3 -c '
+from os import environ
+from validate_production_deploy import ValidationError, validate_cors
+try:
+    validate_cors(environ["CORS_ALLOWED_ORIGINS"])
+except ValidationError as error:
+    raise SystemExit(str(error)) from None
+'
 
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
@@ -33,9 +42,9 @@ python3 scripts/aws/verify_release_artifact.py "$work_dir/artifact.zip" \
   --commit "${GITHUB_SHA}" --object-key "${ARTIFACT_KEY}" --object-version "${ARTIFACT_VERSION}" \
   --sha256 "${ARTIFACT_DIGEST}" --lambda-code-sha256 "${ARTIFACT_CODE_SHA256}"
 
-jq --arg key "${ARTIFACT_KEY}" --arg version "${ARTIFACT_VERSION}" \
+jq --arg cors "${CORS_ALLOWED_ORIGINS}" --arg key "${ARTIFACT_KEY}" --arg version "${ARTIFACT_VERSION}" \
   --arg digest "${ARTIFACT_DIGEST}" --arg code_sha "${ARTIFACT_CODE_SHA256}" --arg revision "$change_set" '
-  {ArtifactKey: $key, ArtifactObjectVersion: $version, ArtifactDigest: $digest,
+  {CorsAllowedOrigins: $cors, ArtifactKey: $key, ArtifactObjectVersion: $version, ArtifactDigest: $digest,
    ArtifactCodeSha256: $code_sha, DeploymentRevision: $revision} as $release |
   .Parameters | map(.ParameterKey as $name |
     if $release[$name] then {ParameterKey: $name, ParameterValue: $release[$name]}
@@ -52,6 +61,10 @@ jq -e '
   any(.[]; .LogicalResourceId == "ApplicationVersion" and .Replacement == "True") and
   all(.[]; .Action == "Modify" and
     (if .LogicalResourceId == "ApplicationVersion" then .Replacement == "True"
+    elif .LogicalResourceId == "ImageBucket" then
+      .ResourceType == "AWS::S3::Bucket" and .Replacement == "False" and
+      ((.Details | length) > 0) and
+      all(.Details[]; .Target.Attribute == "Properties" and .Target.Name == "CorsConfiguration")
     else .Replacement == "False" and
       (.ResourceType == "AWS::Lambda::Function" or .LogicalResourceId == "ApplicationAlias" or
         ((.ResourceType == "AWS::IAM::Role" or .ResourceType == "AWS::Scheduler::Schedule") and
