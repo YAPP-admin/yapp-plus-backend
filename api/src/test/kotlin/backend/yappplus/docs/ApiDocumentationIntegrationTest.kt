@@ -68,6 +68,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("인증 필터 오류의 조건부 CORS 헤더 계약을 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        fun verify(path: String, errors: List<String>) {
+            val responses = document.path("paths").path(path).path("get").path("responses")
+            errors.forEach { code ->
+                val headers = responses.path(code).path("headers")
+                check(headers.has(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
+                check(headers.has(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS))
+            }
+        }
+        verify("/api/admin/generations", listOf("401"))
+        verify("/api/generations", listOf("401", "403", "503"))
+    }
+
     test("OpenAPI 문서는 모든 공개 API 경로를 제공한다") {
         val paths = listOf(
             "/api/auth/oidc/kakao/native-authentications",

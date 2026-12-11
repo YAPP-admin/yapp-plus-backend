@@ -4,14 +4,17 @@ import backend.yappplus.auth.UserApiAccessPolicy
 import backend.yappplus.auth.ApiErrorCode
 import io.swagger.v3.oas.annotations.media.Schema as SchemaAnnotation
 import io.swagger.v3.oas.models.Operation
+import io.swagger.v3.oas.models.headers.Header
 import io.swagger.v3.oas.models.media.ComposedSchema
 import io.swagger.v3.oas.models.media.Content
 import io.swagger.v3.oas.models.media.MediaType
 import io.swagger.v3.oas.models.media.Schema
+import io.swagger.v3.oas.models.media.StringSchema
 import io.swagger.v3.oas.models.responses.ApiResponse
 import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpHeaders
 import kotlin.reflect.full.primaryConstructor
 
 /** Fixes contracts which springdoc cannot infer from Kotlin defaults and controller-local exception handlers. */
@@ -78,6 +81,15 @@ class ApiContractCustomizer {
                     }
                     response.description = code
                     setErrorContent(response)
+                }
+                if (path.startsWith("/api/")) {
+                    listOf("401", "403", "503").mapNotNull(operation.responses::get).forEach { response ->
+                        response.addHeaderObject(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, Header()
+                            .description("허용된 교차 출처 요청의 Origin").schema(StringSchema()))
+                        response.addHeaderObject(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, Header()
+                            .description("허용된 교차 출처 요청에서 자격 증명 사용 허용")
+                            .schema(StringSchema().apply { setEnum(listOf("true")) }))
+                    }
                 }
                 operation.responses.filterKeys { it.firstOrNull() == '2' }.values.forEach(::setJsonContent)
             }

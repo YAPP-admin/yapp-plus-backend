@@ -23,6 +23,14 @@ FLAGS = (
     "ENABLE_APPLE_NOTIFICATIONS", "ENABLE_APPLE_REVOKE_WORKER",
 )
 PROD_ORIGINS = "https://yapp-plus-web.vercel.app,https://yapp-plus-admin.vercel.app"
+PROD_ORIGINS_WITH_LOCALHOST = ",".join(
+    [*(f"http://localhost:{port}" for port in range(3000, 3005)), PROD_ORIGINS]
+)
+
+
+def validate_cors(origins):
+    if origins not in (PROD_ORIGINS, PROD_ORIGINS_WITH_LOCALHOST):
+        raise ValidationError("INVALID_PRODUCTION_CORS")
 
 
 def validate(env):
@@ -57,8 +65,7 @@ def validate(env):
             raise ValidationError("INVALID_PRODUCTION_GOOGLE_CALLBACK")
     except ValueError:
         raise ValidationError("INVALID_PRODUCTION_WEB_URL") from None
-    if env.get("CONFIGURED_CORS_ALLOWED_ORIGINS") != PROD_ORIGINS:
-        raise ValidationError("INVALID_PRODUCTION_CORS")
+    validate_cors(env.get("CONFIGURED_CORS_ALLOWED_ORIGINS"))
     if env.get("APPLE_REDIRECT_URI") and not re.fullmatch(r"https://[A-Za-z0-9.-]+/[^?#]+", env["APPLE_REDIRECT_URI"]):
         raise ValidationError("INVALID_APPLE_REDIRECT_URI")
     if env.get("ENABLE_APPLE_LOGIN") == "true":
