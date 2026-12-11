@@ -59,6 +59,8 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 
 이 문서는 클라이언트 개발자와 AI agent가 YAPP Plus Backend의 공개 HTTP 계약을 빠르게 파악하기 위한 저장소 문서다. 실행 중인 애플리케이션의 기계 판독 가능한 계약은 OpenAPI JSON/YAML이며, 대화형 문서는 Swagger UI에서 확인한다.
 
+허용된 브라우저 Origin에는 인증 필터가 반환하는 `401`, `403`, `503`에도 `Access-Control-Allow-Origin`과 `Access-Control-Allow-Credentials: true`가 포함된다. 미허용 Origin의 CORS 요청은 허용 헤더 없이 거부된다.
+
 ### 세션 자동 알림과 일정 화면 이동
 
 `GET /api/users/me/notifications`의 `type`은 `GENERAL|POST|SESSION_REMINDER`다. 기존 `postId`와 함께 `sessionId`·`reminderKind`·`navigationTarget`도 항상 응답하고, 세션 자동 알림 외에는 신규 세 필드가 null이다. 자동 알림은 `postId=null`, `sessionId`는 일정 조회에 사용할 세션 ID, `navigationTarget=SESSION_SCHEDULE`이며 별도 알림 상세·읽음 API는 없다.
