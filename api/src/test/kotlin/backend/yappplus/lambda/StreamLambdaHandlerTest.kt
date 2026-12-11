@@ -23,6 +23,7 @@ class StreamLambdaHandlerTest : FunSpec({
         "spring.datasource.password",
         "spring.datasource.hikari.maximum-pool-size",
         "yappplus.oidc.enabled",
+        "yappplus.client.cors-allowed-origins",
         "yappplus.post.storage.bucket",
     )
 
@@ -34,6 +35,7 @@ class StreamLambdaHandlerTest : FunSpec({
         System.setProperty("spring.datasource.password", postgres.password)
         System.setProperty("spring.datasource.hikari.maximum-pool-size", "2")
         System.setProperty("yappplus.oidc.enabled", "false")
+        System.setProperty("yappplus.client.cors-allowed-origins", "https://web.example.test")
         System.setProperty("yappplus.post.storage.bucket", "yappplus-test-images")
     }
 
@@ -82,6 +84,52 @@ class StreamLambdaHandlerTest : FunSpec({
 
         val response = output.toString(Charsets.UTF_8)
         response shouldContain "\"statusCode\":404"
+    }
+
+    test("HTTP API v2의 인증 필터 401 응답에 허용 Origin을 전달한다") {
+        val input = ByteArrayInputStream(
+            """
+            {
+              "version": "2.0",
+              "routeKey": "${'$'}default",
+              "rawPath": "/api/users/me",
+              "rawQueryString": "",
+              "headers": {
+                "host": "example.execute-api.ap-northeast-2.amazonaws.com",
+                "x-forwarded-proto": "https",
+                "origin": "https://web.example.test"
+              },
+              "requestContext": {
+                "accountId": "anonymous",
+                "apiId": "test-api",
+                "domainName": "example.execute-api.ap-northeast-2.amazonaws.com",
+                "domainPrefix": "example",
+                "http": {
+                  "method": "GET",
+                  "path": "/api/users/me",
+                  "protocol": "HTTP/1.1",
+                  "sourceIp": "127.0.0.1",
+                  "userAgent": "JUnit"
+                },
+                "requestId": "test-request",
+                "routeKey": "${'$'}default",
+                "stage": "${'$'}default",
+                "time": "01/Jan/2026:00:00:00 +0000",
+                "timeEpoch": 1767225600000
+              },
+              "isBase64Encoded": false
+            }
+            """.trimIndent().toByteArray(),
+        )
+        val output = ByteArrayOutputStream()
+
+        StreamLambdaHandler().handleRequest(input, output, TestContext)
+
+        val response = output.toString(Charsets.UTF_8)
+        response shouldContain "\"statusCode\":401"
+        response.lowercase() shouldContain "access-control-allow-origin"
+        response shouldContain "https://web.example.test"
+        response shouldContain "AUTHENTICATION_FAILED"
     }
 
     test("Swagger 정적 자산의 원본 바이트를 HTTP API v2 응답으로 전달한다") {

@@ -25,8 +25,11 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
-import org.springframework.web.servlet.config.annotation.CorsRegistry
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.core.Ordered
+import org.springframework.web.cors.CorsConfiguration
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource
+import org.springframework.web.filter.CorsFilter
 import java.time.Clock
 import backend.yappplus.team.application.TeamManagementPort
 import backend.yappplus.team.application.TeamManagementService
@@ -200,20 +203,21 @@ class AuthConfiguration {
     ): UserAuthenticationFilter = UserAuthenticationFilter(accessTokenAuthenticationPort, clock, approval)
 
     @Bean
-    fun authCorsConfigurer(
-        properties: ApiClientProperties,
-    ): WebMvcConfigurer = object : WebMvcConfigurer {
-        override fun addCorsMappings(registry: CorsRegistry) {
-            registry.addMapping("/api/**")
-                .allowedOrigins(
-                    *properties.corsAllowedOrigins.split(',')
-                        .map(String::trim)
-                        .filter(String::isNotBlank)
-                        .toTypedArray(),
-                )
-                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .allowedHeaders("Authorization", "Content-Type", "X-CSRF-Token", "Idempotency-Key")
-                .allowCredentials(true)
+    fun apiCorsFilter(properties: ApiClientProperties): FilterRegistrationBean<CorsFilter> {
+        val cors = CorsConfiguration().apply {
+            allowedOrigins = properties.corsAllowedOrigins.split(',').map(String::trim).filter(String::isNotBlank)
+            allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+            allowedHeaders = listOf("Authorization", "Content-Type", "X-CSRF-Token", "Idempotency-Key")
+            allowCredentials = true
+            maxAge = 1800L
+        }
+        val source = UrlBasedCorsConfigurationSource().apply {
+            registerCorsConfiguration("/api/**", cors)
+        }
+        return FilterRegistrationBean(CorsFilter(source)).apply {
+            setName("apiCorsFilter")
+            addUrlPatterns("/api/*")
+            order = Ordered.HIGHEST_PRECEDENCE
         }
     }
 }
