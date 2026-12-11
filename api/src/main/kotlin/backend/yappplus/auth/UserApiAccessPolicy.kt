@@ -22,6 +22,7 @@ object UserApiAccessPolicy {
         "/api/generations/current/sessions", "/api/posts")
     private val POST_DETAIL = Regex("^/api/posts/(?:[0-9]+|\\{postId\\})$")
     private val PUBLIC_AUTH = setOf(
+        "GET" to "/api/app-versions/minimum",
         "POST" to "/api/users",
         "POST" to "/api/auth/oidc/kakao/native-authentications",
         "POST" to "/api/auth/oidc/google/native-authentications",

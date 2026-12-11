@@ -1756,3 +1756,15 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 후속 새 source/kind 이벤트를 활성화하기 전에 **dev·prod 각 환경에 이 공통 호환 기반을 먼저 배포한 사실을 확인**해야 한다. dev 적용 확인만으로 prod에서 두 단계 변경을 한 번에 활성화하지 않는다. 이번 V50은 production 허용 source/kind를 확장하지 않는다. 미래 스키마를 가정하는 CHECK 확장은 격리 Testcontainers fixture에서만 수행한다.
 
 운영 전환 순서는 [FCM payload rolling 전환 runbook](docs/runbooks/fcm-payload-rolling-transition.md)을 따른다.
+
+## 앱 최소 지원 빌드
+
+`GET /api/app-versions/minimum?platform=android`
+
+로그인 전에 호출할 수 있는 공개 읽기 API다. 필수 쿼리 `platform`은 `android` 또는 `ios`이며 요청 본문은 없다. 모든 응답에 `Cache-Control: no-store`를 반환한다.
+
+- `200`: `{"platform":"android","minimumBuildVersion":100}`. `minimumBuildVersion`은 0 이상의 정수이고, 0이면 강제 업데이트를 적용하지 않는다.
+- `400 INVALID_APP_PLATFORM`: 플랫폼 누락 또는 미지원.
+- `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
+
+앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.
