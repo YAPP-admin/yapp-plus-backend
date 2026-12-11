@@ -1,5 +1,6 @@
 package backend.yappplus.post
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -53,7 +54,7 @@ internal class AdminPostSingleConnectionAcceptanceTest @Autowired constructor(
             } shouldBe true
             val marker=UUID.randomUUID().toString()
             val login="single-http-$marker"
-            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",Long::class.java,login)!!
+            val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",Long::class.java,login)!!
             val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'HTTP 단일 연결','2391-01-01','2391-06-30') RETURNING id",Long::class.java,710000+staff.toInt())!!
             val now=Timestamp.from(Instant.now())
             val text="  일반 TEXT\npost-image://단순문자  "

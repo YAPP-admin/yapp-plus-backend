@@ -1,5 +1,6 @@
 package backend.yappplus.post
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import io.kotest.core.extensions.ApplyExtension
@@ -46,7 +47,7 @@ internal class UserPostAcceptanceTest @Autowired constructor(
             Long::class.java, phone, "post-$marker",
         )!!
         val staffId = jdbc.queryForObject(
-            "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "post-$marker",
         )!!
         jdbc.update(

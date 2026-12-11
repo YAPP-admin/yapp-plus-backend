@@ -1,5 +1,6 @@
 package backend.yappplus.member
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -41,7 +42,7 @@ internal class AdminMemberManagementAcceptanceTest @Autowired constructor(
             val generationId = jdbc.queryForObject("""INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
                 VALUES (81001, '관리 인수 기수', DATE '2040-01-01', DATE '2040-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
             val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-                VALUES ('member-acceptance-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java)!!
+                VALUES ('member-acceptance-staff', '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java)!!
             val userId = jdbc.queryForObject("""INSERT INTO users(name, phone_number, oidc_provider, oidc_subject, created_at)
                 VALUES ('관리회원', '+821088881001', 'APPLE', 'member-acceptance', ?) RETURNING id""".trimIndent(),
                 Long::class.java, Timestamp.from(Instant.parse("2026-10-01T15:00:00Z")))!!
@@ -92,7 +93,7 @@ internal class AdminMemberManagementAcceptanceTest @Autowired constructor(
             val generationId = jdbc.queryForObject("""INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
                 VALUES (81002, '목록 인수 기수', DATE '2041-01-01', DATE '2041-12-31') RETURNING id""".trimIndent(), Long::class.java)!!
             val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-                VALUES ('member-page-staff', crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java)!!
+                VALUES ('member-page-staff', '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java)!!
             val userIds = mutableListOf<Long>()
             val memberIds = mutableListOf<Long>()
             val membershipIds = mutableListOf<Long>()

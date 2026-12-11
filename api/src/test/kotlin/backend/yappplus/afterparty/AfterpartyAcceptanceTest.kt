@@ -1,5 +1,6 @@
 package backend.yappplus.afterparty
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
@@ -51,7 +52,7 @@ class AfterpartyAcceptanceTest @Autowired constructor(
         val date = LocalDate.of(2700, 1, 1).plusDays((n - 81000L) * 2)
         val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'HTTP 뒤풀이 기수',?,?) RETURNING id", Long::class.java, n, date, date.plusDays(1))!!
         val staffName = "afterparty-http-$n"
-        jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))", staffName)
+        jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH')", staffName)
         val staff = json(mvc.perform(post("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON)
             .content("""{"loginId":"$staffName","password":"test-password"}"""))
             .andExpect(status().isOk).andReturn().response.contentAsString)["accessToken"].asText()

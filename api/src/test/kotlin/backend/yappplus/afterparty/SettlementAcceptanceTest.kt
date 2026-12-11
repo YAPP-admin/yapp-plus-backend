@@ -1,5 +1,6 @@
 package backend.yappplus.afterparty
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.afterparty.application.*
@@ -48,7 +49,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         val n=seq.incrementAndGet();val date=LocalDate.of(3000,1,1).plusDays((n-82000L)*2)
         val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산HTTP기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
         val login="settlement-http-$n"
-        jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))",login)
+        jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH')",login)
         val staffToken=json(mvc.perform(post("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON).content("""{"loginId":"$login","password":"test-password"}"""))
             .andExpect(status().isOk).andReturn().response.contentAsString)["accessToken"].asText()
         val people=(1..count).map{index->val x=seq.incrementAndGet();val user=users.create("정산HTTP회원$index","+8210${x}000",OidcIdentity(OidcProvider.GOOGLE,"settlement-http-$x",null))

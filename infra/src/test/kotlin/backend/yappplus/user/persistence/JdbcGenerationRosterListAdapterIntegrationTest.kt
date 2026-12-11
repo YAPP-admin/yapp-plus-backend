@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.application.GenerationRosterListPort
 import backend.yappplus.user.application.GenerationRosterNotFoundException
@@ -9,20 +10,14 @@ import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.SpringBootConfiguration
-import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 
 @SpringBootTest(
-    classes = [JdbcGenerationRosterListAdapterIntegrationTest.TestApplication::class],
+    classes = [GenerationRosterTestApplication::class],
     properties = ["spring.config.import=classpath:application-db.yml"],
 )
 @ApplyExtension(SpringExtension::class)
@@ -42,7 +37,7 @@ internal class JdbcGenerationRosterListAdapterIntegrationTest @Autowired constru
             Long::class.java, LocalDate.of(1831, 1, 1), LocalDate.of(1831, 12, 31),
         ))
         val staffId = requireNotNull(jdbc.queryForObject(
-            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-infra', crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff (login_id, password_hash) VALUES ('roster-list-infra', '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java,
         ))
         val createdAt = Timestamp.from(Instant.parse("2026-11-01T10:00:00.123456Z"))
@@ -91,13 +86,4 @@ internal class JdbcGenerationRosterListAdapterIntegrationTest @Autowired constru
             }
         }
     }
-}) {
-    @SpringBootConfiguration
-    @EnableAutoConfiguration
-    @Import(JdbcGenerationRosterListAdapter::class)
-    class TestApplication {
-        @Bean
-        @ServiceConnection
-        fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-    }
-}
+})

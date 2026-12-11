@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.application.AdminAttendancePort
 import backend.yappplus.attendance.application.AttendanceAutoClosePort
@@ -45,7 +46,7 @@ internal class AttendanceAutoCloseIntegrationTest @Autowired constructor(
     test("종료 자동 마감은 사진 심사를 기다리고 선택 출석과 운영진 정정을 반영한다") {
         val generation = GenerationId(jdbc.queryForObject("""INSERT INTO generations(number,name,activity_started_at,activity_ended_at)
             VALUES (6412,'마감 검증','2041-01-01','2041-12-31') RETURNING id""", Long::class.java)!!)
-        val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",
+        val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "auto-close-${UUID.randomUUID()}")!!)
         val teams = (1..2).map { index ->
             jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,?) RETURNING id",

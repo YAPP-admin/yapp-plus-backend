@@ -1,5 +1,6 @@
 package backend.yappplus.session
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -34,7 +35,7 @@ internal class LegacyAttendanceReadRetirementAcceptanceTest @Autowired construct
         then("현행 보고만 있으면 삭제·시각·유형 변경은 409이며 이름 변경과 보존 이력은 유지된다") {
             val marker = UUID.randomUUID().toString()
             val login = "retire-http-$marker"
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, login)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, login)!!
             val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'참조 제거 검증','2650-01-01','2650-12-31') RETURNING id", Long::class.java, 191000 + staff)!!
             val user = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('보고 회원',?,'GOOGLE',?) RETURNING id", Long::class.java, "+8210" + (10000000 + staff), marker)!!
             val member = jdbc.queryForObject("INSERT INTO memberships(user_id,generation_id,joined_as,status,joined_at,status_changed_at) VALUES (?,?,'PLAYER','PLAYER',now(),now()) RETURNING id", Long::class.java, user, generation)!!

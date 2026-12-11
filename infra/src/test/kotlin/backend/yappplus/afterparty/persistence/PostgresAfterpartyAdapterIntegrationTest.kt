@@ -1,5 +1,6 @@
 package backend.yappplus.afterparty.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.afterparty.*
 import backend.yappplus.afterparty.application.*
 import backend.yappplus.user.Position
@@ -245,7 +246,7 @@ private fun fixture(jdbc: JdbcTemplate, playerCount: Int = 2): Fixture {
     val n = SEQUENCE.incrementAndGet()
     val date = LocalDate.of(2300, 1, 1).plusDays((n - 70000L) * 2)
     val generation = jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'뒤풀이 기수',?,?) RETURNING id", Long::class.java, n, date, date.plusDays(1))!!
-    val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, "afterparty-$n")!!
+    val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, "afterparty-$n")!!
     val team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES (?,'원래 팀') RETURNING id", Long::class.java, generation)!!
     val users = (1..playerCount).map { insertMember(jdbc, generation, staff, "PLAYER", team) } +
         insertMember(jdbc, generation, staff, "STAFF", team) + insertMember(jdbc, generation, staff, "OB", null)

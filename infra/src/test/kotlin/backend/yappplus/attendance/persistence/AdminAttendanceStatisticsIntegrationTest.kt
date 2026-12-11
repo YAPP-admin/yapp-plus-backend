@@ -1,5 +1,7 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsGenerationNotFoundException
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsMembershipNotFoundException
 import backend.yappplus.attendance.application.AdminAttendanceStatisticsService
@@ -15,13 +17,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -118,9 +118,8 @@ internal class AdminAttendanceStatisticsIntegrationTest @Autowired constructor(
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceStatisticsAdapter::class)
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceScoreQueryAdapter::class, PostgresAdminAttendanceStatisticsAdapter::class)
 internal class AdminAttendanceStatisticsTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
     @Bean @Primary fun jdbc(dataSource: DataSource) = StatisticsBarrierJdbcTemplate(dataSource)
 }
 
@@ -155,7 +154,7 @@ private fun statisticsFixture(jdbc: JdbcTemplate): StatisticsFixture {
         VALUES (?, '통계 테스트 기수', ?, ?) RETURNING id""".trimIndent(), Long::class.java,
         suffix, generationStart, generationStart.plusDays(59))!!
     val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java, "stats-$suffix")!!
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java, "stats-$suffix")!!
     val members = listOf(
         Triple("A PLAYER", "PLAYER", "PM"), Triple("B OB", "OB", "PM"),
         Triple("C 수료", "COMPLETED_MEMBER", "DESIGN"), Triple("D 유예", "DEFERRED", "SERVER"),

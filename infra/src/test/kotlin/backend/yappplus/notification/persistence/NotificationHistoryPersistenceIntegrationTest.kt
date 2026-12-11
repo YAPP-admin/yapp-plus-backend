@@ -1,5 +1,6 @@
 package backend.yappplus.notification.persistence
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.notification.application.NotificationHistoryCursor
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
@@ -34,7 +35,7 @@ internal class NotificationHistoryPersistenceIntegrationTest : BehaviorSpec({
 
     fun createStaff(): Long {
         sequence++
-        return jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('secret',gen_salt('bf',12))) RETURNING id",
+        return jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_SECRET_HASH') RETURNING id",
             Long::class.java, "history-$sequence")!!
     }
 

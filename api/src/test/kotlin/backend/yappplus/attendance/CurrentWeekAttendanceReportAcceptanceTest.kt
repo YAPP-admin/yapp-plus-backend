@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
@@ -334,7 +335,7 @@ internal class CurrentWeekAttendanceReportAcceptanceTest @Autowired constructor(
                     session,
                 )
                 val login = "report-edit-${UUID.randomUUID()}"
-                jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12)))", login)
+                jdbc.update("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH')", login)
                 val staff = staffAuth.login(StaffLoginCommand(login, "test-password")).accessToken
                 val route = "/api/admin/generations/$generation/sessions/$session/attendance"
                 val startsAt = jdbc.queryForObject("SELECT starts_at FROM sessions WHERE id=?", Timestamp::class.java, session)!!.toInstant()

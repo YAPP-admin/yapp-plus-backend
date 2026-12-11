@@ -1,5 +1,6 @@
 package backend.yappplus.session.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionId
@@ -278,7 +279,7 @@ class SessionManagementAdapterIntegrationTest @Autowired constructor(
         )
         val sessionId = transactionRunner.required { port.insert(original) }
         val staffId = jdbcTemplate.queryForObject(
-            "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff(login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "session-update-${UUID.randomUUID()}",
         )!!
         jdbcTemplate.update(

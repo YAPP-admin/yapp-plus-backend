@@ -1,0 +1,11 @@
+package backend.yappplus.user.persistence
+
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import org.springframework.boot.SpringBootConfiguration
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.context.annotation.Import
+
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@Import(ClonedPostgresTestConfiguration::class, JdbcGenerationRosterListAdapter::class, JdbcGenerationRosterRegistrationAdapter::class)
+internal class GenerationRosterTestApplication

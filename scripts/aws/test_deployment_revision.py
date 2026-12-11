@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -102,6 +103,46 @@ class DeploymentRevisionContractTest(unittest.TestCase):
         self.assertIn("${ArtifactDigest}", version)
         self.assertNotIn("${CorsAllowedOrigins}", version)
         self.assertNotIn("${WebAppOrigin}", version)
+
+    def test_ci_check_requires_api_and_infrastructure_success(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        check = workflow.split("  test-and-package:\n", 1)[1]
+        self.assertIn("needs: [api-and-unit-tests, infra-tests]", check)
+        self.assertIn("if: ${{ always() }}", check)
+        self.assertIn("API_AND_UNIT_RESULT: ${{ needs.api-and-unit-tests.result }}", check)
+        self.assertIn("INFRA_RESULT: ${{ needs.infra-tests.result }}", check)
+        gate = check.split("        run: |\n", 1)[1]
+        for api_result, infra_result in (
+            ("success", "success"),
+            ("failure", "success"),
+            ("success", "failure"),
+            ("skipped", "success"),
+            ("success", "skipped"),
+            ("success", "cancelled"),
+        ):
+            with self.subTest(api_result=api_result, infra_result=infra_result):
+                result = subprocess.run(
+                    ["bash", "-e", "-c", gate],
+                    env=os.environ | {"API_AND_UNIT_RESULT": api_result, "INFRA_RESULT": infra_result},
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, api_result == infra_result == "success")
+
+    def test_publish_requires_passing_infrastructure_tests_for_the_build_sha(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        build = workflow.split("  build:\n", 1)[1].split("  infra-tests:\n", 1)[0]
+        infra_call = workflow.split("  infra-tests:\n", 1)[1].split("  publish:\n", 1)[0]
+        publish = workflow.split("  publish:\n", 1)[1].split("  migrate-dev:\n", 1)[0]
+        infra = (ROOT / ".github/workflows/infra-tests.yml").read_text()
+        self.assertIn("needs: [build, infra-tests]", publish)
+        self.assertNotRegex(publish, r"(?m)^    if:")
+        self.assertIn("uses: ./.github/workflows/infra-tests.yml", infra_call)
+        self.assertIn("ref: ${{ github.sha }}", build)
+        self.assertIn("ref: ${{ github.sha }}", infra)
+        self.assertIn("shard: [attendance-and-membership, remaining]", infra)
+        self.assertNotRegex(infra, r"(?m)^\s+continue-on-error:")
+        self.assertIn("INFRA_TEST_SHARD: ${{ matrix.shard }}", infra)
+        self.assertIn('run: ./gradlew :infra:test --max-workers=1 -PinfraTestShard="$INFRA_TEST_SHARD"', infra)
 
     def test_main_release_summary_uses_the_verified_artifact(self):
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
