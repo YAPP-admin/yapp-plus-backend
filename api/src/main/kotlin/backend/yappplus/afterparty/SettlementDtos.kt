@@ -68,6 +68,46 @@ data class SettlementPersonResponse(
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val paymentStatus:SettlementPaymentStatus?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true) val statusChangedAt:Instant?)
 internal fun SettlementPerson.response(actorId:Long)=SettlementPersonResponse(recipientId,userId,membershipId,name,userId==actorId,teamId,teamName,position,paymentStatus,statusChangedAt)
+data class SettlementCandidateResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, description = "기존 초대 대상 ID. 미초대자는 null")
+    val recipientId: Long?,
+    val userId: Long,
+    val membershipId: Long,
+    val name: String,
+    @get:com.fasterxml.jackson.annotation.JsonProperty("isMe")
+    @get:Schema(name = "isMe", requiredMode = Schema.RequiredMode.REQUIRED)
+    val isMe: Boolean,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val teamId: Long?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val teamName: String?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val position: Position?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val paymentStatus: SettlementPaymentStatus?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val statusChangedAt: Instant?,
+    @field:ArraySchema(
+        arraySchema = Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "탈퇴하지 않은 전체 소속 기수의 ID. 중복 없이 ID 오름차순"),
+        schema = Schema(type = "integer", format = "int64"),
+    )
+    val generationIds: List<Long>,
+)
+
+data class SettlementCandidatesResponse(
+    val afterpartyId: Long,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val settlementId: Long?,
+    val items: List<SettlementCandidateResponse>,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
+    val nextCursor: String?,
+)
+
+internal fun SettlementPerson.candidateResponse(actorId: Long) = SettlementCandidateResponse(
+    recipientId, userId, membershipId, name, userId == actorId, teamId, teamName, position,
+    paymentStatus, statusChangedAt, generationIds,
+)
+
 internal fun SettlementPhotoRead.response()=SettlementPhotoResponse(imageId,readUrl,expiresAt,retentionExpiresAt)
 data class SettlementPhotoUploadResponse(val imageId:Long,val uploadUrl:String,val signedHeaders:Map<String,String>,val expiresAt:Instant)
 data class SettlementPaymentResponse(val settlementId:Long,val recipientId:Long,val paymentStatus:SettlementPaymentStatus,val statusChangedAt:Instant)

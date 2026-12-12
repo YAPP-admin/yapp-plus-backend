@@ -6,6 +6,7 @@ import backend.yappplus.notification.persistence.SettlementNotificationPlanner
 import backend.yappplus.user.Position
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.PreparedStatementSetter
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -29,7 +30,7 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         else if (creator.response != "ATTENDING") throw SettlementForbiddenException()
         if (afterId == null) {
             val people = candidatePeople(afterpartyId, userId, limit = limit)
-            return@read SettlementPeoplePage(people, null)
+            return@read SettlementPeoplePage(withCandidateGenerations(people), null)
         }
         val args = mutableListOf<Any>(afterpartyId,userId)
         args.add(afterId)
@@ -39,7 +40,24 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
             { rs,_ -> SettlementPerson(rs.getLong("id"),rs.getLong("user_id"),rs.getLong("membership_id"),rs.getString("name"),
                 rs.getObject("team_id_at_creation")?.let { (it as Number).toLong() },rs.getString("team_name_at_creation"),rs.getString("position")?.let(Position::valueOf)) },*args.toTypedArray())
         val items = limit?.let(people::take) ?: people
-        SettlementPeoplePage(items, items.lastOrNull()?.recipientId?.takeIf { people.size > items.size })
+        SettlementPeoplePage(withCandidateGenerations(items), items.lastOrNull()?.recipientId?.takeIf { people.size > items.size })
+    }
+
+    private fun withCandidateGenerations(people: List<SettlementPerson>): List<SettlementPerson> {
+        if (people.isEmpty()) return people
+        val userIds = people.map { it.userId }.distinct().toTypedArray()
+        val generationsByUser = jdbc.query(
+            """SELECT DISTINCT ms.user_id, ms.generation_id
+                FROM memberships ms
+                JOIN members m ON m.id=ms.member_id AND m.user_id=ms.user_id
+                WHERE ms.user_id = ANY (?) AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'
+                ORDER BY ms.user_id, ms.generation_id""",
+            PreparedStatementSetter { statement ->
+                statement.setArray(1, statement.connection.createArrayOf("bigint", userIds))
+            },
+            { rs, _ -> rs.getLong("user_id") to rs.getLong("generation_id") },
+        ).groupBy({ it.first }, { it.second })
+        return people.map { person -> person.copy(generationIds = generationsByUser[person.userId].orEmpty()) }
     }
     override fun create(command: SettlementCreateCommand): SettlementRecord = write {
         val requested = requestedTargets(command.afterpartyId, command.userId, command.input)

@@ -1126,6 +1126,18 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 check(op.path("responses").path(code).at("/content/application~1json/schema/\$ref").asText()=="#/components/schemas/ErrorResponse"){"$path $code"}
             }
         }
+        fun responseSchema(path: String) = doc.path("paths").path(path).path("get")
+            .at("/responses/200/content/application~1json/schema/\$ref").asText()
+        check(responseSchema("$base/settlement-participants") == "#/components/schemas/SettlementCandidatesResponse")
+        check(responseSchema("$detail/recipients") == "#/components/schemas/SettlementPeopleResponse")
+        check(schemas.path("SettlementCandidatesResponse").at("/properties/items/items/\$ref").asText()
+            == "#/components/schemas/SettlementCandidateResponse")
+        val candidate = schemas.path("SettlementCandidateResponse")
+        check("generationIds" in candidate.path("required").map { it.asText() })
+        check(candidate.at("/properties/generationIds/type").asText() == "array")
+        check(candidate.at("/properties/generationIds/items/type").asText() == "integer")
+        check(candidate.at("/properties/generationIds/items/format").asText() == "int64")
+        check(!schemas.path("SettlementPersonResponse").path("properties").has("generationIds"))
         val create=schemas.path("SettlementWriteRequest")
         check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","imageIds")))
         listOf("SettlementWriteRequest", "SettlementUpdateRequest", "SettlementDetailResponse").forEach { name ->
