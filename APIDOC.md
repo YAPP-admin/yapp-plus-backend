@@ -1610,6 +1610,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 - 어드민 `/api/admin/**`: 독립 Staff Bearer 인증. 앱 `/api/afterparties/**`: User Bearer 인증. 토큰 없음·무효는 각각 `401 STAFF_AUTHENTICATION_FAILED` / `401 AUTHENTICATION_FAILED`다. OPTIONS는 기존 CORS 정책을 따른다.
 - 생성 본문: 필수 `title`, `content`, `startsAt`, `deadline`, `invitationRoles`.
+- 수정 본문: 필수 `title`, `content`, `startsAt`, `deadline`. 생성과 같은 제목·내용·일시 규칙(미래 `deadline < startsAt`)을 적용한다. 초대 역할은 수정할 수 없다.
 - 제목은 앞뒤 공백 제거 후 **1~50 Unicode 코드포인트** 한 줄이며 제어문자·줄 구분자를 허용하지 않는다. 내용은 앞뒤 공백 제거 후 **1~2,000 코드포인트**이며 개행·탭·특수문자·이모지를 허용한다. NUL·잘못된 Unicode는 거절한다. 원본 문자열 길이가 아니라 정규화 후 길이를 검증하므로 OpenAPI 입력 문자열에 raw `maxLength`를 지정하지 않는다.
 - `invitationRoles`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나 이상을 중복 없이 선택한다. 탈퇴 상태는 지정할 수 없다.
 - 일시 입력은 offset 포함 ISO8601(`2030-11-30T18:00:00+09:00` 등), 연도 1~9999(UTC 변환 후에도 동일 범위), 소수 초는 마이크로초 이하를 버려 저장한다. 미래 `deadline < startsAt`이어야 한다. 요일은 입력하지 않는다.
@@ -1627,6 +1628,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | POST | `/api/admin/generations/{generationId}/afterparties` | 공통 생성 본문. `201` 생성된 기본 상세와 `Location: /api/admin/afterparties/{afterpartyId}`. |
 | GET | `/api/admin/generations/{generationId}/afterparties` | `period=UPCOMING`(기본)/`PAST`, 선택 cursor. UPCOMING은 투표 마감 전(deadline>now), 시작 시각·ID 오름차순. PAST는 투표 마감 시각부터(deadline<=now), 시작 시각·ID 내림차순. `200 {items, nextCursor}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}` | `200` 기본 상세. |
+| PATCH | `/api/admin/afterparties/{afterpartyId}` | 수정 본문. `200` 수정된 기본 상세. 저장된 뒤풀이 시작 시각부터 `409 AFTERPARTY_EDIT_CLOSED`. |
 | GET | `/api/admin/afterparties/{afterpartyId}/team-responses` | `200 {afterpartyId, groups:[{groupId, kind, teamId, name, counts}]}`. |
 | GET | `/api/admin/afterparties/{afterpartyId}/recipients` | `response=ALL`(기본)/`ATTENDING`/`NOT_ATTENDING`/`UNANSWERED`, 선택 cursor. `200 {afterpartyId, totalCount, items, nextCursor}`. totalCount는 필터와 무관한 전체 유효 초대 인원 수다. |
 | PUT | `/api/admin/afterparties/{afterpartyId}/recipients/{recipientId}/response` | 필수 문자열 response=`UNANSWERED`/`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
@@ -1637,7 +1639,9 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 명단 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), `response`, `respondedAt`(nullable), `respondedAtDisplay`(nullable). 응답 시각 오름차순·recipientId 오름차순이고 미응답은 뒤에 ID순이다.
 
-운영진은 마감·시작 시각과 무관하게 언제든 수정한다. 실제 변경 시 표시 응답 시각을 수정 시각으로 갱신하고, UNANSWERED면 null로 초기화한다. 동일 값은 기존 시각·감사 이력을 유지한다. 변경 전후·운영진·시각은 내부 감사 이력에 원자적으로 남긴다. 앱과 운영진 간 특별한 우선순위 없이 최종 저장 응답이 적용된다.
+제목·소개 글·일정 수정은 행 잠금 이후 판단한 시각이 저장된 `startsAt` 이전일 때만 가능하다. 조사 기한이 지난 `CLOSED` 상태에서도 수정할 수 있으며, 새 `deadline`이 현재보다 뒤면 다시 `OPEN`이 되어 앱 투표가 가능하다. 초대 역할·초대 대상·응답과 응답 시각은 바꾸지 않는다. 앱 푸시·알림을 다시 보내지 않으며 수정자·수정 시각·이전 값 이력은 저장하지 않는다. 동시에 수정하면 마지막 저장 값이 적용된다.
+
+운영진은 마감·시작 시각과 무관하게 응답을 언제든 수정한다. 실제 변경 시 표시 응답 시각을 수정 시각으로 갱신하고, UNANSWERED면 null로 초기화한다. 동일 값은 기존 시각·감사 이력을 유지한다. 변경 전후·운영진·시각은 내부 감사 이력에 원자적으로 남긴다. 앱과 운영진 간 특별한 우선순위 없이 최종 저장 응답이 적용된다.
 
 ### 앱 API
 
@@ -1664,9 +1668,10 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | 404 | `GENERATION_NOT_FOUND` | 어드민 대상 수/생성/목록의 기수가 없음. |
 | 404 | `AFTERPARTY_NOT_FOUND` | 글/대상 없음, 앱 초대 권한 없음, 탈퇴로 접근 권한 상실. |
 | 409 | `AFTERPARTY_VOTING_CLOSED` | 앱 투표 마감. 운영진 수동 정정에는 적용하지 않음. |
+| 409 | `AFTERPARTY_EDIT_CLOSED` | 뒤풀이 시작 시각 이후 수정. 고정 메시지 `시작한 뒤풀이는 수정할 수 없습니다.` |
 | 503 | `AFTERPARTY_UNAVAILABLE` | 저장소 처리 실패. SQL·벤더 예외를 응답에 노출하지 않음. |
 
-글 수정·삭제·푸시/앱 알림 생성은 이번 범위에 포함하지 않는다.
+초대 범위 수정, 글 삭제, 푸시/앱 알림 생성은 이번 범위에 포함하지 않는다.
 
 ## 사용자 Afterparty 정산
 
