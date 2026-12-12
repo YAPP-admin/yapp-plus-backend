@@ -1073,7 +1073,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/afterparties/recipient-count" to "get",
             "/api/admin/generations/{generationId}/afterparties" to "post",
             "/api/admin/generations/{generationId}/afterparties" to "get",
-            admin to "get", "$admin/team-responses" to "get", "$admin/recipients" to "get",
+            admin to "get", admin to "patch", "$admin/team-responses" to "get", "$admin/recipients" to "get",
             "$admin/recipients/{recipientId}/response" to "put",
             "/api/afterparties" to "get", app to "get", "$app/attendees" to "get", "$app/response" to "put",
         ).forEach { (path, method) ->
@@ -1104,8 +1104,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(!attendee.path("properties").has("me"))
         check(paths.path("$app/attendees").path("get").path("responses").has("403"))
         check(paths.path("$app/response").path("put").path("responses").has("409"))
+        check(paths.path(admin).path("patch").path("responses").has("409"))
+        val update = schemas.path("AfterpartyUpdateRequest")
+        check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content")) { update.toString() }
+        listOf("title", "content").forEach { check(!update.path("properties").path(it).has("maxLength")) }
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
-        check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_UNAVAILABLE")))
+        check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_EDIT_CLOSED", "AFTERPARTY_UNAVAILABLE")))
     }
 
     test("정산 OpenAPI는10개동작의인증·오류·원문금액·revision및nullable계약을명시한다") {

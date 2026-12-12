@@ -54,6 +54,18 @@ class PostgresAfterpartyAdapter(
         summary(id, now)
     }
 
+    override fun updateText(command: UpdateAfterpartyTextCommand): AfterpartySummary = write {
+        jdbc.queryForList("SELECT id FROM afterparties WHERE id=? FOR UPDATE", command.afterpartyId)
+            .singleOrNull() ?: throw AfterpartyNotFoundException()
+        // Editing closes at startsAt, judged after the row lock like voting.
+        val now = now()
+        val current = summary(command.afterpartyId, now)
+        if (current.state == AfterpartyState.ENDED) throw AfterpartyEditClosedException()
+        val updated = current.definition.copy(title = command.title, content = command.content)
+        jdbc.update("UPDATE afterparties SET title=?,content=? WHERE id=?", updated.title, updated.content, command.afterpartyId)
+        current.copy(definition = updated)
+    }
+
     override fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?, limit: Int) = read {
         requireGeneration(generationId)
         val now = now()

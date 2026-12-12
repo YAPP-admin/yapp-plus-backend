@@ -5,6 +5,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
 import java.lang.reflect.Proxy
+import java.time.Instant
 
 class AfterpartyServiceTest : BehaviorSpec({
     given("페이지 크기와 수정 주체를 검증하는 서비스") {
@@ -15,6 +16,11 @@ class AfterpartyServiceTest : BehaviorSpec({
                 "preview" -> 3
                 "appList", "adminList" -> AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>(emptyList(), null)
                 "respond", "adminRespond" -> AfterpartySavedResponse(2, AfterpartyResponse.ATTENDING, null)
+                "updateText" -> (args.orEmpty()[0] as UpdateAfterpartyTextCommand).let {
+                    val deadline = Instant.parse("2035-01-02T09:00:00Z")
+                    AfterpartySummary(it.afterpartyId, 1, 1, AfterpartyDefinition(it.title, it.content, deadline.plusSeconds(3600), deadline,
+                        setOf(AfterpartyInvitationRole.PLAYER)), AfterpartyState.OPEN, AfterpartyCounts(0, 0, 0))
+                }
                 else -> throw UnsupportedOperationException(method.name)
             }
         } as AfterpartyPort
@@ -26,6 +32,13 @@ class AfterpartyServiceTest : BehaviorSpec({
                 service.adminList(5, AfterpartyPeriod.PAST, null)
                 calls.last() shouldBe ("adminList" to listOf(5L, AfterpartyPeriod.PAST, null, 20))
                 service.preview(5, setOf(AfterpartyInvitationRole.STAFF)) shouldBe 3
+            }
+        }
+        `when`("제목·소개 글 수정을 위임하면") {
+            then("양수 ID만 허용하고 명령을 그대로 port에 전달한다") {
+                shouldThrow<IllegalArgumentException> { UpdateAfterpartyTextCommand(0, "제목", "내용") }
+                service.updateText(UpdateAfterpartyTextCommand(7, "새 제목", "새 내용")).definition.title shouldBe "새 제목"
+                calls.last() shouldBe ("updateText" to listOf(UpdateAfterpartyTextCommand(7, "새 제목", "새 내용")))
             }
         }
         `when`("식별자 또는 사용자 응답이 올바르지 않으면") {

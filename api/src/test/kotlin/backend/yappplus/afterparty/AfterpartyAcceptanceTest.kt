@@ -145,6 +145,48 @@ class AfterpartyAcceptanceTest @Autowired constructor(
                 .andExpect(status().isNotFound)
         }
     }
+    given("운영진의 제목·소개 글 수정") {
+        fun edit(f: HttpFixture, id: Long, body: String, token: String = f.staffToken) = mvc.perform(patch("/api/admin/afterparties/$id")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType(MediaType.APPLICATION_JSON).content(body))
+        then("시작 전까지 제목·소개 글만 바꾸고 일정·대상·응답은 유지한다") {
+            val f = fixture()
+            val created = create(f)
+            val id = created["afterpartyId"].asLong()
+            val token = f.people[0].second
+            mvc.perform(put("/api/afterparties/$id/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}""")).andExpect(status().isOk)
+            edit(f, id, """{"title":"  바뀐 뒤풀이  ","content":"  바뀐\n내용  "}""")
+                .andExpect(status().isOk).andExpect(jsonPath("$.title").value("바뀐 뒤풀이"))
+                .andExpect(jsonPath("$.content").value("바뀐\n내용"))
+                .andExpect(jsonPath("$.startsAt").value(created["startsAt"].asText()))
+                .andExpect(jsonPath("$.deadline").value(created["deadline"].asText()))
+                .andExpect(jsonPath("$.counts.attendingCount").value(1))
+            mvc.perform(get("/api/afterparties/$id").header(HttpHeaders.AUTHORIZATION,"Bearer $token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.title").value("바뀐 뒤풀이"))
+                .andExpect(jsonPath("$.content").value("바뀐\n내용")).andExpect(jsonPath("$.response").value("ATTENDING"))
+            clock.time.set(f.start.minusNanos(1000))
+            edit(f, id, """{"title":"마감 후 수정","content":"내용"}""")
+                .andExpect(status().isOk).andExpect(jsonPath("$.state").value("CLOSED"))
+            clock.time.set(f.start)
+            edit(f, id, """{"title":"시작 후 수정","content":"내용"}""")
+                .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("AFTERPARTY_EDIT_CLOSED"))
+            jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, id) shouldBe "마감 후 수정"
+        }
+        then("인증·대상·입력 오류를 기존 뒤풀이 오류 계약으로 거절한다") {
+            val f = fixture()
+            val id = create(f)["afterpartyId"].asLong()
+            edit(f, id, """{"title":"제목","content":"내용"}""", f.people.last().second).andExpect(status().isUnauthorized)
+            edit(f, 999999999, """{"title":"제목","content":"내용"}""")
+                .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("AFTERPARTY_NOT_FOUND"))
+            listOf("{}", "null", """{"title":"제목"}""", """{"content":"내용"}""", """{"title":null,"content":"내용"}""",
+                """{"title":"제목","content":1}""", """{"title":" ","content":"내용"}""", """{"title":"제\n목","content":"내용"}""",
+                """{"title":"${"😀".repeat(51)}","content":"내용"}""", """{"title":"제목","content":"${"가".repeat(2001)}"}""",
+            ).forEach { body ->
+                edit(f, id, body).andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
+            }
+            jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, id) shouldBe "뒤풀이"
+        }
+    }
     given("trim 후 글자 수와 저장 시각 정밀도") {
         then("raw 제목과 내용이 최대 길이보다 길어도 trim 후 경계면 생성된다") {
             val f = fixture()

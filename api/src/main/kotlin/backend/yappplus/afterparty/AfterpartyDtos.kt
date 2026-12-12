@@ -24,6 +24,10 @@ data class AfterpartyCreateRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "미래 시각, startsAt보다 이전") val deadline: OffsetDateTime,
     @field:ArraySchema(minItems = 1, uniqueItems = true, arraySchema = Schema(requiredMode = Schema.RequiredMode.REQUIRED), schema = Schema(implementation = AfterpartyInvitationRole::class)) val invitationRoles: Set<AfterpartyInvitationRole>,
 )
+data class AfterpartyUpdateRequest(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~50자, 한 줄") val title: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~2000자") val content: String,
+)
 enum class AfterpartyVote { ATTENDING, NOT_ATTENDING }
 data class AfterpartyVoteRequest(@field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val response: AfterpartyVote)
 data class AdminAfterpartyResponseRequest(@field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val response: AfterpartyResponse)
@@ -95,6 +99,11 @@ internal fun JsonNode.definition(): AfterpartyDefinition {
     require(values.size == values.toSet().size) { "Duplicate roles are not allowed." }
     return AfterpartyDefinition(string("title").trim(), string("content").trim(),
         timestamp(string("startsAt")), timestamp(string("deadline")), values.toSet())
+}
+
+internal fun JsonNode.textUpdate(afterpartyId: Long): UpdateAfterpartyTextCommand {
+    require(isObject)
+    return UpdateAfterpartyTextCommand(afterpartyId, string("title").trim(), string("content").trim())
 }
 
 /** Stateless, versioned cursor bound to endpoint, actor and filters. It is not an authorization grant. */

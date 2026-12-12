@@ -56,6 +56,14 @@ class AdminAfterpartyController(private val service: AfterpartyService) {
     @ApiResponse(responseCode = "200", description = "성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AdminAfterpartyResponse::class))])
     fun detail(@PathVariable afterpartyId: Long) = service.adminDetail(afterpartyId).adminResponse()
 
+    @PatchMapping("/api/admin/afterparties/{afterpartyId}")
+    @Operation(summary = "Afterparty 제목·소개 글 수정", description = "title/content만 수정하며 생성과 같은 trim·길이 규칙을 적용한다. 뒤풀이 시작 시각(startsAt) 전까지 가능하고 이후에는 409다. 일정·초대 범위·대상·응답은 바꾸지 않고 앱 알림을 보내지 않는다. 수정 이력은 저장하지 않는다.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = [Content(mediaType = "application/json", schema = Schema(implementation = AfterpartyUpdateRequest::class))])
+    @ApiResponse(responseCode = "409", description = "AFTERPARTY_EDIT_CLOSED", content = [Content(mediaType = "application/json", schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "200", description = "수정 성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AdminAfterpartyResponse::class))])
+    fun update(@PathVariable afterpartyId: Long, @RequestBody body: JsonNode) =
+        service.updateText(body.textUpdate(afterpartyId)).adminResponse()
+
     @GetMapping("/api/admin/afterparties/{afterpartyId}/team-responses")
     @Operation(summary = "Afterparty 팀별 응답", description = "생성 당시 소속 기준. STAFF는 운영진, 나머지 팀 미배정은 미배정 그룹. groupId는 TEAM:{teamId}, STAFF, UNASSIGNED이며 가상 그룹의 teamId는 null이다. 대상이 있는 그룹만 반환한다.")
     @ApiResponse(responseCode = "200", description = "성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AfterpartyGroupsResponse::class))])
