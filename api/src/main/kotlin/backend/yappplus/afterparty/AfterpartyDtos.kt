@@ -27,6 +27,8 @@ data class AfterpartyCreateRequest(
 data class AfterpartyUpdateRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~50자, 한 줄") val title: String,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~2000자") val content: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "offset 포함 ISO8601, 미래 시각") val startsAt: OffsetDateTime,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "미래 시각, startsAt보다 이전") val deadline: OffsetDateTime,
 )
 enum class AfterpartyVote { ATTENDING, NOT_ATTENDING }
 data class AfterpartyVoteRequest(@field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val response: AfterpartyVote)
@@ -101,9 +103,10 @@ internal fun JsonNode.definition(): AfterpartyDefinition {
         timestamp(string("startsAt")), timestamp(string("deadline")), values.toSet())
 }
 
-internal fun JsonNode.textUpdate(afterpartyId: Long): UpdateAfterpartyTextCommand {
+internal fun JsonNode.update(afterpartyId: Long): UpdateAfterpartyCommand {
     require(isObject)
-    return UpdateAfterpartyTextCommand(afterpartyId, string("title").trim(), string("content").trim())
+    return UpdateAfterpartyCommand(afterpartyId, string("title").trim(), string("content").trim(),
+        timestamp(string("startsAt")), timestamp(string("deadline")))
 }
 
 /** Stateless, versioned cursor bound to endpoint, actor and filters. It is not an authorization grant. */

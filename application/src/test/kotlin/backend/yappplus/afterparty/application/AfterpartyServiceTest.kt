@@ -16,9 +16,8 @@ class AfterpartyServiceTest : BehaviorSpec({
                 "preview" -> 3
                 "appList", "adminList" -> AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>(emptyList(), null)
                 "respond", "adminRespond" -> AfterpartySavedResponse(2, AfterpartyResponse.ATTENDING, null)
-                "updateText" -> (args.orEmpty()[0] as UpdateAfterpartyTextCommand).let {
-                    val deadline = Instant.parse("2035-01-02T09:00:00Z")
-                    AfterpartySummary(it.afterpartyId, 1, 1, AfterpartyDefinition(it.title, it.content, deadline.plusSeconds(3600), deadline,
+                "update" -> (args.orEmpty()[0] as UpdateAfterpartyCommand).let {
+                    AfterpartySummary(it.afterpartyId, 1, 1, AfterpartyDefinition(it.title, it.content, it.startsAt, it.deadline,
                         setOf(AfterpartyInvitationRole.PLAYER)), AfterpartyState.OPEN, AfterpartyCounts(0, 0, 0))
                 }
                 else -> throw UnsupportedOperationException(method.name)
@@ -34,11 +33,13 @@ class AfterpartyServiceTest : BehaviorSpec({
                 service.preview(5, setOf(AfterpartyInvitationRole.STAFF)) shouldBe 3
             }
         }
-        `when`("제목·소개 글 수정을 위임하면") {
+        `when`("제목·소개 글·일정 수정을 위임하면") {
             then("양수 ID만 허용하고 명령을 그대로 port에 전달한다") {
-                shouldThrow<IllegalArgumentException> { UpdateAfterpartyTextCommand(0, "제목", "내용") }
-                service.updateText(UpdateAfterpartyTextCommand(7, "새 제목", "새 내용")).definition.title shouldBe "새 제목"
-                calls.last() shouldBe ("updateText" to listOf(UpdateAfterpartyTextCommand(7, "새 제목", "새 내용")))
+                val deadline = Instant.parse("2035-01-02T09:00:00Z")
+                val command = UpdateAfterpartyCommand(7, "새 제목", "새 내용", deadline.plusSeconds(3600), deadline)
+                shouldThrow<IllegalArgumentException> { command.copy(afterpartyId = 0) }
+                service.update(command).definition.startsAt shouldBe deadline.plusSeconds(3600)
+                calls.last() shouldBe ("update" to listOf(command))
             }
         }
         `when`("식별자 또는 사용자 응답이 올바르지 않으면") {

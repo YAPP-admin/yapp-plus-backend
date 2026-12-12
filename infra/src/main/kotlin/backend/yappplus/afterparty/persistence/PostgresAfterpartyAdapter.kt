@@ -54,16 +54,20 @@ class PostgresAfterpartyAdapter(
         summary(id, now)
     }
 
-    override fun updateText(command: UpdateAfterpartyTextCommand): AfterpartySummary = write {
+    override fun update(command: UpdateAfterpartyCommand): AfterpartySummary = write {
         jdbc.queryForList("SELECT id FROM afterparties WHERE id=? FOR UPDATE", command.afterpartyId)
             .singleOrNull() ?: throw AfterpartyNotFoundException()
-        // Editing closes at startsAt, judged after the row lock like voting.
+        // Editing closes at the stored startsAt, judged after the row lock like voting.
         val now = now()
         val current = summary(command.afterpartyId, now)
         if (current.state == AfterpartyState.ENDED) throw AfterpartyEditClosedException()
-        val updated = current.definition.copy(title = command.title, content = command.content)
-        jdbc.update("UPDATE afterparties SET title=?,content=? WHERE id=?", updated.title, updated.content, command.afterpartyId)
-        current.copy(definition = updated)
+        val updated = current.definition.copy(title = command.title, content = command.content,
+            startsAt = command.startsAt, deadline = command.deadline)
+        // A later deadline reopens a closed survey; existing responses are kept.
+        updated.requireFuture(now)
+        jdbc.update("UPDATE afterparties SET title=?,content=?,starts_at=?,deadline=? WHERE id=?",
+            updated.title, updated.content, ts(updated.startsAt), ts(updated.deadline), command.afterpartyId)
+        current.copy(definition = updated, state = updated.stateAt(now))
     }
 
     override fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?, limit: Int) = read {

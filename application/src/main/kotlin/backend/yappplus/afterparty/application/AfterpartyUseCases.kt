@@ -42,8 +42,10 @@ data class CreateAfterpartyCommand(val generationId: Long, val staffId: Long, va
     init { require(generationId > 0 && staffId > 0) { "Identifiers must be positive." } }
 }
 
-/** Title and content are trimmed by the HTTP boundary and validated again by [AfterpartyDefinition]. */
-data class UpdateAfterpartyTextCommand(val afterpartyId: Long, val title: String, val content: String) {
+/** Replaces the editable fields; every value is validated again by [AfterpartyDefinition]. */
+data class UpdateAfterpartyCommand(
+    val afterpartyId: Long, val title: String, val content: String, val startsAt: Instant, val deadline: Instant,
+) {
     init { require(afterpartyId > 0) { "Identifiers must be positive." } }
 }
 
@@ -51,8 +53,8 @@ data class UpdateAfterpartyTextCommand(val afterpartyId: Long, val title: String
 interface AfterpartyPort {
     fun preview(generationId: Long, roles: Set<AfterpartyInvitationRole>): Int
     fun create(command: CreateAfterpartyCommand): AfterpartySummary
-    /** Changes only title and content; schedule, invitation roles, recipients and responses stay as created. */
-    fun updateText(command: UpdateAfterpartyTextCommand): AfterpartySummary
+    /** Changes title, content and schedule; invitation roles, recipients and responses stay as created. */
+    fun update(command: UpdateAfterpartyCommand): AfterpartySummary
     fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
     fun adminDetail(afterpartyId: Long): AfterpartySummary
     fun groups(afterpartyId: Long): List<AfterpartyGroup>
@@ -69,7 +71,7 @@ class AfterpartyService(private val port: AfterpartyPort) {
         ids(generationId); require(roles.isNotEmpty()); return port.preview(generationId, roles)
     }
     fun create(command: CreateAfterpartyCommand) = port.create(command)
-    fun updateText(command: UpdateAfterpartyTextCommand) = port.updateText(command)
+    fun update(command: UpdateAfterpartyCommand) = port.update(command)
     fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?) =
         ids(generationId).let { port.adminList(generationId, period, anchor, 20) }
     fun adminDetail(afterpartyId: Long) = ids(afterpartyId).let { port.adminDetail(afterpartyId) }

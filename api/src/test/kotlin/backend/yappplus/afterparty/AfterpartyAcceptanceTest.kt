@@ -145,44 +145,60 @@ class AfterpartyAcceptanceTest @Autowired constructor(
                 .andExpect(status().isNotFound)
         }
     }
-    given("운영진의 제목·소개 글 수정") {
+    given("운영진의 제목·소개 글·일정 수정") {
+        fun body(start: Instant, deadline: Instant, title: String = "제목", content: String = "내용") =
+            """{"title":"$title","content":"$content","startsAt":"$start","deadline":"$deadline"}"""
         fun edit(f: HttpFixture, id: Long, body: String, token: String = f.staffToken) = mvc.perform(patch("/api/admin/afterparties/$id")
             .header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType(MediaType.APPLICATION_JSON).content(body))
-        then("시작 전까지 제목·소개 글만 바꾸고 일정·대상·응답은 유지한다") {
+        fun vote(id: Long, token: String) = mvc.perform(put("/api/afterparties/$id/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token")
+            .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}"""))
+        then("시작 전까지 제목·소개 글·일정을 바꾸고 초대 대상과 기존 응답은 유지한다") {
             val f = fixture()
-            val created = create(f)
-            val id = created["afterpartyId"].asLong()
+            val id = create(f)["afterpartyId"].asLong()
             val token = f.people[0].second
-            mvc.perform(put("/api/afterparties/$id/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token")
-                .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}""")).andExpect(status().isOk)
-            edit(f, id, """{"title":"  바뀐 뒤풀이  ","content":"  바뀐\n내용  "}""")
+            vote(id, token).andExpect(status().isOk)
+            val start = f.start.plusSeconds(86400)
+            val deadline = f.deadline.plusSeconds(86400)
+            edit(f, id, body(start, deadline, "  바뀐 뒤풀이  ", "  바뀐\\n내용  "))
                 .andExpect(status().isOk).andExpect(jsonPath("$.title").value("바뀐 뒤풀이"))
                 .andExpect(jsonPath("$.content").value("바뀐\n내용"))
-                .andExpect(jsonPath("$.startsAt").value(created["startsAt"].asText()))
-                .andExpect(jsonPath("$.deadline").value(created["deadline"].asText()))
+                .andExpect(jsonPath("$.startsAt").value(start.toString()))
+                .andExpect(jsonPath("$.deadline").value(deadline.toString()))
+                .andExpect(jsonPath("$.invitationRoles.length()").value(2))
+                .andExpect(jsonPath("$.counts.totalCount").value(3))
                 .andExpect(jsonPath("$.counts.attendingCount").value(1))
             mvc.perform(get("/api/afterparties/$id").header(HttpHeaders.AUTHORIZATION,"Bearer $token"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.title").value("바뀐 뒤풀이"))
-                .andExpect(jsonPath("$.content").value("바뀐\n내용")).andExpect(jsonPath("$.response").value("ATTENDING"))
-            clock.time.set(f.start.minusNanos(1000))
-            edit(f, id, """{"title":"마감 후 수정","content":"내용"}""")
-                .andExpect(status().isOk).andExpect(jsonPath("$.state").value("CLOSED"))
-            clock.time.set(f.start)
-            edit(f, id, """{"title":"시작 후 수정","content":"내용"}""")
+                .andExpect(jsonPath("$.startsAt").value(start.toString())).andExpect(jsonPath("$.response").value("ATTENDING"))
+            clock.time.set(start)
+            edit(f, id, body(start.plusSeconds(7200), start.plusSeconds(3600)))
                 .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("AFTERPARTY_EDIT_CLOSED"))
-            jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, id) shouldBe "마감 후 수정"
+            jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, id) shouldBe "바뀐 뒤풀이"
+        }
+        then("마감 후 기한을 늦추면 다시 OPEN이 되어 투표할 수 있다") {
+            val f = fixture()
+            val id = create(f)["afterpartyId"].asLong()
+            clock.time.set(f.deadline)
+            vote(id, f.people[0].second).andExpect(status().isConflict)
+            val deadline = f.deadline.plusSeconds(1800)
+            edit(f, id, body(f.start, deadline)).andExpect(status().isOk).andExpect(jsonPath("$.state").value("OPEN"))
+            vote(id, f.people[0].second).andExpect(status().isOk)
+            edit(f, id, body(f.start, clock.instant())).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
         }
         then("인증·대상·입력 오류를 기존 뒤풀이 오류 계약으로 거절한다") {
             val f = fixture()
             val id = create(f)["afterpartyId"].asLong()
-            edit(f, id, """{"title":"제목","content":"내용"}""", f.people.last().second).andExpect(status().isUnauthorized)
-            edit(f, 999999999, """{"title":"제목","content":"내용"}""")
-                .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("AFTERPARTY_NOT_FOUND"))
-            listOf("{}", "null", """{"title":"제목"}""", """{"content":"내용"}""", """{"title":null,"content":"내용"}""",
-                """{"title":"제목","content":1}""", """{"title":" ","content":"내용"}""", """{"title":"제\n목","content":"내용"}""",
-                """{"title":"${"😀".repeat(51)}","content":"내용"}""", """{"title":"제목","content":"${"가".repeat(2001)}"}""",
-            ).forEach { body ->
-                edit(f, id, body).andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
+            val valid = body(f.start, f.deadline)
+            edit(f, id, valid, f.people.last().second).andExpect(status().isUnauthorized)
+            edit(f, 999999999, valid).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("AFTERPARTY_NOT_FOUND"))
+            listOf("{}", "null", """{"title":"제목","content":"내용"}""",
+                valid.replace(",\"deadline\":\"${f.deadline}\"", ""), valid.replace("\"제목\"", "null"), valid.replace("\"내용\"", "1"),
+                body(f.start, f.deadline, " "), body(f.start, f.deadline, "제\\n목"), body(f.start, f.deadline, "😀".repeat(51)),
+                body(f.start, f.deadline, content = "가".repeat(2001)), body(f.deadline, f.deadline), body(f.deadline, f.start),
+                body(f.start, clock.instant().minusSeconds(1)), valid.replace(f.start.toString(), "2035-01-01T00:00:00"),
+            ).forEach { invalid ->
+                edit(f, id, invalid).andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
             }
             jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, id) shouldBe "뒤풀이"
         }

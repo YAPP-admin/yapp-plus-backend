@@ -1106,7 +1106,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(paths.path("$app/response").path("put").path("responses").has("409"))
         check(paths.path(admin).path("patch").path("responses").has("409"))
         val update = schemas.path("AfterpartyUpdateRequest")
-        check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content")) { update.toString() }
+        check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content", "startsAt", "deadline")) { update.toString() }
         listOf("title", "content").forEach { check(!update.path("properties").path(it).has("maxLength")) }
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
         check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_EDIT_CLOSED", "AFTERPARTY_UNAVAILABLE")))
