@@ -1690,6 +1690,8 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary` | 200 | 정산자 전용 수금 요약 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients` | 200 | 정산자 전용 `paymentStatus` 필수 PAID/UNPAID 명단, cursor 선택·20건·대상 ID 오름차순 |
 
+정산 후보 `items[].generationIds`는 탈퇴하지 않은 전체 소속의 기수 ID 배열이다. 중복 없이 기수 ID 오름차순이며, 예를 들어 `"generationIds": [5, 7]`은 `GET /api/generations`의 ID 5와 7에서 모두 이 후보를 표시할 수 있다는 뜻이다. 후보는 기존처럼 사용자당 한 행이고 대표 `membershipId`·직군·팀 필드는 유지한다. 전체 조회, `settlementId` 지정 조회, 기존 커서 조회에 동일하게 제공한다. 송금 상태 명단 응답에는 적용하지 않는다.
+
 생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `imageIds`가 필수다. 대상은 승인·미탈퇴 회원의 `recipientUserIds` 또는 기존 초대 대상의 `recipientIds` 중 하나로 지정한다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새 대상은 승인·미탈퇴 상태를 검사한다. 초대 여부와 참석 응답은 대상 검증에 사용하지 않는다. 미초대 대상이 있는 정산을 수정할 때는 `recipientUserIds`를 사용한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
 
 계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.

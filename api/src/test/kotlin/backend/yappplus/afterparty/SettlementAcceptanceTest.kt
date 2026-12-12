@@ -83,6 +83,53 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             result["nextCursor"].isNull shouldBe true
         }
 
+        then("정산 후보는 모든 유효 소속 기수 ID를 반환하고 송금 상태 명단의 계약은 유지한다") {
+            val f = fixture()
+            val other = fixture()
+            val withdrawn = fixture()
+            fun generation(fixture: HttpSettlementFixture): Long = jdbc.queryForObject(
+                "SELECT generation_id FROM afterparties WHERE id=?",
+                Long::class.java, fixture.afterparty,
+            )!!
+            val ownGeneration = generation(f)
+            val otherGeneration = generation(other)
+            val withdrawnGeneration = generation(withdrawn)
+            val userId = f.people[1].first
+            val memberId = jdbc.queryForObject("SELECT id FROM members WHERE user_id=?", Long::class.java, userId)!!
+            listOf(otherGeneration to "OB", withdrawnGeneration to "WITHDRAWN").forEach { (generationId, status) ->
+                jdbc.update(
+                    """INSERT INTO memberships(user_id, member_id, generation_id, joined_as, status, position,
+                                                joined_at, status_changed_at, withdrawn_at)
+                       VALUES (?,?,?,'PLAYER',?,'WEB',now(),now(),?)""",
+                    userId, memberId, generationId, status,
+                    if (status == "WITHDRAWN") java.sql.Timestamp.from(clock.instant()) else null,
+                )
+            }
+            val ownerAuth = "Bearer ${f.people.first().second}"
+            val base = "${f.base}/settlement-participants"
+            val settlementId = create(f)["settlementId"].asLong()
+            val requests = listOf(
+                get(base),
+                get(base).param("settlementId", settlementId.toString()),
+                get(base).param("cursor", SettlementCursor.encode(null, f.recipients.first(),
+                    "settlement-candidates:${f.afterparty}:${f.people.first().first}:null")!!),
+            )
+            requests.forEach { request ->
+                val items = json(mvc.perform(request.header(HttpHeaders.AUTHORIZATION, ownerAuth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString)["items"]
+                val multi = items.single { it["userId"].asLong() == userId }
+                multi["generationIds"].map { it.asLong() } shouldBe listOf(ownGeneration, otherGeneration).sorted()
+                multi["position"].asText() shouldBe "SERVER"
+                val single = items.single { it["userId"].asLong() == f.people[2].first }
+                single["generationIds"].map { it.asLong() } shouldBe listOf(ownGeneration)
+            }
+
+            mvc.perform(get("${f.base}/settlements/$settlementId/recipients")
+                .param("paymentStatus", "UNPAID").header(HttpHeaders.AUTHORIZATION, ownerAuth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items[0].generationIds").doesNotHaveJsonPath())
+        }
+
         then("타 기수의 미초대 승인 회원에게 정산 접근과 본인 송금을 허용하고 승인 대기 회원은 후보에서 제외한다") {
             val f = fixture()
             val other = fixture()

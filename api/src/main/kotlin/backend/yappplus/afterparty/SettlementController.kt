@@ -28,13 +28,13 @@ import java.net.URI
 )
 class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
     @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
-    @Operation(summary="정산 대상 선택 후보",description="본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. 탈퇴자는 제외한다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
-    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPeopleResponse::class))])
+    @Operation(summary="정산 대상 선택 후보",description="본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. generationIds에는 탈퇴하지 않은 전체 소속 기수 ID를 담는다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
+    @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementCandidatesResponse::class))])
     fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
-        @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementPeopleResponse {
+        @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementCandidatesResponse {
         val key="settlement-candidates:$afterpartyId:$userId:$settlementId"
         val page=service.participants(afterpartyId,userId,SettlementCursor.decode(cursor,key)?.second,settlementId)
-        return SettlementPeopleResponse(afterpartyId,settlementId,page.items.map { it.response(userId) },SettlementCursor.encode(null,page.nextId,key))
+        return SettlementCandidatesResponse(afterpartyId,settlementId,page.items.map { it.candidateResponse(userId) },SettlementCursor.encode(null,page.nextId,key))
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlement-images/presign")
     @Operation(summary="정산 사진 업로드 URL",description="JPEG/PNG 10MB, SHA256,5분 PUT. 새생성은ATTENDING,기존수정은settlementId의creator.최대5개첨부는정산저장시검증.")

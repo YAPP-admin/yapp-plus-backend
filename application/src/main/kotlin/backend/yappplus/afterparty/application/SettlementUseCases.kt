@@ -16,7 +16,7 @@ data class SettlementInput(val bank: SettlementBank, val account: SettlementAcco
 data class SettlementAnchor(val createdAt: Instant, val id: Long)
 data class SettlementPerson(val recipientId: Long?, val userId: Long, val membershipId: Long, val name: String,
     val teamId: Long?, val teamName: String?, val position: Position?, val paymentStatus: SettlementPaymentStatus? = null,
-    val statusChangedAt: Instant? = null)
+    val statusChangedAt: Instant? = null, val generationIds: List<Long> = emptyList())
 data class SettlementPhoto(val imageId: Long, val key: String, val versionId: String, val registeredAt: Instant?, val expiresAt: Instant?, val removed: Boolean = false)
 data class SettlementRecord(
     val settlementId: Long, val afterpartyId: Long, val creatorId: Long, val creatorName: String, val isMe: Boolean,
