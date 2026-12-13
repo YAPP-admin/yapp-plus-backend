@@ -1,17 +1,20 @@
 # YAPP Plus API 문서
 
+변경 절차는 [AGENTS.md](AGENTS.md)와 [API 및 릴리스 정책](docs/engineering/api-release-policy.md)을 따른다. 용어와 도메인 정책은 [DOMAIN_GLOSSARY.md](DOMAIN_GLOSSARY.md), [DOMAIN_RULES.md](DOMAIN_RULES.md)를 참고한다.
+
 ## 앱 공통 승인 권한과 로그인 응답
 
 User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외 **모든 앱 업무 API는 매 요청 시 Member.reviewStatus=APPROVED**를 요구한다. 기존 세션으로 요청해도 최신 DB 상태가 적용된다. PENDING·REJECTED·Member 기록 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 상태 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 업무 처리는 실행되지 않는다. 토큰 없음·무효·만료·탈퇴는 기존 `401 AUTHENTICATION_FAILED`다. 승인 후에도 PLAYER·소속 기수·팀·공지 수신자·본인 소유 등 각 API의 기존 조건은 계속 적용한다.
 
-공통 승인 검사 예외는 다음의 정확한 메서드·경로다. 예외는 익명 접근 허용이나 추가 공지 열람 권한을 뜻하지 않는다.
+다음 메서드·경로에는 각 항목에 명시한 인증 및 승인 조건이 적용된다.
 
 - `GET`/`HEAD /api/users/me`, `/api/sessions/current-week`, `/api/generations/current/sessions`, `/api/posts`, `/api/posts/{postId}`: 기존 사용자 인증과 개별 조회 정책 유지.
 - `DELETE /api/users/me`: 승인 대기·반려도 기존 탈퇴 허용.
+- `/api/users/me/notification-devices/{installationId}`의 `PUT`과 `DELETE`는 승인 회원과 심사 대기 회원에게 허용한다.
 - 기존 회원가입·OIDC 인증·세션 갱신·로그아웃: 기존 토큰·cookie 검증 유지.
-- 독립 Staff의 `/api/admin/**`, Apple 서버 간 통지, 문서 노출과 OPTIONS는 기존 경계 유지.
+- 공개 최소 빌드 조회 `GET /api/app-versions/minimum`은 인증 없이 접근할 수 있다. 독립 Staff의 `/api/admin/**`, Apple 서버 간 통지, 문서 노출과 OPTIONS는 각 경로의 경계를 적용한다.
 
-알림 조회·기기 등록/해제, 출결 보고/인증/이력/점수, 팀원·사진 조회/제출, 공지 읽음 처리, Afterparty 조회/투표/정산/송금 상태 등은 승인 필수다. 추가 요청 body/header/query/cookie 또는 정상 응답 header는 없다. 신규 앱 업무 경로도 기본 승인 필수로 처리한다.
+알림 조회, 출결 보고/인증/이력/점수, 팀원·사진 조회/제출, 공지 읽음 처리, Afterparty 조회/투표/정산/송금 상태 등은 승인 필수다. 추가 요청 body/header/query/cookie 또는 정상 응답 header는 없다. 신규 앱 업무 경로도 기본 승인 필수로 처리한다.
 
 다음 최종 JSON 응답의 공통 `user`에는 `reviewStatus` 키가 항상 포함된다.
 
@@ -41,7 +44,7 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 | `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
 | `GET` | `/api/users/me/notifications` | User Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02", "type": "GENERAL", "postId": null, "sessionId": null, "reminderKind": null, "navigationTarget": null }], "nextCursor": null }` |
 
-본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이며 이동하지 않는다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 일반·공지·세션 자동 알림을 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
+본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이다. 팀 사진 승인 알림도 `type=GENERAL`로 표시하며, `content`는 서울 시간의 세션 날짜에 따른 `M월 d일(E) 팀 세션`, `sessionId`는 해당 세션 ID, `reminderKind=null`, `navigationTarget=HOME`이다. 일반 운영진 알림과 팀 사진 승인 알림은 같은 타입을 사용하므로 이동은 `navigationTarget`을 확인한다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 일반·공지·세션 자동 알림을 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
 
 알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 **필수·non-null 문자열 enum**이며 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `ALL`은 모든 targetRole에서 직군 필터를 제거하며 내부 target_position은 NULL로 저장한다. position 누락/null/미지원 문자열(소문자·공백 포함)/숫자 ordinal/boolean/object/array는 `400 INVALID_NOTIFICATION_REQUEST`이고 작업을 생성하지 않는다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 Staff와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 User, 직군 지정 시 유효한 과거·현재 Membership 중 하나라도 일치하는 User다. 다른 역할과 직군의 조합은 동일 Membership에서 일치해야 한다. User당 알림 수신 기록은 한 건이다.
 
@@ -92,7 +95,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | OpenAPI YAML | `/v3/api-docs.yaml` |
 
 - API base path: `/api`
-- 브라우저 CORS는 환경별 `CORS_ALLOWED_ORIGINS`로 관리한다. dev는 `http://localhost:3000`–`http://localhost:3004`와 `https://yapp-plus-web.vercel.app`, `https://yapp-plus-admin.vercel.app`를, prod는 위 두 HTTPS origin을 허용한다. 끝의 `/` 없이 정확한 origin을 사용하며 API와 이미지 S3에 같은 목록을 적용한다. Environment 변수 변경만으로 실행 서버가 바뀌지 않으며 해당 환경 배포 후 반영된다.
+- 브라우저 CORS는 배포 환경의 설정과 CloudFormation 가드가 정한다. 전환된 개발 경로는 개발용 웹·어드민 Worker origin을 요구한다. 운영자 배포는 GitHub `prod` Environment에서 운영용 웹·어드민 origin을 사용한다. 배포 가드는 두 경로에서 해당 origin 목록에 `http://localhost:3000`~`http://localhost:3004`를 함께 포함하는 구성도 허용한다. origin은 끝의 `/` 없이 정확히 일치해야 하며 API와 이미지 S3에 같은 목록을 적용한다. 변경은 해당 환경 배포 후 반영된다. [환경 매핑 및 배포 근거](SYSTEM_DESIGN.md#github-actions와-배포)
 - Content-Type: 별도 표기가 없으면 `application/json`
 - 현재 API version 표기: `v1`
 - Springdoc은 `/api/**`만 공개 API 문서 대상으로 수집한다.
@@ -103,7 +106,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 - Controller와 HTTP DTO 및 Swagger annotation이 실행 계약의 원본이다.
 - 이 파일은 사람이 읽는 설명과 타 개발팀 AI agent용 색인이다.
 - API path, method, request/response field, 필수 여부, enum, status, error code, cookie/header, 인증 또는 redirect가 바뀌면 Swagger와 이 파일을 같은 작업에서 수정한다.
-- 공유 DTO, 공통 오류, OIDC 상태, cookie 또는 session 정책 변경이 다른 API에 미치는 영향도 함께 확인한다.
+- 공유 DTO, 공통 오류, OIDC 상태, cookie 또는 session 정책 변경이 다른 API에 미치는 영향도 함께 확인한다. 변경 작업을 끝내기 전에 Controller의 메서드·경로와 생성된 `/v3/api-docs`를 이 문서의 API 목록 및 상세 계약과 대조한다. 인증·기능 설정에 따른 노출 차이와 실행하지 못한 검증은 작업 결과에 기록한다.
 - 예시의 `<...>` 값은 실제 credential이 아닌 placeholder다.
 - OpenAPI 컴포넌트에서 인증 토큰 DTO는 `AuthSessionResponse`, 어드민 일정 항목 DTO는 `AdminSessionResponse`다. `SessionListResponse.sessions[]`는 `AdminSessionResponse`를 참조한다.
 - OpenAPI `required`는 JSON에 필드가 존재해야 함을 뜻한다. `null`을 허용하는 필드는 필수 필드여도 `null`이 될 수 있으며, nullable enum은 enum 값 또는 JSON `null`을 허용한다. 기본값이 있는 요청 필드는 생략할 수 있다.
@@ -249,6 +252,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
+| `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
 | `GET` | `/api/attendance-reports/current-week` | 홈 선택 세션의 본인 최신 사전 출결 보고 조회 |
@@ -302,6 +306,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 일반 상세 조회 |
 | `GET` | `/api/admin/generations/{generationId}/posts/{postId}/recipients` | 공지 수신자·읽음 현황 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 제목·본문·이미지 수정 |
+| `DELETE` | `/api/admin/generations/{generationId}/posts/{postId}` | 공지 삭제 및 첨부 정리 작업 등록 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 출석 코드 발급 및 PLAYER 출석 대상 생성 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 현재 출석 코드 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue` | 세션 출석 코드 재발급 |
@@ -1742,10 +1747,11 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | 정규 전날 | 내일 세션이 있어요 | yyyy.MM.dd(요일) HH:mm · 장소명 | SESSION_SCHEDULE |
 | 정규 시작 10분 후 | 오늘 세션 출석이 아직 확인되지 않았어요. | 세션 이름 · 출석을 인증해 주세요. | HOME |
 | 종료 10분 전 | 10분 뒤 출석이 마감돼요 | 세션 이름 · 아직 출석 전이에요 | HOME |
+| TEAM 사진 승인 | 팀 세션 출석이 확인됐어요 | M월 d일(E) 팀 세션 | HOME |
 | 정산 요청 | 정산자님이 정산을 요청했어요 | 뒤풀이 제목 · 인당금액원 | SETTLEMENT |
 | 미송금 | 보내지 않은 정산이 있어요 | 뒤풀이 제목 · 정산자님에게 인당금액원 | SETTLEMENT |
 
-날짜·요일·시각은 Asia/Seoul이다. 이 작업은 기존 트리거만 변경하며 D-1·TEAM 전날·새 업무 이벤트를 추가하지 않는다. 목록과 푸시는 동일 목적지·ID를 사용한다. 기존 `notificationId`, `source`, `postId`, `postPushDeliveryId`, `sessionId`, `reminderKind`, `settlementId`, `afterpartyId`, `settlementKind`는 보존하고 해당되는 ID만 문자열 data로 보낸다. 신규 일반 알림의 source는 GENERAL이다. HOME/NOTIFICATION_LIST는 추가 목적지 ID가 필요 없으며 SESSION_SCHEDULE·HOME 세션 알림에는 sessionId, POST_DETAIL에는 postId, SETTLEMENT에는 settlementId와 afterpartyId가 포함된다. AFTERPARTY_DETAIL은 후속 기능을 위한 enum이며 이번에 초대 이벤트는 생성하지 않는다.
+날짜·요일·시각은 Asia/Seoul이다. TEAM 사진의 Staff 승인 시 출석으로 인정된 선택 대상에게 사용자별 목록 기록과 푸시 작업을 생성한다. 목록과 푸시는 동일 목적지·ID를 사용한다. 기존 `notificationId`, `source`, `postId`, `postPushDeliveryId`, `sessionId`, `reminderKind`, `settlementId`, `afterpartyId`, `settlementKind`는 보존하고 해당되는 ID만 문자열 data로 보낸다. 신규 일반 알림의 source는 GENERAL이다. HOME/NOTIFICATION_LIST는 추가 목적지 ID가 필요 없다. 세션 리마인드에는 sessionId, POST_DETAIL에는 postId, SETTLEMENT에는 settlementId와 afterpartyId가 포함된다. 팀 사진 승인 푸시는 `source=GENERAL`, `navigationTarget=HOME`, `notificationId`를 보내며, 해당 세션 ID는 앱 알림 목록 응답에 포함된다. AFTERPARTY_DETAIL은 후속 기능을 위한 enum이며 이번에 초대 이벤트는 생성하지 않는다.
 
 기존 NULL 스냅샷 작업은 기존 제목·본문·data 및 목록 목적지를 유지한다. 기존 일반·공지 목록의 navigationTarget은 null, 기존 세션은 SESSION_SCHEDULE, 정산은 SETTLEMENT다. 기존 예약은 단순 배포·반복 worker 실행·NULL 차이만으로 새 payload로 변환하지 않는다. 실제 일정이 달라져 기존 정책상 재계획되는 미확정 작업만 새 스냅샷을 저장한다. 수신자 확정·완료 작업을 되살리거나 과거 이벤트를 재발송하지 않는다. 공지 수정은 발행 당시 푸시 문구를 바꾸지 않으며 삭제는 기존대로 남은 발송만 취소한다.
 
@@ -1758,7 +1764,7 @@ V50은 nullable 전용 컬럼만 추가하며 기존 행을 backfill하지 않�
 
 ### 새 알림 유형을 위한 구버전 worker 호환 게이트
 
-worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFORE_REGULAR/BEFORE_ATTENDANCE_END/AFTER_REGULAR_START), SETTLEMENT(CREATED/REMINDER)와 지원 역할·직군·목적지만 처리한다. 미지원 source·kind·navigationTarget은 일반 알림으로 확대 해석하거나 실패·취소·완료로 만들지 않고 다음 버전에 남겨 둔다. 수신자 확정·claim·기기 없음 정리·결과 저장·최종 집계·세션 예약 취소·정산 갱신에도 같은 지원 경계를 적용한다. 사용자 목록은 미지원 행만 숨기고 지원 기록은 정상 조회한다. 이는 탈퇴 개인정보 비식별화·세션/기기 폐기 같은 정당한 보안 정리를 막는 정책이 아니다.
+worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFORE_REGULAR/BEFORE_ATTENDANCE_END/AFTER_REGULAR_START), SETTLEMENT(CREATED/REMINDER), TEAM_PHOTO_APPROVAL과 지원 역할·직군·목적지만 처리한다. 미지원 source·kind·navigationTarget은 일반 알림으로 확대 해석하거나 실패·취소·완료로 만들지 않고 다음 버전에 남겨 둔다. 수신자 확정·claim·기기 없음 정리·결과 저장·최종 집계·세션 예약 취소·정산 갱신에도 같은 지원 경계를 적용한다. 사용자 목록은 미지원 행만 숨기고 지원 기록은 정상 조회한다. 이는 탈퇴 개인정보 비식별화·세션/기기 폐기 같은 정당한 보안 정리를 막는 정책이 아니다.
 
 후속 새 source/kind 이벤트를 활성화하기 전에 **dev·prod 각 환경에 이 공통 호환 기반을 먼저 배포한 사실을 확인**해야 한다. dev 적용 확인만으로 prod에서 두 단계 변경을 한 번에 활성화하지 않는다. 이번 V50은 production 허용 source/kind를 확장하지 않는다. 미래 스키마를 가정하는 CHECK 확장은 격리 Testcontainers fixture에서만 수행한다.
 
