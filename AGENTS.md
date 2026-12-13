@@ -9,10 +9,16 @@
 | 작업 | 참고 문서 |
 | --- | --- |
 | 이슈 접수, 기획 확인, Codex 위임, PR 및 작업 상태 | [Linear와 GitHub 작업 흐름](docs/engineering/linear-workflow.md) |
-| HTTP API 변경, 운영 승격, 버전·패치노트 | [API 및 릴리스 정책](docs/engineering/api-release-policy.md), [공개 계약](APIDOC.md) |
-| 도메인 명칭, 출석 등 제품 정책 판단 | [도메인 용어 및 정책 근거](docs/domain/policy-guide.md) |
+| 도메인 용어·식별자 선택 | [도메인 용어](DOMAIN_GLOSSARY.md) |
+| 제품 정책, 권한, 상태 전이 | [도메인 규칙](DOMAIN_RULES.md), [정책 근거와 해석 절차](docs/domain/policy-guide.md) |
+| HTTP API 추가·수정·삭제 | [공개 계약](APIDOC.md) |
+| 모듈·런타임·외부 연동·배포 구성 | [시스템 설계](SYSTEM_DESIGN.md) |
+| DB 스키마·관계·마이그레이션 | [데이터 설계](DATA_DESIGN.md) |
+| 운영 승격, 버전·패치노트 | [API 및 릴리스 정책](docs/engineering/api-release-policy.md) |
 
 구현 전 계약, 권한, DB 또는 배포를 바꾸는 작업은 영향 범위와 확인 방법을 Linear에 남긴다. 완료 전 이 파일의 테스트·안전 규칙과 해당 문서의 완료 조건을 확인한다.
+
+코드·설정·마이그레이션이 바뀌면 위 문서에 미치는 영향을 확인하고 관련 문서를 같은 작업에서 갱신한다. 완료 전에 도메인 코드와 테스트, Controller·HTTP DTO·생성 OpenAPI, Gradle·배포 구성, Flyway 최종 스키마를 해당 문서와 대조한다. 용어는 도메인 용어 문서, 구현된 동작은 도메인 규칙과 그 코드 근거, 공개 계약은 Controller·HTTP DTO·Swagger와 APIDOC, 물리 스키마는 Flyway와 데이터 설계를 기준으로 찾는다. 정책 해석·이슈 진행·릴리스 절차는 위의 기존 가이드를 따른다.
 
 ## 2. 모듈 책임
 
