@@ -1,0 +1,1706 @@
+# 데이터 설계
+
+Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미와 함께 정리한다. [도메인 용어](DOMAIN_GLOSSARY.md), [도메인 규칙](DOMAIN_RULES.md), [공개 API](APIDOC.md), [DB 배포 흐름](SYSTEM_DESIGN.md)을 함께 참고한다.
+
+## 테이블 찾아보기
+
+| 영역 | 찾는 정보 |
+| --- | --- |
+| [계정·인증·가입](#계정인증가입) | User, 회원 심사, Staff 계정, 앱·Staff 세션, OIDC 및 Apple 자격 증명 |
+| [기수·명단·소속·팀](#기수명단소속팀) | 기수 활동 기간, 기수 소속·직군·팀 배정, 사전 명단 |
+| [세션·출결](#세션출결) | 세션, 코드, 출결·점수 이력, 사전 보고, 팀 사진 |
+| [공지](#공지) · [알림](#알림) | 공지와 수신 범위·읽음, 이미지, 사용자 알림·푸시 배달 |
+| [뒤풀이·정산](#뒤풀이정산) | 초대·투표, 정산·납부, 첨부 |
+| [앱 버전](#앱-버전) | 플랫폼별 최소 빌드 |
+| [뷰와 마이그레이션 이력](#뷰와-마이그레이션-이력) | 현재 뷰, 과거 식별자와 제거된 구조 |
+| [개발 전용 FK와 운영 이력](#개발-전용-fk와-운영-이력) | 기본 스키마와 개발의 삭제 규칙 차이 |
+
+## 기준과 주요 관계
+
+- 기준은 [Flyway V1~V57](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
+- 필드 표의 `필수`는 PostgreSQL `NOT NULL`을 뜻함
+- 일반 조회 인덱스와 SQL 기본값은 마이그레이션 참고
+
+| 영역 | 주요 연결 | 관계 요약 |
+| --- | --- | --- |
+| 회원·소속 | `users` → `members`, `memberships` → `generations`·`teams` | 사용자당 심사 행 최대 한 건. 기수 소속이 User·Member와 기수를 연결하며 팀 배정은 선택 |
+| 일정·출결 | `generations` → `sessions` → `attendance_records`·`attendance_report_submissions`·`team_attendance_photos` | 출결과 보고는 기수 소속 단위. 사진은 팀 및 선택된 소속에 연결 |
+| 공지 | `posts` → 대상 집합·수신자·읽음·이미지·푸시 작업 | 열람 조건, 사용자 기록, 기기 발송을 별도 저장 |
+| 알림 | `notification_recipients` → 알림 작업 또는 `posts` | 운영진·세션·정산 등 작업 또는 공지에서 수신 기록 생성. 기기별 배달 별도 저장 |
+| 뒤풀이·정산 | `afterparties` → `afterparty_recipients`·`afterparty_settlements` → `afterparty_settlement_recipients` | 정산 대상의 뒤풀이 초대 참조는 선택. 납부·편집 이력과 첨부는 별도 저장 |
+
+| 주요 CHECK | 제약 기준 |
+| --- | --- |
+| 회원 심사 | 심사 상태에 맞는 역할·처리자·반려 사유 조합 |
+| 세션 | 시작 시각 < 종료 시각 |
+| 사전 보고 | 묶음 ID·revision 동시 설정과 순서 일관성 |
+| 정산 | 총액·인당 금액 양수 |
+| 알림 | 출처에 맞는 작업·공지·세션 등 참조 |
+| 앱 최소 빌드 | 0 이상 |
+
+- 상태 enum과 상호 조건은 도메인 코드와 적용 SQL의 CHECK를 함께 확인
+
+## 계정·인증·가입
+
+### `users`
+
+사용자 계정과 OIDC 연결 및 탈퇴 표지.
+
+- `PK (id)`
+- `UNIQUE INDEX (oidc_provider, oidc_subject) WHERE (deleted_at IS NULL)`
+- `UNIQUE INDEX (phone_number) WHERE (deleted_at IS NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `name` | `character varying(100)` | — | 이름 |
+| `phone_number` | `character varying(20)` | — | E.164 전화번호 |
+| `oidc_provider` | `character varying(20)` | 예 | OIDC 제공자 |
+| `oidc_subject` | `character varying(255)` | — | 제공자가 발급한 사용자 식별자 |
+| `oidc_email` | `character varying(320)` | — | OIDC 이메일 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+
+### `members`
+
+전역 가입 심사와 승인 역할.
+
+- `PK (id)`
+- `UNIQUE (user_id)`
+- `FK (reviewed_by_staff_id) → staff(id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `review_status` | `character varying(20)` | 예 | 회원 심사 상태 |
+| `role` | `character varying(20)` | — | 승인 또는 현재 도메인 역할 |
+| `reviewed_by_staff_id` | `bigint` | — | 검토자의 어드민 Staff 식별자 |
+| `reviewed_at` | `timestamp with time zone` | — | 관리자 심사 시각 |
+| `rejection_reason` | `text` | — | 심사 반려 사유 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `review_source` | `character varying(20)` | — | 심사 경로 |
+
+### `member_review_histories`
+
+전역 가입 심사 감사 기록.
+
+- `PK (id)`
+- `FK (generation_id) → generations(id)`
+- `FK (member_id) → members(id)`
+- `FK (reviewed_by_staff_id) → staff(id)`
+- `FK (roster_entry_id, generation_id) → generation_roster_entries(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `member_id` | `bigint` | 예 | 전역 회원 식별자 |
+| `event_type` | `character varying(40)` | 예 | 작업 종류 |
+| `reviewed_by_staff_id` | `bigint` | — | 검토자의 어드민 Staff 식별자 |
+| `role` | `character varying(20)` | — | 승인 또는 현재 도메인 역할 |
+| `position` | `character varying(20)` | — | 현재 직군 또는 선택 직군 조건 |
+| `generation_id` | `bigint` | — | 기수 식별자 |
+| `roster_entry_id` | `bigint` | — | 사전 명단 행 식별자 |
+| `rejection_reason` | `text` | — | 심사 반려 사유 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `roster_role_snapshot` | `character varying(20)` | — | 심사 당시 명단의 역할 |
+| `selected_membership_status` | `character varying(20)` | — | 심사에서 선택한 소속 상태 |
+| `review_source` | `character varying(20)` | — | 심사 경로 |
+
+### `staff`
+
+독립 백오피스 계정.
+
+- `PK (id)`
+- `UNIQUE (login_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `login_id` | `character varying(100)` | 예 | 백오피스 로그인 ID |
+| `password_hash` | `character varying(60)` | 예 | 비밀번호 검증 해시 |
+| `display_name` | `character varying(20)` | 예 | 표시 이름 |
+
+### `staff_sessions`
+
+백오피스 인증 세션.
+
+- `PK (session_id)`
+- `UNIQUE (access_token_hash)`
+- `FK (staff_id) → staff(id) ON DELETE CASCADE`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `session_id` | `uuid` | 예 | 백오피스 인증 세션 식별자 |
+| `staff_id` | `bigint` | 예 | 어드민 Staff 식별자 |
+| `access_token_hash` | `character varying(64)` | 예 | 액세스 토큰 해시 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `auth_sessions`
+
+앱 사용자 로그인 세션.
+
+- `UNIQUE (access_token_hash)`
+- `PK (session_id)`
+- `UNIQUE (refresh_token_hash)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `session_id` | `uuid` | 예 | 앱 로그인 세션 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `access_token_hash` | `character varying(64)` | 예 | 액세스 토큰 해시 |
+| `refresh_token_hash` | `character varying(64)` | 예 | 갱신 토큰 해시 |
+| `access_expires_at` | `timestamp with time zone` | 예 | 액세스 토큰 만료 시각 |
+| `refresh_expires_at` | `timestamp with time zone` | 예 | 갱신 토큰 만료 시각 |
+| `revoked_at` | `timestamp with time zone` | — | 폐기 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `registration_tokens`
+
+가입에 사용하는 단기 토큰.
+
+- `PK (token_hash)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `token_hash` | `character varying(64)` | 예 | 가입 토큰 해시 |
+| `oidc_provider` | `character varying(20)` | 예 | OIDC 제공자 |
+| `oidc_subject` | `character varying(255)` | 예 | 제공자가 발급한 사용자 식별자 |
+| `oidc_email` | `character varying(320)` | — | OIDC 이메일 |
+| `expires_at` | `timestamp with time zone` | 예 | 만료 시각 |
+| `consumed_at` | `timestamp with time zone` | — | 소비 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `apple_attempt_id` | `uuid` | — | Apple 인증 시도 식별자 |
+| `verified_token_issued_at` | `timestamp with time zone` | — | 검증한 Apple 토큰 발급 시각 |
+
+### `oidc_authorization_attempts`
+
+브라우저 OIDC 시작 상태와 검증값.
+
+- `PK (state_hash)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `state_hash` | `character varying(64)` | 예 | OIDC state 해시 |
+| `oidc_provider` | `character varying(20)` | 예 | OIDC 제공자 |
+| `client_type` | `character varying(20)` | 예 | OIDC 클라이언트 유형 |
+| `expected_nonce` | `character varying(255)` | 예 | OIDC nonce 검증값 |
+| `pkce_verifier` | `character varying(255)` | — | PKCE 검증값 |
+| `expires_at` | `timestamp with time zone` | 예 | 만료 시각 |
+| `consumed_at` | `timestamp with time zone` | — | 소비 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `oidc_mobile_handoffs`
+
+네이티브 세션으로 넘기는 일회용 인증 정보.
+
+- `PK (code_hash)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `code_hash` | `character varying(64)` | 예 | OIDC code 해시 |
+| `oidc_provider` | `character varying(20)` | 예 | OIDC 제공자 |
+| `oidc_subject` | `character varying(255)` | 예 | 제공자가 발급한 사용자 식별자 |
+| `oidc_email` | `character varying(320)` | — | OIDC 이메일 |
+| `expires_at` | `timestamp with time zone` | 예 | 만료 시각 |
+| `consumed_at` | `timestamp with time zone` | — | 소비 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `apple_attempt_id` | `uuid` | — | Apple 인증 시도 식별자 |
+| `verified_token_issued_at` | `timestamp with time zone` | — | 검증한 Apple 토큰 발급 시각 |
+
+### `oidc_credential_consumptions`
+
+OIDC 자격 재사용 방지를 위한 소비 기록.
+
+- `PK (credential_fingerprint)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `credential_fingerprint` | `character varying(64)` | 예 | 중복 사용 검사용 자격 지문 |
+| `oidc_provider` | `character varying(20)` | 예 | OIDC 제공자 |
+| `expires_at` | `timestamp with time zone` | 예 | 만료 시각 |
+| `consumed_at` | `timestamp with time zone` | 예 | 소비 시각 |
+
+### `apple_identity_states`
+
+Apple 계정 연결 세대·상태 및 마지막 이벤트.
+
+- `PK (primary_app_id, oidc_subject)`
+- `FK (user_id) → users(id) ON DELETE SET NULL`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `primary_app_id` | `character varying(255)` | 예 | Apple 기본 앱 그룹 식별자 |
+| `oidc_subject` | `character varying(255)` | 예 | 제공자가 발급한 사용자 식별자 |
+| `user_id` | `bigint` | — | 사용자 식별자 |
+| `generation_started_at` | `timestamp with time zone` | — | Apple 연결 세대 시작 시각 |
+| `unbound_at` | `timestamp with time zone` | — | 해제 시각 |
+| `status` | `character varying(24)` | 예 | 현재 상태 |
+| `last_event_at` | `timestamp with time zone` | — | Apple 마지막 이벤트 시각 |
+| `last_auth_at` | `timestamp with time zone` | — | Apple 마지막 인증 시각 |
+| `last_revoke_completed_at` | `timestamp with time zone` | — | Apple 폐기 완료 시각 |
+| `reactivation_not_before` | `timestamp with time zone` | — | Apple 재활성화 가능 하한 시각 |
+| `email_forwarding_enabled` | `boolean` | — | Apple 이메일 전달 여부 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `apple_notification_receipts`
+
+Apple 서버 통지의 수신·중복 판별 기록.
+
+- `PK (jti)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `jti` | `character varying(255)` | 예 | Apple 통지 JWT의 고유 ID |
+| `primary_app_id` | `character varying(255)` | 예 | Apple 기본 앱 그룹 식별자 |
+| `oidc_subject` | `character varying(255)` | — | 제공자가 발급한 사용자 식별자 |
+| `event_type` | `character varying(64)` | 예 | 작업 종류 |
+| `event_time` | `timestamp with time zone` | 예 | 발생 시각 |
+| `outcome` | `character varying(32)` | 예 | 처리 결과 |
+| `processed_at` | `timestamp with time zone` | 예 | 처리 시각 |
+
+### `apple_credentials`
+
+Apple 자격의 상태·암호화된 갱신 토큰.
+
+- `PK (attempt_id)`
+- `FK (user_id) → users(id) ON DELETE SET NULL`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `attempt_id` | `uuid` | 예 | Apple 인증 시도 식별자 |
+| `primary_app_id` | `character varying(255)` | 예 | Apple 기본 앱 그룹 식별자 |
+| `oidc_subject` | `character varying(255)` | 예 | 제공자가 발급한 사용자 식별자 |
+| `client_id` | `character varying(255)` | 예 | OIDC 클라이언트 식별자 |
+| `user_id` | `bigint` | — | 사용자 식별자 |
+| `verified_auth_at` | `timestamp with time zone` | 예 | 검증된 Apple 인증 시각 |
+| `encrypted_refresh_token` | `bytea` | 예 | 암호화된 Apple 갱신 토큰 |
+| `expires_at` | `timestamp with time zone` | — | 만료 시각 |
+| `state` | `character varying(20)` | 예 | 현재 상태 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `apple_revoke_outbox`
+
+Apple 자격 폐기 예약·재시도 작업.
+
+- `UNIQUE (credential_id)`
+- `PK (id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `uuid` | 예 | 행 식별자 |
+| `credential_id` | `uuid` | 예 | Apple 자격 식별자 |
+| `primary_app_id` | `character varying(255)` | 예 | Apple 기본 앱 그룹 식별자 |
+| `client_id` | `character varying(255)` | 예 | OIDC 클라이언트 식별자 |
+| `oidc_subject` | `character varying(255)` | — | 제공자가 발급한 사용자 식별자 |
+| `encrypted_refresh_token` | `bytea` | — | 암호화된 Apple 갱신 토큰 |
+| `state` | `character varying(20)` | 예 | 현재 상태 |
+| `attempts` | `integer` | 예 | 작업 시도 횟수 |
+| `next_attempt_at` | `timestamp with time zone` | 예 | 다음 처리 시도 시각 |
+| `lease_owner` | `character varying(128)` | — | 작업 선점 주체 |
+| `lease_until` | `timestamp with time zone` | — | 작업 선점 만료 시각 |
+| `last_error_code` | `character varying(64)` | — | 최근 오류 분류 코드 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `completed_at` | `timestamp with time zone` | — | 최종 완료 시각 |
+
+### `user_admin_name_changes`
+
+Staff 사용자명 정정 내역.
+
+- `PK (id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `before_name` | `character varying(100)` | — | 이름 변경 전 값 |
+| `after_name` | `character varying(100)` | — | 이름 변경 후 값 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+| `anonymized_at` | `timestamp with time zone` | — | 개인정보 비식별화 시각 |
+
+## 기수·명단·소속·팀
+
+### `generations`
+
+기수와 활동 기간.
+
+- `PK (id)`
+- `UNIQUE (number)`
+- `ex_generations_activity_period_overlap`는 시작일·종료일을 포함한 활동 기간의 중첩을 금지한다.
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `number` | `integer` | 예 | 기수 번호 |
+| `name` | `character varying(50)` | 예 | 이름 |
+| `activity_started_at` | `date` | 예 | 기수 활동 시작일 |
+| `activity_ended_at` | `date` | 예 | 기수 활동 종료일 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `memberships`
+
+사용자의 기수 소속 및 현재 직군·팀.
+
+- `PK (id)`
+- `UNIQUE (id, user_id)`
+- `UNIQUE (id, generation_id)`
+- `UNIQUE (id, user_id, generation_id)`
+- `UNIQUE (user_id, generation_id)`
+- `FK (generation_id) → generations(id)`
+- `FK (member_id) → members(id)`
+- `FK (team_id, generation_id) → teams(id, generation_id)`
+- `FK (user_id) → users(id)`
+- `UNIQUE INDEX (member_id, generation_id) WHERE (member_id IS NOT NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `joined_as` | `character varying(20)` | 예 | 최초 참여 역할 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `joined_at` | `timestamp with time zone` | 예 | 가입 시각 |
+| `status_changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+| `withdrawn_at` | `timestamp with time zone` | — | 탈퇴 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `member_id` | `bigint` | — | 전역 회원 식별자 |
+| `position` | `character varying(20)` | — | 현재 직군 또는 선택 직군 조건 |
+| `team_id` | `bigint` | — | 팀 식별자 |
+| `admin_revision` | `bigint` | 예 | 관리자 편집 충돌 검사용 revision |
+
+### `membership_status_histories`
+
+기수 소속 상태 변경 이력.
+
+- `PK (id)`
+- `FK (membership_id) → memberships(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `previous_status` | `character varying(20)` | 예 | 이전 상태 |
+| `changed_status` | `character varying(20)` | 예 | 변경 후 상태 |
+| `reason` | `character varying(500)` | — | 상태 변경 사유 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `membership_admin_changes`
+
+Staff 소속 필드 정정 감사 기록.
+
+- `PK (id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (membership_id) → memberships(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `field_name` | `character varying(20)` | 예 | 변경한 필드 |
+| `before_value` | `character varying(30)` | — | 변경 이전 값 |
+| `after_value` | `character varying(30)` | — | 변경 이후 값 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `membership_applications`
+
+기존 기수별 가입 신청 구조.
+
+- `PK (id)`
+- `UNIQUE (approved_membership_id)`
+- `FK (approved_membership_id, user_id, generation_id) → memberships(id, user_id, generation_id)`
+- `FK (generation_id) → generations(id)`
+- `FK (reviewed_by_staff_id) → staff(id)`
+- `FK (roster_entry_id, generation_id) → generation_roster_entries(id, generation_id)`
+- `FK (user_id) → users(id)`
+- `UNIQUE INDEX (roster_entry_id, generation_id) WHERE ((roster_entry_id IS NOT NULL) AND ((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying])::text[])))`
+- `UNIQUE INDEX (user_id, generation_id) WHERE ((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying])::text[]))`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `roster_entry_id` | `bigint` | — | 사전 명단 행 식별자 |
+| `applied_name` | `character varying(100)` | — | 지원서에 입력한 이름 |
+| `applied_phone_number` | `character varying(20)` | — | 지원서에 입력한 전화번호 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `submitted_at` | `timestamp with time zone` | 예 | 제출 시각 |
+| `reviewed_by_staff_id` | `bigint` | — | 검토자의 어드민 Staff 식별자 |
+| `reviewed_at` | `timestamp with time zone` | — | 관리자 심사 시각 |
+| `rejection_reason` | `text` | — | 심사 반려 사유 |
+| `approved_membership_id` | `bigint` | — | 승인된의 기수 소속 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `generation_roster_entries`
+
+사전 명단 행과 매칭 상태.
+
+- `PK (id)`
+- `UNIQUE (generation_id, phone_number)`
+- `UNIQUE (id, generation_id)`
+- `FK (generation_id) → generations(id)`
+- `FK (registered_by_staff_id) → staff(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `name` | `character varying(100)` | — | 이름 |
+| `phone_number` | `character varying(20)` | — | E.164 전화번호 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `registered_by_staff_id` | `bigint` | 예 | 등록자의 어드민 Staff 식별자 |
+| `matched_at` | `timestamp with time zone` | — | 명단 매칭 시각 |
+| `cancelled_at` | `timestamp with time zone` | — | 명단 또는 예약 취소 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `position` | `character varying(20)` | — | 현재 직군 또는 선택 직군 조건 |
+| `roster_role` | `character varying(20)` | — | 명단 등록 역할 |
+
+### `generation_roster_registrations`
+
+명단 일괄 등록 작업.
+
+- `PK (id)`
+- `FK (generation_id) → generations(id)`
+- `FK (registered_by_staff_id) → staff(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `registered_by_staff_id` | `bigint` | 예 | 등록자의 어드민 Staff 식별자 |
+| `registered_at` | `timestamp with time zone` | 예 | 등록 시각 |
+| `row_count` | `integer` | 예 | 배치 입력 행 수 |
+
+### `generation_roster_registration_rows`
+
+일괄 등록의 변경 행별 감사 기록.
+
+- `PK (id)`
+- `UNIQUE (registration_id, client_row_id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (registration_id) → generation_roster_registrations(id)`
+- `FK (roster_entry_id) → generation_roster_entries(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `registration_id` | `bigint` | 예 | 명단 일괄 등록 작업 식별자 |
+| `roster_entry_id` | `bigint` | 예 | 사전 명단 행 식별자 |
+| `client_row_id` | `character varying(100)` | 예 | 클라이언트 제공 행 식별자 |
+| `action` | `character varying(10)` | 예 | 작업 종류 |
+| `before_name` | `character varying(100)` | — | 이름 변경 전 값 |
+| `before_phone_number` | `character varying(20)` | — | 변경 전 전화번호 |
+| `before_position` | `character varying(20)` | — | 변경 전 직군 |
+| `before_role` | `character varying(20)` | — | 변경 전 역할 |
+| `after_name` | `character varying(100)` | — | 이름 변경 후 값 |
+| `after_phone_number` | `character varying(20)` | — | 변경 후 전화번호 |
+| `after_position` | `character varying(20)` | — | 변경 후 직군 |
+| `after_role` | `character varying(20)` | — | 변경 후 역할 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `teams`
+
+기수 내 활동 팀.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id)`
+- `FK (generation_id) → generations(id)`
+- `UNIQUE INDEX (generation_id, name) WHERE (deleted_at IS NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `name` | `text` | 예 | 이름 |
+| `service_name` | `text` | — | 팀 서비스명 |
+| `version` | `bigint` | 예 | 편집 또는 발급 순번 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+## 세션·출결
+
+### `sessions`
+
+세션 일정과 장소 및 출석 마감.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id)`
+- `FK (generation_id) → generations(id)`
+- `UNIQUE INDEX (generation_id, (((starts_at AT TIME ZONE 'Asia/Seoul'::text))::date)) WHERE ((deleted_at IS NULL) AND (EXTRACT(isodow FROM (starts_at AT TIME ZONE 'Asia/Seoul'::text)) = (6)::numeric))`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `name` | `character varying(100)` | 예 | 이름 |
+| `session_type` | `character varying(20)` | 예 | 세션 유형 |
+| `starts_at` | `timestamp with time zone` | 예 | 시작 시각 |
+| `ends_at` | `timestamp with time zone` | 예 | 종료 시각 |
+| `location_name` | `character varying(200)` | — | 장소명 |
+| `location_url` | `character varying(2048)` | — | 장소 URL |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+| `attendance_closed_at` | `timestamp with time zone` | — | 출석 마감 시각 |
+| `location_road_address` | `character varying(255)` | — | 도로명 주소 |
+| `location_latitude` | `numeric(10,7)` | — | 위도 |
+| `location_longitude` | `numeric(11,7)` | — | 경도 |
+| `location_detail_address` | `character varying(255)` | — | 상세 주소 |
+
+### `session_attendance_code_states`
+
+정규 출석 코드의 최신 발급 상태.
+
+- `PK (session_id)`
+- `FK (last_issued_by_staff_id) → staff(id)`
+- `FK (session_id, generation_id) → sessions(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `current_code` | `smallint` | 예 | 현재 출석 코드 |
+| `revision` | `bigint` | 예 | 편집 또는 발급 순번 |
+| `first_issued_at` | `timestamp with time zone` | 예 | 최초 코드 발급 시각 |
+| `last_issued_at` | `timestamp with time zone` | 예 | 최종 발급 시각 |
+| `last_issued_by_staff_id` | `bigint` | 예 | 최종 발급자의 어드민 Staff 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `attendance_records`
+
+세션·소속별 출결 판정과 확정 점수.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id, session_id, membership_id)`
+- `UNIQUE (id, generation_id)`
+- `UNIQUE (session_id, membership_id)`
+- `FK (badge_verified_by_staff_id) → staff(id)`
+- `FK (excused_by_staff_id) → staff(id)`
+- `FK (membership_id, generation_id) → memberships(id, generation_id)`
+- `FK (staff_override_by_staff_id) → staff(id)`
+- `FK (session_id, generation_id) → sessions(id, generation_id)`
+- `UNIQUE INDEX (membership_id, generation_id) WHERE ((presence_status)::text = 'EXCUSED_ABSENCE'::text)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `presence_status` | `character varying(30)` | 예 | 출결 상세 상태 |
+| `checked_in_at` | `timestamp with time zone` | — | 출석 인증 시각 |
+| `verification_method` | `character varying(20)` | — | 출석 인증 방식 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `excused_absence_reason` | `text` | — | 공결 사유 |
+| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `staff_override_status` | `character varying(30)` | — | Staff 수동 지정 출결 상태 |
+| `staff_override_reason` | `character varying(500)` | — | Staff 수동 지정 사유 |
+| `staff_override_by_staff_id` | `bigint` | — | 수동 정정자의 어드민 Staff 식별자 |
+| `staff_override_at` | `timestamp with time zone` | — | Staff 수동 지정 시각 |
+| `badge_verified_by_staff_id` | `bigint` | — | 명찰 확인자의 어드민 Staff 식별자 |
+| `badge_verified_at` | `timestamp with time zone` | — | 명찰 확인 시각 |
+| `score_delta` | `integer` | — | 출결 적용 점수 |
+| `score_calculated_at` | `timestamp with time zone` | — | 출결 점수 확정 시각 |
+| `close_generated_at` | `timestamp with time zone` | — | 마감으로 출결 행을 생성한 시각 |
+| `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
+| `staff_override_policy_version` | `smallint` | 예 | Staff 수동 출결 점수 정책 버전 |
+| `staff_selected_statuses` | `character varying(80)` | — | Staff가 선택한 상세 상태 집합 |
+| `staff_auto_presence_status` | `character varying(30)` | — | Staff 개입 직전 자동 계산 출결 상태 |
+| `normal_present_from_team_photo` | `boolean` | 예 | 팀 사진으로 정상 출석 판정 여부 |
+| `retroactively_registered` | `boolean` | 예 | 마감 후 소급 등록 여부 |
+
+### `attendance_incidents`
+
+출결 기록에 속하는 지각·조퇴 등 개별 사건.
+
+- `PK (id)`
+- `UNIQUE (attendance_record_id, incident_type)`
+- `FK (attendance_record_id) → attendance_records(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_record_id` | `bigint` | 예 | 출결 기록 식별자 |
+| `incident_type` | `character varying(20)` | 예 | 출결 사건 종류 |
+| `occurred_at` | `timestamp with time zone` | 예 | 발생 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `attendance_record_histories`
+
+정정 전후 출결 기록 감사 이력.
+
+- `PK (id)`
+- `UNIQUE (id, attendance_record_id, generation_id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (excused_by_staff_id) → staff(id)`
+- `FK (attendance_record_id, generation_id) → attendance_records(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_record_id` | `bigint` | 예 | 출결 기록 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `presence_status` | `character varying(30)` | 예 | 출결 상세 상태 |
+| `checked_in_at` | `timestamp with time zone` | — | 출석 인증 시각 |
+| `verification_method` | `character varying(20)` | — | 출석 인증 방식 |
+| `change_reason` | `character varying(500)` | 예 | 상태 변경 사유 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+| `excused_absence_reason` | `text` | — | 공결 사유 |
+| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
+| `score_delta` | `integer` | — | 출결 적용 점수 |
+| `staff_override_policy_version` | `smallint` | 예 | Staff 수동 출결 점수 정책 버전 |
+| `staff_override_status` | `character varying(30)` | — | Staff 수동 지정 출결 상태 |
+| `previous_staff_selected_statuses` | `character varying(80)` | — | 정정 전 Staff 선택 상태 집합 |
+| `next_staff_selected_statuses` | `character varying(80)` | — | 정정 후 Staff 선택 상태 집합 |
+| `next_score_delta` | `integer` | — | 정정 후 점수 |
+
+### `attendance_record_history_incidents`
+
+출결 이력의 개별 사건.
+
+- `PK (id)`
+- `UNIQUE (attendance_record_history_id, incident_type)`
+- `FK (attendance_record_history_id) → attendance_record_histories(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_record_history_id` | `bigint` | 예 | 출결 변경 이력 식별자 |
+| `incident_type` | `character varying(20)` | 예 | 출결 사건 종류 |
+| `occurred_at` | `timestamp with time zone` | 예 | 발생 시각 |
+
+### `attendance_report_submissions`
+
+활성·과거 묶음을 포함하는 append-only 사전 보고 행.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id, session_id, membership_id)`
+- `FK (generation_id) → generations(id)`
+- `FK (membership_id) → memberships(id)`
+- `FK (session_id) → sessions(id)`
+- `UNIQUE INDEX (bundle_revision_id, report_type) WHERE (bundle_revision_id IS NOT NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `report_type` | `character varying(30)` | 예 | 보고 유형 |
+| `reason` | `character varying(30)` | — | 상태 변경 사유 |
+| `submitted_at` | `timestamp with time zone` | 예 | 제출 시각 |
+| `bundle_id` | `bigint` | — | 보고 묶음 식별자 |
+| `bundle_revision_id` | `bigint` | — | 보고의 전체 교체 버전 식별자 |
+
+### `attendance_reports`
+
+구형 주 단위 출결 보고와 세션 배정.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id)`
+- `FK (membership_id, generation_id) → memberships(id, generation_id)`
+- `FK (resolved_by_staff_id) → staff(id)`
+- `FK (target_session_id, generation_id) → sessions(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `reporting_week_start` | `date` | 예 | 시작 전 보고 주차 기준일 |
+| `resolution_status` | `character varying(30)` | 예 | 구형 보고 처리 상태 |
+| `target_session_id` | `bigint` | — | 대상의 세션 식별자 |
+| `submitted_at` | `timestamp with time zone` | 예 | 제출 시각 |
+| `resolved_by_staff_id` | `bigint` | — | 보고 처리자의 어드민 Staff 식별자 |
+| `resolved_at` | `timestamp with time zone` | — | 구형 보고 처리 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `attendance_report_items`
+
+구형 출결 보고 항목.
+
+- `PK (id)`
+- `UNIQUE (attendance_report_id, report_type)`
+- `FK (attendance_report_id) → attendance_reports(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_report_id` | `bigint` | 예 | 구형 출결 보고 식별자 |
+| `report_type` | `character varying(20)` | 예 | 보고 유형 |
+| `reason` | `text` | 예 | 상태 변경 사유 |
+
+### `attendance_report_histories`
+
+구형 출결 보고 변경 이력.
+
+- `PK (id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (attendance_report_id, generation_id) → attendance_reports(id, generation_id)`
+- `FK (resolved_by_staff_id) → staff(id)`
+- `FK (target_session_id, generation_id) → sessions(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_report_id` | `bigint` | 예 | 구형 출결 보고 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `resolution_status` | `character varying(30)` | 예 | 구형 보고 처리 상태 |
+| `target_session_id` | `bigint` | — | 대상의 세션 식별자 |
+| `resolved_by_staff_id` | `bigint` | — | 보고 처리자의 어드민 Staff 식별자 |
+| `resolved_at` | `timestamp with time zone` | — | 구형 보고 처리 시각 |
+| `change_reason` | `character varying(500)` | 예 | 상태 변경 사유 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `attendance_report_history_items`
+
+구형 변경 이력의 유형·사유.
+
+- `PK (id)`
+- `UNIQUE (attendance_report_history_id, report_type)`
+- `FK (attendance_report_history_id) → attendance_report_histories(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `attendance_report_history_id` | `bigint` | 예 | 구형 보고 이력 식별자 |
+| `report_type` | `character varying(20)` | 예 | 보고 유형 |
+| `reason` | `text` | 예 | 상태 변경 사유 |
+
+### `attendance_event_log`
+
+출결 상세 타임라인의 이벤트.
+
+- `PK (id)`
+- `FK (actor_staff_id) → staff(id)`
+- `FK (attendance_history_id, attendance_record_id, generation_id) → attendance_record_histories(id, attendance_record_id, generation_id) ON DELETE RESTRICT`
+- `FK (membership_id, generation_id) → memberships(id, generation_id) ON DELETE RESTRICT`
+- `FK (photo_id, generation_id, session_id) → team_attendance_photos(id, generation_id, session_id) ON DELETE RESTRICT`
+- `FK (photo_id, membership_id) → team_attendance_photo_members(photo_id, membership_id) ON DELETE RESTRICT`
+- `FK (attendance_record_id, generation_id, session_id, membership_id) → attendance_records(id, generation_id, session_id, membership_id) ON DELETE RESTRICT`
+- `FK (report_submission_id, generation_id, session_id, membership_id) → attendance_report_submissions(id, generation_id, session_id, membership_id) ON DELETE RESTRICT`
+- `FK (session_id, generation_id) → sessions(id, generation_id) ON DELETE RESTRICT`
+- `UNIQUE INDEX (attendance_record_id, checked_in_at) WHERE ((event_type)::text = ANY ((ARRAY['APP_CHECK_IN'::character varying, 'CODE_CHECK_IN'::character varying])::text[]))`
+- `UNIQUE INDEX (attendance_history_id) WHERE (attendance_history_id IS NOT NULL)`
+- `UNIQUE INDEX (photo_id, membership_id, photo_decision) WHERE (photo_id IS NOT NULL)`
+- `UNIQUE INDEX (report_submission_id) WHERE (report_submission_id IS NOT NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `event_type` | `character varying(30)` | 예 | 작업 종류 |
+| `occurred_at` | `timestamp with time zone` | 예 | 발생 시각 |
+| `legacy` | `boolean` | 예 | 이전 구조에서 이전된 이벤트 여부 |
+| `report_submission_id` | `bigint` | — | 사전 보고 제출 식별자 |
+| `attendance_record_id` | `bigint` | — | 출결 기록 식별자 |
+| `attendance_history_id` | `bigint` | — | 출결 변경 이력 식별자 |
+| `photo_id` | `bigint` | — | 팀 출석 사진 식별자 |
+| `actor_staff_id` | `bigint` | — | 처리자의 어드민 Staff 식별자 |
+| `previous_status` | `character varying(30)` | — | 이전 상태 |
+| `next_status` | `character varying(30)` | — | 변경 후 상태 |
+| `checked_in_at` | `timestamp with time zone` | — | 출석 인증 시각 |
+| `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
+| `badge_distributed` | `boolean` | — | 명찰 배부 여부 |
+| `photo_decision` | `character varying(20)` | — | 팀 사진 심사 판단 |
+| `photo_selected` | `boolean` | — | 사진 참석자 선택 여부 |
+| `applied` | `boolean` | — | 출결에 반영했는지 여부 |
+| `automatic_photo_decision` | `boolean` | 예 | 자동 사진 승인 여부 |
+
+### `attendance_auto_close_activation`
+
+자동 마감의 적용 시작 시각.
+
+- `PK (singleton)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `singleton` | `boolean` | 예 | 싱글턴 키 |
+| `activated_at` | `timestamp with time zone` | 예 | 활성화 경계 시각 |
+
+### `team_attendance_photo_uploads`
+
+출석 사진 업로드 예약.
+
+- `UNIQUE (image_key)`
+- `PK (id)`
+- `FK (generation_id) → generations(id)`
+- `FK (session_id) → sessions(id)`
+- `FK (team_id) → teams(id)`
+- `FK (uploader_membership_id) → memberships(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `team_id` | `bigint` | 예 | 팀 식별자 |
+| `uploader_membership_id` | `bigint` | 예 | 업로더의 기수 소속 식별자 |
+| `image_key` | `text` | 예 | S3 객체 키 |
+| `content_type` | `character varying(30)` | 예 | 파일 MIME 타입 |
+| `size_bytes` | `bigint` | 예 | 파일 크기 바이트 |
+| `checksum_sha256` | `character varying(64)` | 예 | 파일 SHA-256 |
+| `presigned_at` | `timestamp with time zone` | 예 | 예약 서명 URL 발급 시각 |
+| `expires_at` | `timestamp with time zone` | 예 | 만료 시각 |
+| `submitted_at` | `timestamp with time zone` | — | 제출 시각 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+
+### `team_attendance_photos`
+
+팀 출석 사진과 심사·삭제 상태.
+
+- `UNIQUE (image_key)`
+- `PK (id)`
+- `UNIQUE (upload_id)`
+- `UNIQUE (id, generation_id, session_id)`
+- `FK (decision_by_staff_id) → staff(id)`
+- `FK (generation_id) → generations(id)`
+- `FK (session_id) → sessions(id)`
+- `FK (team_id) → teams(id)`
+- `FK (upload_id) → team_attendance_photo_uploads(id)`
+- `FK (uploader_membership_id) → memberships(id)`
+- `UNIQUE INDEX (session_id, team_id) WHERE ((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying])::text[]))`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `upload_id` | `bigint` | 예 | 업로드 예약 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `session_id` | `bigint` | 예 | 세션 식별자 |
+| `team_id` | `bigint` | 예 | 팀 식별자 |
+| `uploader_membership_id` | `bigint` | 예 | 업로더의 기수 소속 식별자 |
+| `image_key` | `text` | 예 | S3 객체 키 |
+| `object_version_id` | `text` | 예 | S3 객체 버전 |
+| `content_type` | `character varying(30)` | 예 | 파일 MIME 타입 |
+| `size_bytes` | `bigint` | 예 | 파일 크기 바이트 |
+| `checksum_sha256` | `character varying(64)` | 예 | 파일 SHA-256 |
+| `uploaded_at` | `timestamp with time zone` | 예 | 객체 업로드 시각 |
+| `submitted_at` | `timestamp with time zone` | 예 | 제출 시각 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `decision_by_staff_id` | `bigint` | — | 심사자의 어드민 Staff 식별자 |
+| `decision_at` | `timestamp with time zone` | — | 심사 시각 |
+| `decision_reason` | `character varying(500)` | — | 심사 사유 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+| `automatically_approved` | `boolean` | 예 | 자동 사진 승인 여부 |
+
+### `team_attendance_photo_members`
+
+사진에 연결한 팀원과 참석 선택.
+
+- `PK (photo_id, membership_id)`
+- `FK (membership_id) → memberships(id)`
+- `FK (photo_id) → team_attendance_photos(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `photo_id` | `bigint` | 예 | 팀 출석 사진 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `user_name` | `character varying(100)` | — | 사진 명단의 표시 이름 |
+| `selected` | `boolean` | 예 | 사진 참석자 선택 여부 |
+
+## 공지
+
+### `posts`
+
+게시판 공지와 작성·삭제 정보.
+
+- `PK (id)`
+- `UNIQUE (id, generation_id)`
+- `FK (author_staff_id) → staff(id)`
+- `FK (category_code) → post_categories(code)`
+- `FK (deleted_by_staff_id) → staff(id)`
+- `FK (generation_id) → generations(id)`
+- `FK (visibility_audience_set_id, generation_id) → audience_sets(id, owner_generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `author_staff_id` | `bigint` | 예 | 작성자의 어드민 Staff 식별자 |
+| `visibility_audience_set_id` | `bigint` | — | 열람의 대상 집합 식별자 |
+| `category_code` | `character varying(50)` | 예 | 게시 유형 코드 |
+| `title` | `character varying(200)` | 예 | 제목 |
+| `content_markdown` | `text` | 예 | 공지 Markdown 본문 |
+| `published_at` | `timestamp with time zone` | 예 | 발행 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `audience_kind` | `character varying(20)` | 예 | 대상의 선택 방식 |
+| `audience_group` | `character varying(30)` | — | 일반 공지 수신 그룹 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+| `deleted_by_staff_id` | `bigint` | — | 삭제자의 어드민 Staff 식별자 |
+
+### `post_categories`
+
+공지 유형 코드와 표시명.
+
+- `PK (code)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `code` | `character varying(50)` | 예 | 카테고리 코드 |
+| `display_name` | `character varying(100)` | 예 | 표시 이름 |
+| `is_active` | `boolean` | 예 | 활성 여부 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `audience_sets`
+
+공지의 공개·제출 대상 집합.
+
+- `PK (id)`
+- `UNIQUE (id, owner_generation_id)`
+- `FK (created_by_staff_id) → staff(id)`
+- `FK (owner_generation_id) → generations(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `owner_generation_id` | `bigint` | 예 | 소유의 기수 식별자 |
+| `created_by_staff_id` | `bigint` | 예 | 생성자의 어드민 Staff 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `audience_role_targets`
+
+집합의 역할 조건.
+
+- `PK (id)`
+- `UNIQUE (audience_set_id, target_scope, membership_role)`
+- `FK (audience_set_id) → audience_sets(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `audience_set_id` | `bigint` | 예 | 대상 집합 식별자 |
+| `target_scope` | `character varying(20)` | 예 | 역할 조건의 적용 범위 |
+| `membership_role` | `character varying(20)` | 예 | 대상 기수 소속 역할 |
+
+### `audience_user_targets`
+
+집합에 명시한 사용자.
+
+- `PK (id)`
+- `UNIQUE (audience_set_id, user_id)`
+- `FK (audience_set_id) → audience_sets(id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `audience_set_id` | `bigint` | 예 | 대상 집합 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+
+### `assignment_post_details`
+
+과제 마감·제출 정보.
+
+- `PK (post_id)`
+- `FK (submission_audience_set_id, generation_id) → audience_sets(id, owner_generation_id)`
+- `FK (post_id, generation_id) → posts(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `deadline_at` | `timestamp with time zone` | — | 업무 마감 시각 |
+| `submission_url` | `character varying(2048)` | 예 | 과제 제출 URL |
+| `submission_audience_set_id` | `bigint` | — | 제출의 대상 집합 식별자 |
+| `deadline_date` | `date` | 예 | 과제 마감 날짜 |
+| `submission_link_text` | `character varying(200)` | 예 | 과제 제출 링크 표시 문구 |
+
+### `post_audience_positions`
+
+과제 대상의 개별 직군.
+
+- `PK (post_id, "position")`
+- `FK (post_id) → posts(id) ON DELETE CASCADE`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `position` | `character varying(20)` | 예 | 현재 직군 또는 선택 직군 조건 |
+
+### `post_recipients`
+
+고정 대상 공지의 수신자와 발행 시점 표시 스냅샷.
+
+- `PK (post_id, user_id)`
+- `FK (post_id) → posts(id) ON DELETE CASCADE`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `name_at_publish` | `character varying(100)` | — | 발행 당시 수신자 이름 |
+| `generation_number_at_publish` | `integer` | — | 발행 당시 수신자 기수 번호 |
+| `position_at_publish` | `character varying(20)` | — | 발행 당시 수신자 직군 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `post_acknowledgements`
+
+사용자별 공지 읽음.
+
+- `PK (post_id, user_id)`
+- `FK (post_id) → posts(id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `acknowledged_at` | `timestamp with time zone` | 예 | 읽음 기록 시각 |
+
+### `post_creation_requests`
+
+공지 작성 멱등 요청.
+
+- `PK (generation_id, actor_staff_id, idempotency_key)`
+- `FK (actor_staff_id) → staff(id)`
+- `FK (generation_id) → generations(id)`
+- `FK (post_id) → posts(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `actor_staff_id` | `bigint` | 예 | 처리자의 어드민 Staff 식별자 |
+| `idempotency_key` | `character varying(100)` | 예 | 멱등 요청 키 |
+| `request_fingerprint` | `character(64)` | 예 | 동일 요청 여부를 비교할 지문 |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `post_images`
+
+공지에 등록된 이미지의 메타데이터.
+
+- `PK (id)`
+- `UNIQUE (post_id, display_order)`
+- `UNIQUE (storage_key)`
+- `FK (post_id) → posts(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `storage_key` | `character varying(1024)` | 예 | S3 객체 키 |
+| `original_filename` | `character varying(255)` | 예 | 원본 파일명 |
+| `content_type` | `character varying(50)` | 예 | 파일 MIME 타입 |
+| `size_bytes` | `bigint` | 예 | 파일 크기 바이트 |
+| `display_order` | `integer` | 예 | 첨부 표시 순서 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `post_image_uploads`
+
+공지 이미지 업로드 예약·검증 결과.
+
+- `PK (storage_key)`
+- `FK (generation_id) → generations(id)`
+- `FK (owner_staff_id) → staff(id)`
+- `FK (attached_post_id) → posts(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `storage_key` | `character varying(1024)` | 예 | S3 객체 키 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `owner_staff_id` | `bigint` | 예 | 소유의 어드민 Staff 식별자 |
+| `original_filename` | `character varying(255)` | 예 | 원본 파일명 |
+| `expected_content_type` | `character varying(50)` | 예 | 예약 당시 요청 MIME 타입 |
+| `expected_size_bytes` | `bigint` | 예 | 예약 당시 요청 크기 바이트 |
+| `expected_checksum_sha256` | `character varying(44)` | 예 | 예약 당시 요청 SHA-256 |
+| `verified_content_type` | `character varying(50)` | — | 검증된 MIME 타입 |
+| `verified_size_bytes` | `bigint` | — | 검증된 크기 바이트 |
+| `verified_checksum_sha256` | `character varying(44)` | — | 검증된 SHA-256 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `upload_expires_at` | `timestamp with time zone` | 예 | 업로드 예약 만료 시각 |
+| `cleanup_after` | `timestamp with time zone` | — | 정리 대상이 되는 시각 |
+| `cleanup_claimed_at` | `timestamp with time zone` | — | 정리 작업을 선점한 시각 |
+| `cleanup_attempt_count` | `integer` | 예 | 정리 실행 시도 횟수 |
+| `attached_post_id` | `bigint` | — | 연결된의 공지 식별자 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `post_image_deletion_jobs`
+
+공지 이미지 삭제 재처리.
+
+- `PK (storage_key)`
+- `FK (post_id) → posts(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `storage_key` | `character varying(1024)` | 예 | S3 객체 키 |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `upload_expires_at` | `timestamp with time zone` | 예 | 업로드 예약 만료 시각 |
+| `next_check_at` | `timestamp with time zone` | 예 | 다음 확인 시각 |
+| `claimed_at` | `timestamp with time zone` | — | 작업 선점 시각 |
+| `attempt_count` | `integer` | 예 | 작업 시도 횟수 |
+| `last_checked_at` | `timestamp with time zone` | — | 최근 작업 확인 시각 |
+| `last_error_at` | `timestamp with time zone` | — | 최근 오류 시각 |
+
+### `post_push_jobs`
+
+공지 최초 발행의 푸시 작업.
+
+- `PK (id)`
+- `UNIQUE (post_id)`
+- `FK (post_id) → posts(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `post_id` | `bigint` | 예 | 공지 식별자 |
+| `title_at_publish` | `character varying(200)` | 예 | 발행 당시 제목 |
+| `status` | `character varying(30)` | 예 | 현재 상태 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `first_attempt_at` | `timestamp with time zone` | — | 첫 처리 시도 시각 |
+| `finalized_at` | `timestamp with time zone` | — | 최종 판정 시각 |
+| `recipient_count` | `integer` | 예 | 대상자 수 |
+| `device_count` | `integer` | 예 | 대상 기기 수 |
+| `accepted_count` | `integer` | 예 | 전송 수락 수 |
+| `failed_count` | `integer` | 예 | 전송 실패 수 |
+| `failure_reason` | `character varying(80)` | — | 작업 실패 사유 |
+| `push_heading_at_publish` | `character varying(100)` | — | 발행 당시 푸시 제목 |
+| `push_body_at_publish` | `character varying(1000)` | — | 발행 당시 푸시 본문 |
+
+### `post_push_recipients`
+
+공지 푸시 수신자 스냅샷.
+
+- `PK (job_id, user_id)`
+- `FK (job_id) → post_push_jobs(id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `job_id` | `bigint` | 예 | 작업 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+
+### `post_push_deliveries`
+
+공지 푸시 기기별 전송.
+
+- `PK (id)`
+- `UNIQUE (job_id, registration_id)`
+- `FK (job_id) → post_push_jobs(id)`
+- `FK (job_id, user_id) → post_push_recipients(job_id, user_id)`
+- `FK (registration_id) → notification_device_registrations(id) ON DELETE SET NULL`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `job_id` | `bigint` | 예 | 작업 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `registration_id` | `bigint` | — | 발송 대상 기기 등록 식별자 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `attempts` | `integer` | 예 | 작업 시도 횟수 |
+| `next_attempt_at` | `timestamp with time zone` | — | 다음 처리 시도 시각 |
+| `lease_owner` | `uuid` | — | 작업 선점 주체 |
+| `lease_until` | `timestamp with time zone` | — | 작업 선점 만료 시각 |
+| `cancellation_requested_at` | `timestamp with time zone` | — | 전송 취소 요청 시각 |
+| `accepted_at` | `timestamp with time zone` | — | 최종 전송 수락 시각 |
+| `failed_at` | `timestamp with time zone` | — | 최종 실패 시각 |
+| `last_error_code` | `character varying(80)` | — | 최근 오류 분류 코드 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `post_push_delivery_attempts`
+
+공지 푸시의 개별 전송 시도.
+
+- `PK (delivery_id, attempt_number)`
+- `FK (delivery_id) → post_push_deliveries(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `delivery_id` | `bigint` | 예 | 배달 식별자 |
+| `attempt_number` | `integer` | 예 | 개별 시도 번호 |
+| `lease_owner` | `uuid` | 예 | 작업 선점 주체 |
+| `claimed_at` | `timestamp with time zone` | 예 | 작업 선점 시각 |
+| `result_at` | `timestamp with time zone` | — | 개별 시도 결과 기록 시각 |
+| `result` | `character varying(30)` | — | 처리 결과 |
+| `retry_after_seconds` | `bigint` | — | 권고된 재시도 대기 초 |
+
+## 알림
+
+### `notification_jobs`
+
+운영진·세션·정산 알림 작업과 조회·전송 상태.
+
+- `PK (id)`
+- `UNIQUE (staff_id, idempotency_key)`
+- `FK (settlement_recipient_id, settlement_id) → afterparty_settlement_recipients(id, settlement_id)`
+- `FK (session_id) → sessions(id)`
+- `FK (settlement_id) → afterparty_settlements(id)`
+- `FK (staff_id) → staff(id)`
+- `UNIQUE INDEX (session_id, reminder_kind) WHERE ((source)::text = 'SESSION_REMINDER'::text)`
+- `UNIQUE INDEX (idempotency_key) WHERE ((source)::text = 'SETTLEMENT'::text)`
+- `UNIQUE INDEX (idempotency_key) WHERE ((source)::text = 'TEAM_PHOTO_APPROVAL'::text)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `staff_id` | `bigint` | — | 어드민 Staff 식별자 |
+| `idempotency_key` | `character varying(100)` | 예 | 멱등 요청 키 |
+| `request_fingerprint` | `character(64)` | 예 | 동일 요청 여부를 비교할 지문 |
+| `content` | `character varying(480)` | 예 | 본문 |
+| `target_role` | `character varying(30)` | 예 | 대상 기수 소속 역할 |
+| `target_position` | `character varying(20)` | — | 대상 직군 조건 |
+| `status` | `character varying(30)` | 예 | 현재 상태 |
+| `scheduled_at` | `timestamp with time zone` | — | 예약 발송 시각 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `recipients_resolved_at` | `timestamp with time zone` | — | 대상 확정 시각 |
+| `first_attempt_at` | `timestamp with time zone` | — | 첫 처리 시도 시각 |
+| `finalized_at` | `timestamp with time zone` | — | 최종 판정 시각 |
+| `recipient_count` | `integer` | 예 | 대상자 수 |
+| `device_count` | `integer` | 예 | 대상 기기 수 |
+| `accepted_count` | `integer` | 예 | 전송 수락 수 |
+| `failed_count` | `integer` | 예 | 전송 실패 수 |
+| `failure_reason` | `character varying(80)` | — | 작업 실패 사유 |
+| `source` | `character varying(30)` | 예 | 알림 발생 출처 |
+| `session_id` | `bigint` | — | 세션 식별자 |
+| `reminder_kind` | `character varying(40)` | — | 세션 리마인드 종류 |
+| `valid_until` | `timestamp with time zone` | — | 발송 가능한 최종 유효 시각 |
+| `session_starts_at` | `timestamp with time zone` | — | 시작 시각 |
+| `session_ends_at` | `timestamp with time zone` | — | 종료 시각 |
+| `settlement_id` | `bigint` | — | 정산 식별자 |
+| `settlement_recipient_id` | `bigint` | — | 정산 대상 식별자 |
+| `settlement_kind` | `character varying(12)` | — | 정산 알림 유형 |
+| `settlement_activation_generation` | `bigint` | — | 정산 대상 재활성화 차수 |
+| `settlement_reminder_generation` | `bigint` | — | 정산 리마인드 발송 차수 |
+| `settlement_financial_version` | `bigint` | — | 금융 정보 버전 |
+| `title` | `character varying(100)` | — | 제목 |
+| `push_title` | `character varying(200)` | — | 푸시 전용 제목 |
+| `push_body` | `character varying(1000)` | — | 푸시 전용 본문 |
+| `navigation_target` | `character varying(30)` | — | 앱 이동 대상 정보 |
+
+### `notification_recipients`
+
+사용자별 인앱 수신 기록.
+
+- `PK (id)`
+- `UNIQUE (job_id, user_id)`
+- `FK (job_id) → notification_jobs(id)`
+- `FK (post_id) → posts(id)`
+- `FK (user_id) → users(id)`
+- `UNIQUE INDEX (post_id, user_id) WHERE (post_id IS NOT NULL)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `job_id` | `bigint` | — | 작업 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `post_id` | `bigint` | — | 공지 식별자 |
+| `content_at_create` | `character varying(120)` | — | 기록 생성 당시 알림 본문 |
+
+### `notification_device_registrations`
+
+사용자 세션에 연결된 설치·FCM 토큰.
+
+- `UNIQUE (previous_installation_digest)`
+- `UNIQUE (installation_digest)`
+- `PK (id)`
+- `UNIQUE (previous_token_digest)`
+- `UNIQUE (token_digest)`
+- `FK (session_id) → auth_sessions(session_id)`
+- `FK (user_id) → users(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `session_id` | `uuid` | 예 | 연결된 앱 로그인 세션 식별자 |
+| `installation_digest` | `character(64)` | 예 | 기기 설치 식별자의 요약값 |
+| `previous_installation_digest` | `character(64)` | — | 이전 기기 설치 요약값 |
+| `token_digest` | `character(64)` | 예 | FCM 토큰 요약값 |
+| `previous_token_digest` | `character(64)` | — | 이전 FCM 토큰 요약값 |
+| `installation_ciphertext` | `bytea` | 예 | 암호화한 기기 설치 식별자 |
+| `token_ciphertext` | `bytea` | 예 | 암호화한 FCM 토큰 |
+| `registration_version` | `bigint` | 예 | 설치 등록 변경 버전 |
+| `platform` | `character varying(10)` | 예 | 앱 플랫폼 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+
+### `notification_deliveries`
+
+알림 작업의 기기별 전송 상태.
+
+- `PK (id)`
+- `UNIQUE (job_id, registration_id)`
+- `FK (job_id) → notification_jobs(id)`
+- `FK (recipient_id) → notification_recipients(id)`
+- `FK (registration_id) → notification_device_registrations(id) ON DELETE SET NULL`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `job_id` | `bigint` | 예 | 작업 식별자 |
+| `recipient_id` | `bigint` | 예 | 수신 대상 식별자 |
+| `registration_id` | `bigint` | — | 발송 대상 기기 등록 식별자 |
+| `status` | `character varying(20)` | 예 | 현재 상태 |
+| `attempts` | `integer` | 예 | 작업 시도 횟수 |
+| `next_attempt_at` | `timestamp with time zone` | — | 다음 처리 시도 시각 |
+| `lease_owner` | `uuid` | — | 작업 선점 주체 |
+| `lease_until` | `timestamp with time zone` | — | 작업 선점 만료 시각 |
+| `accepted_at` | `timestamp with time zone` | — | 최종 전송 수락 시각 |
+| `failed_at` | `timestamp with time zone` | — | 최종 실패 시각 |
+| `last_error_code` | `character varying(80)` | — | 최근 오류 분류 코드 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `notification_delivery_attempts`
+
+알림 전송의 개별 시도.
+
+- `PK (id)`
+- `UNIQUE (delivery_id, attempt_number)`
+- `FK (delivery_id) → notification_deliveries(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `delivery_id` | `bigint` | 예 | 배달 식별자 |
+| `attempt_number` | `integer` | 예 | 개별 시도 번호 |
+| `lease_owner` | `uuid` | 예 | 작업 선점 주체 |
+| `claimed_at` | `timestamp with time zone` | 예 | 작업 선점 시각 |
+| `result_at` | `timestamp with time zone` | — | 개별 시도 결과 기록 시각 |
+| `result` | `character varying(30)` | — | 처리 결과 |
+| `retry_after_seconds` | `bigint` | — | 권고된 재시도 대기 초 |
+
+### `notification_status_history`
+
+작업 상태 변경 기록.
+
+- `PK (id)`
+- `FK (job_id) → notification_jobs(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `job_id` | `bigint` | 예 | 작업 식별자 |
+| `status` | `character varying(30)` | 예 | 현재 상태 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `session_reminder_dispatch_state`
+
+세션 알림의 적용 시작 시각.
+
+- `PK (singleton)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `singleton` | `boolean` | 예 | 싱글턴 키 |
+| `activated_at` | `timestamp with time zone` | 예 | 활성화 경계 시각 |
+
+## 뒤풀이·정산
+
+### `afterparties`
+
+기수 뒤풀이 및 투표 일정.
+
+- `UNIQUE (id, generation_id)`
+- `PK (id)`
+- `FK (created_by_staff_id) → staff(id)`
+- `FK (generation_id) → generations(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `title` | `character varying(50)` | 예 | 제목 |
+| `content` | `character varying(2000)` | 예 | 본문 |
+| `starts_at` | `timestamp with time zone` | 예 | 시작 시각 |
+| `deadline` | `timestamp with time zone` | 예 | 뒤풀이 투표 마감 시각 |
+| `created_by_staff_id` | `bigint` | 예 | 생성자의 어드민 Staff 식별자 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+
+### `afterparty_invitation_roles`
+
+초대할 기수 소속 상태.
+
+- `PK (afterparty_id, status)`
+- `FK (afterparty_id) → afterparties(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `afterparty_id` | `bigint` | 예 | 뒤풀이 식별자 |
+| `status` | `character varying(20)` | 예 | 뒤풀이에 초대할 기수 소속 상태 |
+
+### `afterparty_recipients`
+
+초대 대상과 생성 당시 역할·팀 및 참석 응답.
+
+- `UNIQUE (afterparty_id, user_id)`
+- `PK (id)`
+- `UNIQUE (id, afterparty_id, user_id, membership_id)`
+- `FK (afterparty_id, generation_id) → afterparties(id, generation_id)`
+- `FK (membership_id, user_id, generation_id) → memberships(id, user_id, generation_id)`
+- `FK (team_id_at_creation, generation_id) → teams(id, generation_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `afterparty_id` | `bigint` | 예 | 뒤풀이 식별자 |
+| `generation_id` | `bigint` | 예 | 기수 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `role_at_creation` | `character varying(20)` | 예 | 초대 당시 기수 소속 상태 |
+| `team_id_at_creation` | `bigint` | — | 초대 당시 팀 식별자 |
+| `team_name_at_creation` | `text` | — | 초대 당시 팀 이름 |
+| `response` | `character varying(20)` | 예 | 참석 응답 |
+| `responded_at` | `timestamp with time zone` | — | 참석 응답 시각 |
+
+### `afterparty_response_histories`
+
+Staff 참석 응답 정정 감사 기록.
+
+- `PK (id)`
+- `FK (changed_by_staff_id) → staff(id)`
+- `FK (recipient_id) → afterparty_recipients(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `recipient_id` | `bigint` | 예 | 뒤풀이 초대 행 식별자 |
+| `previous_response` | `character varying(20)` | 예 | 변경 전 참석 응답 |
+| `response` | `character varying(20)` | 예 | 참석 응답 |
+| `previous_responded_at` | `timestamp with time zone` | — | 변경 전 참석 응답 시각 |
+| `responded_at` | `timestamp with time zone` | — | 참석 응답 시각 |
+| `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `afterparty_settlements`
+
+정산자·계좌 암호문·금액·편집 버전.
+
+- `UNIQUE (id, afterparty_id)`
+- `PK (id)`
+- `FK (afterparty_id) → afterparties(id)`
+- `FK (creator_recipient_id, afterparty_id, creator_user_id, creator_membership_id) → afterparty_recipients(id, afterparty_id, user_id, membership_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `afterparty_id` | `bigint` | 예 | 뒤풀이 식별자 |
+| `creator_recipient_id` | `bigint` | 예 | 정산자의 뒤풀이 초대 행 식별자 |
+| `creator_user_id` | `bigint` | 예 | 정산자의 사용자 식별자 |
+| `creator_membership_id` | `bigint` | 예 | 정산자의 기수 소속 식별자 |
+| `total_amount` | `bigint` | 예 | 총액(원) |
+| `per_person_amount` | `bigint` | 예 | 인당 금액(원) |
+| `bank` | `character varying(24)` | 예 | 은행 코드 |
+| `encrypted_account_payload` | `bytea` | — | 암호화한 계좌번호·예금주 |
+| `revision` | `bigint` | 예 | 편집 또는 발급 순번 |
+| `financial_version` | `bigint` | 예 | 금융 정보 버전 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
+| `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
+| `disabled_at` | `timestamp with time zone` | — | 정산 비활성화 시각 |
+
+### `afterparty_settlement_recipients`
+
+정산 대상의 송금 상태와 자동 알림 일정.
+
+- `UNIQUE (id, settlement_id)`
+- `PK (id)`
+- `UNIQUE (settlement_id, user_id)`
+- `FK (afterparty_recipient_id, afterparty_id, user_id, membership_id) → afterparty_recipients(id, afterparty_id, user_id, membership_id)`
+- `FK (settlement_id, afterparty_id) → afterparty_settlements(id, afterparty_id)`
+- `FK (membership_id, user_id) → memberships(id, user_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `settlement_id` | `bigint` | 예 | 정산 식별자 |
+| `afterparty_id` | `bigint` | 예 | 뒤풀이 식별자 |
+| `afterparty_recipient_id` | `bigint` | — | 뒤풀이 초대 행 식별자 |
+| `user_id` | `bigint` | 예 | 사용자 식별자 |
+| `membership_id` | `bigint` | 예 | 기수 소속 식별자 |
+| `payment_status` | `character varying(10)` | 예 | 현재 송금 상태 |
+| `status_changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+| `added_at` | `timestamp with time zone` | 예 | 정산 대상 추가 시각 |
+| `removed_at` | `timestamp with time zone` | — | 대상 또는 첨부 제거 시각 |
+| `activation_generation` | `bigint` | 예 | 정산 대상 재활성화 차수 |
+| `reminder_generation` | `bigint` | 예 | 정산 리마인드 발송 차수 |
+| `next_reminder_at` | `timestamp with time zone` | — | 다음 리마인드 예정 시각 |
+
+### `afterparty_settlement_payment_histories`
+
+납부 상태 변경 이력.
+
+- `PK (id)`
+- `FK (actor_user_id) → users(id)`
+- `FK (recipient_id) → afterparty_settlement_recipients(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `recipient_id` | `bigint` | 예 | 정산 대상 식별자 |
+| `actor_user_id` | `bigint` | 예 | 처리자의 사용자 식별자 |
+| `previous_status` | `character varying(10)` | 예 | 변경 전 송금 상태 |
+| `status` | `character varying(10)` | 예 | 변경 후 송금 상태 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+| `activation_generation` | `bigint` | 예 | 정산 대상 재활성화 차수 |
+
+### `afterparty_settlement_change_histories`
+
+정산 편집의 변경 필드와 revision.
+
+- `PK (id)`
+- `FK (actor_user_id) → users(id)`
+- `FK (settlement_id) → afterparty_settlements(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `settlement_id` | `bigint` | 예 | 정산 식별자 |
+| `actor_user_id` | `bigint` | 예 | 처리자의 사용자 식별자 |
+| `revision` | `bigint` | 예 | 편집 또는 발급 순번 |
+| `changed_fields` | `text` | 예 | 변경 필드 목록 |
+| `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
+
+### `settlement_image_uploads`
+
+정산의 첨부 예약·검증·보존 메타데이터.
+
+- `UNIQUE (image_key)`
+- `PK (id)`
+- `FK (afterparty_id) → afterparties(id)`
+- `FK (owner_user_id) → users(id)`
+- `FK (settlement_id, afterparty_id) → afterparty_settlements(id, afterparty_id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 행 식별자 |
+| `image_key` | `text` | 예 | S3 객체 키 |
+| `owner_user_id` | `bigint` | 예 | 소유의 사용자 식별자 |
+| `afterparty_id` | `bigint` | 예 | 뒤풀이 식별자 |
+| `settlement_id` | `bigint` | — | 정산 식별자 |
+| `content_type` | `character varying(30)` | 예 | 파일 MIME 타입 |
+| `size_bytes` | `bigint` | 예 | 파일 크기 바이트 |
+| `checksum_sha256` | `character varying(44)` | 예 | 파일 SHA-256 |
+| `reserved_until` | `timestamp with time zone` | 예 | 업로드 예약 만료 시각 |
+| `verified_version` | `text` | — | S3 객체 버전 |
+| `registered_at` | `timestamp with time zone` | — | 등록 시각 |
+| `expires_at` | `timestamp with time zone` | — | 만료 시각 |
+| `display_order` | `integer` | — | 첨부 표시 순서 |
+| `removed_at` | `timestamp with time zone` | — | 대상 또는 첨부 제거 시각 |
+| `deleted_at` | `timestamp with time zone` | — | 삭제 표지 시각 |
+
+### `settlement_image_deletion_jobs`
+
+정산 첨부 삭제 작업.
+
+- `PK (image_id)`
+- `FK (image_id) → settlement_image_uploads(id)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `image_id` | `bigint` | 예 | 첨부 이미지 식별자 |
+| `next_retry_at` | `timestamp with time zone` | 예 | 다음 처리 시도 시각 |
+| `lease_owner` | `uuid` | — | 작업 선점 주체 |
+| `lease_until` | `timestamp with time zone` | — | 작업 선점 만료 시각 |
+| `completed_at` | `timestamp with time zone` | — | 최종 완료 시각 |
+| `attempts` | `integer` | 예 | 작업 시도 횟수 |
+
+## 앱 버전
+
+### `app_version_policies`
+
+플랫폼별 최소 지원 빌드.
+
+- `PK (platform)`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `platform` | `text` | 예 | 앱 플랫폼 |
+| `minimum_build_version` | `bigint` | 예 | 최소 지원 빌드 번호 |
+
+## 뷰와 마이그레이션 이력
+
+| 구조 | 읽는 기준 |
+| --- | --- |
+| `active_attendance_report_submissions` | 세션·소속별 최신 보고 묶음 revision을 읽는 뷰. 묶음이 없는 행은 구형 보고 읽기 정책 적용 |
+| `flyway_schema_history` | Flyway의 적용 버전·체크섬·성공 상태를 기록하는 메타데이터 |
+
+- 활성 보고 뷰의 필드: `id`, `generation_id`, `session_id`, `membership_id`, `report_type`, `reason`, `submitted_at`, `bundle_id`, `bundle_revision_id`
+
+| 버전 | 기존 구조 | 변경 또는 현재 상태 |
+| --- | --- | --- |
+| V11 | 구형 어드민 필드, 소속을 가리키던 처리자 참조 | 구형 필드 정리, 일부 처리자 참조를 User로 변경 |
+| V12 | `cohorts`, `cohort_roster_entries` | `generations`, `generation_roster_entries`로 변경. 관련 컬럼과 제약 이름도 변경 |
+| V13 | 보고 `assignment` 계열 열 | `resolution` 계열 열로 변경 |
+| V16 | `members`의 직군 | `memberships`로 이동 |
+| V20 | 세션 유형 `OFFLINE` | `REGULAR`로 변경 |
+| V22 | 주 단위 보고 구조 | 새 제출 테이블 `attendance_report_submissions` 추가 |
+| V25 | 기존 운영진·권한 모델 | 독립 `staff`·`staff_sessions` 추가, Staff 처리자 열 전환 |
+| V50.1 | 행 단위 보고 제출 | 보고 묶음과 revision, 활성 보고 뷰 도입 |
+
+- **V25에서 제거**: `generation_staff`, `user_global_authorities`, `generation_authority_policies`, `generation_authority_policy_histories`, `audience_staff_targets`
+- **최종 스키마에 보존된 구형 보고 테이블**: `attendance_reports`, `attendance_report_items`, `attendance_report_histories`, `attendance_report_history_items`
+- 현재 보고 읽기 경로는 [보고 전환 절차](docs/runbooks/attendance-report-bundle-rollout.md)와 관련 테스트 참고
+
+## 개발 전용 FK와 운영 이력
+
+| 분류 | 반복 마이그레이션 처리 | 확인 범위 |
+| --- | --- | --- |
+| 기본 스키마 | Flyway가 `.sql`만 실행 | 격리 PostgreSQL 17에서 V57까지 적용 |
+| 논리 개발 | `ENVIRONMENT=dev`와 개발 전용 플래그가 활성일 때 [개발용 반복 마이그레이션](infra/src/main/resources/db/migration/R__dev_test_user_personal_cascade.devsql) 인식 | 격리 개발 스키마에서 기본 스키마와 비교. 테이블·필드는 동일하며 아래 36개 FK를 `ON DELETE CASCADE`로 변경 |
+| 운영자 전환 경로 | 전환 전에 성공한 반복 마이그레이션 이력과 체크섬 확인 | 실제 운영 DB의 FK 상태는 별도 확인 대상 |
+
+- 팀 사진·공유 정산 등 보호 관계는 물리 삭제를 막을 수 있음
+- Apple 자격 FK의 `SET NULL`과 Apple 연결 상태 불변식 적용
+- 계정 탈퇴 정책은 [도메인 규칙](DOMAIN_RULES.md), 실행 조건은 [Flyway 코드](infra/src/main/kotlin/backend/yappplus/migration/FlywayMigrationMain.kt)와 [배포 절차](SYSTEM_DESIGN.md) 참고
+
+| 테이블 | 삭제 동작을 전환한 FK |
+| --- | --- |
+| `afterparty_recipients` | `afterparty_recipients_membership_id_user_id_generation_id_fkey` |
+| `afterparty_response_histories` | `afterparty_response_histories_recipient_id_fkey` |
+| `attendance_event_log` | `fk_attendance_events_history`, `fk_attendance_events_membership`, `fk_attendance_events_record`, `fk_attendance_events_report` |
+| `attendance_incidents` | `fk_attendance_incidents_record` |
+| `attendance_record_histories` | `fk_attendance_record_histories_record` |
+| `attendance_record_history_incidents` | `fk_attendance_record_history_incidents_history` |
+| `attendance_records` | `fk_attendance_records_membership` |
+| `attendance_report_histories` | `fk_attendance_report_histories_report` |
+| `attendance_report_history_items` | `fk_attendance_report_history_items_history` |
+| `attendance_report_items` | `fk_attendance_report_items_report` |
+| `attendance_report_submissions` | `attendance_report_submissions_membership_id_fkey` |
+| `attendance_reports` | `fk_attendance_reports_membership` |
+| `audience_user_targets` | `fk_audience_user_targets_user` |
+| `auth_sessions` | `auth_sessions_user_id_fkey` |
+| `member_review_histories` | `fk_member_review_histories_member` |
+| `members` | `fk_members_user` |
+| `membership_admin_changes` | `membership_admin_changes_membership_id_fkey` |
+| `membership_applications` | `fk_membership_applications_approved_membership`, `fk_membership_applications_user` |
+| `membership_status_histories` | `fk_membership_status_histories_membership` |
+| `memberships` | `fk_memberships_member`, `fk_memberships_user` |
+| `notification_deliveries` | `notification_deliveries_recipient_id_fkey` |
+| `notification_delivery_attempts` | `notification_delivery_attempts_delivery_id_fkey` |
+| `notification_device_registrations` | `notification_device_registrations_session_id_fkey`, `notification_device_registrations_user_id_fkey` |
+| `notification_recipients` | `notification_recipients_user_id_fkey` |
+| `post_acknowledgements` | `fk_post_acknowledgements_user` |
+| `post_push_deliveries` | `post_push_deliveries_job_id_user_id_fkey` |
+| `post_push_delivery_attempts` | `post_push_delivery_attempts_delivery_id_fkey` |
+| `post_push_recipients` | `post_push_recipients_user_id_fkey` |
+| `post_recipients` | `fk_post_recipients_user` |
+| `user_admin_name_changes` | `user_admin_name_changes_user_id_fkey` |

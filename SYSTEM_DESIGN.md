@@ -1,0 +1,78 @@
+# 시스템 설계
+
+- 모듈·의존성·예외 규칙은 [AGENTS.md](AGENTS.md) 참고
+- 외부 계약과 저장 구조는 [APIDOC.md](APIDOC.md), [DOMAIN_RULES.md](DOMAIN_RULES.md), [DATA_DESIGN.md](DATA_DESIGN.md) 참고
+
+## 모듈과 실행 경계
+
+| 모듈 | 책임 | 프로젝트 의존성 |
+| --- | --- | --- |
+| 루트 | Gradle 집계, 플러그인·JVM 및 공통 테스트 정책 | 집계만 담당 |
+| `api` | Spring Boot·Lambda 진입점과 Spring 조립, HTTP 요청·응답, 인증 필터, 오류 매핑 | `implementation(application)`, `runtimeOnly(infra)` |
+| `application` | 업무 유스케이스, 입력·출력 port, 트랜잭션 사용 계약 | `api(domain)` |
+| `domain` | 모델, 값 객체, 정책과 불변식 | 내부 모듈 의존성 없음 |
+| `infra` | JDBC/JPA·Flyway, 외부 연동·암호화·저장·발송 어댑터 | `implementation(application)`, `implementation(domain)` |
+
+- 요청 흐름은 HTTP 필터 → Controller → 유스케이스 → port → 어댑터 순서
+- Spring 런타임 조립은 `backend.yappplus` 패키지에서 port와 어댑터를 연결
+- PostgreSQL·외부 연동 오류는 어댑터에서 변환하고, API는 도메인·유스케이스 오류를 HTTP 응답으로 매핑
+
+| 실행·검증 방식 | 진입점·산출물 | Gradle 작업 |
+| --- | --- | --- |
+| 로컬·테스트 | Spring Boot, Boot 실행 JAR | `:api:bootJar` |
+| 배포 | API Gateway HTTP API → Java 21 Lambda → Spring MVC. 클래스와 `lib/` 의존성을 담은 ZIP 사용 | `:api:lambdaZip`, `:api:verifyLambdaZip` |
+
+근거는 [Gradle 설정](settings.gradle.kts), [API 빌드](api/build.gradle.kts), [Spring 설정](api/src/main/resources/application.yaml)이다.
+
+## 저장소와 외부 연동
+
+| 경계 | 서비스 | 역할·운영 기준 |
+| --- | --- | --- |
+| 관계형 데이터 | Supabase PostgreSQL | infra가 JDBC/JPA 저장 접근과 트랜잭션 구현. 별도 배포 작업에서 Flyway 적용·검증. Lambda 시작 시 Flyway 비활성 |
+| 인증 | Kakao·Google·Apple OIDC | 제공자별 로그인 검증. Apple 서버 통지·자격 증명 처리, 자격 폐기는 outbox로 처리. 앱과 Staff 인증 분리 |
+| 객체 저장 | 비공개 버전 관리 S3 | 공지 이미지·팀 출석 사진·정산 첨부 저장. 업로드 등 접근에 서명 URL 사용. 팀 사진 조회는 저장된 객체 버전을 참조 |
+| 암호화 | KMS 연동 | 계좌 정보와 푸시 기기 정보의 암호화 경계 |
+| 푸시 | FCM, PostgreSQL | 워커가 발송. DB에 수신·배달·재시도·푸시 payload 스냅샷 보관. Scheduler·SQS/DLQ 구성은 환경별 활성화 조건 적용 |
+| 관측 | CloudWatch | 로그와 경보로 워커, 대기열, 이미지 정리 상태 관측 |
+
+| 예약 작업 | 실행 방식 |
+| --- | --- |
+| 팀 사진 정리와 출결 자동 마감 | EventBridge Scheduler → 팀 사진 정리 Lambda. 만료된 사진 객체 버전·삭제 마커 정리, 같은 Lambda에서 출결 자동 마감 수행 |
+| 공지 이미지 삭제 | EventBridge Scheduler → 공지 이미지 삭제 Lambda |
+| 푸시 발송 | EventBridge Scheduler → 알림 발송 Lambda |
+| Apple 자격 폐기 | EventBridge Scheduler → Apple 폐기 Lambda |
+
+구성 근거는 [AWS 애플리케이션 템플릿](infrastructure/aws/template.yaml), [AWS 운영 절차](infrastructure/aws/README.md), [DB 공통 설정](infra/src/main/resources/application-db.yml)이다.
+
+## GitHub Actions와 배포
+
+### 전환된 환경 매핑
+
+| 항목 | 개발 | 운영자 경로 |
+| --- | --- | --- |
+| Git 브랜치 | `dev` | `main` |
+| GitHub Environment | `development` | `prod` |
+| 물리 리소스 계열 (`Environment`) | 기존 `prod` | 기존 `dev` |
+| 런타임 (`DeploymentEnvironment`) | `dev` | `prod` |
+| DB·브라우저 설정 | 개발 DB·개발 브라우저 설정 | 서울 리전 운영 DB·운영 브라우저 설정. 마이그레이션은 별도 Flyway 자격 사용 |
+| 대상 검증 | [개발 배포 스크립트](scripts/aws/deploy_switched_development.sh) | [운영 배포 스크립트](scripts/aws/deploy_operating_release.sh) |
+
+- 위 매핑은 워크플로와 스크립트가 검증하는 전환 구성
+- 논리·물리 이름이 같던 초기 구성과 기록은 [AWS 운영 절차](infrastructure/aws/README.md) 참고
+- 실제 GitHub 변수·AWS 리소스·배포 성공 여부는 대상 환경과 실행 기록에서 확인
+
+### 실행 경로
+
+| 경로 | 실행 조건 | 작업 순서 |
+| --- | --- | --- |
+| 개발 | `dev` 배포 | 빌드·infra 테스트 → 아티팩트 발행 → `migrate-dev` → `deploy-development` |
+| 운영 아티팩트 준비 | `operator` 모드의 `main` push | 빌드·infra 테스트 → 아티팩트 발행 |
+| 운영 적용 | `operator` 모드의 `main` 수동 실행 | 빌드·infra 테스트 → 아티팩트 발행 → `migrate-operating` → `deploy-operating` |
+| 기존 운영 경로 | 운영 모드 미설정 또는 `legacy` | `preflight-prod` → `migrate-prod` → `deploy-prod` |
+
+- [CI](.github/workflows/ci.yml): API·단위 테스트, [infra 테스트](.github/workflows/infra-tests.yml), 패키징 결과 검사
+- [Deploy](.github/workflows/deploy.yml): 환경별 실행 직렬화, 동일 아티팩트의 정확한 버전과 SHA-256 검증
+- 배포 권한: GitHub OIDC 역할과 CloudFormation 실행 권한을 환경별로 분리. 초기 역할과 아티팩트 버킷은 [bootstrap](infrastructure/aws/bootstrap.yaml)에서 정의
+- 개발 변경 세트: 허용되는 Lambda 버전 교체를 제외한 리소스 교체·삭제를 거절. 배포 후 API·CORS와 SnapStart 복구 후 DB 동작 검증
+- [SAM/CloudFormation 템플릿](infrastructure/aws/template.yaml): API·Lambda 버전과 `live` alias, 로그, 작업 스케줄, 스토리지 정의. 배포 revision으로 동일 ZIP의 설정 변경도 새 버전으로 반영
+- API SnapStart: 템플릿의 환경별 조건에 따라 적용

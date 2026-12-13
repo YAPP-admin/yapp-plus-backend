@@ -1,5 +1,6 @@
 package backend.yappplus.attendance
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.attendance.application.*
@@ -49,7 +50,7 @@ internal class AdminTeamPhotoListAcceptanceTest @Autowired constructor(
             // Fixture statements are committed independently; the HTTP request has no surrounding test transaction.
             val f = photoQueryFixture(jdbc)
             val login = "photo-http-${UUID.randomUUID()}"
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, login)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, login)!!
             try {
                 val token = staffAuth.login(StaffLoginCommand(login, "test-password")).accessToken
                 val path = "/api/admin/generations/${f.generation}/sessions/${f.session}/team-attendance-photos"

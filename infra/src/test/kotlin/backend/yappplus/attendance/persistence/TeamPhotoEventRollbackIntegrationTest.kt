@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.application.*
 import backend.yappplus.transaction.SpringTransactionRunner
 import backend.yappplus.staff.StaffId
@@ -39,7 +40,7 @@ internal class TeamPhotoEventRollbackIntegrationTest @Autowired constructor(
                 Long::class.java, user, generation, team)!!
             val session = jdbc.queryForObject("INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at) VALUES (?,'팀 롤백 세션','TEAM',clock_timestamp()-INTERVAL '30 minutes',clock_timestamp()+INTERVAL '30 minutes') RETURNING id",
                 Long::class.java, generation)!!
-            val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",
+            val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",
                 Long::class.java, "team-rollback-$marker")!!)
             val key = "attendance/team/$marker"
             photos.reserve(TeamPhotoPresignCommand(session, UserId(user), "team.png", "image/png", 100, "checksum"), key, Instant.now().plusSeconds(900))

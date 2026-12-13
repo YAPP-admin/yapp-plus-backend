@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.attendance.application.AttendanceHistoryService
 import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
 import backend.yappplus.attendance.application.TeamAttendanceDecisionStatus
@@ -14,11 +15,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Clock
 import java.time.Instant
@@ -132,7 +130,5 @@ internal class AttendanceHistoryQueryAdapterIntegrationTest @Autowired construct
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceHistoryQueryAdapter::class)
-internal class AttendanceHistoryTestApp {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceHistoryQueryAdapter::class)
+internal class AttendanceHistoryTestApp

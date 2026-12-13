@@ -1,5 +1,6 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.staff.StaffId
 import backend.yappplus.user.GenerationId
 import backend.yappplus.user.GenerationRosterRole
@@ -16,16 +17,10 @@ import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.SpringBootConfiguration
-import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Callable
@@ -33,7 +28,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 @SpringBootTest(
-    classes = [JdbcGenerationRosterRegistrationAdapterIntegrationTest.TestApplication::class],
+    classes = [GenerationRosterTestApplication::class],
     properties = ["spring.config.import=classpath:application-db.yml"],
 )
 @ApplyExtension(SpringExtension::class)
@@ -111,9 +106,6 @@ internal class JdbcGenerationRosterRegistrationAdapterIntegrationTest @Autowired
                 val created = port.register(batch(generationId, actorId, row("first", "첫 이름", "+821012345681")))
                 port.register(batch(generationId, actorId, row("second", "수정 이름", "+821012345681")))
 
-                // V30 already does this in the integrated schema; this keeps the isolated branch testable.
-                jdbc.execute("ALTER TABLE generation_roster_entries ALTER COLUMN name DROP NOT NULL")
-                jdbc.execute("ALTER TABLE generation_roster_entries ALTER COLUMN phone_number DROP NOT NULL")
                 jdbc.update(
                     "UPDATE generation_roster_entries SET name = NULL, phone_number = NULL WHERE id = ?",
                     created.rows.single().rosterEntryId,
@@ -244,16 +236,7 @@ internal class JdbcGenerationRosterRegistrationAdapterIntegrationTest @Autowired
             }
         }
     }
-}) {
-    @SpringBootConfiguration
-    @EnableAutoConfiguration
-    @Import(JdbcGenerationRosterRegistrationAdapter::class)
-    class TestApplication {
-        @Bean
-        @ServiceConnection
-        fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-    }
-}
+})
 
 private fun row(id: String, name: String, phone: String, role: GenerationRosterRole = GenerationRosterRole.PLAYER) =
     ValidatedGenerationRosterRow(id, name, PhoneNumber(phone), Position.SERVER, role)
@@ -262,7 +245,7 @@ private fun batch(generationId: Long, actorId: Long, vararg rows: ValidatedGener
     GenerationRosterBatch(GenerationId(generationId), StaffId(actorId), rows.toList())
 
 private fun insertRosterStaff(jdbc: JdbcTemplate, loginId: String): Long = requireNotNull(jdbc.queryForObject(
-    "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+    "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
     Long::class.java, loginId,
 ))
 

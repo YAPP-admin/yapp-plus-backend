@@ -1,5 +1,6 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.attendance.application.*
@@ -64,7 +65,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
             "INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '팀 모임', 'TEAM', ?, ?) RETURNING id",
             Long::class.java, generation, Timestamp.from(Instant.now().minusSeconds(4 * 3600)), Timestamp.from(Instant.now().plusSeconds(1800)))!!
         val staff = StaffId(jdbc.queryForObject(
-            "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff(login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "attendance-${UUID.randomUUID()}")!!)
         users.forEach { userId ->
             jdbc.update("""INSERT INTO members(user_id,review_status,review_source,role,reviewed_by_staff_id,reviewed_at)
@@ -167,7 +168,7 @@ internal class TeamAttendancePhotoIntegrationTest @Autowired constructor(
         }
         val session = jdbc.queryForObject("INSERT INTO sessions(generation_id, name, session_type, starts_at, ends_at) VALUES (?, '판정 세션', 'TEAM', clock_timestamp() - INTERVAL '30 minutes', clock_timestamp() + INTERVAL '30 minutes') RETURNING id",
             Long::class.java, generation)!!
-        val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+        val staff = StaffId(jdbc.queryForObject("INSERT INTO staff(login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "decision-${UUID.randomUUID()}")!!)
         val key = "attendance/team/${UUID.randomUUID()}"
         photos.reserve(TeamPhotoPresignCommand(session, UserId(users.first()), "team.png", "image/png", 100, "checksum"), key, Instant.now().plusSeconds(900))

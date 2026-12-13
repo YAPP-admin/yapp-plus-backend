@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.post.AssignmentAudience
 import backend.yappplus.post.GroupAudience
 import backend.yappplus.post.PostCategoryCode
@@ -169,7 +170,7 @@ private class PostSinglePoolFixture(private val jdbc:JdbcTemplate):AutoCloseable
     private val marker=UUID.randomUUID().toString()
     val now:Instant=Instant.parse("2026-11-26T00:00:00Z")
     val content="  일반 본문\npost-image://단순문자  "
-    val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",Long::class.java,"single-post-$marker")!!
+    val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",Long::class.java,"single-post-$marker")!!
     val generation=gen(610000+staff.toInt()*3)
     val otherGeneration=gen(610001+staff.toInt()*3)
     val emptyGeneration=gen(610002+staff.toInt()*3)

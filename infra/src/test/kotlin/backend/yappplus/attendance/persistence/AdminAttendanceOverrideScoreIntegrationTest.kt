@@ -1,5 +1,7 @@
 package backend.yappplus.attendance.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.StaffAttendanceSelection
 import backend.yappplus.attendance.application.AdminAttendancePort
@@ -14,11 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -60,7 +59,7 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
             generation, session, member.value, Timestamp.from(checkedInAt), Timestamp.from(end.minusSeconds(3600)),
         )
         val staff = StaffId(jdbc.queryForObject(
-            "INSERT INTO staff(login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+            "INSERT INTO staff(login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
             Long::class.java, "override-${UUID.randomUUID()}",
         )!!)
 
@@ -86,7 +85,5 @@ internal class AdminAttendanceOverrideScoreIntegrationTest @Autowired constructo
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
-internal class AdminAttendanceOverrideScoreTestApp {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, PostgresAdminAttendanceAdapter::class, PostgresAttendanceEventAdapter::class)
+internal class AdminAttendanceOverrideScoreTestApp

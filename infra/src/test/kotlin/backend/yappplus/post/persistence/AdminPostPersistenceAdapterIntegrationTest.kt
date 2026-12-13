@@ -1,5 +1,6 @@
 package backend.yappplus.post.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.post.AssignmentAudience
 import backend.yappplus.post.AudienceGroup
 import backend.yappplus.post.GroupAudience
@@ -353,7 +354,7 @@ private fun insertPostUser(jdbc: JdbcTemplate, phone: String, subject: String): 
 )!!
 
 private fun insertPostStaff(jdbc: JdbcTemplate, loginId: String): Long = jdbc.queryForObject(
-    "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+    "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
     Long::class.java,
     loginId,
 )!!

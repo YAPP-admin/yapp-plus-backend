@@ -1,5 +1,6 @@
 package backend.yappplus.member
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.SessionPort
@@ -58,7 +59,7 @@ internal class AdminMemberGenerationAdditionAcceptanceTest @Autowired constructo
         source = generation(99521, 2020)
         target = generation(99522, 2021)
         future = generation(99523, 2100)
-        actor = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES('generation-add-operator',crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+        actor = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES('generation-add-operator','$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java)!!
         token = staffAuth.login(StaffLoginCommand("generation-add-operator", "test-password")).accessToken
         team = jdbc.queryForObject("INSERT INTO teams(generation_id,name) VALUES(?,'원본 팀') RETURNING id", Long::class.java, source)!!
     }

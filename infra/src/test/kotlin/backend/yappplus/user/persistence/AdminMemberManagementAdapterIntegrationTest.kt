@@ -1,5 +1,7 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.attendance.persistence.PostgresAttendanceScoreQueryAdapter
 import backend.yappplus.attendance.application.AttendanceScoreInconsistentException
 import backend.yappplus.member.application.AdminMemberGenerationNotFoundException
@@ -19,13 +21,10 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
@@ -278,10 +277,8 @@ internal class AdminMemberManagementAdapterIntegrationTest @Autowired constructo
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(PostgresAttendanceScoreQueryAdapter::class, PostgresAdminMemberManagementAdapter::class)
-internal class AdminMemberManagementTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, PostgresAttendanceScoreQueryAdapter::class, PostgresAdminMemberManagementAdapter::class)
+internal class AdminMemberManagementTestApplication
 
 private data class AdminMemberFixture(val generationId: Long, val staffId: Long, val teamId: Long,
     val obMemberId: Long, val playerMemberId: Long)
@@ -292,7 +289,7 @@ private fun memberFixture(jdbc: JdbcTemplate): AdminMemberFixture {
     val generationId = jdbc.queryForObject("""INSERT INTO generations(number, name, activity_started_at, activity_ended_at)
         VALUES (?, '관리 기수', ?, ?) RETURNING id""".trimIndent(), Long::class.java, suffix, activityStart, activityStart.plusDays(3))!!
     val staffId = jdbc.queryForObject("""INSERT INTO staff(login_id, password_hash)
-        VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(), Long::class.java, "admin-member-$suffix")!!
+        VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(), Long::class.java, "admin-member-$suffix")!!
     val teamId = jdbc.queryForObject("INSERT INTO teams(generation_id, name) VALUES (?, '첫 팀') RETURNING id",
         Long::class.java, generationId)!!
     fun insert(status: String, joinedAs: String, name: String): Long {

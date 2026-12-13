@@ -1,0 +1,42 @@
+name: Linear Release Notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      linear_comment_id:
+        description: Top-level release command comment UUID from YAP-109
+        required: true
+        type: string
+
+concurrency:
+  group: linear-release-notes
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  process-comment:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-notes
+    steps:
+      - name: Check out the release automation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Process the authorized Linear comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LINEAR_COMMENT_ID: ${{ inputs.linear_comment_id }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_RELEASE_AUTHOR_IDS: ${{ vars.LINEAR_RELEASE_AUTHOR_IDS }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: '1580237323420045422'
+          PATCHNOTES_BASELINE_VERSION: ${{ vars.PATCHNOTES_BASELINE_VERSION }}
+          PATCHNOTES_BASELINE_SHA: ${{ vars.PATCHNOTES_BASELINE_SHA }}
+        run: python3 scripts/release/linear_patchnotes.py

@@ -1,5 +1,7 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.MembershipStatus
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.UserProfileQueryPort
@@ -11,11 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -91,10 +90,8 @@ internal class UserProfileQueryAdapterIntegrationTest @Autowired constructor(
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@Import(JdbcUserProfileQueryAdapter::class)
-internal class UserProfileQueryTestApplication {
-    @Bean @ServiceConnection fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-}
+@Import(ClonedPostgresTestConfiguration::class, JdbcUserProfileQueryAdapter::class)
+internal class UserProfileQueryTestApplication
 
 private val profileFixtureSequence = AtomicInteger(80_000)
 private fun profileUser(jdbc: JdbcTemplate): Long {
@@ -125,7 +122,7 @@ private fun profileMember(jdbc: JdbcTemplate, userId: Long, status: String) {
     } else {
         val staffId = jdbc.queryForObject(
             """INSERT INTO staff(login_id, password_hash)
-               VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id""".trimIndent(),
+               VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id""".trimIndent(),
             Long::class.java, "profile-staff-${profileFixtureSequence.incrementAndGet()}",
         )!!
         jdbc.update("""INSERT INTO members(user_id, review_status, review_source, reviewed_by_staff_id,

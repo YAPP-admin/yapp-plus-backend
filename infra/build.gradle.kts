@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.testing.Test
 
 plugins {
 	`java-library`
@@ -44,6 +45,19 @@ allOpen {
 	annotation("jakarta.persistence.Entity")
 	annotation("jakarta.persistence.MappedSuperclass")
 	annotation("jakarta.persistence.Embeddable")
+}
+
+tasks.named<Test>("test") {
+	val shard = providers.gradleProperty("infraTestShard").orNull ?: return@named
+	val attendanceAndMembership = listOf("attendance", "auth", "session", "testing", "user")
+		.map { "backend/yappplus/$it/**" }
+
+	// Filter candidate class files so nested Spring configurations stay with their Kotest specs.
+	when (shard) {
+		"attendance-and-membership" -> include(attendanceAndMembership)
+		"remaining" -> exclude(attendanceAndMembership)
+		else -> error("Unknown infrastructure test shard: $shard")
+	}
 }
 
 tasks.register<JavaExec>("flywayMigrate") {

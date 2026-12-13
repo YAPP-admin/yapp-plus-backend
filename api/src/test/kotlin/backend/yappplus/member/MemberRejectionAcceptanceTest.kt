@@ -1,5 +1,6 @@
 package backend.yappplus.member
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import io.kotest.core.extensions.ApplyExtension
@@ -41,7 +42,7 @@ internal class MemberRejectionAcceptanceTest @Autowired constructor(
     fun body(reason: Any?): String = mapper.writeValueAsString(mapOf("reason" to reason))
     fun fixture(action: (RejectionFixture) -> Unit) {
         val marker = UUID.randomUUID().toString()
-        val staffId = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id", Long::class.java, "reject-$marker")!!
+        val staffId = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id", Long::class.java, "reject-$marker")!!
         val userId = jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES ('반려 테스트 회원','+821055559980','GOOGLE',?) RETURNING id", Long::class.java, marker)!!
         val memberId = jdbc.queryForObject("INSERT INTO members(user_id) VALUES (?) RETURNING id", Long::class.java, userId)!!
         val token = "staff-$marker"

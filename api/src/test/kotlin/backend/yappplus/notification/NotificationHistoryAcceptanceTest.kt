@@ -1,5 +1,6 @@
 package backend.yappplus.notification
 
+import backend.yappplus.testing.STAFF_TEST_SECRET_HASH
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
 import backend.yappplus.staff.application.StaffAuthenticationService
@@ -38,7 +39,7 @@ internal class NotificationHistoryAcceptanceTest @Autowired constructor(
 ) : BehaviorSpec({
     given("발송 기능이 꺼진 상태에서 Staff 이력 조회") {
         then("인증을 요구하고 20건 커서·오류 코드를 HTTP로 제공한다") {
-            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-history-http',crypt('secret',gen_salt('bf',12))) RETURNING id", Long::class.java)!!
+            val staff = jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES ('notify-history-http','$STAFF_TEST_SECRET_HASH') RETURNING id", Long::class.java)!!
             val at = Instant.parse("2026-11-02T10:00:00Z")
             try {
                 val positions=listOf("PM","DESIGN","ANDROID","IOS","MOBILE","WEB","SERVER","AI_NATIVE")

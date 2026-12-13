@@ -1073,7 +1073,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/afterparties/recipient-count" to "get",
             "/api/admin/generations/{generationId}/afterparties" to "post",
             "/api/admin/generations/{generationId}/afterparties" to "get",
-            admin to "get", "$admin/team-responses" to "get", "$admin/recipients" to "get",
+            admin to "get", admin to "patch", "$admin/team-responses" to "get", "$admin/recipients" to "get",
             "$admin/recipients/{recipientId}/response" to "put",
             "/api/afterparties" to "get", app to "get", "$app/attendees" to "get", "$app/response" to "put",
         ).forEach { (path, method) ->
@@ -1104,8 +1104,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(!attendee.path("properties").has("me"))
         check(paths.path("$app/attendees").path("get").path("responses").has("403"))
         check(paths.path("$app/response").path("put").path("responses").has("409"))
+        check(paths.path(admin).path("patch").path("responses").has("409"))
+        val update = schemas.path("AfterpartyUpdateRequest")
+        check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content", "startsAt", "deadline")) { update.toString() }
+        listOf("title", "content").forEach { check(!update.path("properties").path(it).has("maxLength")) }
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
-        check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_UNAVAILABLE")))
+        check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_EDIT_CLOSED", "AFTERPARTY_UNAVAILABLE")))
     }
 
     test("정산 OpenAPI는10개동작의인증·오류·원문금액·revision및nullable계약을명시한다") {
@@ -1122,6 +1126,18 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 check(op.path("responses").path(code).at("/content/application~1json/schema/\$ref").asText()=="#/components/schemas/ErrorResponse"){"$path $code"}
             }
         }
+        fun responseSchema(path: String) = doc.path("paths").path(path).path("get")
+            .at("/responses/200/content/application~1json/schema/\$ref").asText()
+        check(responseSchema("$base/settlement-participants") == "#/components/schemas/SettlementCandidatesResponse")
+        check(responseSchema("$detail/recipients") == "#/components/schemas/SettlementPeopleResponse")
+        check(schemas.path("SettlementCandidatesResponse").at("/properties/items/items/\$ref").asText()
+            == "#/components/schemas/SettlementCandidateResponse")
+        val candidate = schemas.path("SettlementCandidateResponse")
+        check("generationIds" in candidate.path("required").map { it.asText() })
+        check(candidate.at("/properties/generationIds/type").asText() == "array")
+        check(candidate.at("/properties/generationIds/items/type").asText() == "integer")
+        check(candidate.at("/properties/generationIds/items/format").asText() == "int64")
+        check(!schemas.path("SettlementPersonResponse").path("properties").has("generationIds"))
         val create=schemas.path("SettlementWriteRequest")
         check(create.path("required").map{it.asText()}.containsAll(listOf("bank","accountNumber","accountHolder","totalAmount","perPersonAmount","imageIds")))
         listOf("SettlementWriteRequest", "SettlementUpdateRequest", "SettlementDetailResponse").forEach { name ->

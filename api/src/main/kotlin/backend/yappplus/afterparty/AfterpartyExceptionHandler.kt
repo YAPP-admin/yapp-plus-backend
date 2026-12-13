@@ -24,6 +24,8 @@ class AfterpartyExceptionHandler {
     fun responseRequired() = error(403, ApiErrorCode.AFTERPARTY_RESPONSE_REQUIRED, "응답 후 참석자 명단을 조회할 수 있습니다.")
     @ExceptionHandler(AfterpartyVotingClosedException::class)
     fun closed() = error(409, ApiErrorCode.AFTERPARTY_VOTING_CLOSED, "뒤풀이 투표가 마감되었습니다.")
+    @ExceptionHandler(AfterpartyEditClosedException::class)
+    fun editClosed() = error(409, ApiErrorCode.AFTERPARTY_EDIT_CLOSED, "시작한 뒤풀이는 수정할 수 없습니다.")
     @ExceptionHandler(AfterpartyUnavailableException::class)
     fun unavailable() = error(503, ApiErrorCode.AFTERPARTY_UNAVAILABLE, "뒤풀이 정보를 일시적으로 처리할 수 없습니다.")
     private fun error(status: Int, code: ApiErrorCode, message: String) = ResponseEntity.status(status).body(ErrorResponse(code.name, message))

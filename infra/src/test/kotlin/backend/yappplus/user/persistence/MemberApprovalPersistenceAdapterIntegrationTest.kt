@@ -1,5 +1,7 @@
 package backend.yappplus.user.persistence
 
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.member.application.ApproveMemberCommand
 import backend.yappplus.member.application.InvalidMemberApprovalException
 import backend.yappplus.member.application.MemberConflictException
@@ -26,13 +28,10 @@ import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.persistence.autoconfigure.EntityScan
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.annotation.Transactional
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Instant
 import java.time.Clock
 import java.time.LocalDate
@@ -384,12 +383,8 @@ internal class MemberApprovalPersistenceAdapterIntegrationTest @Autowired constr
     @EnableAutoConfiguration
     @EntityScan(basePackageClasses = [UserJpaEntity::class])
     @EnableJpaRepositories(basePackageClasses = [MemberJpaRepository::class])
-    @Import(MemberApprovalPersistenceAdapter::class)
-    class TestApplication {
-        @Bean
-        @ServiceConnection
-        fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
-    }
+    @Import(ClonedPostgresTestConfiguration::class, MemberApprovalPersistenceAdapter::class)
+    class TestApplication
 }
 
 private fun insertApprovalUser(jdbcTemplate: JdbcTemplate, phoneNumber: String, subject: String): Long =
@@ -406,7 +401,7 @@ private fun insertApprovalUser(jdbcTemplate: JdbcTemplate, phoneNumber: String, 
 
 private fun insertApprovalStaff(jdbcTemplate: JdbcTemplate, loginId: String): Long =
     jdbcTemplate.queryForObject(
-        "INSERT INTO staff (login_id, password_hash) VALUES (?, crypt('test-password', gen_salt('bf', 12))) RETURNING id",
+        "INSERT INTO staff (login_id, password_hash) VALUES (?, '$STAFF_TEST_PASSWORD_HASH') RETURNING id",
         Long::class.java,
         loginId,
     )!!

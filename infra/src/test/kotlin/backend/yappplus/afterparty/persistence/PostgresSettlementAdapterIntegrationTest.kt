@@ -1,5 +1,6 @@
 package backend.yappplus.afterparty.persistence
 
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.afterparty.*
 import backend.yappplus.afterparty.application.*
 import backend.yappplus.notification.persistence.SettlementNotificationPlanner
@@ -148,7 +149,7 @@ internal fun settlementFixture(jdbc:JdbcTemplate,parties:AfterpartyPort,clock:Se
     clock.time.set(SETTLEMENT_BASE)
     val n=settlementSequence.incrementAndGet();val date=LocalDate.of(2800,1,1).plusDays((n-92000L)*2)
     val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산 기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
-    val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,crypt('test-password',gen_salt('bf',12))) RETURNING id",Long::class.java,"settlement-$n")!!
+    val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",Long::class.java,"settlement-$n")!!
     val users=(1..count).map{
         val x=settlementSequence.incrementAndGet()
         val user=jdbc.queryForObject("INSERT INTO users(name,phone_number,oidc_provider,oidc_subject) VALUES (?,?,'GOOGLE',?) RETURNING id",Long::class.java,"정산회원$x","+8210$x","settlement-$x")!!
