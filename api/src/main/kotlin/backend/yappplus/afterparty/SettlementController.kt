@@ -80,7 +80,14 @@ class SettlementController(private val service:SettlementService,private val pho
             SettlementCursor.encode(page.nextAnchor?.createdAt,page.nextAnchor?.id,key))
     }
     @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}")
-    @Operation(summary="정산 상세",description="정산자/활성대상만 계좌·사진열람. 사진등록후UTC6개월보관,GET최대5분. 탈퇴/제거/정산자비활성은404.")
+    @Operation(
+        summary = "정산 상세",
+        description = "정산자와 유효한 송금 대상자는 송금 상태에 관계없이 계좌와 증빙 사진을 조회한다. " +
+            "사진은 저장된 첨부 순서로 반환하며 없으면 photos는 빈 배열이다. " +
+            "조회할 때마다 UTC 기준 6개월의 보관 기한 안에서 최대 5분 유효한 readUrl을 발급한다. " +
+            "보관 기한이 지났거나 남은 시간이 1초 미만이면 readUrl과 expiresAt은 null이다. " +
+            "탈퇴, 대상 제거 또는 정산자 비활성으로 권한이 없으면 404다.",
+    )
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun detail(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long)=service.detail(afterpartyId,settlementId,userId).response()
     @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit")

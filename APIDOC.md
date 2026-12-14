@@ -1719,6 +1719,8 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 사진은 JPEG/PNG·파일당 최대 10MB이며 Base64 SHA-256 체크섬과 실제 헤더/크기/시그니처를 검증한다. presign 응답은 `imageId`, `uploadUrl`, `signedHeaders`, `expiresAt`이다. 클라이언트는 모든 signedHeaders를 유지해 PUT해야 한다. URL은 최대 5분이며 예약이 만료되면 첨부할 수 없다. 상세의 photo는 `imageId`, nullable `readUrl`, nullable `expiresAt`(서명 URL 만료), nullable `retentionExpiresAt`(원본 보관 만료)이다. 최초 첨부 등록부터 UTC 달력상 6개월 보관하며 만료 직전 남은 유효 시간이 1초 미만이면 URL은 null이다. 제거/만료 시 새 조회를 즉시 막고 S3의 모든 버전·삭제 마커를 재시도 정리한다. 이미 발급된 GET은 최대 5분 유효할 수 있다. 사진 삭제 이후에도 정산 금액 기록은 유지된다. 수정 중 사진이 정리되어 404가 발생하면 edit을 새로 조회해 현재 imageIds로 다시 요청한다.
 
+받을 돈의 정산 현황에서는 정산 상세의 `photos`를 사용한다. 미송금, 일부 송금 완료, 전체 송금 완료 상태에 동일하게 적용되며 사진은 저장된 첨부 순으로 반환한다. 첨부 사진이 없으면 `photos: []`다. `expiresAt`이 지난 경우 정산 상세를 다시 호출하면 보관 기한 안에서 새 URL을 받을 수 있다. 보관 기한이 지났거나 남은 시간이 1초 미만이면 정리 작업 전에도 `readUrl`과 `expiresAt`이 모두 `null`이며, 정리된 사진은 배열에서 빠진다.
+
 생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
 
 공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
