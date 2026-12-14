@@ -76,7 +76,10 @@ data class AppAfterpartyListItemResponse(
     val startsAt: Instant,
     val startsAtDisplay: String,
     val deadline: Instant, val deadlineDisplay: String, val respondedCount: Int, val state: AfterpartyState,
-)
+) {
+    @get:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "투표 마감 시각부터 true. 초대 등 사용자 권한은 별도 적용.")
+    val settlementOpen: Boolean get() = state != AfterpartyState.OPEN
+}
 data class AppAfterpartyPageResponse(val items: List<AppAfterpartyListItemResponse>, @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) val nextCursor: String?)
 data class AppAfterpartyDetailResponse(
     val afterpartyId: Long, val title: String, val content: String,
@@ -85,7 +88,10 @@ data class AppAfterpartyDetailResponse(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, description = "미응답이면 null, 참석/불참 응답 후 참석 수 공개") val attendingCount: Int?,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, format = "uri", maxLength = 2048)
     val hyperlink: String?,
-)
+) {
+    @get:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "투표 마감 시각부터 true. 초대 등 사용자 권한은 별도 적용.")
+    val settlementOpen: Boolean get() = state != AfterpartyState.OPEN
+}
 data class AfterpartyAttendeeResponse(
     val recipientId: Long, val userId: Long, val membershipId: Long, val name: String,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) val teamId: Long?,

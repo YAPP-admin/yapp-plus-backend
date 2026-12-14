@@ -20,6 +20,7 @@ class PostgresSettlementPhotoAdapter(private val jdbc: JdbcTemplate, manager: Pl
         requireNotNull(tx.execute {
             jdbc.queryForList("SELECT id FROM users WHERE id=? FOR UPDATE",userId)
             authorize(afterpartyId,userId,settlementId)
+            if (settlementId == null) jdbc.requireSettlementOpen(afterpartyId, clock, lockDeadline = true)
             jdbc.queryForObject("""INSERT INTO settlement_image_uploads(image_key,owner_user_id,afterparty_id,content_type,size_bytes,checksum_sha256,reserved_until)
                 VALUES (?,?,?,?,?,?,?) RETURNING id""",Long::class.java,key,userId,afterpartyId,contentType,bytes,checksum,ts(until))!!
         })

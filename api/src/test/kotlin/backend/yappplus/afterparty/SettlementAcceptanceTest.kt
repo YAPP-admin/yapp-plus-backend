@@ -45,8 +45,10 @@ internal class SettlementAcceptanceTest @Autowired constructor(
 ):BehaviorSpec({
     val mapper=JsonMapper.builder().build();val seq=AtomicInteger(82000)
     fun json(raw:String):JsonNode=mapper.readTree(raw)
-    fun fixture(count: Int = 4, creatorResponse: AfterpartyResponse = AfterpartyResponse.ATTENDING):HttpSettlementFixture{
-        clock.time.set(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
+    val fixtureTime = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+    fun fixture(count: Int = 4, creatorResponse: AfterpartyResponse = AfterpartyResponse.ATTENDING,
+        closeVoting: Boolean = true): HttpSettlementFixture {
+        clock.time.set(fixtureTime)
         val n=seq.incrementAndGet();val date=LocalDate.of(3000,1,1).plusDays((n-82000L)*2)
         val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산HTTP기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
         val login="settlement-http-$n"
@@ -72,7 +74,8 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             }
         }
         val recipients=people.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,afterparty,it.first)!!}
-        return HttpSettlementFixture(afterparty,people,recipients,staffToken)
+        if (closeVoting) clock.time.set(deadline)
+        return HttpSettlementFixture(afterparty,people,recipients,staffToken, start, deadline)
     }
     fun create(f: HttpSettlementFixture, body: String = f.body()): JsonNode =
         json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
@@ -83,6 +86,15 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people.first().second}")
             .contentType(MediaType.APPLICATION_JSON).content(f.presignBody()))
             .andExpect(status().isOk).andReturn().response.contentAsString)["imageId"].asLong()
+
+    fun reopenVoting(f: HttpSettlementFixture): Instant {
+        val reopenedDeadline = f.deadline.plusSeconds(60)
+        mvc.perform(patch("/api/admin/afterparties/${f.afterparty}").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.staffToken}")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""{"title":"정산할 뒤풀이","content":"내용","startsAt":"${f.start}","deadline":"$reopenedDeadline"}"""))
+            .andExpect(status().isOk).andExpect(jsonPath("$.state").value("OPEN"))
+        return reopenedDeadline
+    }
 
     fun detailPath(f: HttpSettlementFixture, settlement: JsonNode): String =
         "${f.base}/settlements/${settlement["settlementId"].asLong()}"
@@ -157,11 +169,41 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             Instant.parse(expired["retentionExpiresAt"].asText()) shouldBe retentionEnd
         }
 
+        then("투표 마감 직전에는 신규 정산을 막고 마감 정각부터 목록과 상세에서 정산을 활성화한다") {
+            val f = fixture(closeVoting = false)
+            val auth = "Bearer ${f.people.first().second}"
+            fun expectAvailability(open: Boolean, state: String) {
+                mvc.perform(get(f.base).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.settlementOpen").value(open))
+                    .andExpect(jsonPath("$.state").value(state))
+                mvc.perform(get("/api/afterparties").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].settlementOpen").value(open))
+                    .andExpect(jsonPath("$.items[0].state").value(state))
+            }
+            clock.time.set(f.deadline.minusNanos(1000))
+            expectAvailability(false, "OPEN")
+            listOf(
+                get("${f.base}/settlement-participants"),
+                post("${f.base}/settlement-images/presign").contentType(MediaType.APPLICATION_JSON).content(f.presignBody()),
+                post("${f.base}/settlements").contentType(MediaType.APPLICATION_JSON).content(f.body()),
+            ).forEach { request ->
+                mvc.perform(request.header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("SETTLEMENT_VOTING_OPEN"))
+            }
+            clock.time.set(f.deadline)
+            expectAvailability(true, "CLOSED")
+            mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+            create(f, f.body(images = listOf(reserveImage(f))))
+
+            clock.time.set(f.start)
+            expectAvailability(true, "ENDED")
+        }
+
         AfterpartyResponse.entries.forEach { response ->
             then("$response 작성자는 조사 마감 후 후보를 조회하고 사진이 첨부된 정산을 생성하며 참석 응답을 유지한다") {
                 val f = fixture(creatorResponse = response)
                 val auth = "Bearer ${f.people.first().second}"
-                clock.time.set(clock.instant().plusSeconds(3601))
                 mvc.perform(put("${f.base}/response").header(HttpHeaders.AUTHORIZATION, auth)
                     .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}"""))
                     .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("AFTERPARTY_VOTING_CLOSED"))
@@ -306,8 +348,17 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             parties(invitedToken, scope = null) shouldBe listOf(f.afterparty)
             parties(invitedToken) shouldBe emptyList()
             parties(ownerToken) shouldBe listOf(f.afterparty)
+            val reopenedDeadline = reopenVoting(f)
             parties(targetToken, filter = "OPEN") shouldBe listOf(f.afterparty)
             parties(targetToken, filter = "CLOSED") shouldBe emptyList()
+            mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION, "Bearer $ownerToken"))
+                .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("SETTLEMENT_VOTING_OPEN"))
+            mvc.perform(get("${f.base}/settlement-participants").param("settlementId", settlementId.toString())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer $ownerToken")).andExpect(status().isOk)
+            mvc.perform(post("${f.base}/settlement-images/presign").header(HttpHeaders.AUTHORIZATION, "Bearer $ownerToken")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(f.presignBody(settlementId)))
+                .andExpect(status().isOk)
             mvc.perform(get(f.base).header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
                 .andExpect(status().isNotFound)
 
@@ -333,6 +384,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             mvc.perform(get("${f.base}/settlements").param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
                 .andExpect(status().isNotFound)
 
+            clock.time.set(reopenedDeadline)
             val paidPath = "${f.base}/settlements/${create(f, body)["settlementId"].asLong()}"
             mvc.perform(put("$paidPath/payment").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken")
                 .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
@@ -436,6 +488,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         }
         then("불참으로 바꾼 뒤에도 기존 정산의 후보 조회, 사진 예약, 수정 원본 조회는 작성자에게만 허용한다"){
             val f=fixture();val id=create(f)["settlementId"].asLong();val path="${f.base}/settlements/$id"
+            reopenVoting(f)
             mvc.perform(put("${f.base}/response").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
                 .contentType(MediaType.APPLICATION_JSON).content("""{"response":"NOT_ATTENDING"}""" )).andExpect(status().isOk)
             mvc.perform(get("${f.base}/settlement-participants").param("settlementId",id.toString())
@@ -529,7 +582,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         }
     }
 })
-private data class HttpSettlementFixture(val afterparty:Long,val people:List<Pair<Long,String>>,val recipients:List<Long>,val staffToken:String){
+private data class HttpSettlementFixture(val afterparty:Long,val people:List<Pair<Long,String>>,val recipients:List<Long>,val staffToken:String, val start: Instant, val deadline: Instant){
     val base get()="/api/afterparties/$afterparty"
     fun presignBody(settlementId: Long? = null): String {
         val checksum = Base64.getEncoder().encodeToString(ByteArray(32))

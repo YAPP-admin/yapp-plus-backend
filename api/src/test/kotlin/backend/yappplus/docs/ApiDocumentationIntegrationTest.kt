@@ -46,7 +46,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             .andExpect(status().isOk).andReturn().response.contentAsString)
         val schemas = document.path("components").path("schemas")
         val requiredFields = mapOf(
-            "AppAfterpartyListItemResponse" to setOf("afterpartyId", "title", "startsAt"),
+            "AppAfterpartyListItemResponse" to setOf("afterpartyId", "title", "startsAt", "settlementOpen"),
+            "AppAfterpartyDetailResponse" to setOf("settlementOpen"),
             "SettlementListItemResponse" to setOf("settlementId", "creatorUserId", "myAmount"),
             "SettlementDetailResponse" to setOf("myAmount"),
             "SettlementSummaryResponse" to setOf("debtorCount", "paidCount"),
@@ -56,6 +57,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             fields - schemas.path(schema).path("required").map { it.asText() }.toSet()
         }.filterValues { it.isNotEmpty() }
         check(missingFields.isEmpty()) { "OpenAPI required 누락: $missingFields" }
+
+        for (schema in listOf("AppAfterpartyListItemResponse", "AppAfterpartyDetailResponse")) {
+            check(schemas.path(schema).at("/properties/settlementOpen/type").asText() == "boolean")
+        }
 
         for (schema in listOf("SettlementListItemResponse", "SettlementDetailResponse")) {
             val amount = schemas.path(schema).path("properties").path("myAmount")
@@ -1168,7 +1173,9 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         listOf("$base/settlement-participants" to "get", "$base/settlement-images/presign" to "post", root to "post")
             .forEach { (path, method) ->
                 val description = doc.path("paths").path(path).path(method).path("description").asText()
-                check("참석 응답과 관계없이 조사 마감 후에도" in description) { "$method $path" }
+                check("참석 응답과 관계없이 투표 마감 시각부터" in description) { "$method $path" }
+                val conflict = doc.path("paths").path(path).path(method).at("/responses/409/description")
+                check(conflict.asText().contains("SETTLEMENT_VOTING_OPEN")) { "$method $path" }
             }
         check(responseSchema("$base/settlement-participants") == "#/components/schemas/SettlementCandidatesResponse")
         check(responseSchema("$detail/recipients") == "#/components/schemas/SettlementPeopleResponse")
@@ -1207,7 +1214,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 val p=dto.path("properties").path(field);check(p.path("nullable").asBoolean() || p.toString().contains("\"null\"")) { "$name $field" }}
         }
         val errors=schemas.at("/ErrorResponse/properties/code/enum").map{it.asText()}
-        check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_UNAVAILABLE")))
+        check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_VOTING_OPEN","SETTLEMENT_UNAVAILABLE")))
     }
 
     test("정산 목록 OpenAPI는 기본값이 false인 선택 전체 조회 옵션과 기존 응답을 명시한다") {

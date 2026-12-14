@@ -36,8 +36,12 @@ internal class PostgresSettlementAdapterIntegrationTest @Autowired constructor(
     fun create(f:SettlementFixture,people:Set<Long> = f.recipients.drop(1).take(2).toSet())=
         port.create(SettlementCreateCommand(f.afterpartyId,f.users[0],f.input(people),byteArrayOf(1,2,3),emptyList()))
     given("확정된 Afterparty 참석자와 신규 정산"){
-        then("시작 전후 생성 가능하며 총액과 인당금액 불일치를 그대로 보존한다"){
+        then("어댑터는 마감 전 생성을 거절하고 마감 시각부터 총액과 인당금액을 그대로 저장한다"){
             val f=settlementFixture(jdbc,afterparties,clock)
+            clock.time.set(SETTLEMENT_BASE.minusNanos(1000))
+            shouldThrow<SettlementVotingOpenException> { create(f) }
+            port.list(f.afterpartyId, f.users[0], null, 20).items shouldBe emptyList()
+            clock.time.set(SETTLEMENT_BASE)
             val first=create(f)
             first.amounts.totalAmount shouldBe 1L
             first.amounts.perPersonAmount shouldBe 100L
@@ -55,6 +59,8 @@ internal class PostgresSettlementAdapterIntegrationTest @Autowired constructor(
         then("참석응답이바뀌어도기존 정산 접근을 유지하고 불참 응답자도 새 정산 대상으로 추가한다"){
             val f=settlementFixture(jdbc,afterparties,clock)
             val record=create(f)
+            afterparties.update(UpdateAfterpartyCommand(f.afterpartyId, "뒤풀이", "내용",
+                SETTLEMENT_BASE.plusSeconds(3600), SETTLEMENT_BASE.plusSeconds(60)))
             afterparties.respond(f.afterpartyId,f.users[0],AfterpartyResponse.NOT_ATTENDING)
             afterparties.respond(f.afterpartyId,f.users[1],AfterpartyResponse.NOT_ATTENDING)
             port.detail(f.afterpartyId,record.settlementId,f.users[1]).debtorCount shouldBe 2
@@ -146,7 +152,7 @@ internal data class SettlementFixture(val afterpartyId:Long,val generationId:Lon
 }
 private val settlementSequence=AtomicInteger(92000)
 internal fun settlementFixture(jdbc:JdbcTemplate,parties:AfterpartyPort,clock:SettlementTestClock,count:Int=4):SettlementFixture{
-    clock.time.set(SETTLEMENT_BASE)
+    clock.time.set(SETTLEMENT_BASE.minusSeconds(3600))
     val n=settlementSequence.incrementAndGet();val date=LocalDate.of(2800,1,1).plusDays((n-92000L)*2)
     val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산 기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
     val staff=jdbc.queryForObject("INSERT INTO staff(login_id,password_hash) VALUES (?,'$STAFF_TEST_PASSWORD_HASH') RETURNING id",Long::class.java,"settlement-$n")!!
@@ -157,8 +163,9 @@ internal fun settlementFixture(jdbc:JdbcTemplate,parties:AfterpartyPort,clock:Se
         jdbc.update("INSERT INTO memberships(user_id,member_id,generation_id,joined_as,status,position,joined_at,status_changed_at) VALUES (?,?,?,'PLAYER','PLAYER','SERVER',now(),now())",user,member,generation)
         user
     }
-    val party=parties.create(CreateAfterpartyCommand(generation,staff,AfterpartyDefinition("뒤풀이","내용",SETTLEMENT_BASE.plusSeconds(7200),SETTLEMENT_BASE.plusSeconds(3600),setOf(AfterpartyInvitationRole.PLAYER))))
+    val party=parties.create(CreateAfterpartyCommand(generation,staff,AfterpartyDefinition("뒤풀이","내용",SETTLEMENT_BASE.plusSeconds(3600),SETTLEMENT_BASE,setOf(AfterpartyInvitationRole.PLAYER))))
     users.forEach{parties.respond(party.afterpartyId,it,AfterpartyResponse.ATTENDING)}
+    clock.time.set(SETTLEMENT_BASE)
     val recipients=users.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,party.afterpartyId,it)!!}
     return SettlementFixture(party.afterpartyId,generation,users,recipients)
 }

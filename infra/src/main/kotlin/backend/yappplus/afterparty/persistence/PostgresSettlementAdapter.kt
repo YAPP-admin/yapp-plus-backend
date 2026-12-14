@@ -26,7 +26,11 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
 
     override fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int?, settlementId: Long?): SettlementPeoplePage = read {
         partyPerson(afterpartyId,userId)
-        if (settlementId != null) { if(!record(afterpartyId,settlementId,userId).isMe) throw SettlementForbiddenException() }
+        if (settlementId == null) {
+            jdbc.requireSettlementOpen(afterpartyId, clock)
+        } else if (!record(afterpartyId, settlementId, userId).isMe) {
+            throw SettlementForbiddenException()
+        }
         if (afterId == null) {
             val people = candidatePeople(afterpartyId, userId, limit = limit)
             return@read SettlementPeoplePage(withCandidateGenerations(people), null)
@@ -66,7 +70,7 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         val targets = requestedTargets(command.afterpartyId, command.userId, command.input)
         require(targets.none { it.userId==command.userId }) { "The creator cannot be a debtor." }
         targets.forEach { if (!it.live) throw SettlementForbiddenException() }
-        val now = now()
+        val now = jdbc.requireSettlementOpen(command.afterpartyId, clock, lockDeadline = true)
         command.input.amounts.receivable(targets.size)
         val id = jdbc.queryForObject("""INSERT INTO afterparty_settlements(afterparty_id,creator_recipient_id,creator_user_id,creator_membership_id,total_amount,per_person_amount,bank,encrypted_account_payload,created_at,updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id""",Long::class.java,command.afterpartyId,checkNotNull(owner.id),owner.userId,owner.membershipId,
