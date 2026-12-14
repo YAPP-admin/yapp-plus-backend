@@ -39,6 +39,40 @@ internal class SettlementNotificationIntegrationTest @Autowired constructor(
         val f=settlementFixture(jdbc,parties,clock);if(ownerName != null) jdbc.update("UPDATE users SET name=? WHERE id=?", ownerName, f.users[0]);val r=port.create(SettlementCreateCommand(f.afterpartyId,f.users[0],f.input(f.recipients.drop(1).take(2).toSet()),byteArrayOf(1),emptyList()));f.users.drop(1).take(2).forEach{device(jdbc,it,clock.instant())};return f to r}
     fun dispatcher(crypto:GateTestProtector=GateTestProtector())=NotificationPersistenceAdapter(jdbc,crypto,NotificationSendSafetyPort{NotificationSafetyDecision.ALLOWED},manager,clock)
     fun withdraw(userId:Long)=JdbcUserWithdrawalAdapter(jdbc,manager,settlementCleanup=port as PostgresSettlementAdapter).withdraw(UserId(userId),clock.instant())
+    given("첫 발송 전에 한 대상이 송금 완료를 표시한 정산") {
+        then("최초 요청은 두 대상 모두에게 보내고 24시간 뒤 미송금자에게만 알린다") {
+            val (f, r) = fixture("정산자")
+            val sent = mutableListOf<PushMessage>()
+            val worker = dispatcher()
+            fun dispatch() = worker.dispatchDue(clock.instant(), 100, PushSenderPort { sent += it; PushResult.ACCEPTED })
+            fun messages() = sent.filter { it.settlementId == r.settlementId }
+            val title = jdbc.queryForObject("SELECT title FROM afterparties WHERE id=?", String::class.java, f.afterpartyId)!!
+            val amount = r.amounts.perPersonAmount
+
+            port.payment(f.afterpartyId, r.settlementId, f.users[1], SettlementPaymentStatus.PAID)
+            dispatch()
+            val requests = messages()
+            requests.map { it.registrationToken }.sorted() shouldBe f.users.drop(1).take(2).map { "test-token-$it" }.sorted()
+            requests.forEach {
+                it.settlementKind shouldBe "CREATED"
+                it.afterpartyId shouldBe f.afterpartyId
+                it.payload shouldBe NotificationPushPayload("정산자님이 정산을 요청했어요", "$title · ${amount}원", NotificationNavigationTarget.SETTLEMENT)
+            }
+
+            clock.time.set(SETTLEMENT_BASE.plusSeconds(86_399))
+            dispatch()
+            messages().size shouldBe 2
+
+            clock.time.set(SETTLEMENT_BASE.plusSeconds(86_400))
+            dispatch()
+            dispatch()
+            val reminder = messages().drop(2).single()
+            reminder.registrationToken shouldBe "test-token-${f.users[2]}"
+            reminder.settlementKind shouldBe "REMINDER"
+            reminder.afterpartyId shouldBe f.afterpartyId
+            reminder.payload shouldBe NotificationPushPayload("보내지 않은 정산이 있어요", "$title · 정산자님에게 ${amount}원", NotificationNavigationTarget.SETTLEMENT)
+        }
+    }
     given("정산 푸시 전용 snapshot과 기존 목록 개인정보 경계") {
         then("요청·미송금 문구를 분리하고 정산자 탈퇴 때 새 snapshot도 비식별화한다") {
             val (f,r) = fixture()
@@ -111,8 +145,11 @@ internal class SettlementNotificationIntegrationTest @Autowired constructor(
         }
     }
     given("KMS복호화이후최종정산상태검사"){
-        then("복호화대기중납부하면이미claim한푸시도보내지않는다"){
-            val (f,r)=fixture();val started=CountDownLatch(1);val release=CountDownLatch(1);val once=AtomicBoolean()
+        then("복호화 대기 중 송금 완료를 표시하면 이미 확보한 미송금 알림도 보내지 않는다"){
+            val (f,r)=fixture()
+            dispatcher().dispatchDue(clock.instant(),100,PushSenderPort{PushResult.ACCEPTED})
+            clock.time.set(SETTLEMENT_BASE.plusSeconds(86_400))
+            val started=CountDownLatch(1);val release=CountDownLatch(1);val once=AtomicBoolean()
             val crypto=GateTestProtector{token->
                 if(token=="test-token-${f.users[1]}" && once.compareAndSet(false,true)){TransactionSynchronizationManager.isActualTransactionActive() shouldBe false;started.countDown();check(release.await(10,TimeUnit.SECONDS))}
             }
