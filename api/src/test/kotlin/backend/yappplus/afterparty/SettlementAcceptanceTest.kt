@@ -25,6 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+import java.sql.Timestamp
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -73,10 +74,88 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         val recipients=people.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,afterparty,it.first)!!}
         return HttpSettlementFixture(afterparty,people,recipients,staffToken)
     }
-    fun create(f:HttpSettlementFixture):JsonNode=json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
-        .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isCreated).andExpect(header().exists("Location"))
+    fun create(f:HttpSettlementFixture, images: List<Long> = emptyList()):JsonNode=json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+        .contentType(MediaType.APPLICATION_JSON).content(f.body(images = images))).andExpect(status().isCreated).andExpect(header().exists("Location"))
         .andReturn().response.contentAsString)
+    fun reserveImage(f: HttpSettlementFixture): Long =
+        json(mvc.perform(post("${f.base}/settlement-images/presign")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people.first().second}")
+            .contentType(MediaType.APPLICATION_JSON).content(f.presignBody()))
+            .andExpect(status().isOk).andReturn().response.contentAsString)["imageId"].asLong()
+
+    fun detailPath(f: HttpSettlementFixture, settlement: JsonNode): String =
+        "${f.base}/settlements/${settlement["settlementId"].asLong()}"
+
+    fun detail(path: String, token: String): JsonNode =
+        json(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+
     given("실제정산HTTP와가짜금융암호화·S3"){
+        then("정산 상세는 사진 없음과 첨부 순서를 보존하고 송금 상태와 조회 권한에 따라 사진을 제공한다") {
+            val f = fixture()
+            val owner = f.people.first().second
+            val emptyPath = detailPath(f, create(f))
+            detail(emptyPath, owner)["photos"].toList() shouldBe emptyList()
+
+            val images = List(2) { reserveImage(f) }.reversed()
+            val path = detailPath(f, create(f, images))
+            val first = detail(path, owner)
+            val photos = first["photos"]
+            first["paidCount"].asInt() shouldBe 0
+            photos.map { it["imageId"].asLong() } shouldBe images
+            photos.all { it["readUrl"].isTextual } shouldBe true
+
+            val debtorTokens = f.people.drop(1).take(2).map { it.second }
+            detail(path, debtorTokens.first())["photos"] shouldBe photos
+            mvc.perform(get(path)).andExpect(status().isUnauthorized)
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people.last().second}"))
+                .andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("SETTLEMENT_NOT_FOUND"))
+                .andExpect(jsonPath("$.photos").doesNotHaveJsonPath())
+
+            debtorTokens.forEachIndexed { index, token ->
+                mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                    .andExpect(status().isOk)
+                val result = detail(path, owner)
+                result["paidCount"].asInt() shouldBe index + 1
+                result["photos"] shouldBe photos
+            }
+        }
+
+        then("서명 URL 만료 후 상세 재조회로 갱신하고 사진 보관 만료 시 새 URL을 제공하지 않는다") {
+            val f = fixture()
+            val owner = f.people.first().second
+            val image = reserveImage(f)
+            val path = detailPath(f, create(f, listOf(image)))
+            val now = clock.instant()
+            val initial = detail(path, owner)["photos"].single()
+            Instant.parse(initial["expiresAt"].asText()) shouldBe now.plusSeconds(300)
+            Instant.parse(initial["retentionExpiresAt"].asText()) shouldBe now.atZone(ZoneOffset.UTC).plusMonths(6).toInstant()
+
+            val afterUrlExpiry = now.plusSeconds(301)
+            clock.time.set(afterUrlExpiry)
+            val renewed = detail(path, owner)["photos"].single()
+            renewed["imageId"].asLong() shouldBe image
+            renewed["readUrl"].isTextual shouldBe true
+            Instant.parse(renewed["expiresAt"].asText()) shouldBe afterUrlExpiry.plusSeconds(300)
+            renewed["retentionExpiresAt"] shouldBe initial["retentionExpiresAt"]
+
+            // 보관 기간이 하루 이내에 끝나는 사진을 재현해 같은 인증 세션에서 검증한다.
+            val retentionEnd = afterUrlExpiry.plusSeconds(60)
+            jdbc.update("UPDATE settlement_image_uploads SET registered_at=?, expires_at=? WHERE id=?",
+                Timestamp.from(retentionEnd.atZone(ZoneOffset.UTC).minusMonths(6).toInstant()), Timestamp.from(retentionEnd), image)
+            val nearExpiry = detail(path, owner)["photos"].single()
+            Instant.parse(nearExpiry["expiresAt"].asText()) shouldBe retentionEnd
+
+            clock.time.set(retentionEnd)
+            val expired = detail(path, owner)["photos"].single()
+            expired["imageId"].asLong() shouldBe image
+            expired["readUrl"].isNull shouldBe true
+            expired["expiresAt"].isNull shouldBe true
+            Instant.parse(expired["retentionExpiresAt"].asText()) shouldBe retentionEnd
+        }
+
         AfterpartyResponse.entries.forEach { response ->
             then("$response 작성자는 조사 마감 후 후보를 조회하고 사진이 첨부된 정산을 생성하며 참석 응답을 유지한다") {
                 val f = fixture(creatorResponse = response)
