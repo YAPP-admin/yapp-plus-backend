@@ -26,12 +26,13 @@ MANUAL_V2 = {
     "thread": "1580938742749728862", "done": ("YAP-60", "YAP-79", "YAP-96"),
 }
 MANUAL_V2_DEPLOY = 48795295560
+DEPLOY_JOB = "deploy-operating"
 TITLE = rf"패치노트 v({VERSION})"
 LEVELS = {"major": "메이저 변경 사항", "minor": "마이너 변경 사항", "patch": "패치 사항"}
 SURFACES = {"app": "앱", "admin": "어드민"}
 RECEIPT = "patchnote-receipt-v1"
-IGNORE = re.compile(r"(?:\.github/|docs/|scripts/|(?:api|application|domain|infra)/src/test/|(?:AGENTS|APIDOC|CHANGELOG)\.md$)")
-DETAIL = rf"후보 커밋 `({SHA})` · {PR}"
+IGNORE = re.compile(r"(?:\.github/|docs/|scripts/|(?:api|application|domain|infra)/src/test/|(?:AGENTS|APIDOC|CHANGELOG|DATA_DESIGN|DOMAIN_GLOSSARY|DOMAIN_RULES|SYSTEM_DESIGN)\.md$)")
+DETAIL = rf"후보 커밋 `({SHA})` · (?:{PR}|{RUN})"
 
 
 class Blocked(Exception):
@@ -65,7 +66,7 @@ def command(body):
     body = body.strip()
     body = re.sub(r"\[(https://github\.com/[^\s\]]+)\]\((?:\1|<\1>)\)|<(https://github\.com/[^\s>]+)>",
                   lambda m: m[1] or m[2], body)
-    if m := re.fullmatch(rf"패치노트 게시\s+{PR}", body):
+    if m := re.fullmatch(rf"(?:패치노트 게시\s+)?{RUN}", body):
         return ("publish", int(m[1]), None)
     if m := re.fullmatch(rf"운영 반영 확인\s+v({VERSION})\s+{RUN}", body):
         return ("finish", int(m[2]), m[1])
@@ -109,7 +110,7 @@ def next_version(version, changes):
 
 def render(version, previous, head, number, changes):
     messages = [f"**운영 반영 예정** · v{version}\n기준 커밋 `{previous}`\n"
-                f"후보 커밋 `{head}` · https://github.com/{REPO}/pull/{number}"]
+                f"후보 커밋 `{head}` · https://github.com/{REPO}/actions/runs/{number}"]
     for surface, surface_name in SURFACES.items():
         messages.append(f"## {surface_name}")
         for level, level_name in LEVELS.items():
@@ -217,16 +218,23 @@ class Release:
                 f"Deploy 실행 #{number}에 성공한 {job} 작업이 없습니다.")
         return run
 
-    def dev_deployment(self, head):
-        query = urlencode({"branch": "dev", "head_sha": head, "status": "success", "per_page": 30})
-        runs = self.gh(f"actions/workflows/deploy.yml/runs?{query}")["workflow_runs"]
-        for run in runs:
+    def operating_baseline(self, number):
+        selected = self.successful_run(number, "main", DEPLOY_JOB)
+        filters = urlencode({"branch": "main", "status": "success", "per_page": 100,
+                             "created": f">={selected['created_at']}"})
+        for run in self.gh(f"actions/workflows/deploy.yml/runs?{filters}")["workflow_runs"]:
+            if run["run_number"] <= selected["run_number"]:
+                continue
             try:
-                self.successful_run(run["id"], "dev", "deploy-development")
-                return
+                newer = self.successful_run(run["id"], "main", DEPLOY_JOB)
             except Blocked:
                 continue
-        raise Pending()
+            require(newer["head_sha"] == selected["head_sha"],
+                    f"더 최근에 반영된 운영 Deploy #{run['id']} 링크를 사용해 주세요.")
+        return selected["head_sha"]
+
+    def main_head(self):
+        return self.gh("branches/main")["commit"]["sha"]
 
     def git(self, *args):
         result = subprocess.run(("git", *args), text=True, capture_output=True)
@@ -234,29 +242,48 @@ class Release:
             raise ApiFailure("Git commit comparison failed")
         return result.stdout.strip()
 
+    def release_commits(self, previous, head):
+        branch_commits = self.git("rev-list", "--first-parent", "--reverse", f"{previous}..{head}").splitlines()
+        for sha in branch_commits:
+            main_pr = self.merged_pr(sha, "main")
+            parents = self.git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+            if main_pr and main_pr["head"]["ref"] == "dev" and len(parents) == 2:
+                # A promotion merge contributes dev PRs since the previous main parent.
+                interval = f"{parents[0]}..{parents[1]}"
+                for dev_sha in self.git("rev-list", "--first-parent", "--reverse", interval).splitlines():
+                    # Synchronizing main back to dev can bring in already assigned main changes.
+                    yield dev_sha, self.merged_pr(dev_sha, "dev") or self.merged_pr(dev_sha, "main")
+            else:
+                yield sha, main_pr
+
+    def merged_pr(self, sha, branch):
+        matches = [p for p in self.gh(f"commits/{sha}/pulls") if p.get("merged_at")
+                   and p["base"]["ref"] == branch and p.get("merge_commit_sha") == sha]
+        require(len(matches) <= 1, f"커밋 {sha[:12]}의 {branch} PR을 하나로 특정할 수 없습니다.")
+        return matches[0] if matches else None
+
     def changes(self, previous, head):
-        if self.git("rev-parse", f"{previous}^{{tree}}") == self.git("rev-parse", f"{head}^{{tree}}"):
+        if previous not in self.git("rev-list", "--first-parent", head).splitlines():
+            raise Blocked("운영 Deploy 커밋이 현재 main 이력에 없습니다. 비교 범위를 확인해 주세요.")
+        changed_files = set(self.git("diff", "--name-only", previous, head).splitlines())
+        if not changed_files:
             return []
         result, seen = [], set()
-        changed_files = set(self.git("diff", "--name-only", previous, head).splitlines())
-        for sha in self.git("rev-list", "--first-parent", "--reverse", head, "--not", previous).splitlines():
+        for sha, pr in self.release_commits(previous, head):
             paths = self.git("diff", "--name-only", f"{sha}^", sha).splitlines()
             if not changed_files.intersection(paths):
                 continue
-            pulls = self.gh(f"commits/{sha}/pulls")
-            matches = [p for p in pulls if p.get("merged_at") and p["base"]["ref"] == "dev"
-                       and p.get("merge_commit_sha") == sha]
-            if not matches and paths and all(IGNORE.match(p) for p in paths):
+            if not pr and all(IGNORE.match(p) for p in paths):
                 continue
-            require(len(matches) == 1, f"커밋 {sha[:12]}의 dev PR을 확인해 주세요.")
-            pr = matches[0]
-            if pr["number"] in seen:
+            require(pr, f"커밋 {sha[:12]}와 연결된 병합 PR을 확인해 주세요.")
+            number = pr["number"]
+            if number in seen:
                 continue
-            seen.add(pr["number"])
-            body = self.gh(f"pulls/{pr['number']}").get("body")
+            seen.add(number)
+            body = pr.get("body")
             if not re.search(r"(?m)^```patchnote\s*$", body or "") and all(IGNORE.match(p) for p in paths):
                 continue
-            result.extend(entries(body, pr["number"]))
+            result.extend(entries(body, number))
         return result
 
     def history(self):
@@ -271,10 +298,10 @@ class Release:
         for m in self.thread_history(parent["thread"]["id"]):
             if match := re.search(DETAIL, m["content"]):
                 if m.get("author", {}).get("bot") and m["author"]["id"] == parent["author"]["id"]:
-                    return match[1], int(match[2])
+                    return match[1], int(match[2] or match[3])
         return None
 
-    def baseline(self, messages):
+    def latest_version(self, messages):
         releases = []
         for parent in messages:
             if parent["id"] == MANUAL_V2["thread"]:
@@ -282,14 +309,10 @@ class Release:
             elif m := re.fullmatch(TITLE, parent["content"]):
                 releases.append((tuple(map(int, m[1].split("."))), parent, m[1]))
         if releases:
-            _, parent, version = max(releases, key=lambda item: item[0])
-            if parent["id"] == MANUAL_V2["thread"]:
-                return version, MANUAL_V2["head"]
-            if value := self.published_candidate(parent):
-                return version, value[0]
-            require(version == os.environ["PATCHNOTES_BASELINE_VERSION"],
-                    "이전 Discord 패치노트의 종료 SHA를 확인할 수 없습니다.")
-        return os.environ["PATCHNOTES_BASELINE_VERSION"], os.environ["PATCHNOTES_BASELINE_SHA"]
+            return max(releases, key=lambda item: item[0])[2]
+        version = os.environ["PATCHNOTES_BASELINE_VERSION"]
+        require(re.fullmatch(VERSION, version), "최초 패치노트의 기준 버전을 확인해 주세요.")
+        return version
 
     def send(self, channel, content, key):
         nonce = hashlib.sha256(key.encode()).hexdigest()[:24]
@@ -298,41 +321,35 @@ class Release:
                              "allowed_mentions": {"parse": []}})
 
     def publish(self, issue, number, source, records):
-        existing = next((r for r in records if r["kind"] == "published" and r["pull"] == number), None)
-        pull = self.gh(f"pulls/{number}")
-        require(pull["head"]["ref"] == "dev" and pull["base"]["ref"] == "main"
-                and all((pull[k].get("repo") or {}).get("full_name", "").lower() == REPO.lower() for k in ("head", "base")),
-                "이 저장소의 dev → main 릴리스 PR이 필요합니다.")
-        head = pull["head"]["sha"]
-        require(re.fullmatch(SHA, head), "후보 커밋 SHA를 확인할 수 없습니다.")
+        previous = self.operating_baseline(number)
+        head = self.main_head()
+        require(re.fullmatch(SHA, previous) and re.fullmatch(SHA, head), "배포 및 main 커밋을 확인할 수 없습니다.")
+        existing = next((r for r in records if r["kind"] == "published"
+                         and r.get("previous") == previous and r["head"] == head), None)
         if existing:
-            require(existing["head"] == head, "게시 후 릴리스 PR의 후보가 변경됐습니다. 기존 게시물을 검토해 주세요.")
-            self.record(issue, {**existing, "source": source}, "이 릴리스 PR의 패치노트가 이미 게시되었습니다.")
+            self.record(issue, {**existing, "source": source}, "이 main 비교 범위의 패치노트가 이미 게시되었습니다.")
             return
-        self.dev_deployment(head)
-        messages = self.history()
-        plan = next((r for r in records if r["kind"] == "plan" and r["pull"] == number), None)
+        plan = next((r for r in records if r["kind"] == "plan" and r.get("baseline_run") == number
+                     and (r["source"] == source or r["head"] == head)), None)
         if plan:
-            require(head == plan["head"], "게시 준비 이후 PR 후보가 바뀌었습니다. 기존 게시물을 검토해 주세요.")
-            version, previous = plan["version"], plan["previous"]
-        else:
-            version, previous = self.baseline(messages)
-        require(re.fullmatch(SHA, previous) and re.fullmatch(VERSION, version), "이전 패치노트 기준 설정을 확인해 주세요.")
+            require((previous, head) == (plan["previous"], plan["head"]),
+                    "게시 준비 이후 운영 기준이나 main 후보가 바뀌었습니다. 새 댓글로 다시 확인해 주세요.")
         changes = self.changes(previous, head)
         require(bool(changes), "게시할 클라이언트 변경 사항이 없습니다.")
-        if not plan:
-            version = next_version(version, changes)
+        messages = self.history()
+        version = plan["version"] if plan else next_version(self.latest_version(messages), changes)
         content = render(version, previous, head, number, changes)
         done = sorted({i for e in changes for i in e.done})
         digest = hashlib.sha256(json.dumps([content, done], ensure_ascii=False).encode()).hexdigest()
-        require(self.gh(f"pulls/{number}")["head"]["sha"] == head, "검증 중 PR 후보가 변경됐습니다.")
+        require(self.main_head() == head and self.operating_baseline(number) == previous,
+                "검증 중 main HEAD 또는 운영 기준이 바뀌었습니다.")
         title = f"패치노트 v{version}"
         parent = next((m for m in messages if m["content"] == title), None)
         if plan:
             require(digest == plan["digest"], "게시 준비 이후 PR 요약이 달라졌습니다. 기존 게시물을 검토해 주세요.")
         else:
             require(not parent, "이 버전으로 작성된 기존 Discord 메시지가 있습니다.")
-            self.record(issue, {"kind": "plan", "source": source, "version": version, "pull": number,
+            self.record(issue, {"kind": "plan", "source": source, "version": version, "baseline_run": number,
                                 "head": head, "previous": previous, "digest": digest},
                         f"{title} 게시 후보를 확정했습니다.")
         if parent:
@@ -352,8 +369,8 @@ class Release:
         for index, text in enumerate(content):
             if text not in sent:
                 self.send(thread["id"], text, f"note:{version}:{head}:{index}")
-        data = {"kind": "published", "source": source, "version": version, "pull": number, "head": head,
-                "thread": thread["id"], "done": done}
+        data = {"kind": "published", "source": source, "version": version, "baseline_run": number,
+                "previous": previous, "head": head, "thread": thread["id"], "done": done}
         self.record(issue, data, f"{title}가 Discord에 게시되었습니다. https://discord.com/channels/1017275030180212916/{thread['id']}")
 
     def issue_done(self, identifier):
@@ -377,7 +394,7 @@ class Release:
         require(import_manual or len(published) == 1,
                 "이 운영 실행에 대응하는 게시된 패치노트 버전을 명시해 주세요.")
         note = MANUAL_V2 if import_manual else next(iter(published.values()))
-        run = self.successful_run(number, "main", "deploy-operating")
+        run = self.successful_run(number, "main", DEPLOY_JOB)
         actual = run["head_sha"]
         require(re.fullmatch(SHA, actual), "운영 배포 SHA를 확인할 수 없습니다.")
         require(self.git("rev-parse", f"{note['head']}^{{tree}}") == self.git("rev-parse", f"{actual}^{{tree}}"),
