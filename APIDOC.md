@@ -1687,7 +1687,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 본인을 제외한 승인·미탈퇴 회원 후보(타 기수·미초대 포함). 기존 정산자 관리 시 `settlementId` 선택. `cursor` 생략 시 userId 오름차순 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 레거시 참석자 목록의 다음 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
-| GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
+| GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산을 생성 시각/ID 내림차순으로 반환. 기본 20건, 선택 `cursor` 또는 `all=true`로 전체 조회 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세. `statusChangedAt`은 로그인한 송금 대상자의 현재 송금 상태 시각(ISO-8601 UTC)이며 정산자는 null. `PAID`일 때만 송금 완료 날짜로 표시한다. |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit` | 200 | 정산자 전용 전체 수정 원본 및 revision |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 정산자 전용 전체 덮어쓰기 |
@@ -1704,6 +1704,8 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 `HANA`, `KB_KOOKMIN`, `IBK`, `NH`, `KYONGNAM`, `KWANGJU`, `BUSAN`, `KDB`, `SUHYUP`, `SHINHAN`, `WOORI`, `JEONBUK`, `JEJU`, `KAKAO`, `K_BANK`, `TOSS`, `IM_BANK`, `SC_FIRST`, `CITI`, `MG`, `FORESTRY`, `CREDIT_UNION`, `POST_OFFICE`, `SAVINGS`.
 
 목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
+
+목록에서 선택 boolean query `all`의 기본값은 `false`다. `GET /api/afterparties/{afterpartyId}/settlements?all=true`는 본인이 정산자이거나 유효한 송금 대상인 정산을 한 번에 반환한다. `nextCursor`는 항상 `null`이며 결과가 없으면 `items: []`다. `all=true`와 `cursor`를 함께 보내거나 `all`의 형식이 잘못되면 `400 INVALID_SETTLEMENT_REQUEST`다. `all`을 생략하거나 `false`로 보내면 기존처럼 최대 20건을 반환하고 다음 페이지가 있을 때만 `nextCursor`를 제공한다. 요청 본문과 전용 응답 헤더는 없다.
 
 상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
 

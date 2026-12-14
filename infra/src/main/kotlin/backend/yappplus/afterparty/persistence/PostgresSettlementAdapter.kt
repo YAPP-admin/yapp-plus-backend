@@ -78,22 +78,35 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         targets.forEach { notifications.created(id,it.userId,now) }
         record(command.afterpartyId,id,command.userId)
     }
-    override fun list(afterpartyId: Long,userId: Long,anchor: SettlementAnchor?,limit: Int): SettlementListPage = read {
+    override fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?, limit: Int?): SettlementListPage = read {
         if (jdbc.queryForList("""SELECT 1 FROM afterparty_settlement_recipients
             WHERE afterparty_id=? AND user_id=? AND removed_at IS NULL LIMIT 1""", afterpartyId, userId).isEmpty()) {
             partyPerson(afterpartyId,userId)
         }
         val args = mutableListOf<Any>(afterpartyId,userId,userId)
-        val cursor = anchor?.let { args.add(ts(it.createdAt));args.add(it.id);" AND (s.created_at,s.id)<(?,?)" }.orEmpty();args.add(limit+1)
+        val cursor = anchor?.let {
+            args.add(ts(it.createdAt))
+            args.add(it.id)
+            " AND (s.created_at,s.id)<(?,?)"
+        }.orEmpty()
+        val pageLimit = limit?.let {
+            args.add(it + 1)
+            " LIMIT ?"
+        }.orEmpty()
         val ids = jdbc.query("""SELECT s.id FROM afterparty_settlements s
             JOIN users owner ON owner.id=s.creator_user_id AND owner.deleted_at IS NULL
             JOIN memberships owner_ms ON owner_ms.id=s.creator_membership_id AND owner_ms.status<>'WITHDRAWN'
             WHERE s.afterparty_id=? AND s.disabled_at IS NULL AND (s.creator_user_id=? OR EXISTS
             (SELECT 1 FROM afterparty_settlement_recipients sr JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id
              WHERE sr.settlement_id=s.id AND sr.user_id=? AND sr.removed_at IS NULL AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN'))
-            $cursor ORDER BY s.created_at DESC,s.id DESC LIMIT ?""",{rs,_->rs.getLong(1)},*args.toTypedArray())
-        val items = ids.take(limit).map { record(afterpartyId,it,userId) }
-        SettlementListPage(items,items.lastOrNull()?.takeIf { ids.size>limit }?.let { SettlementAnchor(it.createdAt,it.settlementId) })
+            $cursor ORDER BY s.created_at DESC,s.id DESC$pageLimit""",{rs,_->rs.getLong(1)},*args.toTypedArray())
+        val items = (limit?.let(ids::take) ?: ids).map { record(afterpartyId, it, userId) }
+        val nextAnchor = if (limit != null && ids.size > limit) {
+            items.last().let { SettlementAnchor(it.createdAt, it.settlementId) }
+        } else {
+            null
+        }
+        SettlementListPage(items, nextAnchor)
     }
     override fun detail(afterpartyId: Long,settlementId: Long,userId: Long,ownerOnly: Boolean): SettlementRecord = read {
         record(afterpartyId,settlementId,userId).also { if (ownerOnly && !it.isMe) throw SettlementForbiddenException() }
