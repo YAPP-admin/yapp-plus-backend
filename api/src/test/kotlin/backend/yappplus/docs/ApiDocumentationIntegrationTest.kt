@@ -1118,6 +1118,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(roles.path("minItems").asInt() == 1 && roles.path("uniqueItems").asBoolean()) { roles.toString() }
         fun resolved(property: com.fasterxml.jackson.databind.JsonNode): com.fasterxml.jackson.databind.JsonNode =
             if (property.has("\$ref")) schemas.path(property.path("\$ref").asText().substringAfterLast('/')) else property
+        val scope = paths.path("/api/afterparties").path("get").path("parameters").single { it.path("name").asText() == "scope" }
+        check(scope.path("in").asText() == "query" && !scope.path("required").asBoolean())
+        check(scope.path("schema").path("default").asText() == "INVITED") { scope.toString() }
+        check(resolved(scope.path("schema")).path("enum").map { it.asText() }.toSet() == setOf("INVITED", "SETTLEMENT"))
         check(resolved(roles.path("items")).path("enum").map { it.asText() }.toSet() == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"))
         val vote = schemas.path("AfterpartyVoteRequest").path("properties").path("response")
         check(resolved(vote).path("enum").map { it.asText() }.toSet() == setOf("ATTENDING", "NOT_ATTENDING"))

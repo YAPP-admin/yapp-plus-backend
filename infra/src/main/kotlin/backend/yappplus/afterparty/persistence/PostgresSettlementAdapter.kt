@@ -91,12 +91,8 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
             args.add(it + 1)
             " LIMIT ?"
         }.orEmpty()
-        val ids = jdbc.query("""SELECT s.id FROM afterparty_settlements s
-            JOIN users owner ON owner.id=s.creator_user_id AND owner.deleted_at IS NULL
-            JOIN memberships owner_ms ON owner_ms.id=s.creator_membership_id AND owner_ms.status<>'WITHDRAWN'
-            WHERE s.afterparty_id=? AND s.disabled_at IS NULL AND (s.creator_user_id=? OR EXISTS
-            (SELECT 1 FROM afterparty_settlement_recipients sr JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id
-             WHERE sr.settlement_id=s.id AND sr.user_id=? AND sr.removed_at IS NULL AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN'))
+        val ids = jdbc.query("""SELECT s.id $SETTLEMENT_WITH_ACTIVE_CREATOR
+            AND s.afterparty_id=? AND $SETTLEMENT_VISIBLE_TO_USER
             $cursor ORDER BY s.created_at DESC,s.id DESC$pageLimit""",{rs,_->rs.getLong(1)},*args.toTypedArray())
         val items = (limit?.let(ids::take) ?: ids).map { record(afterpartyId, it, userId) }
         val nextAnchor = if (limit != null && ids.size > limit) {
@@ -205,9 +201,8 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     }
 
     private fun record(afterpartyId: Long,id: Long,userId: Long): SettlementRecord {
-        val row = jdbc.query("""SELECT s.*,u.name FROM afterparty_settlements s JOIN users u ON u.id=s.creator_user_id
-            JOIN memberships ms ON ms.id=s.creator_membership_id JOIN members m ON m.id=ms.member_id
-            WHERE s.id=? AND s.afterparty_id=? AND s.disabled_at IS NULL AND $LIVE""",{rs,_-> RootRow(rs.getLong("creator_user_id"),rs.getString("name"),
+        val row = jdbc.query("""SELECT s.*,u.name $SETTLEMENT_WITH_ACTIVE_CREATOR
+            AND s.id=? AND s.afterparty_id=?""",{rs,_-> RootRow(rs.getLong("creator_user_id"),rs.getString("name"),
             SettlementAmounts(rs.getLong("total_amount"),rs.getLong("per_person_amount")),SettlementBank.valueOf(rs.getString("bank")),rs.getBytes("encrypted_account_payload"),rs.getLong("revision"),rs.getTimestamp("created_at").toInstant())},id,afterpartyId).singleOrNull() ?: throw SettlementNotFoundException()
         val people = jdbc.query("""SELECT sr.afterparty_recipient_id,sr.user_id,sr.payment_status,sr.status_changed_at FROM afterparty_settlement_recipients sr
             JOIN users u ON u.id=sr.user_id JOIN memberships ms ON ms.id=sr.membership_id JOIN members m ON m.id=ms.member_id
@@ -325,7 +320,7 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         val paymentStatus: SettlementPaymentStatus, val statusChangedAt: Instant)
     private data class PaymentRow(val id:Long,val status:SettlementPaymentStatus,val at:Instant,val activation:Long)
     private companion object {
-        const val LIVE="u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'"
+        const val LIVE=LIVE_SETTLEMENT_MEMBER
         const val PARTY_FROM="FROM afterparty_recipients r JOIN users u ON u.id=r.user_id JOIN memberships ms ON ms.id=r.membership_id JOIN members m ON m.id=ms.member_id"
         const val PERSON_SELECT="SELECT r.id,r.user_id,r.membership_id,u.name,r.team_id_at_creation,r.team_name_at_creation,ms.position"
         fun ts(value:Instant)=Timestamp.from(value)

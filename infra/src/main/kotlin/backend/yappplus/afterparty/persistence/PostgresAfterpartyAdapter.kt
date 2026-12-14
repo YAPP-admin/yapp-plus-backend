@@ -107,9 +107,17 @@ class PostgresAfterpartyAdapter(
         AfterpartyRecipientPage(total, recipientPage(afterpartyId, filter, anchor, limit))
     }
 
-    override fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int) = read {
+    override fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope) = read {
         val now = now()
         val args = mutableListOf<Any>(userId)
+        val scopeSql = when (scope) {
+            AfterpartyAppScope.INVITED ->
+                "EXISTS (SELECT 1 $RECIPIENT_FROM WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP)"
+            AfterpartyAppScope.SETTLEMENT -> {
+                args.add(userId)
+                "EXISTS (SELECT 1 $SETTLEMENT_WITH_ACTIVE_CREATOR AND s.afterparty_id=a.id AND $SETTLEMENT_VISIBLE_TO_USER)"
+            }
+        }
         val filterSql = when (filter) {
             AfterpartyAppFilter.ALL -> ""
             AfterpartyAppFilter.OPEN -> { args.add(ts(now)); " AND a.deadline>?" }
@@ -117,8 +125,7 @@ class PostgresAfterpartyAdapter(
         }
         val cursor = anchor?.let { args.add(ts(it.startsAt)); args.add(it.id); " AND (a.starts_at,a.id)<(?,?)" }.orEmpty()
         args.add(limit + 1)
-        val rows = jdbc.query("""$SUMMARY_SQL WHERE EXISTS (SELECT 1 $RECIPIENT_FROM
-            WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP) $filterSql $cursor
+        val rows = jdbc.query("""$SUMMARY_SQL WHERE $scopeSql $filterSql $cursor
             ORDER BY a.starts_at DESC,a.id DESC LIMIT ?""", { rs, _ -> summaryRow(rs, now) }, *args.toTypedArray())
         listPage(rows, limit)
     }
