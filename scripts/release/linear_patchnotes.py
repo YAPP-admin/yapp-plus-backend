@@ -18,6 +18,14 @@ VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 PR = rf"https://github\.com/{REPO}/pull/([1-9][0-9]*)"
 RUN = rf"https://github\.com/{REPO}/actions/runs/([1-9][0-9]*)"
 RELEASE_ISSUE = "YAP-109"
+DISCORD_GUILD = "1017275030180212916"
+# v2.0.0 was posted manually before the Linear receipt existed.
+MANUAL_V2 = {
+    "kind": "published", "source": "manual-v2.0.0", "version": "2.0.0",
+    "pull": 282, "head": "dd2fcaad56c8b55f079aad49d2bb28876942c3c5",
+    "thread": "1580938742749728862", "done": ("YAP-60", "YAP-79", "YAP-96"),
+}
+MANUAL_V2_DEPLOY = 48795295560
 TITLE = rf"패치노트 v({VERSION})"
 LEVELS = {"major": "메이저 변경 사항", "minor": "마이너 변경 사항", "patch": "패치 사항"}
 SURFACES = {"app": "앱", "admin": "어드민"}
@@ -55,7 +63,7 @@ def require(condition, message):
 
 def command(body):
     body = body.strip()
-    body = re.sub(r"\[(https://github\.com/[^\s\]]+)\]\(\1\)|<(https://github\.com/[^\s>]+)>",
+    body = re.sub(r"\[(https://github\.com/[^\s\]]+)\]\((?:\1|<\1>)\)|<(https://github\.com/[^\s>]+)>",
                   lambda m: m[1] or m[2], body)
     if m := re.fullmatch(rf"패치노트 게시\s+{PR}", body):
         return ("publish", int(m[1]), None)
@@ -269,10 +277,14 @@ class Release:
     def baseline(self, messages):
         releases = []
         for parent in messages:
-            if m := re.fullmatch(TITLE, parent["content"]):
+            if parent["id"] == MANUAL_V2["thread"]:
+                releases.append(((2, 0, 0), parent, MANUAL_V2["version"]))
+            elif m := re.fullmatch(TITLE, parent["content"]):
                 releases.append((tuple(map(int, m[1].split("."))), parent, m[1]))
         if releases:
             _, parent, version = max(releases, key=lambda item: item[0])
+            if parent["id"] == MANUAL_V2["thread"]:
+                return version, MANUAL_V2["head"]
             if value := self.published_candidate(parent):
                 return version, value[0]
             require(version == os.environ["PATCHNOTES_BASELINE_VERSION"],
@@ -361,8 +373,10 @@ class Release:
     def finish(self, issue, number, version, source, records):
         published = {(r["version"], r["head"]): r for r in records
                      if r["kind"] == "published" and (not version or r["version"] == version)}
-        require(len(published) == 1, "이 운영 실행에 대응하는 게시된 패치노트 버전을 명시해 주세요.")
-        note = next(iter(published.values()))
+        import_manual = not published and version == MANUAL_V2["version"] and number == MANUAL_V2_DEPLOY
+        require(import_manual or len(published) == 1,
+                "이 운영 실행에 대응하는 게시된 패치노트 버전을 명시해 주세요.")
+        note = MANUAL_V2 if import_manual else next(iter(published.values()))
         run = self.successful_run(number, "main", "deploy-operating")
         actual = run["head_sha"]
         require(re.fullmatch(SHA, actual), "운영 배포 SHA를 확인할 수 없습니다.")
@@ -372,13 +386,19 @@ class Release:
             self.record(issue, {"kind": "finished", "version": note["version"], "source": source, "run": number},
                         "이 버전의 운영 반영을 이미 확인했습니다.")
             return
+        if import_manual:
+            thread = self.discord(f"channels/{note['thread']}")
+            require(thread["guild_id"] == DISCORD_GUILD and thread["parent_id"] == self.channel
+                    and thread["name"] == "패치노트 v2.0.0", "기존 v2.0.0 Discord 스레드가 일치하지 않습니다.")
+            self.record(issue, note, f"기존 v2.0.0 패치노트를 연결했습니다. "
+                                    f"https://discord.com/channels/{DISCORD_GUILD}/{note['thread']}")
         candidates = {i: self.issue_done(i) for i in note["done"]}
         notice = (f"**운영 반영 완료** · v{note['version']}\n"
                   f"배포 커밋 `{actual}` · [Deploy #{number}]({run['html_url']})")
         if not any(m["content"] == notice and m.get("author", {}).get("bot")
                    for m in self.thread_history(note["thread"])):
             self.send(note["thread"], notice, f"finish:{note['version']}:{number}")
-        updated, skipped = [], []
+        updated, already_done, skipped = [], [], []
         for i, target in candidates.items():
             if target is False:
                 skipped.append(i)
@@ -389,7 +409,11 @@ class Release:
                 if not result["issueUpdate"]["success"]:
                     raise ApiFailure("Linear rejected an issue state update")
                 updated.append(i)
-        tail = f"Done 전환: {', '.join(updated) or '없음'}. In Review 이외로 전환 제외: {', '.join(skipped) or '없음'}."
+            else:
+                already_done.append(i)
+        tail = (f"Done 전환: {', '.join(updated) or '없음'}. "
+                f"이미 Done: {', '.join(already_done) or '없음'}. "
+                f"In Review 이외로 전환 제외: {', '.join(skipped) or '없음'}.")
         self.record(issue, {"kind": "finished", "version": note["version"], "source": source, "run": number},
                     f"운영 배포 #{number}를 확인했습니다. {tail}")
 
