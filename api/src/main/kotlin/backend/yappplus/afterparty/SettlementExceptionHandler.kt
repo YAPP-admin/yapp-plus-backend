@@ -19,6 +19,7 @@ class SettlementExceptionHandler {
     @ExceptionHandler(SettlementForbiddenException::class) fun forbidden()=error(403,ApiErrorCode.SETTLEMENT_FORBIDDEN,"정산 작업 권한이 없습니다.")
     @ExceptionHandler(SettlementRevisionConflictException::class) fun stale()=error(409,ApiErrorCode.SETTLEMENT_REVISION_CONFLICT,"정산 정보가 변경되어 새로고침이 필요합니다.")
     @ExceptionHandler(SettlementFinancialEditLockedException::class) fun locked()=error(409,ApiErrorCode.SETTLEMENT_FINANCIAL_EDIT_LOCKED,"송금 완료 대상자가 있어 금융 정보를 변경할 수 없습니다.")
+    @ExceptionHandler(SettlementVotingOpenException::class) fun votingOpen()=error(409,ApiErrorCode.SETTLEMENT_VOTING_OPEN,"뒤풀이 투표가 마감된 시각부터 정산할 수 있습니다.")
     @ExceptionHandler(SettlementUnavailableException::class) fun unavailable()=error(503,ApiErrorCode.SETTLEMENT_UNAVAILABLE,"정산 정보를 일시적으로 처리할 수 없습니다.")
     private fun error(status:Int,code:ApiErrorCode,message:String)=ResponseEntity.status(status).body(ErrorResponse(code.name,message))
 }

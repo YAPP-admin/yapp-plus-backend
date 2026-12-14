@@ -1662,7 +1662,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 `INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 납부 대상인 뒤풀이를 한 번씩 반환한다. 납부 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
 
-목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
 참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
 
@@ -1687,7 +1687,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 ## 사용자 Afterparty 정산
 
-모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 뒤풀이에 초대된 승인·미탈퇴 회원은 `UNANSWERED`, `ATTENDING`, `NOT_ATTENDING` 모두 신규 정산 후보 조회, 증빙 사진 업로드 예약 및 첨부, 정산 생성이 가능하다. 조사 마감과 뒤풀이 시작 전후에 모두 가능하며 정산을 생성해도 기존 참석 응답은 유지된다. `settlementId`를 지정한 후보 조회와 사진 업로드 예약 등 기존 정산 수정 기능은 작성자 전용이다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
+모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 뒤풀이에 초대된 승인·미탈퇴 회원은 `UNANSWERED`, `ATTENDING`, `NOT_ATTENDING` 모두 투표 마감 시각(`deadline`)부터 신규 정산 후보 조회, 증빙 사진 업로드 예약 및 첨부, 정산 생성이 가능하다. 정산을 생성해도 기존 참석 응답은 유지된다. 마감 전 신규 정산 요청은 `409 SETTLEMENT_VOTING_OPEN`이다. 운영진이 마감을 연장하면 새 마감 시각까지 신규 정산이 닫힌다. `settlementId`를 지정한 후보 조회와 사진 업로드 예약 등 기존 정산 수정 기능은 작성자 전용이며 투표 마감 시각과 무관하다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
@@ -1726,7 +1726,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. 최초 정산 요청은 생성 시 발송 대기열에 등록하며, 대상자가 발송 전에 PAID로 변경해도 발송 대상에 포함된다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
 
-공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
+공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_VOTING_OPEN`(마감 전 신규 정산), `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
 
 
 | 정산 은행 enum | 표시명 | 정산 은행 enum | 표시명 |
