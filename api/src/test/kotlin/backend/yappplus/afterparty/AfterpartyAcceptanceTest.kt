@@ -69,9 +69,9 @@ class AfterpartyAcceptanceTest @Autowired constructor(
         }
         return HttpFixture(generation, staff, people, clock.instant().plusSeconds(7200), clock.instant().plusSeconds(3600))
     }
-    fun create(f: HttpFixture, title: String = "뒤풀이"): JsonNode = json(mvc.perform(post("/api/admin/generations/${f.generation}/afterparties")
+    fun create(f: HttpFixture, title: String = "뒤풀이", body: String = f.body(title)): JsonNode = json(mvc.perform(post("/api/admin/generations/${f.generation}/afterparties")
         .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.staffToken}").contentType(MediaType.APPLICATION_JSON)
-        .content(f.body(title))).andExpect(status().isCreated).andExpect(header().exists("Location"))
+        .content(body)).andExpect(status().isCreated).andExpect(header().exists("Location"))
         .andReturn().response.contentAsString)
 
     given("운영진 생성과 초대 대상자의 앱 투표") {
@@ -83,6 +83,7 @@ class AfterpartyAcceptanceTest @Autowired constructor(
             val created = create(f, "  첫 뒤풀이  ")
             val id = created["afterpartyId"].asLong()
             created["title"].asText() shouldBe "첫 뒤풀이"
+            created["hyperlink"].isNull shouldBe true
             created["counts"]["totalCount"].asInt() shouldBe 3
             val token = f.people[0].second
             mvc.perform(get("/api/afterparties").header(HttpHeaders.AUTHORIZATION,"Bearer $token"))
@@ -152,6 +153,40 @@ class AfterpartyAcceptanceTest @Autowired constructor(
             .header(HttpHeaders.AUTHORIZATION, "Bearer $token").contentType(MediaType.APPLICATION_JSON).content(body))
         fun vote(id: Long, token: String) = mvc.perform(put("/api/afterparties/$id/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token")
             .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}"""))
+        then("별도 하이퍼링크를 저장하고 조회하며 수정 시 교체·유지·삭제한다") {
+            val f = fixture()
+            val initial = "https://example.com/place?from=party#map"
+            val replacement = "http://example.org/new"
+            val created = create(f, body = f.body().dropLast(1) + ""","hyperlink":"  $initial  "}""")
+            val id = created["afterpartyId"].asLong()
+            created["hyperlink"].asText() shouldBe initial
+            created["content"].asText() shouldBe "내용"
+
+            mvc.perform(get("/api/admin/generations/${f.generation}/afterparties")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.staffToken}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].hyperlink").value(initial))
+            val appDetail = get("/api/afterparties/$id").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people[0].second}")
+            mvc.perform(appDetail).andExpect(status().isOk).andExpect(jsonPath("$.hyperlink").value(initial))
+
+            val patchBody = body(f.start, f.deadline)
+            edit(f, id, patchBody.dropLast(1) + ""","hyperlink":"$replacement"}""")
+                .andExpect(status().isOk).andExpect(jsonPath("$.hyperlink").value(replacement))
+            edit(f, id, patchBody)
+                .andExpect(status().isOk).andExpect(jsonPath("$.hyperlink").value(replacement))
+
+            listOf("123", "[]", "\" \"", "\"/relative\"", "\"https:opaque\"", "\"javascript:alert(1)\"",
+                "\"https://example.org/${"a".repeat(2048)}\"").forEach { invalid ->
+                edit(f, id, patchBody.dropLast(1) + ""","hyperlink":$invalid}""")
+                    .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
+            }
+            mvc.perform(get("/api/admin/afterparties/$id").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.staffToken}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.hyperlink").value(replacement))
+
+            edit(f, id, patchBody.dropLast(1) + ""","hyperlink":null}""")
+                .andExpect(status().isOk).andExpect(jsonPath("$.hyperlink").hasJsonPath()).andExpect(jsonPath("$.hyperlink").isEmpty)
+            mvc.perform(appDetail).andExpect(status().isOk)
+                .andExpect(jsonPath("$.hyperlink").hasJsonPath()).andExpect(jsonPath("$.hyperlink").isEmpty)
+        }
         then("시작 전까지 제목·소개 글·일정을 바꾸고 초대 대상과 기존 응답은 유지한다") {
             val f = fixture()
             val id = create(f)["afterpartyId"].asLong()

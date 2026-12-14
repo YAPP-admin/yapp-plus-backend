@@ -4,6 +4,7 @@ import backend.yappplus.afterparty.application.*
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -14,7 +15,7 @@ import org.springframework.web.bind.annotation.*
 import tools.jackson.databind.JsonNode
 
 @RestController
-@Tag(name = "User Afterparty", description = "초대된 Afterparty 조회와 참석 투표")
+@Tag(name = "User Afterparty", description = "뒤풀이 조회와 참석 투표")
 @SecurityRequirement(name = "userBearerAuth")
 @ApiResponses(
     ApiResponse(responseCode = "400", description = "INVALID_AFTERPARTY_REQUEST", content = [Content(mediaType = "application/json", schema = Schema(implementation = ErrorResponse::class))]),
@@ -24,15 +25,23 @@ import tools.jackson.databind.JsonNode
 )
 class AfterpartyController(private val service: AfterpartyService) {
     @GetMapping("/api/afterparties")
-    @Operation(summary = "초대된 Afterparty 목록", description = "ALL/OPEN/CLOSED 필터. CLOSED는 ENDED 포함. 뒤풀이 시각·ID 내림차순 20건 커서. 페이지 사이 상태/응답 변경에 따른 중복·누락 허용.")
+    @Operation(summary = "앱 뒤풀이 목록", description = "ALL/OPEN/CLOSED 필터. CLOSED는 ENDED 포함. 뒤풀이 시각·ID 내림차순으로 최대 20건. 커서는 같은 사용자·범위·필터에서 사용한다. 페이지 사이 상태나 조회 권한 변경에 따른 중복·누락을 허용한다.")
     @ApiResponse(responseCode = "200", description = "성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AppAfterpartyPageResponse::class))])
-    fun list(@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
-        @RequestParam(defaultValue = "ALL") filter: AfterpartyAppFilter, @RequestParam(required = false) cursor: String?): AppAfterpartyPageResponse {
-        val scope = "app-list:$userId:$filter"
-        val page = service.appList(userId, filter, AfterpartyCursor.list(cursor, scope))
+    fun list(
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @RequestParam(defaultValue = "ALL") filter: AfterpartyAppFilter,
+        @RequestParam(required = false) cursor: String?,
+        @Parameter(description = "INVITED는 참석 조사 대상 뒤풀이를 조회한다. SETTLEMENT는 조사 대상 여부와 응답에 관계없이 본인이 유효한 정산의 생성자이거나 현재 납부 대상인 뒤풀이를 조회한다. 납부 완료도 포함하며 기존 정산 접근 권한을 적용한다.")
+        @RequestParam(defaultValue = "INVITED") scope: AfterpartyAppScope,
+    ): AppAfterpartyPageResponse {
+        val cursorScope = when (scope) {
+            AfterpartyAppScope.INVITED -> "app-list:$userId:$filter"
+            AfterpartyAppScope.SETTLEMENT -> "app-list:$userId:$filter:$scope"
+        }
+        val page = service.appList(userId, filter, AfterpartyCursor.list(cursor, cursorScope), scope)
         return AppAfterpartyPageResponse(page.items.map { AppAfterpartyListItemResponse(it.afterpartyId, it.definition.title,
             it.definition.startsAt, display(it.definition.startsAt), it.definition.deadline, display(it.definition.deadline), it.counts.respondedCount, it.state) },
-            AfterpartyCursor.list(page.nextAnchor, scope))
+            AfterpartyCursor.list(page.nextAnchor, cursorScope))
     }
 
     @GetMapping("/api/afterparties/{afterpartyId}")
@@ -43,7 +52,7 @@ class AfterpartyController(private val service: AfterpartyService) {
         val s = detail.summary
         return AppAfterpartyDetailResponse(afterpartyId, s.definition.title, s.definition.content, s.definition.startsAt, display(s.definition.startsAt),
             s.definition.deadline, display(s.definition.deadline), s.state, detail.response,
-            s.counts.attendingCount.takeUnless { detail.response == AfterpartyResponse.UNANSWERED })
+            s.counts.attendingCount.takeUnless { detail.response == AfterpartyResponse.UNANSWERED }, s.definition.hyperlink)
     }
 
     @GetMapping("/api/afterparties/{afterpartyId}/attendees")

@@ -39,9 +39,9 @@ class PostgresAfterpartyAdapter(
         val now = now()
         command.definition.requireFuture(now)
         val d = command.definition
-        val id = jdbc.queryForObject("""INSERT INTO afterparties(generation_id,title,content,starts_at,deadline,created_by_staff_id,created_at)
-            VALUES (?,?,?,?,?,?,?) RETURNING id""", Long::class.java, command.generationId, d.title, d.content,
-            ts(d.startsAt), ts(d.deadline), command.staffId, ts(now))!!
+        val id = jdbc.queryForObject("""INSERT INTO afterparties(generation_id,title,content,starts_at,deadline,created_by_staff_id,created_at,hyperlink)
+            VALUES (?,?,?,?,?,?,?,?) RETURNING id""", Long::class.java, command.generationId, d.title, d.content,
+            ts(d.startsAt), ts(d.deadline), command.staffId, ts(now), d.hyperlink)!!
         d.invitationRoles.forEach { jdbc.update("INSERT INTO afterparty_invitation_roles(afterparty_id,status) VALUES (?,?)", id, it.name) }
         // One statement snapshots the invitation qualification, role and team together.
         jdbc.update("""INSERT INTO afterparty_recipients(afterparty_id,generation_id,membership_id,user_id,
@@ -61,12 +61,14 @@ class PostgresAfterpartyAdapter(
         val now = now()
         val current = summary(command.afterpartyId, now)
         if (current.state == AfterpartyState.ENDED) throw AfterpartyEditClosedException()
+        val hyperlinkChange = command.hyperlinkChange
         val updated = current.definition.copy(title = command.title, content = command.content,
-            startsAt = command.startsAt, deadline = command.deadline)
+            startsAt = command.startsAt, deadline = command.deadline,
+            hyperlink = if (hyperlinkChange == null) current.definition.hyperlink else hyperlinkChange.value)
         // A later deadline reopens a closed survey; existing responses are kept.
         updated.requireFuture(now)
-        jdbc.update("UPDATE afterparties SET title=?,content=?,starts_at=?,deadline=? WHERE id=?",
-            updated.title, updated.content, ts(updated.startsAt), ts(updated.deadline), command.afterpartyId)
+        jdbc.update("UPDATE afterparties SET title=?,content=?,starts_at=?,deadline=?,hyperlink=? WHERE id=?",
+            updated.title, updated.content, ts(updated.startsAt), ts(updated.deadline), updated.hyperlink, command.afterpartyId)
         current.copy(definition = updated, state = updated.stateAt(now))
     }
 
@@ -107,9 +109,17 @@ class PostgresAfterpartyAdapter(
         AfterpartyRecipientPage(total, recipientPage(afterpartyId, filter, anchor, limit))
     }
 
-    override fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int) = read {
+    override fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope) = read {
         val now = now()
         val args = mutableListOf<Any>(userId)
+        val scopeSql = when (scope) {
+            AfterpartyAppScope.INVITED ->
+                "EXISTS (SELECT 1 $RECIPIENT_FROM WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP)"
+            AfterpartyAppScope.SETTLEMENT -> {
+                args.add(userId)
+                "EXISTS (SELECT 1 $SETTLEMENT_WITH_ACTIVE_CREATOR AND s.afterparty_id=a.id AND $SETTLEMENT_VISIBLE_TO_USER)"
+            }
+        }
         val filterSql = when (filter) {
             AfterpartyAppFilter.ALL -> ""
             AfterpartyAppFilter.OPEN -> { args.add(ts(now)); " AND a.deadline>?" }
@@ -117,8 +127,7 @@ class PostgresAfterpartyAdapter(
         }
         val cursor = anchor?.let { args.add(ts(it.startsAt)); args.add(it.id); " AND (a.starts_at,a.id)<(?,?)" }.orEmpty()
         args.add(limit + 1)
-        val rows = jdbc.query("""$SUMMARY_SQL WHERE EXISTS (SELECT 1 $RECIPIENT_FROM
-            WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP) $filterSql $cursor
+        val rows = jdbc.query("""$SUMMARY_SQL WHERE $scopeSql $filterSql $cursor
             ORDER BY a.starts_at DESC,a.id DESC LIMIT ?""", { rs, _ -> summaryRow(rs, now) }, *args.toTypedArray())
         listPage(rows, limit)
     }
@@ -193,7 +202,7 @@ class PostgresAfterpartyAdapter(
     private fun summaryRow(rs: ResultSet, now: Instant): AfterpartySummary {
         val definition = AfterpartyDefinition(rs.getString("title"), rs.getString("content"),
             rs.getTimestamp("starts_at").toInstant(), rs.getTimestamp("deadline").toInstant(),
-            rs.getString("roles").split(',').map(AfterpartyInvitationRole::valueOf).toSet())
+            rs.getString("roles").split(',').map(AfterpartyInvitationRole::valueOf).toSet(), rs.getString("hyperlink"))
         return AfterpartySummary(rs.getLong("id"), rs.getLong("generation_id"), rs.getInt("number"), definition, definition.stateAt(now), counts(rs))
     }
     private fun counts(rs: ResultSet) = AfterpartyCounts(rs.getInt("total"), rs.getInt("attending"), rs.getInt("not_attending"))
@@ -219,7 +228,7 @@ class PostgresAfterpartyAdapter(
         const val LIVE_MEMBERSHIP = "u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'"
         const val RECIPIENT_FROM = "FROM afterparty_recipients r JOIN memberships ms ON ms.id=r.membership_id JOIN users u ON u.id=r.user_id JOIN members m ON m.id=ms.member_id"
         const val RECIPIENT_SELECT = "SELECT r.id,r.user_id,r.membership_id,u.name,r.team_id_at_creation,r.team_name_at_creation,ms.position,r.response,r.responded_at"
-        val SUMMARY_SQL = """SELECT a.id,a.generation_id,g.number,a.title,a.content,a.starts_at,a.deadline,
+        val SUMMARY_SQL = """SELECT a.id,a.generation_id,g.number,a.title,a.content,a.hyperlink,a.starts_at,a.deadline,
             (SELECT string_agg(ar.status,',' ORDER BY ar.status) FROM afterparty_invitation_roles ar WHERE ar.afterparty_id=a.id) roles,
             c.total,c.attending,c.not_attending FROM afterparties a JOIN generations g ON g.id=a.generation_id
             CROSS JOIN LATERAL (SELECT count(*) total,count(*) FILTER(WHERE r.response='ATTENDING') attending,

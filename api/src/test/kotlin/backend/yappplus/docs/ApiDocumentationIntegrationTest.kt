@@ -40,6 +40,36 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     private val responseMapper: tools.jackson.databind.ObjectMapper,
 ) : FunSpec({
     val objectMapper = JsonMapper.builder().build()
+
+    test("뒤풀이와 정산 조회 및 본인 프로필은 항상 반환하는 필드를 OpenAPI에 필수로 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        val requiredFields = mapOf(
+            "AppAfterpartyListItemResponse" to setOf("afterpartyId", "title", "startsAt", "settlementOpen"),
+            "AppAfterpartyDetailResponse" to setOf("settlementOpen"),
+            "SettlementListItemResponse" to setOf("settlementId", "creatorUserId", "myAmount"),
+            "SettlementDetailResponse" to setOf("myAmount"),
+            "SettlementSummaryResponse" to setOf("debtorCount", "paidCount"),
+            "UserProfileResponse" to setOf("userId"),
+        )
+        val missingFields = requiredFields.mapValues { (schema, fields) ->
+            fields - schemas.path(schema).path("required").map { it.asText() }.toSet()
+        }.filterValues { it.isNotEmpty() }
+        check(missingFields.isEmpty()) { "OpenAPI required 누락: $missingFields" }
+
+        for (schema in listOf("AppAfterpartyListItemResponse", "AppAfterpartyDetailResponse")) {
+            check(schemas.path(schema).at("/properties/settlementOpen/type").asText() == "boolean")
+        }
+
+        for (schema in listOf("SettlementListItemResponse", "SettlementDetailResponse")) {
+            val amount = schemas.path(schema).path("properties").path("myAmount")
+            val description = amount.path("description").asText()
+            check(description.contains("정산자는 0") && description.contains("perPersonAmount"))
+            check(!amount.path("nullable").asBoolean() && "null" !in amount.path("type").map { it.asText() })
+        }
+    }
+
     test("과제 공지 생성 직군은 ALL을 제공하며 기본 전체 선택은 필수가 아니다") {
         val document = responseMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk).andReturn().response.contentAsString)
@@ -1093,6 +1123,10 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(roles.path("minItems").asInt() == 1 && roles.path("uniqueItems").asBoolean()) { roles.toString() }
         fun resolved(property: com.fasterxml.jackson.databind.JsonNode): com.fasterxml.jackson.databind.JsonNode =
             if (property.has("\$ref")) schemas.path(property.path("\$ref").asText().substringAfterLast('/')) else property
+        val scope = paths.path("/api/afterparties").path("get").path("parameters").single { it.path("name").asText() == "scope" }
+        check(scope.path("in").asText() == "query" && !scope.path("required").asBoolean())
+        check(scope.path("schema").path("default").asText() == "INVITED") { scope.toString() }
+        check(resolved(scope.path("schema")).path("enum").map { it.asText() }.toSet() == setOf("INVITED", "SETTLEMENT"))
         check(resolved(roles.path("items")).path("enum").map { it.asText() }.toSet() == setOf("PLAYER", "OB", "COMPLETED_MEMBER", "DEFERRED", "STAFF"))
         val vote = schemas.path("AfterpartyVoteRequest").path("properties").path("response")
         check(resolved(vote).path("enum").map { it.asText() }.toSet() == setOf("ATTENDING", "NOT_ATTENDING"))
@@ -1108,6 +1142,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val update = schemas.path("AfterpartyUpdateRequest")
         check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content", "startsAt", "deadline")) { update.toString() }
         listOf("title", "content").forEach { check(!update.path("properties").path(it).has("maxLength")) }
+        listOf(create, update, schemas.path("AdminAfterpartyResponse"), schemas.path("AppAfterpartyDetailResponse")).forEach { schema ->
+            val hyperlink = schema.path("properties").path("hyperlink")
+            check(hyperlink.path("type").map { it.asText() }.toSet() == setOf("string", "null")) { hyperlink.toString() }
+            check(hyperlink.path("format").asText() == "uri") { hyperlink.toString() }
+        }
+        listOf("AdminAfterpartyResponse", "AppAfterpartyDetailResponse").forEach { name ->
+            check(schemas.path(name).path("required").any { it.asText() == "hyperlink" })
+        }
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
         check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_EDIT_CLOSED", "AFTERPARTY_UNAVAILABLE")))
     }
@@ -1128,6 +1170,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
         fun responseSchema(path: String) = doc.path("paths").path(path).path("get")
             .at("/responses/200/content/application~1json/schema/\$ref").asText()
+        listOf("$base/settlement-participants" to "get", "$base/settlement-images/presign" to "post", root to "post")
+            .forEach { (path, method) ->
+                val description = doc.path("paths").path(path).path(method).path("description").asText()
+                check("참석 응답과 관계없이 투표 마감 시각부터" in description) { "$method $path" }
+                val conflict = doc.path("paths").path(path).path(method).at("/responses/409/description")
+                check(conflict.asText().contains("SETTLEMENT_VOTING_OPEN")) { "$method $path" }
+            }
         check(responseSchema("$base/settlement-participants") == "#/components/schemas/SettlementCandidatesResponse")
         check(responseSchema("$detail/recipients") == "#/components/schemas/SettlementPeopleResponse")
         check(schemas.path("SettlementCandidatesResponse").at("/properties/items/items/\$ref").asText()
@@ -1165,7 +1214,20 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
                 val p=dto.path("properties").path(field);check(p.path("nullable").asBoolean() || p.toString().contains("\"null\"")) { "$name $field" }}
         }
         val errors=schemas.at("/ErrorResponse/properties/code/enum").map{it.asText()}
-        check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_UNAVAILABLE")))
+        check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_VOTING_OPEN","SETTLEMENT_UNAVAILABLE")))
+    }
+
+    test("정산 목록 OpenAPI는 기본값이 false인 선택 전체 조회 옵션과 기존 응답을 명시한다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = doc.at("/paths/~1api~1afterparties~1{afterpartyId}~1settlements/get")
+        val all = operation.path("parameters").single { it.path("name").asText() == "all" }
+        check(all.path("in").asText() == "query")
+        check(!all.path("required").asBoolean())
+        check(all.at("/schema/type").asText() == "boolean")
+        check(all.at("/schema/default").isBoolean && !all.at("/schema/default").asBoolean())
+        check(operation.path("parameters").any { it.path("name").asText() == "cursor" && !it.path("required").asBoolean() })
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/SettlementListResponse")
     }
 
     test("운영진 알림 요청과 이력의 직군은 필수 non-null 9개 enum을 제공한다") {

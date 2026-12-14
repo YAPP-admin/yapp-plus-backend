@@ -4,6 +4,7 @@ import backend.yappplus.afterparty.application.*
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -23,12 +24,12 @@ import java.net.URI
     ApiResponse(responseCode="401",description="AUTHENTICATION_FAILED",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
     ApiResponse(responseCode="403",description="SETTLEMENT_FORBIDDEN",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
     ApiResponse(responseCode="404",description="SETTLEMENT_NOT_FOUND",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
-    ApiResponse(responseCode="409",description="SETTLEMENT_REVISION_CONFLICT 또는 SETTLEMENT_FINANCIAL_EDIT_LOCKED",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
+    ApiResponse(responseCode="409",description="SETTLEMENT_VOTING_OPEN(투표 마감 전 신규 정산 후보 조회·사진 예약·생성), SETTLEMENT_REVISION_CONFLICT 또는 SETTLEMENT_FINANCIAL_EDIT_LOCKED",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
     ApiResponse(responseCode="503",description="SETTLEMENT_UNAVAILABLE",content=[Content(mediaType="application/json",schema=Schema(implementation=ErrorResponse::class))]),
 )
 class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
     @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
-    @Operation(summary="정산 대상 선택 후보",description="본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. generationIds에는 탈퇴하지 않은 전체 소속 기수 ID를 담는다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
+    @Operation(summary="정산 대상 선택 후보",description="신규 정산 후보는 뒤풀이에 초대된 승인·미탈퇴 회원이 참석 응답과 관계없이 투표 마감 시각부터 조회할 수 있다. 마감 전 신규 후보 조회는 409 SETTLEMENT_VOTING_OPEN. 본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. generationIds에는 탈퇴하지 않은 전체 소속 기수 ID를 담는다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementCandidatesResponse::class))])
     fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
         @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementCandidatesResponse {
@@ -37,7 +38,7 @@ class SettlementController(private val service:SettlementService,private val pho
         return SettlementCandidatesResponse(afterpartyId,settlementId,page.items.map { it.candidateResponse(userId) },SettlementCursor.encode(null,page.nextId,key))
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlement-images/presign")
-    @Operation(summary="정산 사진 업로드 URL",description="JPEG/PNG 10MB, SHA256,5분 PUT. 새생성은ATTENDING,기존수정은settlementId의creator.최대5개첨부는정산저장시검증.")
+    @Operation(summary="정산 사진 업로드 URL",description="신규 정산용 사진 URL은 뒤풀이에 초대된 승인·미탈퇴 회원에게 참석 응답과 관계없이 투표 마감 시각부터 발급한다. 마감 전 신규 정산용 예약은 409 SETTLEMENT_VOTING_OPEN. settlementId를 지정하면 기존 정산의 작성자만 발급받을 수 있다. JPEG/PNG 10MB, SHA-256 체크섬, 5분 PUT URL. 최대 5개 첨부는 정산 저장 시 검증한다.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPresignRequest::class))])
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPhotoUploadResponse::class))])
     fun presign(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):SettlementPhotoUploadResponse {
@@ -46,7 +47,7 @@ class SettlementController(private val service:SettlementService,private val pho
         return photos.presign(afterpartyId,userId,settlementId,body.string("filename"),body.string("contentType"),body.requiredLong("sizeBytes"),body.string("checksumSha256")).response()
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlements")
-    @Operation(summary="정산 생성",description="시작 전후 제한 없음. 현재 ATTENDING 정산자, 본인 제외 승인 회원 대상. recipientUserIds 또는 기존 recipientIds 중 하나 필수. totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
+    @Operation(summary="정산 생성",description="뒤풀이에 초대된 승인·미탈퇴 회원은 참석 응답과 관계없이 투표 마감 시각부터 증빙 사진을 첨부해 정산을 생성할 수 있다. 마감 전 생성 요청은 409 SETTLEMENT_VOTING_OPEN. 뒤풀이 시작 전에도 가능하며 기존 참석 응답을 유지한다. 본인 제외 승인 회원 대상. recipientUserIds 또는 기존 recipientIds 중 하나 필수. totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementWriteRequest::class))])
     @ApiResponse(responseCode="201",description="생성",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun create(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):ResponseEntity<SettlementDetailResponse> {
@@ -54,19 +55,39 @@ class SettlementController(private val service:SettlementService,private val pho
         return ResponseEntity.created(URI.create("/api/afterparties/$afterpartyId/settlements/${result.record.settlementId}")).body(result.response())
     }
     @GetMapping("/api/afterparties/{afterpartyId}/settlements")
-    @Operation(summary="본인이 관여하는 정산 목록",description="정산자/활성대상만,생성일·ID역순20cursor. 총인원은정산자+유효대상. 정산자는myAmount0/paymentStatusnull·목록계좌null.")
+    @Operation(
+        summary = "본인이 관여하는 정산 목록",
+        description = "정산자 또는 유효 정산 대상에 해당하는 정산을 생성 시각·ID 내림차순으로 반환한다. " +
+            "기본 페이지 크기는 20건이다. all=true이면 전체 목록과 nextCursor=null을 반환하며 cursor와 함께 보내면 400이다. " +
+            "총인원은 정산자와 유효 대상의 합계다. 정산자는 myAmount=0이며 paymentStatus와 목록 계좌 필드는 null이다.",
+    )
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementListResponse::class))])
-    fun list(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestParam(required=false)cursor:String?):SettlementListResponse {
+    fun list(
+        @PathVariable afterpartyId: Long,
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(description = "이전 응답의 nextCursor. all=true일 때는 생략한다.")
+        @RequestParam(required = false) cursor: String?,
+        @Parameter(description = "본인 관여 정산 전체 조회", schema = Schema(type = "boolean", defaultValue = "false"))
+        @RequestParam(defaultValue = "false") all: Boolean,
+    ): SettlementListResponse {
+        require(!all || cursor == null)
         val key="settlement-list:$afterpartyId:$userId"
         val anchor=SettlementCursor.decode(cursor,key)?.let { SettlementAnchor(requireNotNull(it.first),it.second) }
-        val page=service.list(afterpartyId,userId,anchor)
+        val page=service.list(afterpartyId,userId,anchor,all)
         return SettlementListResponse(page.items.map { item -> val account=if(!item.isMe)service.account(item)else null
             SettlementListItemResponse(item.settlementId,afterpartyId,item.creatorId,item.creatorName,item.isMe,item.debtorCount+1,
                 if(item.isMe)0 else item.amounts.perPersonAmount,item.paymentStatus,item.bank.takeUnless { item.isMe },account?.number,account?.holder) },
             SettlementCursor.encode(page.nextAnchor?.createdAt,page.nextAnchor?.id,key))
     }
     @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}")
-    @Operation(summary="정산 상세",description="정산자/활성대상만 계좌·사진열람. 사진등록후UTC6개월보관,GET최대5분. 탈퇴/제거/정산자비활성은404.")
+    @Operation(
+        summary = "정산 상세",
+        description = "정산자와 유효한 송금 대상자는 송금 상태에 관계없이 계좌와 증빙 사진을 조회한다. " +
+            "사진은 저장된 첨부 순서로 반환하며 없으면 photos는 빈 배열이다. " +
+            "조회할 때마다 UTC 기준 6개월의 보관 기한 안에서 최대 5분 유효한 readUrl을 발급한다. " +
+            "보관 기한이 지났거나 남은 시간이 1초 미만이면 readUrl과 expiresAt은 null이다. " +
+            "탈퇴, 대상 제거 또는 정산자 비활성으로 권한이 없으면 404다.",
+    )
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun detail(@PathVariable afterpartyId:Long,@PathVariable settlementId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long)=service.detail(afterpartyId,settlementId,userId).response()
     @GetMapping("/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit")

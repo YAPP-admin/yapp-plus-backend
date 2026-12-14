@@ -27,7 +27,9 @@ class AfterpartyServiceTest : BehaviorSpec({
         `when`("목록 조회를 위임하면") {
             then("고정 20건과 사용자·기수·필터를 port에 전달한다") {
                 service.appList(1, AfterpartyAppFilter.CLOSED, null).items shouldBe emptyList()
-                calls.last() shouldBe ("appList" to listOf(1L, AfterpartyAppFilter.CLOSED, null, 20))
+                calls.last() shouldBe ("appList" to listOf(1L, AfterpartyAppFilter.CLOSED, null, 20, AfterpartyAppScope.INVITED))
+                service.appList(1, AfterpartyAppFilter.ALL, null, AfterpartyAppScope.SETTLEMENT)
+                calls.last() shouldBe ("appList" to listOf(1L, AfterpartyAppFilter.ALL, null, 20, AfterpartyAppScope.SETTLEMENT))
                 service.adminList(5, AfterpartyPeriod.PAST, null)
                 calls.last() shouldBe ("adminList" to listOf(5L, AfterpartyPeriod.PAST, null, 20))
                 service.preview(5, setOf(AfterpartyInvitationRole.STAFF)) shouldBe 3

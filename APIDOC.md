@@ -1551,6 +1551,8 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 
 `Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 일곱 키가 항상 존재하며 추가 응답 header·cookie는 없다.
 
+`userId`는 OpenAPI의 필수 필드이며 유효 기수 소속이 없어도 로그인 사용자의 ID를 반환한다.
+
 ```json
 {
   "userId": 1,
@@ -1616,6 +1618,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 - 어드민 `/api/admin/**`: 독립 Staff Bearer 인증. 앱 `/api/afterparties/**`: User Bearer 인증. 토큰 없음·무효는 각각 `401 STAFF_AUTHENTICATION_FAILED` / `401 AUTHENTICATION_FAILED`다. OPTIONS는 기존 CORS 정책을 따른다.
 - 생성 본문: 필수 `title`, `content`, `startsAt`, `deadline`, `invitationRoles`.
 - 수정 본문: 필수 `title`, `content`, `startsAt`, `deadline`. 생성과 같은 제목·내용·일시 규칙(미래 `deadline < startsAt`)을 적용한다. 초대 역할은 수정할 수 없다.
+- 생성·수정 본문에서 선택 필드 `hyperlink`로 본문과 별도의 URL 하나를 받는다. 문자열의 앞뒤 공백을 제거한 뒤 최대 2,048자이며 호스트가 있는 절대 HTTP(S) URL이어야 한다. 생성에서 생략하거나 `null`이면 링크 없이 저장한다. 수정에서 생략하면 기존 링크를 유지하고, 문자열을 보내면 교체하며, `null`을 보내면 삭제한다.
 - 제목은 앞뒤 공백 제거 후 **1~50 Unicode 코드포인트** 한 줄이며 제어문자·줄 구분자를 허용하지 않는다. 내용은 앞뒤 공백 제거 후 **1~2,000 코드포인트**이며 개행·탭·특수문자·이모지를 허용한다. NUL·잘못된 Unicode는 거절한다. 원본 문자열 길이가 아니라 정규화 후 길이를 검증하므로 OpenAPI 입력 문자열에 raw `maxLength`를 지정하지 않는다.
 - `invitationRoles`는 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나 이상을 중복 없이 선택한다. 탈퇴 상태는 지정할 수 없다.
 - 일시 입력은 offset 포함 ISO8601(`2030-11-30T18:00:00+09:00` 등), 연도 1~9999(UTC 변환 후에도 동일 범위), 소수 초는 마이크로초 이하를 버려 저장한다. 미래 `deadline < startsAt`이어야 한다. 요일은 입력하지 않는다.
@@ -1638,13 +1641,13 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/admin/afterparties/{afterpartyId}/recipients` | `response=ALL`(기본)/`ATTENDING`/`NOT_ATTENDING`/`UNANSWERED`, 선택 cursor. `200 {afterpartyId, totalCount, items, nextCursor}`. totalCount는 필터와 무관한 전체 유효 초대 인원 수다. |
 | PUT | `/api/admin/afterparties/{afterpartyId}/recipients/{recipientId}/response` | 필수 문자열 response=`UNANSWERED`/`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
 
-기본 상세/목록 항목: `afterpartyId`, `generationId`, `generationNumber`, `title`, `content`, `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `invitationRoles`, `state`, `counts`.
+기본 상세/목록 항목: `afterpartyId`, `generationId`, `generationNumber`, `title`, `content`, `hyperlink`(링크가 없으면 `null`), `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `invitationRoles`, `state`, `counts`.
 
 팀별 집계는 대상이 존재하는 그룹만 반환한다. `kind=TEAM`은 `groupId=TEAM:{teamId}`와 생성 당시 팀 이름을 사용한다. 앱 STAFF는 팀과 무관하게 `kind=STAFF`, `groupId=STAFF`, `teamId=null`, `name=운영진`에 한 번만 집계한다. 나머지 팀 없는 대상은 `kind=UNASSIGNED`, `groupId=UNASSIGNED`, `teamId=null`, `name=미배정`이다. 그룹 합계는 전체 대상과 일치한다.
 
 명단 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), `response`, `respondedAt`(nullable), `respondedAtDisplay`(nullable). 응답 시각 오름차순·recipientId 오름차순이고 미응답은 뒤에 ID순이다.
 
-제목·소개 글·일정 수정은 행 잠금 이후 판단한 시각이 저장된 `startsAt` 이전일 때만 가능하다. 조사 기한이 지난 `CLOSED` 상태에서도 수정할 수 있으며, 새 `deadline`이 현재보다 뒤면 다시 `OPEN`이 되어 앱 투표가 가능하다. 초대 역할·초대 대상·응답과 응답 시각은 바꾸지 않는다. 앱 푸시·알림을 다시 보내지 않으며 수정자·수정 시각·이전 값 이력은 저장하지 않는다. 동시에 수정하면 마지막 저장 값이 적용된다.
+제목·소개 글·하이퍼링크·일정 수정은 행 잠금 이후 판단한 시각이 저장된 `startsAt` 이전일 때만 가능하다. 조사 기한이 지난 `CLOSED` 상태에서도 수정할 수 있으며, 새 `deadline`이 현재보다 뒤면 다시 `OPEN`이 되어 앱 투표가 가능하다. 초대 역할·초대 대상·응답과 응답 시각은 바꾸지 않는다. 앱 푸시·알림을 다시 보내지 않으며 수정자·수정 시각·이전 값 이력은 저장하지 않는다. 동시에 수정하면 마지막 저장 값이 적용된다.
 
 운영진은 마감·시작 시각과 무관하게 응답을 언제든 수정한다. 실제 변경 시 표시 응답 시각을 수정 시각으로 갱신하고, UNANSWERED면 null로 초기화한다. 동일 값은 기존 시각·감사 이력을 유지한다. 변경 전후·운영진·시각은 내부 감사 이력에 원자적으로 남긴다. 앱과 운영진 간 특별한 우선순위 없이 최종 저장 응답이 적용된다.
 
@@ -1652,22 +1655,26 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 요청/정상 응답 |
 |---|---|---|
-| GET | `/api/afterparties` | `filter=ALL`(기본)/`OPEN`/`CLOSED`, 선택 cursor. CLOSED에는 ENDED도 포함한다. 시작 시각·ID 내림차순. `200 {items,nextCursor}`. |
+| GET | `/api/afterparties` | `scope=INVITED`(기본)/`SETTLEMENT`, `filter=ALL`(기본)/`OPEN`/`CLOSED`, 선택 `cursor`. CLOSED에는 ENDED도 포함한다. 시작 시각·ID 내림차순 최대 20건. `200 {items,nextCursor}`. |
 | GET | `/api/afterparties/{afterpartyId}` | `200` 상세 및 본인 응답. |
 | GET | `/api/afterparties/{afterpartyId}/attendees` | 선택 cursor. 본인 현재 응답이 참석·불참 중 하나일 때만 가능. `200 {afterpartyId,attendingCount,items,nextCursor}`. |
 | PUT | `/api/afterparties/{afterpartyId}/response` | 필수 문자열 response=`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
 
-목록 항목: `afterpartyId`, `title`, `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+`INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 납부 대상인 뒤풀이를 한 번씩 반환한다. 납부 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
+
+목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
 참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
 
 앱 투표·변경은 잠금 획득 후 판단한 시각이 **deadline 직전일 때만** 가능하다. 정확히 deadline부터 같은 값의 재시도도 409다. 기한 전 같은 값은 기존 응답 시각 유지, 참석↔불참은 시각 갱신, 미응답 취소는 불가다. 운영진이 바꾼 응답도 사용자가 기한 전이라면 다시 변경할 수 있다.
 
+앱 상세 응답에는 본문과 별도로 `hyperlink`도 포함된다. 링크가 없으면 `null`을 반환한다.
+
 ### 오류와 범위
 
 | HTTP | code | 조건 |
 |---|---|---|
-| 400 | `INVALID_AFTERPARTY_REQUEST` | 필수/타입/ID/enum/문자/일시/커서 오류. 고정 메시지 `뒤풀이 요청이 올바르지 않습니다.` |
+| 400 | `INVALID_AFTERPARTY_REQUEST` | 필수/타입/ID/enum/문자/일시/커서/하이퍼링크 오류. 고정 메시지 `뒤풀이 요청이 올바르지 않습니다.` |
 | 401 | 기존 인증 코드 | 유효한 User 또는 Staff 인증 없음. |
 | 403 | `AFTERPARTY_RESPONSE_REQUIRED` | 초대됐지만 현재 미응답인 사용자의 참석자 명단 조회. |
 | 404 | `GENERATION_NOT_FOUND` | 어드민 대상 수/생성/목록의 기수가 없음. |
@@ -1680,14 +1687,14 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 ## 사용자 Afterparty 정산
 
-모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 생성은 현재 `ATTENDING` 초대 대상자에게 허용하며 뒤풀이 시작 전후 제한은 없다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
+모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 뒤풀이에 초대된 승인·미탈퇴 회원은 `UNANSWERED`, `ATTENDING`, `NOT_ATTENDING` 모두 투표 마감 시각(`deadline`)부터 신규 정산 후보 조회, 증빙 사진 업로드 예약 및 첨부, 정산 생성이 가능하다. 정산을 생성해도 기존 참석 응답은 유지된다. 마감 전 신규 정산 요청은 `409 SETTLEMENT_VOTING_OPEN`이다. 운영진이 마감을 연장하면 새 마감 시각까지 신규 정산이 닫힌다. `settlementId`를 지정한 후보 조회와 사진 업로드 예약 등 기존 정산 수정 기능은 작성자 전용이며 투표 마감 시각과 무관하다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
 
 | Method | Path | 정상 응답 | 내용 |
 |---|---|---|---|
 | GET | `/api/afterparties/{afterpartyId}/settlement-participants` | 200 | 본인을 제외한 승인·미탈퇴 회원 후보(타 기수·미초대 포함). 기존 정산자 관리 시 `settlementId` 선택. `cursor` 생략 시 userId 오름차순 전체 후보와 `nextCursor: null` 반환. 기존 `cursor` 전달 시 레거시 참석자 목록의 다음 20건 |
 | POST | `/api/afterparties/{afterpartyId}/settlement-images/presign` | 200 | `filename`, `contentType`, `sizeBytes`, `checksumSha256`, 선택 `settlementId`. 사진 업로드 예약 |
 | POST | `/api/afterparties/{afterpartyId}/settlements` | 201 + Location | 정산 생성 및 대상별 앱 알림 기록 |
-| GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산만, `cursor` 선택·20건·생성 시각/ID 내림차순 |
+| GET | `/api/afterparties/{afterpartyId}/settlements` | 200 | 본인 관여 정산을 생성 시각/ID 내림차순으로 반환. 기본 20건, 선택 `cursor` 또는 `all=true`로 전체 조회 |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 계좌와 첨부 사진을 포함한 상세. `statusChangedAt`은 로그인한 송금 대상자의 현재 송금 상태 시각(ISO-8601 UTC)이며 정산자는 null. `PAID`일 때만 송금 완료 날짜로 표시한다. |
 | GET | `/api/afterparties/{afterpartyId}/settlements/{settlementId}/edit` | 200 | 정산자 전용 전체 수정 원본 및 revision |
 | PUT | `/api/afterparties/{afterpartyId}/settlements/{settlementId}` | 200 | 정산자 전용 전체 덮어쓰기 |
@@ -1703,7 +1710,11 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 `HANA`, `KB_KOOKMIN`, `IBK`, `NH`, `KYONGNAM`, `KWANGJU`, `BUSAN`, `KDB`, `SUHYUP`, `SHINHAN`, `WOORI`, `JEONBUK`, `JEJU`, `KAKAO`, `K_BANK`, `TOSS`, `IM_BANK`, `SC_FIRST`, `CITI`, `MG`, `FORESTRY`, `CREDIT_UNION`, `POST_OFFICE`, `SAVINGS`.
 
+정산 목록의 `settlementId`와 `creatorUserId`, 정산자 수금 요약의 `debtorCount`와 `paidCount`는 OpenAPI 필수 필드다. 목록 항목과 상세 응답의 `myAmount`도 필수이며, 성공 응답에 항상 원 단위 정수로 포함된다. 정산자는 `0`, 송금 대상자는 `perPersonAmount`를 받는다. `myAmount`가 빠져 있거나 `null`이면 응답 계약 위반이다.
+
 목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
+
+목록에서 선택 boolean query `all`의 기본값은 `false`다. `GET /api/afterparties/{afterpartyId}/settlements?all=true`는 본인이 정산자이거나 유효한 송금 대상인 정산을 한 번에 반환한다. `nextCursor`는 항상 `null`이며 결과가 없으면 `items: []`다. `all=true`와 `cursor`를 함께 보내거나 `all`의 형식이 잘못되면 `400 INVALID_SETTLEMENT_REQUEST`다. `all`을 생략하거나 `false`로 보내면 기존처럼 최대 20건을 반환하고 다음 페이지가 있을 때만 `nextCursor`를 제공한다. 요청 본문과 전용 응답 헤더는 없다.
 
 상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
 
@@ -1711,9 +1722,11 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 사진은 JPEG/PNG·파일당 최대 10MB이며 Base64 SHA-256 체크섬과 실제 헤더/크기/시그니처를 검증한다. presign 응답은 `imageId`, `uploadUrl`, `signedHeaders`, `expiresAt`이다. 클라이언트는 모든 signedHeaders를 유지해 PUT해야 한다. URL은 최대 5분이며 예약이 만료되면 첨부할 수 없다. 상세의 photo는 `imageId`, nullable `readUrl`, nullable `expiresAt`(서명 URL 만료), nullable `retentionExpiresAt`(원본 보관 만료)이다. 최초 첨부 등록부터 UTC 달력상 6개월 보관하며 만료 직전 남은 유효 시간이 1초 미만이면 URL은 null이다. 제거/만료 시 새 조회를 즉시 막고 S3의 모든 버전·삭제 마커를 재시도 정리한다. 이미 발급된 GET은 최대 5분 유효할 수 있다. 사진 삭제 이후에도 정산 금액 기록은 유지된다. 수정 중 사진이 정리되어 404가 발생하면 edit을 새로 조회해 현재 imageIds로 다시 요청한다.
 
-생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
+받을 돈의 정산 현황에서는 정산 상세의 `photos`를 사용한다. 미송금, 일부 송금 완료, 전체 송금 완료 상태에 동일하게 적용되며 사진은 저장된 첨부 순으로 반환한다. 첨부 사진이 없으면 `photos: []`다. `expiresAt`이 지난 경우 정산 상세를 다시 호출하면 보관 기한 안에서 새 URL을 받을 수 있다. 보관 기한이 지났거나 남은 시간이 1초 미만이면 정리 작업 전에도 `readUrl`과 `expiresAt`이 모두 `null`이며, 정리된 사진은 배열에서 빠진다.
 
-공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부·생성 자격 부족), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
+생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. 최초 정산 요청은 생성 시 발송 대기열에 등록하며, 대상자가 발송 전에 PAID로 변경해도 발송 대상에 포함된다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
+
+공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_VOTING_OPEN`(마감 전 신규 정산), `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
 
 
 | 정산 은행 enum | 표시명 | 정산 은행 enum | 표시명 |

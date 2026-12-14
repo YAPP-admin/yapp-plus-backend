@@ -12,9 +12,10 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_commands_require_exact_repo_and_explicit_action(self):
         pr = f"https://github.com/{REPO}/pull/321"
         run = f"https://github.com/{REPO}/actions/runs/654"
-        self.assertEqual(command(f"패치노트 게시 [{pr}]({pr})"), ("publish", 321, None))
+        self.assertEqual(command(f"패치노트 게시 [{run}](<{run}>)"), ("publish", 654, None))
+        self.assertEqual(command(run), ("publish", 654, None))
         self.assertEqual(command(f"운영 반영 확인 v2.1.0 {run}"), ("finish", 654, "2.1.0"))
-        self.assertIsNone(command(pr))
+        self.assertIsNone(command(f"패치노트 게시 {pr}"))
         self.assertIsNone(command(f"패치노트 게시 {pr}/files"))
         self.assertIsNone(command(f"패치노트 게시 {pr.replace(REPO, 'fork/yapp-plus-backend')}"))
         self.assertIsNone(command(f"운영 반영 확인 v2.1.0 {run} 다시 확인"))
@@ -52,8 +53,7 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("이미 Done: YAP-60, YAP-79, YAP-96", release.record.call_args.args[2])
         release.send.assert_called_once()
         release.linear.assert_not_called()
-        self.assertEqual(release.baseline([{"id": MANUAL_V2["thread"], "content": ""}]),
-                         ("2.0.0", MANUAL_V2["head"]))
+        self.assertEqual(release.latest_version([{"id": MANUAL_V2["thread"], "content": ""}]), "2.0.0")
 
         finished = release.record.call_args.args[1]
         release.finish("release-id", MANUAL_V2_DEPLOY, "2.0.0", "second-comment", [MANUAL_V2, finished])
@@ -88,6 +88,42 @@ class ReleaseNotesTest(unittest.TestCase):
         release.gh = Mock(return_value={**run, "status": "in_progress"})
         with self.assertRaises(Pending):
             release.successful_run(654, "main", "deploy-operating")
+
+    def test_production_baseline_skips_artifact_only_runs_and_rejects_stale_sha(self):
+        release = object.__new__(Release)
+        deployed = {"run_number": 112, "head_sha": "a" * 40, "created_at": "2026-12-11T13:40:00Z"}
+        release.gh = Mock(return_value={"workflow_runs": [
+            {"id": 654, "run_number": 114}, {"id": 653, "run_number": 112},
+        ]})
+        release.successful_run = Mock(side_effect=[deployed, Blocked("publish only")])
+        self.assertEqual(release.operating_baseline(653), "a" * 40)
+        release.successful_run = Mock(side_effect=[deployed, {"head_sha": "b" * 40}])
+        with self.assertRaisesRegex(Blocked, "654"):
+            release.operating_baseline(653)
+
+    def test_main_promotion_expands_to_dev_prs_and_keeps_main_hotfixes(self):
+        release = object.__new__(Release)
+        promotion = {"number": 289, "head": {"ref": "dev"}}
+        hotfix = {"number": 290, "head": {"ref": "hotfix/yap109"}}
+        work_pr = {"number": 285}
+        release.git = Mock(side_effect=[
+            "promotion\nhotfix", "promotion deployed dev", "work", "hotfix promotion hotfix-head",
+        ])
+        release.merged_pr = Mock(side_effect=[promotion, work_pr, hotfix])
+        self.assertEqual(list(release.release_commits("deployed", "hotfix")),
+                         [("work", work_pr), ("hotfix", hotfix)])
+
+    def test_identical_operating_and_main_trees_do_not_create_a_patchnote(self):
+        release = object.__new__(Release)
+        release.operating_baseline = Mock(return_value="a" * 40)
+        release.main_head = Mock(return_value="b" * 40)
+        release.git = Mock(side_effect=["b" * 40 + "\n" + "a" * 40, ""])
+        release.history = Mock()
+        release.send = Mock()
+        with self.assertRaisesRegex(Blocked, "게시할"):
+            release.publish("issue-id", 123, "comment-id", [])
+        release.history.assert_not_called()
+        release.send.assert_not_called()
 
     def test_successful_production_run_checks_tree_before_issue_updates(self):
         release = object.__new__(Release)

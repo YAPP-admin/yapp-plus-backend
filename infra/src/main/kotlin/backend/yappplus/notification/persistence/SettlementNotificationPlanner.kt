@@ -19,9 +19,10 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
         enqueue(settlementId,id,"CREATED",now,now)
     }
     fun paymentChanged(settlementId:Long,recipientId:Long,now:Instant) {
-        // A PAID toggle invalidates reminder generations, not an unrelated user's first notice.
+        // Payment changes invalidate pending reminders for this recipient.
         jdbc.update("""UPDATE notification_jobs SET status='CANCELED',finalized_at=? WHERE ${NotificationJobSupport.sql()} AND source='SETTLEMENT' AND settlement_id=?
-            AND settlement_recipient_id=? AND status NOT IN ('COMPLETED','PARTIALLY_FAILED','CANCELED')""",ts(now),settlementId,recipientId)
+            AND settlement_recipient_id=? AND settlement_kind='REMINDER'
+            AND status NOT IN ('COMPLETED','PARTIALLY_FAILED','CANCELED')""",ts(now),settlementId,recipientId)
     }
     fun refresh(settlementId:Long,now:Instant) {
         val jobs=jdbc.query("SELECT id FROM notification_jobs WHERE ${NotificationJobSupport.sql()} AND source='SETTLEMENT' AND settlement_id=? ORDER BY id FOR UPDATE",{rs,_->rs.getLong(1)},settlementId)
@@ -94,7 +95,8 @@ class SettlementNotificationPlanner(private val jdbc:JdbcTemplate,manager:Platfo
     private fun data(jobId:Long):Data?=jdbc.query("""SELECT s.financial_version,p.title,owner.name,s.per_person_amount,j.settlement_kind,r.user_id,
         (s.disabled_at IS NULL AND r.removed_at IS NULL AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND owner.deleted_at IS NULL AND oms.status<>'WITHDRAWN'
          AND r.activation_generation=j.settlement_activation_generation
-         AND r.payment_status='UNPAID' AND (j.settlement_kind='CREATED' OR r.reminder_generation=j.settlement_reminder_generation)) active
+         AND (j.settlement_kind='CREATED' OR (j.settlement_kind='REMINDER' AND r.payment_status='UNPAID'
+              AND r.reminder_generation=j.settlement_reminder_generation))) active
         FROM notification_jobs j JOIN afterparty_settlements s ON s.id=j.settlement_id JOIN afterparties p ON p.id=s.afterparty_id
         JOIN afterparty_settlement_recipients r ON r.id=j.settlement_recipient_id JOIN users u ON u.id=r.user_id
         JOIN memberships ms ON ms.id=r.membership_id JOIN users owner ON owner.id=s.creator_user_id JOIN memberships oms ON oms.id=s.creator_membership_id

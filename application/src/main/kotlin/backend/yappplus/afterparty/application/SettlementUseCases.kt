@@ -38,7 +38,7 @@ data class SettlementPaymentResult(val settlementId: Long, val recipientId: Long
 interface SettlementPort {
     fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int?, settlementId: Long? = null): SettlementPeoplePage
     fun create(command: SettlementCreateCommand): SettlementRecord
-    fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?, limit: Int): SettlementListPage
+    fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?, limit: Int?): SettlementListPage
     fun detail(afterpartyId: Long, settlementId: Long, userId: Long, ownerOnly: Boolean = false): SettlementRecord
     fun update(command: SettlementUpdateCommand): SettlementRecord
     fun payment(afterpartyId: Long, settlementId: Long, userId: Long, status: SettlementPaymentStatus): SettlementPaymentResult
@@ -54,7 +54,11 @@ class SettlementService(private val port: SettlementPort, private val cipher: Se
         val encrypted = cipher.encrypt(input.account, SettlementAccountScope(userId, afterpartyId))
         return SettlementView(port.create(SettlementCreateCommand(afterpartyId, userId, input, encrypted, inspected)), input.account)
     }
-    fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?) = ids(afterpartyId, userId).let { port.list(afterpartyId, userId, anchor, 20) }
+    fun list(afterpartyId: Long, userId: Long, anchor: SettlementAnchor?, all: Boolean = false): SettlementListPage {
+        ids(afterpartyId, userId)
+        require(!all || anchor == null)
+        return port.list(afterpartyId, userId, anchor, if (all) null else 20)
+    }
     fun account(record: SettlementRecord): SettlementAccount = cipher.decrypt(record.encryptedAccount, SettlementAccountScope(record.creatorId, record.afterpartyId))
     fun detail(afterpartyId: Long, settlementId: Long, userId: Long, ownerOnly: Boolean = false): SettlementView {
         ids(afterpartyId, settlementId, userId)

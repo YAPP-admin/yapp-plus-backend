@@ -35,9 +35,17 @@ class SettlementUpdateRequest(
 data class SettlementPresignRequest(val filename:String,val contentType:String,val sizeBytes:Long,val checksumSha256:String,
     @field:Schema(nullable=true,description="기존 정산 수정이면 지정. 해당 creator만 허용") val settlementId:Long?=null)
 data class SettlementPaymentRequest(@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED)val paymentStatus:SettlementPaymentStatus)
-data class SettlementListItemResponse(val settlementId:Long,val afterpartyId:Long,val creatorUserId:Long,val creatorName:String,
+data class SettlementListItemResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val settlementId: Long,
+    val afterpartyId: Long,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val creatorUserId: Long,
+    val creatorName: String,
     @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED)val isMe:Boolean,
-    val participantCount:Int,val myAmount:Long,
+    val participantCount: Int,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "항상 포함되는 원 단위 정수. 정산자는 0, 송금 대상자는 perPersonAmount")
+    val myAmount: Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val bank:SettlementBank?,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val accountNumber:String?,
@@ -46,13 +54,23 @@ data class SettlementListResponse(val items:List<SettlementListItemResponse>,@fi
 class SettlementDetailResponse(val settlementId:Long,val afterpartyId:Long,val creatorUserId:Long,val creatorName:String,
     @get:com.fasterxml.jackson.annotation.JsonProperty("isMe") @get:Schema(name="isMe",requiredMode=Schema.RequiredMode.REQUIRED)val isMe:Boolean,
     val totalAmount:Long,val perPersonAmount:Long,val bank:SettlementBank,val accountNumber:String,val accountHolder:String,
-    val participantCount:Int,val debtorCount:Int,val paidCount:Int,val myAmount:Long,
+    val participantCount:Int,val debtorCount:Int,val paidCount:Int,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "항상 포함되는 원 단위 정수. 정산자는 0, 송금 대상자는 perPersonAmount")
+    val myAmount: Long,
     @field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val paymentStatus:SettlementPaymentStatus?,
     val recipientIds:Set<Long>,val photos:List<SettlementPhotoResponse>,val revision:Long,val createdAt:Instant,
     @field:Schema(description = "본인의 현재 송금 상태 시각(UTC). 정산자는 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
     val statusChangedAt: Instant?,
     val recipientUserIds: Set<Long>)
-data class SettlementSummaryResponse(val settlementId:Long,val expectedReceivableAmount:Long,val perPersonAmount:Long,val debtorCount:Int,val paidCount:Int)
+data class SettlementSummaryResponse(
+    val settlementId: Long,
+    val expectedReceivableAmount: Long,
+    val perPersonAmount: Long,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val debtorCount: Int,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val paidCount: Int,
+)
 data class SettlementPeopleResponse(val afterpartyId:Long,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val settlementId:Long?,
     val items:List<SettlementPersonResponse>,@field:Schema(requiredMode=Schema.RequiredMode.REQUIRED,nullable=true)val nextCursor:String?)
 data class SettlementPhotoResponse(val imageId:Long,

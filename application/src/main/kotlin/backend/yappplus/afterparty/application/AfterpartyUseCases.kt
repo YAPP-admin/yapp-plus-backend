@@ -13,6 +13,7 @@ class AfterpartyUnavailableException(cause: Throwable) : RuntimeException("After
 
 enum class AfterpartyPeriod { UPCOMING, PAST }
 enum class AfterpartyAppFilter { ALL, OPEN, CLOSED }
+enum class AfterpartyAppScope { INVITED, SETTLEMENT }
 enum class AfterpartyResponseFilter { ALL, ATTENDING, NOT_ATTENDING, UNANSWERED }
 data class AfterpartyListAnchor(val startsAt: Instant, val id: Long)
 data class AfterpartyRecipientAnchor(val respondedAt: Instant?, val id: Long)
@@ -42,25 +43,28 @@ data class CreateAfterpartyCommand(val generationId: Long, val staffId: Long, va
     init { require(generationId > 0 && staffId > 0) { "Identifiers must be positive." } }
 }
 
-/** Replaces the editable fields; every value is validated again by [AfterpartyDefinition]. */
+/** Replaces the editable fields; an omitted hyperlink change keeps the stored hyperlink. */
 data class UpdateAfterpartyCommand(
     val afterpartyId: Long, val title: String, val content: String, val startsAt: Instant, val deadline: Instant,
+    val hyperlinkChange: AfterpartyHyperlinkChange? = null,
 ) {
     init { require(afterpartyId > 0) { "Identifiers must be positive." } }
 }
+
+data class AfterpartyHyperlinkChange(val value: String?)
 
 /** Implementations sample the clock after mutation locks, never before waiting on a row lock. */
 interface AfterpartyPort {
     fun preview(generationId: Long, roles: Set<AfterpartyInvitationRole>): Int
     fun create(command: CreateAfterpartyCommand): AfterpartySummary
-    /** Changes title, content and schedule; invitation roles, recipients and responses stay as created. */
+    /** Changes title, content, hyperlink and schedule; invitation roles, recipients and responses stay as created. */
     fun update(command: UpdateAfterpartyCommand): AfterpartySummary
     fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
     fun adminDetail(afterpartyId: Long): AfterpartySummary
     fun groups(afterpartyId: Long): List<AfterpartyGroup>
     fun recipients(afterpartyId: Long, filter: AfterpartyResponseFilter, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun adminRespond(afterpartyId: Long, recipientId: Long, staffId: Long, response: AfterpartyResponse): AfterpartySavedResponse
-    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
+    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
     fun appDetail(afterpartyId: Long, userId: Long): AfterpartyAppDetail
     fun attendees(afterpartyId: Long, userId: Long, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun respond(afterpartyId: Long, userId: Long, response: AfterpartyResponse): AfterpartySavedResponse
@@ -80,8 +84,8 @@ class AfterpartyService(private val port: AfterpartyPort) {
         ids(afterpartyId).let { port.recipients(afterpartyId, filter, anchor, 20) }
     fun adminRespond(afterpartyId: Long, recipientId: Long, staffId: Long, response: AfterpartyResponse) =
         ids(afterpartyId, recipientId, staffId).let { port.adminRespond(afterpartyId, recipientId, staffId, response) }
-    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?) =
-        ids(userId).let { port.appList(userId, filter, anchor, 20) }
+    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED) =
+        ids(userId).let { port.appList(userId, filter, anchor, 20, scope) }
     fun appDetail(afterpartyId: Long, userId: Long) = ids(afterpartyId, userId).let { port.appDetail(afterpartyId, userId) }
     fun attendees(afterpartyId: Long, userId: Long, anchor: AfterpartyRecipientAnchor?) =
         ids(afterpartyId, userId).let { port.attendees(afterpartyId, userId, anchor, 20) }

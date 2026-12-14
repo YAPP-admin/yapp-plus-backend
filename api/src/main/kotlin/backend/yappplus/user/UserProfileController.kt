@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController
 data class UserProfileTeamResponse(val teamId: Long, val teamName: String)
 
 data class UserProfileResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
     val userId: Long,
     val name: String,
     @field:Schema(description = "선택된 기수의 회원 상태. 유효 소속이 없으면 null", nullable = true,

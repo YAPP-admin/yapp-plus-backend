@@ -20,6 +20,7 @@ class PostgresSettlementPhotoAdapter(private val jdbc: JdbcTemplate, manager: Pl
         requireNotNull(tx.execute {
             jdbc.queryForList("SELECT id FROM users WHERE id=? FOR UPDATE",userId)
             authorize(afterpartyId,userId,settlementId)
+            if (settlementId == null) jdbc.requireSettlementOpen(afterpartyId, clock, lockDeadline = true)
             jdbc.queryForObject("""INSERT INTO settlement_image_uploads(image_key,owner_user_id,afterparty_id,content_type,size_bytes,checksum_sha256,reserved_until)
                 VALUES (?,?,?,?,?,?,?) RETURNING id""",Long::class.java,key,userId,afterpartyId,contentType,bytes,checksum,ts(until))!!
         })
@@ -65,7 +66,7 @@ class PostgresSettlementPhotoAdapter(private val jdbc: JdbcTemplate, manager: Pl
     private fun authorize(afterpartyId:Long,userId:Long,settlementId:Long?) {
         val count = if(settlementId==null) jdbc.queryForObject("""SELECT count(*) FROM afterparty_recipients r JOIN users u ON u.id=r.user_id
             JOIN memberships ms ON ms.id=r.membership_id JOIN members m ON m.id=ms.member_id
-            WHERE r.afterparty_id=? AND r.user_id=? AND r.response='ATTENDING' AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'""",Int::class.java,afterpartyId,userId)
+            WHERE r.afterparty_id=? AND r.user_id=? AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'""",Int::class.java,afterpartyId,userId)
         else jdbc.queryForObject("""SELECT count(*) FROM afterparty_settlements s JOIN users u ON u.id=s.creator_user_id JOIN memberships ms ON ms.id=s.creator_membership_id
             WHERE s.id=? AND s.afterparty_id=? AND s.creator_user_id=? AND s.disabled_at IS NULL AND u.deleted_at IS NULL AND ms.status<>'WITHDRAWN'""",Int::class.java,settlementId,afterpartyId,userId)
         if(count!=1) throw SettlementNotFoundException()

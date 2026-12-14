@@ -1,5 +1,6 @@
 package backend.yappplus.afterparty
 
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 
@@ -15,6 +16,7 @@ data class AfterpartyDefinition(
     val startsAt: Instant,
     val deadline: Instant,
     val invitationRoles: Set<AfterpartyInvitationRole>,
+    val hyperlink: String? = null,
 ) {
     init {
         require(title == title.trim() && title.isNotBlank()) { "Title must be trimmed and non-blank." }
@@ -26,6 +28,14 @@ data class AfterpartyDefinition(
         }
         require(title.none { Character.isISOControl(it) || it == '\u2028' || it == '\u2029' }) { "Title must be one line." }
         require('\u0000' !in content) { "Content contains NUL." }
+        hyperlink?.let {
+            require(it.length <= 2_048) { "Hyperlink must be 2048 characters or fewer." }
+            val uri = runCatching { URI(it) }.getOrNull()
+            require(uri?.host != null && uri.scheme.lowercase() in setOf("http", "https")) {
+                "Hyperlink must be an absolute HTTP(S) URL with a host."
+            }
+            require(StandardCharsets.UTF_8.newEncoder().canEncode(it)) { "Hyperlink must be valid Unicode." }
+        }
         require(deadline < startsAt) { "Deadline must be before the start." }
         require(invitationRoles.isNotEmpty()) { "At least one invitation role is required." }
     }
