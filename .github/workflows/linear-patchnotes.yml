@@ -38,5 +38,4 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: '1580237323420045422'
           PATCHNOTES_BASELINE_VERSION: ${{ vars.PATCHNOTES_BASELINE_VERSION }}
-          PATCHNOTES_BASELINE_SHA: ${{ vars.PATCHNOTES_BASELINE_SHA }}
         run: python3 scripts/release/linear_patchnotes.py
