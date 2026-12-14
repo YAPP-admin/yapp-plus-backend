@@ -60,7 +60,13 @@ data class AfterpartyRecipientsResponse(val afterpartyId: Long, val totalCount: 
 data class AfterpartyResponseResult(val afterpartyId: Long, val recipientId: Long, val response: AfterpartyResponse,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) val respondedAt: Instant?)
 data class AppAfterpartyListItemResponse(
-    val afterpartyId: Long, val title: String, val startsAt: Instant, val startsAtDisplay: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val afterpartyId: Long,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val title: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val startsAt: Instant,
+    val startsAtDisplay: String,
     val deadline: Instant, val deadlineDisplay: String, val respondedCount: Int, val state: AfterpartyState,
 )
 data class AppAfterpartyPageResponse(val items: List<AppAfterpartyListItemResponse>, @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) val nextCursor: String?)

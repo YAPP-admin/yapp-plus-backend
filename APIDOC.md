@@ -1551,6 +1551,8 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 
 `Authorization: Bearer <access-token>`으로 로그인 사용자의 본인 프로필을 조회한다. 다른 사용자 ID를 path·query·body로 입력받지 않는다. 요청 body·query·cookie 및 추가 요청 header는 없다. `200 application/json` 응답에는 아래 일곱 키가 항상 존재하며 추가 응답 header·cookie는 없다.
 
+`userId`는 OpenAPI의 필수 필드이며 유효 기수 소속이 없어도 로그인 사용자의 ID를 반환한다.
+
 ```json
 {
   "userId": 1,
@@ -1657,7 +1659,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/afterparties/{afterpartyId}/attendees` | 선택 cursor. 본인 현재 응답이 참석·불참 중 하나일 때만 가능. `200 {afterpartyId,attendingCount,items,nextCursor}`. |
 | PUT | `/api/afterparties/{afterpartyId}/response` | 필수 문자열 response=`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
 
-목록 항목: `afterpartyId`, `title`, `startsAt`, `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
 참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
 
@@ -1702,6 +1704,8 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.
 
 `HANA`, `KB_KOOKMIN`, `IBK`, `NH`, `KYONGNAM`, `KWANGJU`, `BUSAN`, `KDB`, `SUHYUP`, `SHINHAN`, `WOORI`, `JEONBUK`, `JEJU`, `KAKAO`, `K_BANK`, `TOSS`, `IM_BANK`, `SC_FIRST`, `CITI`, `MG`, `FORESTRY`, `CREDIT_UNION`, `POST_OFFICE`, `SAVINGS`.
+
+정산 목록의 `settlementId`와 `creatorUserId`, 정산자 수금 요약의 `debtorCount`와 `paidCount`는 OpenAPI 필수 필드다. 목록 항목과 상세 응답의 `myAmount`도 필수이며, 성공 응답에 항상 원 단위 정수로 포함된다. 정산자는 `0`, 송금 대상자는 `perPersonAmount`를 받는다. `myAmount`가 빠져 있거나 `null`이면 응답 계약 위반이다.
 
 목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
 
