@@ -23,12 +23,18 @@ data class AfterpartyCreateRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "offset 포함 ISO8601, 미래 시각") val startsAt: OffsetDateTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "미래 시각, startsAt보다 이전") val deadline: OffsetDateTime,
     @field:ArraySchema(minItems = 1, uniqueItems = true, arraySchema = Schema(requiredMode = Schema.RequiredMode.REQUIRED), schema = Schema(implementation = AfterpartyInvitationRole::class)) val invitationRoles: Set<AfterpartyInvitationRole>,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, format = "uri",
+        description = "앞뒤 공백 제거 후 최대 2048자의 절대 HTTP(S) URL. 생략 또는 null이면 링크 없음.")
+    val hyperlink: String? = null,
 )
 data class AfterpartyUpdateRequest(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~50자, 한 줄") val title: String,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, description = "trim 후 코드포인트 1~2000자") val content: String,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "offset 포함 ISO8601, 미래 시각") val startsAt: OffsetDateTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, type = "string", format = "date-time", description = "미래 시각, startsAt보다 이전") val deadline: OffsetDateTime,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, format = "uri",
+        description = "앞뒤 공백 제거 후 최대 2048자의 절대 HTTP(S) URL. 생략하면 유지, null이면 삭제.")
+    val hyperlink: String? = null,
 )
 enum class AfterpartyVote { ATTENDING, NOT_ATTENDING }
 data class AfterpartyVoteRequest(@field:Schema(requiredMode = Schema.RequiredMode.REQUIRED) val response: AfterpartyVote)
@@ -39,6 +45,8 @@ data class AdminAfterpartyResponse(
     val afterpartyId: Long, val generationId: Long, val generationNumber: Int, val title: String, val content: String,
     val startsAt: Instant, val startsAtDisplay: String, val deadline: Instant, val deadlineDisplay: String,
     val invitationRoles: Set<AfterpartyInvitationRole>, val state: AfterpartyState, val counts: AfterpartyCountsResponse,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, format = "uri", maxLength = 2048)
+    val hyperlink: String?,
 )
 data class AdminAfterpartyPageResponse(val items: List<AdminAfterpartyResponse>, @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) val nextCursor: String?)
 data class AfterpartyGroupResponse(
@@ -75,6 +83,8 @@ data class AppAfterpartyDetailResponse(
     val startsAt: Instant, val startsAtDisplay: String, val deadline: Instant, val deadlineDisplay: String,
     val state: AfterpartyState, val response: AfterpartyResponse,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, description = "미응답이면 null, 참석/불참 응답 후 참석 수 공개") val attendingCount: Int?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true, format = "uri", maxLength = 2048)
+    val hyperlink: String?,
 )
 data class AfterpartyAttendeeResponse(
     val recipientId: Long, val userId: Long, val membershipId: Long, val name: String,
@@ -88,7 +98,7 @@ data class AfterpartyAttendeesResponse(val afterpartyId: Long, val attendingCoun
 
 internal fun AfterpartySummary.adminResponse() = AdminAfterpartyResponse(afterpartyId, generationId, generationNumber,
     definition.title, definition.content, definition.startsAt, display(definition.startsAt), definition.deadline, display(definition.deadline),
-    definition.invitationRoles, state, counts.response())
+    definition.invitationRoles, state, counts.response(), definition.hyperlink)
 internal fun AfterpartyCounts.response() = AfterpartyCountsResponse(totalCount, respondedCount, attendingCount, notAttendingCount, unansweredCount)
 internal fun AfterpartyRecipient.response() = AfterpartyRecipientResponse(recipientId, userId, membershipId, name, teamId, teamName, position,
     response, respondedAt, respondedAt?.let { RESPONSE_TIME.format(it) })
@@ -106,13 +116,20 @@ internal fun JsonNode.definition(): AfterpartyDefinition {
     val values = (0 until roles.size()).map { index -> val role = roles[index]; require(role.isString); AfterpartyInvitationRole.valueOf(role.stringValue()) }
     require(values.size == values.toSet().size) { "Duplicate roles are not allowed." }
     return AfterpartyDefinition(string("title").trim(), string("content").trim(),
-        timestamp(string("startsAt")), timestamp(string("deadline")), values.toSet())
+        timestamp(string("startsAt")), timestamp(string("deadline")), values.toSet(), get("hyperlink")?.hyperlinkValue())
 }
 
 internal fun JsonNode.update(afterpartyId: Long): UpdateAfterpartyCommand {
     require(isObject)
     return UpdateAfterpartyCommand(afterpartyId, string("title").trim(), string("content").trim(),
-        timestamp(string("startsAt")), timestamp(string("deadline")))
+        timestamp(string("startsAt")), timestamp(string("deadline")),
+        get("hyperlink")?.let { AfterpartyHyperlinkChange(it.hyperlinkValue()) })
+}
+
+private fun JsonNode.hyperlinkValue(): String? {
+    if (isNull) return null
+    require(isString) { "Hyperlink must be a string or null." }
+    return stringValue().trim()
 }
 
 /** Stateless, versioned cursor bound to endpoint, actor and filters. It is not an authorization grant. */

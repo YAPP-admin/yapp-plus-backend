@@ -17,7 +17,7 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미
 
 ## 기준과 주요 관계
 
-- 기준은 [Flyway V1~V57](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
+- 기준은 [Flyway V1~V58](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
 - 필드 표의 `필수`는 PostgreSQL `NOT NULL`을 뜻함
 - 일반 조회 인덱스와 SQL 기본값은 마이그레이션 참고
 
@@ -1431,6 +1431,7 @@ Staff 소속 필드 정정 감사 기록.
 | `generation_id` | `bigint` | 예 | 기수 식별자 |
 | `title` | `character varying(50)` | 예 | 제목 |
 | `content` | `character varying(2000)` | 예 | 본문 |
+| `hyperlink` | `character varying(2048)` | — | 본문과 별도의 HTTP(S) URL. 기존 행의 값은 `NULL` |
 | `starts_at` | `timestamp with time zone` | 예 | 시작 시각 |
 | `deadline` | `timestamp with time zone` | 예 | 뒤풀이 투표 마감 시각 |
 | `created_by_staff_id` | `bigint` | 예 | 생성자의 어드민 Staff 식별자 |
@@ -1664,7 +1665,7 @@ Staff 참석 응답 정정 감사 기록.
 
 | 분류 | 반복 마이그레이션 처리 | 확인 범위 |
 | --- | --- | --- |
-| 기본 스키마 | Flyway가 `.sql`만 실행 | 격리 PostgreSQL 17에서 V57까지 적용 |
+| 기본 스키마 | Flyway가 `.sql`만 실행 | 격리 PostgreSQL 17에서 V58까지 적용 |
 | 논리 개발 | `ENVIRONMENT=dev`와 개발 전용 플래그가 활성일 때 [개발용 반복 마이그레이션](infra/src/main/resources/db/migration/R__dev_test_user_personal_cascade.devsql) 인식 | 격리 개발 스키마에서 기본 스키마와 비교. 테이블·필드는 동일하며 아래 36개 FK를 `ON DELETE CASCADE`로 변경 |
 | 운영자 전환 경로 | 전환 전에 성공한 반복 마이그레이션 이력과 체크섬 확인 | 실제 운영 DB의 FK 상태는 별도 확인 대상 |
 
