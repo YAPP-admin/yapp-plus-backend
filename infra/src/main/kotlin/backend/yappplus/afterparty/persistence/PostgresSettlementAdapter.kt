@@ -25,9 +25,8 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     private val writes = TransactionTemplate(manager).apply { isolationLevel=TransactionDefinition.ISOLATION_READ_COMMITTED }
 
     override fun participants(afterpartyId: Long, userId: Long, afterId: Long?, limit: Int?, settlementId: Long?): SettlementPeoplePage = read {
-        val creator = partyPerson(afterpartyId,userId)
+        partyPerson(afterpartyId,userId)
         if (settlementId != null) { if(!record(afterpartyId,settlementId,userId).isMe) throw SettlementForbiddenException() }
-        else if (creator.response != "ATTENDING") throw SettlementForbiddenException()
         if (afterId == null) {
             val people = candidatePeople(afterpartyId, userId, limit = limit)
             return@read SettlementPeoplePage(withCandidateGenerations(people), null)
@@ -64,7 +63,6 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         val creator = partyPerson(command.afterpartyId,command.userId)
         lockPeople(requested+creator)
         val owner = partyPerson(command.afterpartyId,command.userId)
-        if (owner.response != "ATTENDING") throw SettlementForbiddenException()
         val targets = requestedTargets(command.afterpartyId, command.userId, command.input)
         require(targets.none { it.userId==command.userId }) { "The creator cannot be a debtor." }
         targets.forEach { if (!it.live) throw SettlementForbiddenException() }
@@ -244,15 +242,15 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
         }
     }
     private data class ImageAttachment(val id:Long,val settlement:Long?,val version:String?,val reservedUntil:Instant,val owner:Long,val party:Long,val removed:Boolean)
-    private fun partyPerson(afterpartyId: Long,userId: Long): PartyPerson = jdbc.query("SELECT r.id,r.user_id,r.membership_id,r.response,($LIVE) live $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id=? AND $LIVE",
-        {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),rs.getBoolean(5))},afterpartyId,userId).singleOrNull() ?: throw SettlementNotFoundException()
+    private fun partyPerson(afterpartyId: Long,userId: Long): PartyPerson = jdbc.query("SELECT r.id,r.user_id,r.membership_id $PARTY_FROM WHERE r.afterparty_id=? AND r.user_id=? AND $LIVE",
+        {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),live = true)},afterpartyId,userId).singleOrNull() ?: throw SettlementNotFoundException()
     private fun requestedTargets(afterpartyId: Long, actorId: Long, input: SettlementInput): List<PartyPerson> {
         val userIds = input.recipientUserIds
         val targets = if (userIds == null) partyPersons(afterpartyId, input.recipientIds) else {
             require(actorId !in userIds) { "The creator cannot be a debtor." }
             if (userIds.isEmpty()) return emptyList()
             candidatePeople(afterpartyId, actorId, userIds).map {
-                PartyPerson(it.recipientId, it.userId, it.membershipId, response = "", live = true)
+                PartyPerson(it.recipientId, it.userId, it.membershipId, live = true)
             }.also { if (it.size != userIds.size) throw SettlementNotFoundException() }
         }
         require(targets.none { it.userId == actorId }) { "The creator cannot be a debtor." }
@@ -287,13 +285,13 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     private fun storedTargets(settlementId: Long): List<PartyPerson> = jdbc.query(
         """SELECT afterparty_recipient_id,user_id,membership_id FROM afterparty_settlement_recipients
             WHERE settlement_id=? AND removed_at IS NULL""",
-        { rs, _ -> PartyPerson((rs.getObject(1) as? Number)?.toLong(), rs.getLong(2), rs.getLong(3), "", true) },
+        { rs, _ -> PartyPerson((rs.getObject(1) as? Number)?.toLong(), rs.getLong(2), rs.getLong(3), live = true) },
         settlementId)
 
     private fun partyPersons(afterpartyId: Long,ids: Set<Long>): List<PartyPerson> {
         if(ids.isEmpty()) return emptyList()
-        val rows = jdbc.query("SELECT r.id,r.user_id,r.membership_id,r.response,($LIVE) live $PARTY_FROM WHERE r.afterparty_id=? AND r.id IN (${ids.joinToString(","){"?"}})",
-            {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getString(4),rs.getBoolean(5))},afterpartyId,*ids.toTypedArray())
+        val rows = jdbc.query("SELECT r.id,r.user_id,r.membership_id,($LIVE) live $PARTY_FROM WHERE r.afterparty_id=? AND r.id IN (${ids.joinToString(","){"?"}})",
+            {rs,_->PartyPerson(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getBoolean(4))},afterpartyId,*ids.toTypedArray())
         if(rows.size!=ids.size) throw SettlementNotFoundException()
         return rows
     }
@@ -308,7 +306,7 @@ class PostgresSettlementAdapter(private val jdbc: JdbcTemplate, manager: Platfor
     private fun <T:Any> write(block:()->T):T = tx(writes) { backend.yappplus.notification.persistence.NotificationMutationGate.actor(jdbc); block() }
     private fun <T:Any> tx(template:TransactionTemplate,block:()->T):T = try { requireNotNull(template.execute { block() }) }
     catch(e:DataAccessException){throw SettlementUnavailableException(e)} catch(e:TransactionException){throw SettlementUnavailableException(e)}
-    private data class PartyPerson(val id:Long?,val userId:Long,val membershipId:Long,val response:String,val live:Boolean)
+    private data class PartyPerson(val id:Long?,val userId:Long,val membershipId:Long,val live:Boolean)
     private data class RootRow(val creator:Long,val name:String,val amounts:SettlementAmounts,val bank:SettlementBank,val account:ByteArray,val revision:Long,val created:Instant)
     private data class DetailRecipient(val afterpartyRecipientId: Long?, val userId: Long,
         val paymentStatus: SettlementPaymentStatus, val statusChangedAt: Instant)

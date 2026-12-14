@@ -28,7 +28,7 @@ import java.net.URI
 )
 class SettlementController(private val service:SettlementService,private val photos:SettlementPhotoService) {
     @GetMapping("/api/afterparties/{afterpartyId}/settlement-participants")
-    @Operation(summary="정산 대상 선택 후보",description="본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. generationIds에는 탈퇴하지 않은 전체 소속 기수 ID를 담는다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
+    @Operation(summary="정산 대상 선택 후보",description="신규 정산 후보는 뒤풀이에 초대된 승인·미탈퇴 회원이 참석 응답과 관계없이 조사 마감 후에도 조회할 수 있다. 본인을 제외한 전체 승인 회원 후보를 userId 오름차순으로 반환한다. generationIds에는 탈퇴하지 않은 전체 소속 기수 ID를 담는다. 기존 cursor를 보내면 레거시 초대 대상 페이지 조회를 이어간다. 기존 정산자는 settlementId로 관리 권한을 사용한다.")
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementCandidatesResponse::class))])
     fun participants(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,
         @RequestParam(required=false)settlementId:Long?,@RequestParam(required=false)cursor:String?):SettlementCandidatesResponse {
@@ -37,7 +37,7 @@ class SettlementController(private val service:SettlementService,private val pho
         return SettlementCandidatesResponse(afterpartyId,settlementId,page.items.map { it.candidateResponse(userId) },SettlementCursor.encode(null,page.nextId,key))
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlement-images/presign")
-    @Operation(summary="정산 사진 업로드 URL",description="JPEG/PNG 10MB, SHA256,5분 PUT. 새생성은ATTENDING,기존수정은settlementId의creator.최대5개첨부는정산저장시검증.")
+    @Operation(summary="정산 사진 업로드 URL",description="신규 정산용 사진 URL은 뒤풀이에 초대된 승인·미탈퇴 회원에게 참석 응답과 관계없이 조사 마감 후에도 발급한다. settlementId를 지정하면 기존 정산의 작성자만 발급받을 수 있다. JPEG/PNG 10MB, SHA-256 체크섬, 5분 PUT URL. 최대 5개 첨부는 정산 저장 시 검증한다.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPresignRequest::class))])
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementPhotoUploadResponse::class))])
     fun presign(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):SettlementPhotoUploadResponse {
@@ -46,7 +46,7 @@ class SettlementController(private val service:SettlementService,private val pho
         return photos.presign(afterpartyId,userId,settlementId,body.string("filename"),body.string("contentType"),body.requiredLong("sizeBytes"),body.string("checksumSha256")).response()
     }
     @PostMapping("/api/afterparties/{afterpartyId}/settlements")
-    @Operation(summary="정산 생성",description="시작 전후 제한 없음. 현재 ATTENDING 정산자, 본인 제외 승인 회원 대상. recipientUserIds 또는 기존 recipientIds 중 하나 필수. totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
+    @Operation(summary="정산 생성",description="뒤풀이에 초대된 승인·미탈퇴 회원은 참석 응답과 관계없이 조사 마감 후에도 증빙 사진을 첨부해 정산을 생성할 수 있다. 뒤풀이 시작 전후 제한이 없으며 기존 참석 응답을 유지한다. 본인 제외 승인 회원 대상. recipientUserIds 또는 기존 recipientIds 중 하나 필수. totalAmount/perPersonAmount 독립원문저장·일치검증/분할없음. 생성알림+24h미납리마인드.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required=true,content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementWriteRequest::class))])
     @ApiResponse(responseCode="201",description="생성",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementDetailResponse::class))])
     fun create(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestBody body:JsonNode):ResponseEntity<SettlementDetailResponse> {
