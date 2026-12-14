@@ -1724,7 +1724,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 받을 돈의 정산 현황에서는 정산 상세의 `photos`를 사용한다. 미송금, 일부 송금 완료, 전체 송금 완료 상태에 동일하게 적용되며 사진은 저장된 첨부 순으로 반환한다. 첨부 사진이 없으면 `photos: []`다. `expiresAt`이 지난 경우 정산 상세를 다시 호출하면 보관 기한 안에서 새 URL을 받을 수 있다. 보관 기한이 지났거나 남은 시간이 1초 미만이면 정리 작업 전에도 `readUrl`과 `expiresAt`이 모두 `null`이며, 정리된 사진은 배열에서 빠진다.
 
-생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
+생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. 최초 정산 요청은 생성 시 발송 대기열에 등록하며, 대상자가 발송 전에 PAID로 변경해도 발송 대상에 포함된다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
 
 공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
 
