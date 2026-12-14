@@ -43,18 +43,21 @@ data class CreateAfterpartyCommand(val generationId: Long, val staffId: Long, va
     init { require(generationId > 0 && staffId > 0) { "Identifiers must be positive." } }
 }
 
-/** Replaces the editable fields; every value is validated again by [AfterpartyDefinition]. */
+/** Replaces the editable fields; an omitted hyperlink change keeps the stored hyperlink. */
 data class UpdateAfterpartyCommand(
     val afterpartyId: Long, val title: String, val content: String, val startsAt: Instant, val deadline: Instant,
+    val hyperlinkChange: AfterpartyHyperlinkChange? = null,
 ) {
     init { require(afterpartyId > 0) { "Identifiers must be positive." } }
 }
+
+data class AfterpartyHyperlinkChange(val value: String?)
 
 /** Implementations sample the clock after mutation locks, never before waiting on a row lock. */
 interface AfterpartyPort {
     fun preview(generationId: Long, roles: Set<AfterpartyInvitationRole>): Int
     fun create(command: CreateAfterpartyCommand): AfterpartySummary
-    /** Changes title, content and schedule; invitation roles, recipients and responses stay as created. */
+    /** Changes title, content, hyperlink and schedule; invitation roles, recipients and responses stay as created. */
     fun update(command: UpdateAfterpartyCommand): AfterpartySummary
     fun adminList(generationId: Long, period: AfterpartyPeriod, anchor: AfterpartyListAnchor?, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
     fun adminDetail(afterpartyId: Long): AfterpartySummary

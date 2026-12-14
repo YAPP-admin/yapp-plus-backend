@@ -57,7 +57,7 @@ class AdminAfterpartyController(private val service: AfterpartyService) {
     fun detail(@PathVariable afterpartyId: Long) = service.adminDetail(afterpartyId).adminResponse()
 
     @PatchMapping("/api/admin/afterparties/{afterpartyId}")
-    @Operation(summary = "Afterparty 제목·소개 글·일정 수정", description = "title/content/startsAt/deadline을 모두 받아 교체하며 생성과 같은 규칙(미래 deadline < startsAt)을 적용한다. 저장된 시작 시각 전까지 가능하고 이후에는 409다. 마감 후 기한을 늦추면 다시 OPEN이 된다. 초대 범위·대상·응답은 바꾸지 않고 앱 알림을 보내지 않는다. 수정 이력은 저장하지 않는다.")
+    @Operation(summary = "Afterparty 제목·소개 글·하이퍼링크·일정 수정", description = "title/content/startsAt/deadline을 모두 받아 교체하며 생성과 같은 규칙(미래 deadline < startsAt)을 적용한다. hyperlink 생략 시 유지하고 null로 삭제한다. 저장된 시작 시각 전까지 가능하고 이후에는 409다. 마감 후 기한을 늦추면 다시 OPEN이 된다. 초대 범위·대상·응답은 바꾸지 않고 앱 알림을 보내지 않는다. 수정 이력은 저장하지 않는다.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = [Content(mediaType = "application/json", schema = Schema(implementation = AfterpartyUpdateRequest::class))])
     @ApiResponse(responseCode = "409", description = "AFTERPARTY_EDIT_CLOSED", content = [Content(mediaType = "application/json", schema = Schema(implementation = ErrorResponse::class))])
     @ApiResponse(responseCode = "200", description = "수정 성공", content = [Content(mediaType = "application/json", schema = Schema(implementation = AdminAfterpartyResponse::class))])

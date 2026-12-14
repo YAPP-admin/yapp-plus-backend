@@ -1137,6 +1137,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val update = schemas.path("AfterpartyUpdateRequest")
         check(update.path("required").map { it.asText() }.toSet() == setOf("title", "content", "startsAt", "deadline")) { update.toString() }
         listOf("title", "content").forEach { check(!update.path("properties").path(it).has("maxLength")) }
+        listOf(create, update, schemas.path("AdminAfterpartyResponse"), schemas.path("AppAfterpartyDetailResponse")).forEach { schema ->
+            val hyperlink = schema.path("properties").path("hyperlink")
+            check(hyperlink.path("type").map { it.asText() }.toSet() == setOf("string", "null")) { hyperlink.toString() }
+            check(hyperlink.path("format").asText() == "uri") { hyperlink.toString() }
+        }
+        listOf("AdminAfterpartyResponse", "AppAfterpartyDetailResponse").forEach { name ->
+            check(schemas.path(name).path("required").any { it.asText() == "hyperlink" })
+        }
         val errors = schemas.path("ErrorResponse").path("properties").path("code").path("enum").map { it.asText() }
         check(errors.containsAll(listOf("INVALID_AFTERPARTY_REQUEST", "AFTERPARTY_NOT_FOUND", "AFTERPARTY_RESPONSE_REQUIRED", "AFTERPARTY_VOTING_CLOSED", "AFTERPARTY_EDIT_CLOSED", "AFTERPARTY_UNAVAILABLE")))
     }

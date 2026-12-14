@@ -52,7 +52,7 @@ class AfterpartyController(private val service: AfterpartyService) {
         val s = detail.summary
         return AppAfterpartyDetailResponse(afterpartyId, s.definition.title, s.definition.content, s.definition.startsAt, display(s.definition.startsAt),
             s.definition.deadline, display(s.definition.deadline), s.state, detail.response,
-            s.counts.attendingCount.takeUnless { detail.response == AfterpartyResponse.UNANSWERED })
+            s.counts.attendingCount.takeUnless { detail.response == AfterpartyResponse.UNANSWERED }, s.definition.hyperlink)
     }
 
     @GetMapping("/api/afterparties/{afterpartyId}/attendees")
