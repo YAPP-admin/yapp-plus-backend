@@ -40,6 +40,31 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     private val responseMapper: tools.jackson.databind.ObjectMapper,
 ) : FunSpec({
     val objectMapper = JsonMapper.builder().build()
+
+    test("뒤풀이와 정산 조회 및 본인 프로필은 항상 반환하는 필드를 OpenAPI에 필수로 명시한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas = document.path("components").path("schemas")
+        val requiredFields = mapOf(
+            "AppAfterpartyListItemResponse" to setOf("afterpartyId", "title", "startsAt"),
+            "SettlementListItemResponse" to setOf("settlementId", "creatorUserId", "myAmount"),
+            "SettlementDetailResponse" to setOf("myAmount"),
+            "SettlementSummaryResponse" to setOf("debtorCount", "paidCount"),
+            "UserProfileResponse" to setOf("userId"),
+        )
+        val missingFields = requiredFields.mapValues { (schema, fields) ->
+            fields - schemas.path(schema).path("required").map { it.asText() }.toSet()
+        }.filterValues { it.isNotEmpty() }
+        check(missingFields.isEmpty()) { "OpenAPI required 누락: $missingFields" }
+
+        for (schema in listOf("SettlementListItemResponse", "SettlementDetailResponse")) {
+            val amount = schemas.path(schema).path("properties").path("myAmount")
+            val description = amount.path("description").asText()
+            check(description.contains("정산자는 0") && description.contains("perPersonAmount"))
+            check(!amount.path("nullable").asBoolean() && "null" !in amount.path("type").map { it.asText() })
+        }
+    }
+
     test("과제 공지 생성 직군은 ALL을 제공하며 기본 전체 선택은 필수가 아니다") {
         val document = responseMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk).andReturn().response.contentAsString)
