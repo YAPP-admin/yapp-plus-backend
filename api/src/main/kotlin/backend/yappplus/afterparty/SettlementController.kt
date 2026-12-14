@@ -4,6 +4,7 @@ import backend.yappplus.afterparty.application.*
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -54,12 +55,25 @@ class SettlementController(private val service:SettlementService,private val pho
         return ResponseEntity.created(URI.create("/api/afterparties/$afterpartyId/settlements/${result.record.settlementId}")).body(result.response())
     }
     @GetMapping("/api/afterparties/{afterpartyId}/settlements")
-    @Operation(summary="본인이 관여하는 정산 목록",description="정산자/활성대상만,생성일·ID역순20cursor. 총인원은정산자+유효대상. 정산자는myAmount0/paymentStatusnull·목록계좌null.")
+    @Operation(
+        summary = "본인이 관여하는 정산 목록",
+        description = "정산자 또는 유효 정산 대상에 해당하는 정산을 생성 시각·ID 내림차순으로 반환한다. " +
+            "기본 페이지 크기는 20건이다. all=true이면 전체 목록과 nextCursor=null을 반환하며 cursor와 함께 보내면 400이다. " +
+            "총인원은 정산자와 유효 대상의 합계다. 정산자는 myAmount=0이며 paymentStatus와 목록 계좌 필드는 null이다.",
+    )
     @ApiResponse(responseCode="200",description="성공",content=[Content(mediaType="application/json",schema=Schema(implementation=SettlementListResponse::class))])
-    fun list(@PathVariable afterpartyId:Long,@RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE)userId:Long,@RequestParam(required=false)cursor:String?):SettlementListResponse {
+    fun list(
+        @PathVariable afterpartyId: Long,
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(description = "이전 응답의 nextCursor. all=true일 때는 생략한다.")
+        @RequestParam(required = false) cursor: String?,
+        @Parameter(description = "본인 관여 정산 전체 조회", schema = Schema(type = "boolean", defaultValue = "false"))
+        @RequestParam(defaultValue = "false") all: Boolean,
+    ): SettlementListResponse {
+        require(!all || cursor == null)
         val key="settlement-list:$afterpartyId:$userId"
         val anchor=SettlementCursor.decode(cursor,key)?.let { SettlementAnchor(requireNotNull(it.first),it.second) }
-        val page=service.list(afterpartyId,userId,anchor)
+        val page=service.list(afterpartyId,userId,anchor,all)
         return SettlementListResponse(page.items.map { item -> val account=if(!item.isMe)service.account(item)else null
             SettlementListItemResponse(item.settlementId,afterpartyId,item.creatorId,item.creatorName,item.isMe,item.debtorCount+1,
                 if(item.isMe)0 else item.amounts.perPersonAmount,item.paymentStatus,item.bank.takeUnless { item.isMe },account?.number,account?.holder) },

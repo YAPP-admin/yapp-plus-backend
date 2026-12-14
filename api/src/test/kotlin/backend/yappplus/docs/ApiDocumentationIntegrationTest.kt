@@ -1173,6 +1173,19 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(errors.containsAll(listOf("INVALID_SETTLEMENT_REQUEST","SETTLEMENT_FORBIDDEN","SETTLEMENT_NOT_FOUND","SETTLEMENT_REVISION_CONFLICT","SETTLEMENT_FINANCIAL_EDIT_LOCKED","SETTLEMENT_UNAVAILABLE")))
     }
 
+    test("정산 목록 OpenAPI는 기본값이 false인 선택 전체 조회 옵션과 기존 응답을 명시한다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val operation = doc.at("/paths/~1api~1afterparties~1{afterpartyId}~1settlements/get")
+        val all = operation.path("parameters").single { it.path("name").asText() == "all" }
+        check(all.path("in").asText() == "query")
+        check(!all.path("required").asBoolean())
+        check(all.at("/schema/type").asText() == "boolean")
+        check(all.at("/schema/default").isBoolean && !all.at("/schema/default").asBoolean())
+        check(operation.path("parameters").any { it.path("name").asText() == "cursor" && !it.path("required").asBoolean() })
+        check(operation.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/SettlementListResponse")
+    }
+
     test("운영진 알림 요청과 이력의 직군은 필수 non-null 9개 enum을 제공한다") {
         val doc=objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val schemas=doc.path("components").path("schemas")

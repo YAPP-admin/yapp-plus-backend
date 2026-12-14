@@ -307,6 +307,60 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .header(HttpHeaders.AUTHORIZATION, debtorAuth)).andExpect(status().isForbidden)
             mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION, debtorAuth)).andExpect(status().isForbidden)
         }
+        then("전체 정산 목록은 20건을 넘어도 본인 관여 건의 순서와 송금 상태를 보존한다") {
+            val f = fixture()
+            val other = fixture()
+            val path = "${f.base}/settlements"
+            val viewerAuth = "Bearer ${f.people[1].second}"
+            val ownerAuth = "Bearer ${f.people[0].second}"
+            val debtorIds = (1L..21L).map { index ->
+                json(mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(f.body(perPerson = index * 100, ids = listOf(f.recipients[1]))))
+                    .andExpect(status().isCreated).andReturn().response.contentAsString)["settlementId"].asLong()
+            }
+            val ownedId = json(mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, viewerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content(f.body(ids = listOf(f.recipients[0]))))
+                .andExpect(status().isCreated).andReturn().response.contentAsString)["settlementId"].asLong()
+            mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content(f.body(ids = listOf(f.recipients[2]))))
+                .andExpect(status().isCreated)
+            mvc.perform(put("$path/${debtorIds.first()}/payment").header(HttpHeaders.AUTHORIZATION, viewerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                .andExpect(status().isOk)
+
+            val first = json(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, viewerAuth))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            first["items"].size() shouldBe 20
+            val cursor = first["nextCursor"].asText()
+            val second = json(mvc.perform(get(path).param("all", "false").param("cursor", cursor)
+                .header(HttpHeaders.AUTHORIZATION, viewerAuth))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            second["nextCursor"].isNull shouldBe true
+            val all = json(mvc.perform(get(path).param("all", "true").header(HttpHeaders.AUTHORIZATION, viewerAuth))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            all["nextCursor"].isNull shouldBe true
+            val items = all["items"].toList()
+            items shouldBe (first["items"].toList() + second["items"].toList())
+            items.map { it["settlementId"].asLong() } shouldBe (listOf(ownedId) + debtorIds.reversed())
+            items.first()["myAmount"].asLong() shouldBe 0L
+            items.first()["paymentStatus"].isNull shouldBe true
+            items[1]["myAmount"].asLong() shouldBe 2100L
+            items[1]["paymentStatus"].asText() shouldBe "UNPAID"
+            items.last()["myAmount"].asLong() shouldBe 100L
+            items.last()["paymentStatus"].asText() shouldBe "PAID"
+
+            mvc.perform(get(path).param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer ${f.people[3].second}"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items").isEmpty)
+                .andExpect(jsonPath("$.nextCursor").hasJsonPath()).andExpect(jsonPath("$.nextCursor").doesNotExist())
+            mvc.perform(get(path).param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer ${other.people.first().second}"))
+                .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("SETTLEMENT_NOT_FOUND"))
+            mvc.perform(get(path).param("all", "true")).andExpect(status().isUnauthorized)
+            mvc.perform(get(path).param("all", "true").param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, viewerAuth))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_SETTLEMENT_REQUEST"))
+            mvc.perform(get(path).param("all", "invalid").header(HttpHeaders.AUTHORIZATION, viewerAuth))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_SETTLEMENT_REQUEST"))
+        }
         then("정수범위·계좌문자열·enum·부모ID·인증오류를정해진코드로처리한다"){
             val f=fixture();val original=f.body()
             listOf(original.replace("\"001-234\"","1234"),original.replace("\"HANA\"","\"UNKNOWN\""),
