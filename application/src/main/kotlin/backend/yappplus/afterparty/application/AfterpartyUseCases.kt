@@ -13,6 +13,7 @@ class AfterpartyUnavailableException(cause: Throwable) : RuntimeException("After
 
 enum class AfterpartyPeriod { UPCOMING, PAST }
 enum class AfterpartyAppFilter { ALL, OPEN, CLOSED }
+enum class AfterpartyAppScope { INVITED, SETTLEMENT }
 enum class AfterpartyResponseFilter { ALL, ATTENDING, NOT_ATTENDING, UNANSWERED }
 data class AfterpartyListAnchor(val startsAt: Instant, val id: Long)
 data class AfterpartyRecipientAnchor(val respondedAt: Instant?, val id: Long)
@@ -60,7 +61,7 @@ interface AfterpartyPort {
     fun groups(afterpartyId: Long): List<AfterpartyGroup>
     fun recipients(afterpartyId: Long, filter: AfterpartyResponseFilter, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun adminRespond(afterpartyId: Long, recipientId: Long, staffId: Long, response: AfterpartyResponse): AfterpartySavedResponse
-    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
+    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
     fun appDetail(afterpartyId: Long, userId: Long): AfterpartyAppDetail
     fun attendees(afterpartyId: Long, userId: Long, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun respond(afterpartyId: Long, userId: Long, response: AfterpartyResponse): AfterpartySavedResponse
@@ -80,8 +81,8 @@ class AfterpartyService(private val port: AfterpartyPort) {
         ids(afterpartyId).let { port.recipients(afterpartyId, filter, anchor, 20) }
     fun adminRespond(afterpartyId: Long, recipientId: Long, staffId: Long, response: AfterpartyResponse) =
         ids(afterpartyId, recipientId, staffId).let { port.adminRespond(afterpartyId, recipientId, staffId, response) }
-    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?) =
-        ids(userId).let { port.appList(userId, filter, anchor, 20) }
+    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED) =
+        ids(userId).let { port.appList(userId, filter, anchor, 20, scope) }
     fun appDetail(afterpartyId: Long, userId: Long) = ids(afterpartyId, userId).let { port.appDetail(afterpartyId, userId) }
     fun attendees(afterpartyId: Long, userId: Long, anchor: AfterpartyRecipientAnchor?) =
         ids(afterpartyId, userId).let { port.attendees(afterpartyId, userId, anchor, 20) }

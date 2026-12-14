@@ -74,8 +74,9 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         val recipients=people.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,afterparty,it.first)!!}
         return HttpSettlementFixture(afterparty,people,recipients,staffToken)
     }
-    fun create(f:HttpSettlementFixture, images: List<Long> = emptyList()):JsonNode=json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
-        .contentType(MediaType.APPLICATION_JSON).content(f.body(images = images))).andExpect(status().isCreated).andExpect(header().exists("Location"))
+    fun create(f: HttpSettlementFixture, body: String = f.body()): JsonNode =
+        json(mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
+        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated).andExpect(header().exists("Location"))
         .andReturn().response.contentAsString)
     fun reserveImage(f: HttpSettlementFixture): Long =
         json(mvc.perform(post("${f.base}/settlement-images/presign")
@@ -98,7 +99,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             detail(emptyPath, owner)["photos"].toList() shouldBe emptyList()
 
             val images = List(2) { reserveImage(f) }.reversed()
-            val path = detailPath(f, create(f, images))
+            val path = detailPath(f, create(f, f.body(images = images)))
             val first = detail(path, owner)
             val photos = first["photos"]
             first["paidCount"].asInt() shouldBe 0
@@ -127,7 +128,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             val f = fixture()
             val owner = f.people.first().second
             val image = reserveImage(f)
-            val path = detailPath(f, create(f, listOf(image)))
+            val path = detailPath(f, create(f, f.body(images = listOf(image))))
             val now = clock.instant()
             val initial = detail(path, owner)["photos"].single()
             Instant.parse(initial["expiresAt"].asText()) shouldBe now.plusSeconds(300)
@@ -280,6 +281,74 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             mvc.perform(put("$path/payment").header(HttpHeaders.AUTHORIZATION, targetAuth)
                 .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
                 .andExpect(status().isOk).andExpect(jsonPath("$.paymentStatus").value("PAID"))
+        }
+
+        then("정산용 뒤풀이 목록은 미초대 납부 대상과 미응답 정산자를 포함하고 조회 권한을 잃으면 제외한다") {
+            val f = fixture(creatorResponse = AfterpartyResponse.UNANSWERED)
+            val other = fixture()
+            val (targetId, targetToken) = other.people.first()
+            val ownerToken = f.people.first().second
+            val invitedToken = f.people.last().second
+            val retainedUserId = f.people[1].first
+            val body = f.body(ids = emptyList())
+                .replace("\"recipientIds\":[]", "\"recipientUserIds\":[$retainedUserId,$targetId]")
+            val settlementId = create(f, body)["settlementId"].asLong()
+            val path = "${f.base}/settlements/$settlementId"
+
+            fun parties(token: String, scope: String? = "SETTLEMENT", filter: String = "ALL"): List<Long> {
+                val request = get("/api/afterparties").header(HttpHeaders.AUTHORIZATION, "Bearer $token").param("filter", filter)
+                scope?.let { request.param("scope", it) }
+                return json(mvc.perform(request).andExpect(status().isOk).andReturn().response.contentAsString)
+                    .get("items").map { it["afterpartyId"].asLong() }
+            }
+
+            parties(targetToken, scope = null) shouldBe listOf(other.afterparty)
+            parties(invitedToken, scope = null) shouldBe listOf(f.afterparty)
+            parties(invitedToken) shouldBe emptyList()
+            parties(ownerToken) shouldBe listOf(f.afterparty)
+            parties(targetToken, filter = "OPEN") shouldBe listOf(f.afterparty)
+            parties(targetToken, filter = "CLOSED") shouldBe emptyList()
+            mvc.perform(get(f.base).header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isNotFound)
+
+            val start = jdbc.queryForObject("SELECT starts_at FROM afterparties WHERE id=?", java.sql.Timestamp::class.java, f.afterparty)!!
+            val legacyCursor = requireNotNull(
+                AfterpartyCursor.list(AfterpartyListAnchor(start.toInstant(), f.afterparty), "app-list:$targetId:ALL"),
+            )
+            mvc.perform(get("/api/afterparties").param("scope", "SETTLEMENT").param("cursor", legacyCursor)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
+            mvc.perform(get("/api/afterparties").param("cursor", legacyCursor)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isOk)
+            mvc.perform(get("/api/afterparties").param("scope", "UNKNOWN")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_AFTERPARTY_REQUEST"))
+
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer $ownerToken").contentType(MediaType.APPLICATION_JSON)
+                .content(f.body(revision = 0, ids = emptyList())
+                    .replace("\"recipientIds\":[]", "\"recipientUserIds\":[$retainedUserId]")))
+                .andExpect(status().isOk)
+            parties(targetToken) shouldBe emptyList()
+            mvc.perform(get("${f.base}/settlements").param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isNotFound)
+
+            val paidPath = "${f.base}/settlements/${create(f, body)["settlementId"].asLong()}"
+            mvc.perform(put("$paidPath/payment").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"paymentStatus":"PAID"}"""))
+                .andExpect(status().isOk)
+            parties(ownerToken) shouldBe listOf(f.afterparty)
+            parties(targetToken) shouldBe listOf(f.afterparty)
+            mvc.perform(get("${f.base}/settlements").param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].paymentStatus").value("PAID"))
+            clock.time.set(clock.instant().plusSeconds(7201))
+            parties(targetToken, filter = "CLOSED") shouldBe listOf(f.afterparty)
+
+            mvc.perform(delete("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer $ownerToken"))
+                .andExpect(status().isNoContent)
+            parties(targetToken) shouldBe emptyList()
+            mvc.perform(get("${f.base}/settlements").param("all", "true").header(HttpHeaders.AUTHORIZATION, "Bearer $targetToken"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items.length()").value(0))
         }
 
         then("독립금액저장·본인목록·계좌조회·정산자권한·본인납부를구분한다"){

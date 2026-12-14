@@ -1654,10 +1654,12 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 | Method | Path | 요청/정상 응답 |
 |---|---|---|
-| GET | `/api/afterparties` | `filter=ALL`(기본)/`OPEN`/`CLOSED`, 선택 cursor. CLOSED에는 ENDED도 포함한다. 시작 시각·ID 내림차순. `200 {items,nextCursor}`. |
+| GET | `/api/afterparties` | `scope=INVITED`(기본)/`SETTLEMENT`, `filter=ALL`(기본)/`OPEN`/`CLOSED`, 선택 `cursor`. CLOSED에는 ENDED도 포함한다. 시작 시각·ID 내림차순 최대 20건. `200 {items,nextCursor}`. |
 | GET | `/api/afterparties/{afterpartyId}` | `200` 상세 및 본인 응답. |
 | GET | `/api/afterparties/{afterpartyId}/attendees` | 선택 cursor. 본인 현재 응답이 참석·불참 중 하나일 때만 가능. `200 {afterpartyId,attendingCount,items,nextCursor}`. |
 | PUT | `/api/afterparties/{afterpartyId}/response` | 필수 문자열 response=`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
+
+`INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 납부 대상인 뒤풀이를 한 번씩 반환한다. 납부 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
 
 목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
