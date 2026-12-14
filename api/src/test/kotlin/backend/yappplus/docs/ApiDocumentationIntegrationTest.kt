@@ -1128,6 +1128,11 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
         fun responseSchema(path: String) = doc.path("paths").path(path).path("get")
             .at("/responses/200/content/application~1json/schema/\$ref").asText()
+        listOf("$base/settlement-participants" to "get", "$base/settlement-images/presign" to "post", root to "post")
+            .forEach { (path, method) ->
+                val description = doc.path("paths").path(path).path(method).path("description").asText()
+                check("참석 응답과 관계없이 조사 마감 후에도" in description) { "$method $path" }
+            }
         check(responseSchema("$base/settlement-participants") == "#/components/schemas/SettlementCandidatesResponse")
         check(responseSchema("$detail/recipients") == "#/components/schemas/SettlementPeopleResponse")
         check(schemas.path("SettlementCandidatesResponse").at("/properties/items/items/\$ref").asText()

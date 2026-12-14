@@ -44,7 +44,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
 ):BehaviorSpec({
     val mapper=JsonMapper.builder().build();val seq=AtomicInteger(82000)
     fun json(raw:String):JsonNode=mapper.readTree(raw)
-    fun fixture(count: Int = 4):HttpSettlementFixture{
+    fun fixture(count: Int = 4, creatorResponse: AfterpartyResponse = AfterpartyResponse.ATTENDING):HttpSettlementFixture{
         clock.time.set(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
         val n=seq.incrementAndGet();val date=LocalDate.of(3000,1,1).plusDays((n-82000L)*2)
         val generation=jdbc.queryForObject("INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (?,'정산HTTP기수',?,?) RETURNING id",Long::class.java,n,date,date.plusDays(1))!!
@@ -62,8 +62,14 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         val afterparty=json(mvc.perform(post("/api/admin/generations/$generation/afterparties").header(HttpHeaders.AUTHORIZATION,"Bearer $staffToken")
             .contentType(MediaType.APPLICATION_JSON).content("""{"title":"정산할 뒤풀이","content":"내용","startsAt":"$start","deadline":"$deadline","invitationRoles":["PLAYER"]}"""))
             .andExpect(status().isCreated).andReturn().response.contentAsString)["afterpartyId"].asLong()
-        people.forEach{(_,token)->mvc.perform(put("/api/afterparties/$afterparty/response").header(HttpHeaders.AUTHORIZATION,"Bearer $token").contentType(MediaType.APPLICATION_JSON)
-            .content("""{"response":"ATTENDING"}""" )).andExpect(status().isOk)}
+        people.forEachIndexed { index, (_, token) ->
+            val response = if (index == 0) creatorResponse else AfterpartyResponse.ATTENDING
+            if (response != AfterpartyResponse.UNANSWERED) {
+                mvc.perform(put("/api/afterparties/$afterparty/response").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"response":"$response"}"""))
+                    .andExpect(status().isOk)
+            }
+        }
         val recipients=people.map{jdbc.queryForObject("SELECT id FROM afterparty_recipients WHERE afterparty_id=? AND user_id=?",Long::class.java,afterparty,it.first)!!}
         return HttpSettlementFixture(afterparty,people,recipients,staffToken)
     }
@@ -71,6 +77,44 @@ internal class SettlementAcceptanceTest @Autowired constructor(
         .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isCreated).andExpect(header().exists("Location"))
         .andReturn().response.contentAsString)
     given("실제정산HTTP와가짜금융암호화·S3"){
+        AfterpartyResponse.entries.forEach { response ->
+            then("$response 작성자는 조사 마감 후 후보를 조회하고 사진이 첨부된 정산을 생성하며 참석 응답을 유지한다") {
+                val f = fixture(creatorResponse = response)
+                val auth = "Bearer ${f.people.first().second}"
+                clock.time.set(clock.instant().plusSeconds(3601))
+                mvc.perform(put("${f.base}/response").header(HttpHeaders.AUTHORIZATION, auth)
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"response":"ATTENDING"}"""))
+                    .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("AFTERPARTY_VOTING_CLOSED"))
+                mvc.perform(get("${f.base}/settlement-participants").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[?(@.userId == ${f.people[1].first})]").isNotEmpty)
+
+                val image = json(mvc.perform(post("${f.base}/settlement-images/presign").header(HttpHeaders.AUTHORIZATION, auth)
+                    .contentType(MediaType.APPLICATION_JSON).content(f.presignBody()))
+                    .andExpect(status().isOk).andReturn().response.contentAsString)["imageId"].asLong()
+                mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION, auth)
+                    .contentType(MediaType.APPLICATION_JSON).content(f.body(images = listOf(image))))
+                    .andExpect(status().isCreated).andExpect(header().exists("Location"))
+                    .andExpect(jsonPath("$.photos[0].imageId").value(image))
+                    .andExpect(jsonPath("$.photos[0].readUrl").isString)
+                mvc.perform(get(f.base).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk).andExpect(jsonPath("$.response").value(response.name))
+            }
+        }
+        then("신규 정산 후보 조회와 사진 예약 및 생성은 인증과 뒤풀이 초대를 요구한다") {
+            val f = fixture()
+            val uninvited = fixture()
+            val requests = listOf(
+                get("${f.base}/settlement-participants"),
+                post("${f.base}/settlement-images/presign").contentType(MediaType.APPLICATION_JSON).content(f.presignBody()),
+                post("${f.base}/settlements").contentType(MediaType.APPLICATION_JSON).content(f.body()),
+            )
+            requests.forEach { request ->
+                mvc.perform(request).andExpect(status().isUnauthorized)
+                mvc.perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer ${uninvited.people.first().second}"))
+                    .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("SETTLEMENT_NOT_FOUND"))
+            }
+        }
         then("커서 없이 정산 후보를 조회하면 본인을 제외한 20명 초과 후보를 ID순으로 전부 반환한다") {
             val f = fixture(count = 24)
             val result = json(mvc.perform(get("${f.base}/settlement-participants")
@@ -242,7 +286,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .andExpect(status().isNotFound)
             jdbc.queryForList("SELECT content FROM notification_jobs WHERE settlement_id=?",String::class.java,id).all{it=="탈퇴한 사용자의 정산입니다."} shouldBe true
         }
-        then("이후불참정산자는기존사진후보조회와수정권한을유지하지만새생성은차단한다"){
+        then("불참으로 바꾼 뒤에도 기존 정산의 후보 조회, 사진 예약, 수정 원본 조회는 작성자에게만 허용한다"){
             val f=fixture();val id=create(f)["settlementId"].asLong();val path="${f.base}/settlements/$id"
             mvc.perform(put("${f.base}/response").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
                 .contentType(MediaType.APPLICATION_JSON).content("""{"response":"NOT_ATTENDING"}""" )).andExpect(status().isOk)
@@ -251,8 +295,17 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk).andExpect(jsonPath("$.nextCursor").isEmpty)
             mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}"))
                 .andExpect(status().isOk)
-            mvc.perform(post("${f.base}/settlements").header(HttpHeaders.AUTHORIZATION,"Bearer ${f.people[0].second}")
-                .contentType(MediaType.APPLICATION_JSON).content(f.body())).andExpect(status().isForbidden)
+            val ownerAuth = "Bearer ${f.people[0].second}"
+            val debtorAuth = "Bearer ${f.people[1].second}"
+            mvc.perform(post("${f.base}/settlement-images/presign").header(HttpHeaders.AUTHORIZATION, ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content(f.presignBody(id)))
+                .andExpect(status().isOk)
+            mvc.perform(post("${f.base}/settlement-images/presign").header(HttpHeaders.AUTHORIZATION, debtorAuth)
+                .contentType(MediaType.APPLICATION_JSON).content(f.presignBody(id)))
+                .andExpect(status().isNotFound)
+            mvc.perform(get("${f.base}/settlement-participants").param("settlementId", id.toString())
+                .header(HttpHeaders.AUTHORIZATION, debtorAuth)).andExpect(status().isForbidden)
+            mvc.perform(get("$path/edit").header(HttpHeaders.AUTHORIZATION, debtorAuth)).andExpect(status().isForbidden)
         }
         then("정수범위·계좌문자열·enum·부모ID·인증오류를정해진코드로처리한다"){
             val f=fixture();val original=f.body()
@@ -276,6 +329,11 @@ internal class SettlementAcceptanceTest @Autowired constructor(
 })
 private data class HttpSettlementFixture(val afterparty:Long,val people:List<Pair<Long,String>>,val recipients:List<Long>,val staffToken:String){
     val base get()="/api/afterparties/$afterparty"
+    fun presignBody(settlementId: Long? = null): String {
+        val checksum = Base64.getEncoder().encodeToString(ByteArray(32))
+        val settlement = settlementId?.let { ""","settlementId":$it""" }.orEmpty()
+        return """{"filename":"bill.png","contentType":"image/png","sizeBytes":8,"checksumSha256":"$checksum"$settlement}"""
+    }
     fun body(revision:Long?=null,perPerson:Long=100,ids:List<Long> = recipients.drop(1).take(2),images:List<Long> = emptyList())=
         """{"bank":"HANA","accountNumber":"001-234","accountHolder":"테스트예금주","totalAmount":1,"perPersonAmount":$perPerson,"recipientIds":[${ids.joinToString(",")}],"imageIds":[${images.joinToString(",")}]${revision?.let{",\"expectedRevision\":$it"}?:""}}"""
 }
