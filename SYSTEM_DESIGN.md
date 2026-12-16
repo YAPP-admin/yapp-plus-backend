@@ -25,6 +25,8 @@
 
 근거는 [Gradle 설정](settings.gradle.kts), [API 빌드](api/build.gradle.kts), [Spring 설정](api/src/main/resources/application.yaml)이다.
 
+소모임의 도메인 경계와 미정인 제품 결정은 [소모임 도메인 설계](docs/domain/gathering.md)에 기록한다.
+
 ## 저장소와 외부 연동
 
 | 경계 | 서비스 | 역할·운영 기준 |
