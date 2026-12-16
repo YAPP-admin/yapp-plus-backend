@@ -4,20 +4,22 @@
 
 ## 제품 정책과 현행 API의 차이
 
-| 정책 | 제품 기준 | 현행 서버의 반영 상태 |
-| --- | --- | --- |
-| [`MEM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-02-직군-원문-1-2) | 29기부터 모바일 직군을 사용하고 Android·iOS 직군은 이전 기수 이력에 표시한다. | 어드민 입력 계약은 여전히 `ANDROID`·`IOS`를 허용한다. 29기 저장 제한은 미반영이다. [명단 등록 계약](#백오피스-기수-명단-일괄-등록) |
-| [`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-03-가입과-승인-원문-1-3-3장) | 승인 전 내 정보 조회와 앱 탈퇴를 허용하고, 이번 주 세션·일정·공지 목록은 노출하지 않는다. 반려 후 재신청을 지원한다. | 일부 조회는 공통 승인 검사 예외이며 공지에는 개별 열람 조건도 적용한다. 반려 후 재신청은 미반영이다. [현행 승인 조건](#앱-공통-승인-권한과-로그인-응답) · [승인 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserApprovalGateAcceptanceTest.kt) |
-| [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) | 앱 탈퇴는 앱 계정만 탈퇴하는 기능이다. 재가입을 금지하는 제적은 별도 기능이다. | 앱 탈퇴의 소속 상태 변경, 세션 폐기와 보존 이력은 [앱 탈퇴 계약](#12-앱-탈퇴)을 따른다. 제적과 재가입 금지는 미반영이다. |
-| [`ATT-01`·`ATT-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 정규 세션의 지각 구간에는 코드 없이 위치를 확인한다. 도착 시각은 현장 체크와 앱 출석 중 이른 시각이며 도착 확인과 명찰 전달을 분리한다. | 서버는 정규 세션에서 발급 코드와 앱 인증 시각을 사용하며, 세션 종료 전 시작 3시간 초과 인증을 결석으로 저장할 수 있다. 명찰 전달 기록은 별도로 저장한다. 코드 없는 위치 인증과 현장 체크를 반영한 자동 판정은 미반영이다. [인증 유스케이스](application/src/main/kotlin/backend/yappplus/attendance/application/AttendanceCommandService.kt) · [어드민 출석 운영 계약](#어드민-출석-운영-계약) |
-| [`ATT-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-04-사전-보고-원문-2-5-2-6-4-4) | 결석 사전 보고의 감점 인정 기한은 이틀 전 23:59다. 기한에 맞춰 결석을 보고한 뒤 지각 출석하면 일반 지각으로 처리한다. | 현재 인정 기준은 세션 시작 48시간 전까지다. 지각 감점에는 인증보다 먼저 접수한 지각 보고를 적용한다. [사전 보고·점수 계약](#출결-보고점수team-사진-계약) · [점수 계산](domain/src/main/kotlin/backend/yappplus/attendance/AttendanceScore.kt) |
-| [`ATT-05`·`ATT-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 운영진 지정에 사유가 필요하며 감점 면제는 실제 출결 결과와 별도로 적용한다. 기수가 끝나면 출결과 점수를 정정할 수 없고, 종료된 팀 세션의 마지막 사진을 심사하면 자동 마감한다. | 운영진 지정·해제를 지원하지만 사유가 선택 입력이며 기수 종료 제한은 미반영이다. 레거시 `EXCUSED_ABSENCE`는 저장 판정이며 별도 감점 면제는 미반영이다. 종료된 팀 세션은 마지막 사진 심사 뒤 예약 작업의 다음 주기에 마감된다. [마감·정정 구현](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAdminAttendanceAdapter.kt) |
-| [`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [`BOARD-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md) | 공지 대상은 기수와 회원 분류로 정하며 이미지는 최대 5장이다. 운영진 알림에는 팀·회원 지정도 지원한다. | 공지 `ALL_USERS`는 기수에 관계없이 현재 열람 자격을 평가하며 공지 이미지 API는 최대 20개를 받는다. 공지·운영진 알림의 정책상 다중 대상과 알림의 팀·회원 지정은 미반영이다. [공지 작성](#공지-작성) · [운영진 알림](#운영진-알림과-기기-등록) |
-| [`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md) · [`COM-03`·`COM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md) | 회원 글, 소모임, 번개는 별도 기능이다. | 현행 공지 및 뒤풀이·정산 API는 이 기능들을 제공하지 않는다. |
-| [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1) | 뒤풀이는 여러 기수와 회원 분류를 선택해 초대할 수 있으며 시작 전에 삭제할 수 있다. | 현행 생성 경로는 한 기수에 초대를 확정한다. 뒤풀이 삭제와 초대·취소 푸시는 미반영이다. [뒤풀이 계약](#뒤풀이--기수-초대-및-참석-조사) |
-| [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 뒤풀이 시작 1분 뒤부터 참석 응답자에게 정산을 허용하며 승인 회원은 타인의 정산을 목록에서만 볼 수 있다. | 투표 마감부터 승인된 초대 회원의 응답과 무관하게 신규 정산을 허용한다. 목록은 본인 관여 정산만 제공한다. [현행 정산 계약](#사용자-정산) · [정산 인수 테스트](api/src/test/kotlin/backend/yappplus/afterparty/SettlementAcceptanceTest.kt) |
-| [`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) · [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 등록 24시간 후 미송금 알림을 한 번 보내고, 송금 완료를 되돌려도 다시 보내지 않는다. | 서버는 미송금 상태에서 24시간마다 보내며 `UNPAID` 복귀 24시간 뒤부터 다시 예약한다. [알림 예약 구현](infra/src/main/kotlin/backend/yappplus/notification/persistence/SettlementNotificationPlanner.kt) |
-| [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | 지원 빌드보다 낮으면 앱에서 업데이트를 안내하고 다른 기능을 차단한다. | 아래 [최소 빌드 조회](#앱-최소-지원-빌드)를 제공한다. 백엔드의 다른 앱 API에 요청 빌드를 기준으로 한 공통 차단은 없다. |
+최신 제품 기준과 플랫폼별 반영 상태는 각 정책 원문을 확인한다. 이 표는 현행 서버의 동작과 확인 근거를 기록한다.
+
+| 공식 정책 | 현행 서버의 반영 상태 |
+| --- | --- |
+| [`MEM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-02-직군-원문-1-2) | 어드민 입력 계약은 여전히 `ANDROID`·`IOS`를 허용한다. 29기 저장 제한은 미반영이다. [명단 등록 계약](#백오피스-기수-명단-일괄-등록) |
+| [`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-03-가입과-승인-원문-1-3-3장) | 일부 조회는 공통 승인 검사 예외이며 공지에는 개별 열람 조건도 적용한다. 반려 후 재신청은 미반영이다. [현행 승인 조건](#앱-공통-승인-권한과-로그인-응답) · [승인 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserApprovalGateAcceptanceTest.kt) |
+| [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) | 앱 탈퇴의 소속 상태 변경, 세션 폐기와 보존 이력은 [앱 탈퇴 계약](#12-앱-탈퇴)을 따른다. 제적과 재가입 금지는 미반영이다. |
+| [`ATT-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-01-출석-가능-시간-원문-2-1-2-2)·[`ATT-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-02-출결-판정-원문-2-1-2-3-2-10) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 서버는 정규 세션에서 발급 코드와 앱 인증 시각을 사용하며, 세션 종료 전 시작 3시간 초과 인증을 결석으로 저장할 수 있다. 명찰 전달 기록은 별도로 저장한다. 코드 없는 위치 인증과 현장 체크를 반영한 자동 판정은 미반영이다. [인증 유스케이스](application/src/main/kotlin/backend/yappplus/attendance/application/AttendanceCommandService.kt) · [어드민 출석 운영 계약](#어드민-출석-운영-계약) |
+| [`ATT-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-04-사전-보고-원문-2-5-2-6-4-4) | 현재 인정 기준은 세션 시작 48시간 전까지다. 지각 감점에는 인증보다 먼저 접수한 지각 보고를 적용한다. [사전 보고·점수 계약](#출결-보고점수team-사진-계약) · [점수 계산](domain/src/main/kotlin/backend/yappplus/attendance/AttendanceScore.kt) |
+| [`ATT-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-05-운영진-지정감점-면제제적-심의수료-원문-2-7)·[`ATT-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-06-출석-마감-원문-2-8) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 운영진 지정·해제를 지원하지만 사유가 선택 입력이며 기수 종료 제한은 미반영이다. 레거시 `EXCUSED_ABSENCE`는 저장 판정이며 별도 감점 면제는 미반영이다. 종료된 팀 세션은 마지막 사진 심사 뒤 예약 작업의 다음 주기에 마감된다. [마감·정정 구현](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAdminAttendanceAdapter.kt) |
+| [`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [`BOARD-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-01-공지-원문-4-6-7-1--7-3) | 공지 `ALL_USERS`는 기수에 관계없이 현재 열람 자격을 평가하며 공지 이미지 API는 최대 20개를 받는다. 공지·운영진 알림의 정책상 다중 대상과 알림의 팀·회원 지정은 미반영이다. [공지 작성](#공지-작성) · [운영진 알림](#운영진-알림과-기기-등록) |
+| [`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-02-회원-글-미반영-원문-7-4) · [`COM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3)·[`COM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-04-번개-미반영-원문-9-4) | 현행 공지 및 뒤풀이·정산 API는 이 기능들을 제공하지 않는다. |
+| [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1) | 현행 생성 경로는 한 기수에 초대를 확정한다. 뒤풀이 삭제와 초대·취소 푸시는 미반영이다. [뒤풀이 계약](#뒤풀이--기수-초대-및-참석-조사) |
+| [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 투표 마감부터 승인된 초대 회원의 응답과 무관하게 신규 정산을 허용한다. 목록은 본인 관여 정산만 제공한다. [현행 정산 계약](#사용자-정산) · [정산 인수 테스트](api/src/test/kotlin/backend/yappplus/afterparty/SettlementAcceptanceTest.kt) |
+| [`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) · [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 서버는 미송금 상태에서 24시간마다 보내며 `UNPAID` 복귀 24시간 뒤부터 다시 예약한다. [알림 예약 구현](infra/src/main/kotlin/backend/yappplus/notification/persistence/SettlementNotificationPlanner.kt) |
+| [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | 아래 [최소 빌드 조회](#앱-최소-지원-빌드)를 제공한다. 백엔드의 다른 앱 API에 요청 빌드를 기준으로 한 공통 차단은 없다. |
 
 ## 앱 공통 승인 권한과 로그인 응답
 
@@ -1634,7 +1636,7 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 
 ## 12. 앱 탈퇴
 
-제품상 앱 계정 탈퇴이며 동아리 탈퇴는 별도 개념이다. 아래 저장 처리는 앱에 저장된 기수 소속에 적용한다. [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) · [탈퇴 저장 및 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserWithdrawalAcceptanceTest.kt)
+아래 저장 처리는 앱에 저장된 기수 소속에 적용한다. [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) · [탈퇴 저장 및 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserWithdrawalAcceptanceTest.kt)
 
 `DELETE /api/users/me`
 
