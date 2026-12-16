@@ -1,7 +1,8 @@
 # 시스템 설계
 
 - 모듈·의존성·예외 규칙은 [AGENTS.md](AGENTS.md) 참고
-- 외부 계약과 저장 구조는 [APIDOC.md](APIDOC.md), [DOMAIN_RULES.md](DOMAIN_RULES.md), [DATA_DESIGN.md](DATA_DESIGN.md) 참고
+- 외부 계약과 저장 구조는 [APIDOC.md](APIDOC.md), [DATA_DESIGN.md](DATA_DESIGN.md) 참고
+- 제품 동작과 용어는 [YAPP+ 제품 정책 색인](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#읽을-파일), 백엔드 적용은 [정책 가이드](docs/domain/policy-guide.md) 참고
 
 ## 모듈과 실행 경계
 
@@ -41,6 +42,9 @@
 | 공지 이미지 삭제 | EventBridge Scheduler → 공지 이미지 삭제 Lambda |
 | 푸시 발송 | EventBridge Scheduler → 알림 발송 Lambda |
 | Apple 자격 폐기 | EventBridge Scheduler → Apple 폐기 Lambda |
+
+- 팀 사진의 파일 보관·정리와 운영진의 출석 심사는 별개다. 심사 대기 기록이 남은 팀 세션은 마감되지 않으며, 마지막 심사 후 예약 작업의 다음 주기에 마감을 처리한다. 수동·예약 마감은 같은 트랜잭션 처리로 출결과 점수를 확정한다. 예약 대상의 종료 시각은 `attendance_auto_close_activation`과 같거나 이후여야 한다. [출석 마감 구현](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAdminAttendanceAdapter.kt) · [`ATT-06` 현행 차이](APIDOC.md#제품-정책과-현행-api의-차이)
+- 앱 탈퇴는 트랜잭션에서 세션과 알림 기기를 폐기하며 Apple 자격 폐기는 outbox 작업으로 예약한다. 앱 계정과 저장된 소속의 처리 범위는 [앱 탈퇴 계약](APIDOC.md#12-앱-탈퇴)에 따른다. [저장 어댑터](infra/src/main/kotlin/backend/yappplus/user/persistence/JdbcUserWithdrawalAdapter.kt)
 
 구성 근거는 [AWS 애플리케이션 템플릿](infrastructure/aws/template.yaml), [AWS 운영 절차](infrastructure/aws/README.md), [DB 공통 설정](infra/src/main/resources/application-db.yml)이다.
 

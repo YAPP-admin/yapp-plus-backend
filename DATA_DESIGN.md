@@ -1,6 +1,23 @@
 # 데이터 설계
 
-Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미와 함께 정리한다. [도메인 용어](DOMAIN_GLOSSARY.md), [도메인 규칙](DOMAIN_RULES.md), [공개 API](APIDOC.md), [DB 배포 흐름](SYSTEM_DESIGN.md)을 함께 참고한다.
+Flyway 최종 PostgreSQL 스키마의 테이블·필드·키와 백엔드의 저장 동작을 정리한다. [공식 용어집](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/glossary.md)과 [제품 정책 색인](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#읽을-파일)을 따른다. [공개 API](APIDOC.md)와 [DB 배포 흐름](SYSTEM_DESIGN.md)을 함께 참고한다.
+
+## 제품 용어와 저장 식별자
+
+| 제품 용어·정책 | 현재 코드·PostgreSQL 식별자와 의미 |
+| --- | --- |
+| 회원과 기수 소속 · [`MEM-01`·`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md) | 로그인 주체는 `User` → [`users`](#users), 전역 가입 심사는 `Member` → [`members.review_status`](#members), 기수별 참여 이력은 `Membership` → [`memberships`](#memberships)다. 구형 기수 가입 신청은 [`membership_applications`](#membership_applications)에 보존한다. |
+| 활동회원·정회원 (OB)·수료회원·유예회원·활동 운영진·이전 운영진 · [`MEM-01`·`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md) | 각각 `memberships.status`의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, 현재 기수의 `STAFF`에 대응한다. 이전 운영진은 이전 기수 참여 이력과 현재 분류로 구분하며 별도 enum 값은 없다. `joined_as`는 최초 참여 구분이다. 어드민 인증은 독립 [`staff`](#staff)·[`staff_sessions`](#staff_sessions)를 사용한다. |
+| 직군·사전 명단·팀 · [`MEM-02`·`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md) · [`ADM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md) | `Position`은 `memberships.position`에 저장한다. 대상 선택의 `ALL`은 선택 조건이다. 사전 명단은 [`generation_roster_entries`](#generation_roster_entries), 팀은 [`teams`](#teams)와 `memberships.team_id`로 연결한다. |
+| 앱 탈퇴·동아리 탈퇴·제적 · [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md) | 앱 탈퇴는 `users.deleted_at`을 설정하고 저장된 기수 소속을 `WITHDRAWN`으로 변경한다. 해당 상태는 앱의 소속 이력에 사용한다. 제품상 동아리 탈퇴는 별도 개념이며 제적과 재가입 차단은 미반영이다. [앱 탈퇴 계약](APIDOC.md#12-앱-탈퇴) |
+| 정규 세션·팀 세션 · [`ATT-01`·`SCH-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) | `GenerationSession` → [`sessions`](#sessions), `session_type`은 `REGULAR`·`TEAM`이다. 출석 코드는 [`session_attendance_code_states`](#session_attendance_code_states)에 저장한다. |
+| 사전 보고·팀 인증 사진 · [`ATT-04`·`HOME-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) | 사전 보고는 [`attendance_report_submissions`](#attendance_report_submissions)와 [최신 보고 뷰](#뷰와-마이그레이션-이력), 인증 사진과 제출 당시 참여자 선택은 [`team_attendance_photos`](#team_attendance_photos)·[`team_attendance_photo_members`](#team_attendance_photo_members)에 대응한다. 사진 제출 시각 `submitted_at`과 어드민 심사 시각 `decision_at`을 각각 보존한다. |
+| 도착 시각·현장 체크·명찰 전달 · [`ATT-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md) | 정책상 도착 시각은 현장 체크와 앱 출석 중 이른 시각이다. 현재 [`attendance_records.checked_in_at`](#attendance_records)은 인증 시각이며 승인 사진의 선택 회원은 사진 제출 시각을 사용한다. `badge_verified_at`은 명찰 전달 시각이다. 별도 도착 확인 기록과 이를 합친 판정은 미반영이다. |
+| 운영진 지정·감점 면제·출석 마감 · [`ATT-05`·`ATT-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md) | 운영진 지정은 `staff_selected_statuses` 등 출결 기록과 감사 이력에 저장한다. 점수는 `score_delta`, 마감은 `sessions.attendance_closed_at`으로 판단한다. 레거시 `EXCUSED_ABSENCE`는 출결 상태 자체이며, 실제 결과를 보존하고 해당 감점만 0으로 만드는 감점 면제는 별도 구현이 필요하다. |
+| 공지·과제 공지·읽음 처리·회원 글 · [`BOARD-01`·`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md) | 공지는 [`posts`](#posts), 과제 공지는 `category_code = ASSIGNMENT`와 [`assignment_post_details`](#assignment_post_details), 읽음은 [`post_acknowledgements`](#post_acknowledgements)다. 회원 글은 미반영이다. |
+| 알림함·운영진 알림·푸시 · [`NOTI-01`·`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md) | 알림함은 [`notification_recipients`](#notification_recipients), 발송 작업은 [`notification_jobs`](#notification_jobs) 또는 공지용 [`post_push_jobs`](#post_push_jobs)다. 기기별 배달은 [`notification_deliveries`](#notification_deliveries)와 [`post_push_deliveries`](#post_push_deliveries)에 별도 기록한다. |
+| 뒤풀이·정산자·정산 대상·송금 완료 · [`COM-01`·`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md) | 뒤풀이는 [`afterparties`](#afterparties)와 초대·응답 [`afterparty_recipients`](#afterparty_recipients)다. 정산자는 [`afterparty_settlements.creator_user_id`](#afterparty_settlements), 정산 대상은 [`afterparty_settlement_recipients`](#afterparty_settlement_recipients), 본인의 송금 표시는 `payment_status`의 `PAID`·`UNPAID`다. 정산 대상에는 뒤풀이 미초대 회원도 포함될 수 있다. |
+| 강제 업데이트 · [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md) | [`app_version_policies.minimum_build_version`](#app_version_policies)은 플랫폼별 최소 지원 빌드다. 저장 가능한 0은 강제 업데이트 비활성 값이다. |
 
 ## 테이블 찾아보기
 
@@ -38,7 +55,11 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미
 | 알림 | 출처에 맞는 작업·공지·세션 등 참조 |
 | 앱 최소 빌드 | 0 이상 |
 
-- 상태 enum과 상호 조건은 도메인 코드와 적용 SQL의 CHECK를 함께 확인
+- 상태 enum과 상호 조건은 도메인 코드와 적용 SQL의 CHECK를 함께 확인한다. 기수의 양 끝 활동 날짜를 포함한 중복 방지와 세션의 같은 토요일 유일성은 [V20](infra/src/main/resources/db/migration/V20__rename_regular_session_and_current_generation_constraints.sql)을 참고한다.
+- 전역 회원 심사와 기수 소속의 변경 경로는 각각 [가입·심사 유스케이스](application/src/main/kotlin/backend/yappplus/member)와 [소속 상태 모델](domain/src/main/kotlin/backend/yappplus/user/Membership.kt)을 참고한다. 일반 상태 전이와 어드민 정정은 별도 경로다. 일반 전이에서 `PLAYER` → `OB`·`COMPLETED_MEMBER`·`DEFERRED`·`WITHDRAWN`, `DEFERRED` → `PLAYER`·`OB`·`COMPLETED_MEMBER`·`WITHDRAWN`, `COMPLETED_MEMBER` → `OB`·`WITHDRAWN`, `OB`·`STAFF` → `WITHDRAWN`을 허용하며 `WITHDRAWN`은 최종 상태다. 어드민 정정은 최초 참여 구분을 보존하며 `WITHDRAWN`으로 변경하거나 그 상태를 복원할 수 없다. [소속 상태 테스트](domain/src/test/kotlin/backend/yappplus/user/MembershipTest.kt)
+- 출결 기록의 상세 저장 상태는 `AttendancePresenceStatus`, 화면 판정은 `AttendanceDisplayStatus`를 사용한다. 출석 인증·감점·운영진 지정은 [출결 모델](domain/src/main/kotlin/backend/yappplus/attendance)과 [HTTP 경계 검증](api/src/test/kotlin/backend/yappplus/attendance)을 참고한다.
+- 사전 보고 제출·전체 교체는 관련 행을 잠근 뒤 PostgreSQL `clock_timestamp()`로 접수 가능 여부를 판정한다. 같은 내용의 재전송은 기존 접수 시각을 보존하고 변경된 제출은 새 revision을 남긴다. [제출 어댑터](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAttendanceReportCommandAdapter.kt) · [교체 어댑터](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAttendanceReportEditAdapter.kt) · [보고 전환 절차](docs/runbooks/attendance-report-bundle-rollout.md)
+- 발행 시 확정하는 공지 대상, 사용자별 알림 기록과 기기 배달의 저장 경계는 [공지 유스케이스](application/src/main/kotlin/backend/yappplus/post)와 [알림 유스케이스](application/src/main/kotlin/backend/yappplus/notification)를 참고한다. 정산 대상·편집·송금 상태 이력과 탈퇴 시 저장 동작은 [정산 어댑터](infra/src/main/kotlin/backend/yappplus/afterparty/persistence/PostgresSettlementAdapter.kt)를 참고한다.
 
 ## 계정·인증·가입
 
@@ -609,15 +630,15 @@ Staff 소속 필드 정정 감사 기록.
 | `verification_method` | `character varying(20)` | — | 출석 인증 방식 |
 | `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
 | `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
-| `excused_absence_reason` | `text` | — | 공결 사유 |
-| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
-| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `excused_absence_reason` | `text` | — | 레거시 `EXCUSED_ABSENCE` 기록 사유 |
+| `excused_by_staff_id` | `bigint` | — | 레거시 `EXCUSED_ABSENCE` 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 레거시 `EXCUSED_ABSENCE` 처리 시각 |
 | `staff_override_status` | `character varying(30)` | — | Staff 수동 지정 출결 상태 |
 | `staff_override_reason` | `character varying(500)` | — | Staff 수동 지정 사유 |
 | `staff_override_by_staff_id` | `bigint` | — | 수동 정정자의 어드민 Staff 식별자 |
 | `staff_override_at` | `timestamp with time zone` | — | Staff 수동 지정 시각 |
-| `badge_verified_by_staff_id` | `bigint` | — | 명찰 확인자의 어드민 Staff 식별자 |
-| `badge_verified_at` | `timestamp with time zone` | — | 명찰 확인 시각 |
+| `badge_verified_by_staff_id` | `bigint` | — | 명찰 전달 처리자의 어드민 Staff 식별자 |
+| `badge_verified_at` | `timestamp with time zone` | — | 명찰 전달 시각 |
 | `score_delta` | `integer` | — | 출결 적용 점수 |
 | `score_calculated_at` | `timestamp with time zone` | — | 출결 점수 확정 시각 |
 | `close_generated_at` | `timestamp with time zone` | — | 마감으로 출결 행을 생성한 시각 |
@@ -665,9 +686,9 @@ Staff 소속 필드 정정 감사 기록.
 | `change_reason` | `character varying(500)` | 예 | 상태 변경 사유 |
 | `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
 | `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
-| `excused_absence_reason` | `text` | — | 공결 사유 |
-| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
-| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `excused_absence_reason` | `text` | — | 레거시 `EXCUSED_ABSENCE` 기록 사유 |
+| `excused_by_staff_id` | `bigint` | — | 레거시 `EXCUSED_ABSENCE` 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 레거시 `EXCUSED_ABSENCE` 처리 시각 |
 | `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
 | `score_delta` | `integer` | — | 출결 적용 점수 |
 | `staff_override_policy_version` | `smallint` | 예 | Staff 수동 출결 점수 정책 버전 |
@@ -827,7 +848,7 @@ Staff 소속 필드 정정 감사 기록.
 | `next_status` | `character varying(30)` | — | 변경 후 상태 |
 | `checked_in_at` | `timestamp with time zone` | — | 출석 인증 시각 |
 | `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
-| `badge_distributed` | `boolean` | — | 명찰 배부 여부 |
+| `badge_distributed` | `boolean` | — | 명찰 전달 여부 |
 | `photo_decision` | `character varying(20)` | — | 팀 사진 심사 판단 |
 | `photo_selected` | `boolean` | — | 사진 참석자 선택 여부 |
 | `applied` | `boolean` | — | 출결에 반영했는지 여부 |
@@ -1671,7 +1692,7 @@ Staff 참석 응답 정정 감사 기록.
 
 - 팀 사진·공유 정산 등 보호 관계는 물리 삭제를 막을 수 있음
 - Apple 자격 FK의 `SET NULL`과 Apple 연결 상태 불변식 적용
-- 계정 탈퇴 정책은 [도메인 규칙](DOMAIN_RULES.md), 실행 조건은 [Flyway 코드](infra/src/main/kotlin/backend/yappplus/migration/FlywayMigrationMain.kt)와 [배포 절차](SYSTEM_DESIGN.md) 참고
+- 앱 탈퇴는 [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md)와 [현행 API 계약](APIDOC.md#12-앱-탈퇴)을 참고한다. 개발 전용 FK 전환의 실행 조건은 [Flyway 코드](infra/src/main/kotlin/backend/yappplus/migration/FlywayMigrationMain.kt)와 [배포 절차](SYSTEM_DESIGN.md) 참고
 
 | 테이블 | 삭제 동작을 전환한 FK |
 | --- | --- |
