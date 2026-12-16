@@ -4,7 +4,7 @@
 
 ## 정책 확인
 
-1. 정책이나 용어가 필요한 작업은 **현재 Git worktree의 루트**에서 시작한다. 새 worktree에서는 그 루트의 `AGENTS.md`를 적용한다. `.policy/`는 worktree마다 준비한다. [제품 저장소 연동 지침](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#제품-레포에서-사용하기)
+1. 정책이나 용어가 필요한 작업은 **현재 Git worktree의 루트**에서 시작한다. Linear Workbench **Build → Local Codex**로 새 worktree를 열었으면 그 worktree의 루트 `AGENTS.md`를 적용한다. `.policy/`는 worktree마다 준비한다. [제품 저장소 연동 지침](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#제품-레포에서-사용하기)
 
    - `.policy/`가 없으면 `git clone https://github.com/YAPP-admin/yapp-plus-policy.git .policy`를 실행한다.
    - 해당 경로에 정책 저장소가 이미 있으면 `git -C .policy pull --ff-only`를 실행한다.

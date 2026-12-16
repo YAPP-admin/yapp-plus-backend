@@ -16,7 +16,7 @@
 | DB 스키마·관계·마이그레이션 | [데이터 설계](DATA_DESIGN.md) |
 | 운영 승격, 버전·패치노트 | [API 및 릴리스 정책](docs/engineering/api-release-policy.md) |
 
-- 회원·권한·출석·점수·알림·공지·커뮤니티 등 제품 정책이나 용어가 필요한 작업은 현재 Git worktree 루트에서 정책을 준비한 뒤 시작한다. 새 worktree에서도 그 루트의 `AGENTS.md`와 같은 절차를 적용한다. `.policy/`가 없으면 `git clone https://github.com/YAPP-admin/yapp-plus-policy.git .policy`를 실행하고, 이미 정책 저장소가 있으면 `git -C .policy pull --ff-only`로 갱신한다.
+- 회원·권한·출석·점수·알림·공지·커뮤니티 등 제품 정책이나 용어가 필요한 작업은 현재 Git worktree 루트에서 정책을 준비한 뒤 시작한다. Linear Workbench의 **Build → Local Codex**가 만든 새 worktree에도 같은 절차를 적용한다. `.policy/`가 없으면 `git clone https://github.com/YAPP-admin/yapp-plus-policy.git .policy`를 실행하고, 이미 정책 저장소가 있으면 `git -C .policy pull --ff-only`로 갱신한다.
 - `git -C .policy rev-parse HEAD`로 확인한 SHA를 기록하고, `.policy/README.md`의 키워드 표에서 관련 정책 파일과 정책 ID를 확인한다. 어드민은 `admin.md`와 해당 기능 정책을 함께 읽는다. 복제·갱신에 실패하거나 원본을 확인할 수 없으면 사용자에게 원인을 알리고 정책에 의존하는 판단을 보류한다. [상세 절차](docs/domain/policy-guide.md#정책-확인)
 - 명세·테스트·PR에는 정책 ID를 적고 서버 및 각 플랫폼의 반영 상태를 확인한다. 정책과 현재 구현이 다르면 제품 정책을 따르고, 구현 차이와 근거를 명시한다. 요청에 포함된 범위에서 구현을 수정한다. 정책에 없거나 요청과 정책이 충돌하는 결정은 구현 전에 확인한다.
 

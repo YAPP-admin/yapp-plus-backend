@@ -74,6 +74,14 @@ codex mcp add linear --url https://mcp.linear.app/mcp
 
 GitHub 작업은 대상 저장소에 권한이 있는 기존 로컬 인증으로 수행한다. Linear의 GitHub 연동은 이슈의 PR 연결과 상태 표시에 사용한다. OAuth 정보와 비밀값은 로컬 인증 저장소에서 관리한다. [Linear GitHub 연동](https://linear.app/docs/github-integration)
 
+## Local Codex의 제품 정책 준비
+
+Linear Workbench의 **Build → Local Codex**가 새 Git worktree를 만들면 해당 worktree의 루트 [`AGENTS.md`](../../AGENTS.md)를 먼저 적용한다. 제품 정책 또는 용어가 필요한 이슈는 그 루트에서 다음 순서로 시작한다.
+
+1. `.policy/`가 없으면 `git clone https://github.com/YAPP-admin/yapp-plus-policy.git .policy`를 실행한다. 이미 정책 저장소가 있으면 `git -C .policy pull --ff-only`로 갱신한다.
+2. `.policy/README.md`의 색인에서 해당 기능의 정책 파일과 정책 ID를 확인한다. `git -C .policy rev-parse HEAD`로 읽은 기준 SHA를 남기고 설계·테스트·PR에서 관련 정책 ID를 인용한다.
+3. 복제·갱신이 실패하거나 원본 문서를 확인할 수 없으면 원인을 보고하고 정책에 의존하는 판단을 보류한다. [정책 확인 절차](../domain/policy-guide.md#정책-확인)
+
 ## YAP-109 릴리스 명령
 
 릴리스 담당자는 [YAP-109](https://linear.app/yappplus/issue/YAP-109/backend-릴리스용-이슈)에 아래 형식 중 하나로 최상위 댓글을 남기고 Linear의 **Build → Local Codex**를 실행한다. 평소 작업 접수 규칙과 별개로 아래 릴리스 명령을 수행한다. 한 번의 Build에서 담당자가 지정한 댓글 한 건을 처리한다. 대상이 명시되지 않았으면 Linear MCP로 조회한 최상위 댓글 중 담당자의 가장 최근 릴리스 명령을 사용한다.
