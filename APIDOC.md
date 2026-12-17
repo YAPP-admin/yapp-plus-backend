@@ -2007,6 +2007,21 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 
 앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.
 
+### 소모임 활동 인증 글의 본인 댓글 삭제
+
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 활동 중인 소모임에서 승인·미탈퇴 작성자가 본인 댓글을 삭제한다. 승인·미탈퇴한 비멤버도 본인이 작성한 댓글을 삭제할 수 있다. 앱 사용자 Bearer 인증과 양의 정수 ID 세 개가 필요하다. 요청 본문과 쿼리 파라미터는 없다. [YAP-206](https://linear.app/yappplus/issue/YAP-206) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md#com-03-소모임-미반영-원문-9-3)
+
+성공 응답은 본문이 없는 `204 No Content`다. 같은 권한과 활동 상태에서 재시도해도 `204`를 반환하고 최초 삭제 시각을 유지한다. 삭제된 댓글은 이후 댓글 목록과 활동 인증 글의 유효 댓글 수에서 제외된다. 인증 글, 사진, 좋아요와 주차 인증 상태는 유지된다.
+
+| 상태 | 오류 코드와 조건 |
+| --- | --- |
+| `400` | `INVALID_GATHERING_REQUEST` (ID 형식이 잘못됐거나 양수가 아님) |
+| `401` | `AUTHENTICATION_FAILED` (인증 실패) |
+| `403` | `MEMBER_APPROVAL_REQUIRED` (승인·미탈퇴 조건 미충족), `GATHERING_COMMENT_AUTHOR_REQUIRED` (댓글 작성자가 아님) |
+| `404` | `GATHERING_COMMENT_NOT_FOUND` (경로 소속 불일치, 대상 없음, 상위 모임·글이 삭제됐거나 글이 열람 범위 밖임) |
+| `409` | `GATHERING_COMMENT_DELETE_CLOSED` (소모임이 활동 중이 아님. 종료 시각부터 적용) |
+| `503` | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` (모임 저장소 또는 회원 승인 조회 실패) |
+
 ### 소모임 인증 글 좋아요 추가·취소
 
 `PUT /api/gatherings/{gatheringId}/posts/{postId}/likes/me`는 본인 좋아요를 추가하고 `DELETE`는 취소한다. 앱 사용자 Bearer 인증이 필요하다. 승인·미탈퇴 사용자는 활동 중인 소모임의 열람 가능한 글에 좋아요를 누르거나 취소할 수 있다. 비멤버도 같은 권한을 갖는다. [YAP-200](https://linear.app/yappplus/issue/YAP-200) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
