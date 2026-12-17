@@ -194,7 +194,7 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             document.at("/components/schemas/GatheringCommentPageResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("items", "nextCursor")
             document.at("/components/schemas/GatheringCommentResponse/required").map { it.asText() }.toSet() shouldBe
-                setOf("id", "authorId", "authorName", "authorProfileImageUrl", "body", "createdAt", "canEdit", "canDelete")
+                setOf("id", "authorId", "authorName", "authorProfileImageUrl", "body", "createdAt", "edited", "editedAt", "canEdit", "canDelete")
             document.at("/components/schemas/GatheringCommentResponse/properties/createdAt/format").asText() shouldBe "date-time"
         }
     }
