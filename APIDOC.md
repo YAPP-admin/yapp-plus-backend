@@ -275,6 +275,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
+| `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
@@ -1760,7 +1762,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 쿼리 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `filter` | string enum | 아니요 | `ALL`(기본), `GATHERING`. 첫 출시에는 두 필터 모두 소모임을 조회한다. |
+| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 첫 페이지의 기준 시각에 모집 중·진행 중인 소모임만 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
 | `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
 
 `200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
@@ -1769,7 +1771,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | --- | --- |
 | `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
 | `title`, `subtitle`, `thumbnailReference` | 필수 문자열. 썸네일은 대표 이미지 참조다. |
-| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. |
+| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
 | `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
 | `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
 
@@ -1806,6 +1808,24 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 앱 소모임 참여자 조회
+
+`GET /api/gatherings/{gatheringId}/participants`는 양의 long 소모임 ID와 앱 사용자 Bearer 인증을 요구한다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)와 [YAP-196](https://linear.app/yappplus/issue/YAP-196)의 결정에 따라 승인·미탈퇴 사용자가 소속 여부와 관계없이 조회한다.
+
+| 200 필드 | 계약 |
+| --- | --- |
+| `id`, `title`, `subtitle`, `thumbnailReference` | 소모임 ID와 상세 화면 헤더 |
+| `participantCount`, `capacity` | 표시하는 현재 인원과 모임장을 포함한 정원 |
+| `participants[]` | 참여자 전원. 모임장 우선, 합류 시각 오름차순, 시각이 같으면 사용자 ID 오름차순 |
+| `participants[].name`, `participants[].role` | 이름과 역할 (`LEADER`, `MEMBER`) |
+| `participants[].generationNumber`, `participants[].position` | 최신 유효 소속의 기수와 직군. 소속이 없으면 둘 다 `null`이며, 소속에 직군이 미지정이면 직군만 `null` |
+
+`position` 값은 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`다.
+
+모임장은 한 번만 반환한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md)의 탈퇴·제적 계정은 목록과 현재 인원에서 제외한다. 빈자리는 `capacity`와 `participantCount`로 표시한다. 아바타는 앱에서 직군에 따라 표시할 예정이다.
+
+오류는 공통 `ErrorResponse`를 반환한다. 잘못된 ID는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`, 없거나 삭제된 소모임은 `404 GATHERING_NOT_FOUND`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 조회 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
 ## 사용자 정산
 

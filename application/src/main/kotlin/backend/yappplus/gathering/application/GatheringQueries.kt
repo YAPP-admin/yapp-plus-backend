@@ -10,6 +10,11 @@ class GatheringQueries(
     private val gatherings: GatheringQueryPort,
     private val approval: MemberApprovalAccessService,
 ) {
+    fun appParticipants(requester: UserId, id: Long): GatheringParticipants {
+        approval.requireApproved(requester)
+        return gatherings.findParticipants(id) ?: throw GatheringNotFoundException()
+    }
+
     fun appFind(requester: UserId, id: Long): GatheringSummary? {
         approval.requireApproved(requester)
         return gatherings.find(id)
@@ -24,9 +29,10 @@ class GatheringQueries(
         requester: UserId,
         asOf: Instant,
         after: GatheringRecruitmentAnchor?,
+        onlyRecruitingOrActive: Boolean,
     ): GatheringRecruitmentPage {
         approval.requireApproved(requester)
-        val rows = gatherings.listByRecruitment(asOf, after, PAGE_SIZE + 1)
+        val rows = gatherings.listByRecruitment(asOf, after, PAGE_SIZE + 1, onlyRecruitingOrActive)
         val items = rows.take(PAGE_SIZE)
         val next = if (rows.size > PAGE_SIZE) items.last().gathering.let {
             GatheringRecruitmentAnchor(it.definition.recruitmentClosesAt, it.id)

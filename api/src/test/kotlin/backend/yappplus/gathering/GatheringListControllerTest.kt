@@ -3,6 +3,9 @@ package backend.yappplus.gathering
 import backend.yappplus.auth.UserAuthenticationFilter
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.gathering.application.GatheringQueries
+import backend.yappplus.gathering.application.GatheringParticipant
+import backend.yappplus.gathering.application.GatheringParticipantRole
+import backend.yappplus.gathering.application.GatheringParticipants
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
@@ -28,11 +31,37 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
-@WebMvcTest(controllers = [GatheringListController::class])
+@WebMvcTest(controllers = [GatheringListController::class, GatheringParticipantsController::class])
 @Import(GatheringListControllerTestConfiguration::class)
 @ApplyExtension(SpringExtension::class)
 internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) : BehaviorSpec({
     val mapper = JsonMapper.builder().build()
+    given("앱이 소모임 참여자 탭을 열 때") {
+        then("현재 인원과 빈 기수 값을 직렬화하고 권한과 ID 오류를 구분한다") {
+            fun participants(id: String, token: String = "approved") = mvc.perform(
+                get("/api/gatherings/$id/participants").header(HttpHeaders.AUTHORIZATION, "Bearer $token"),
+            )
+            val result = participants("1").andExpect(status().isOk)
+                .andExpect(jsonPath("$.participantCount").value(1))
+                .andExpect(jsonPath("$.capacity").value(5))
+                .andExpect(jsonPath("$.participants[0].role").value("LEADER"))
+                .andReturn().response
+            val leader = mapper.readTree(result.contentAsString).at("/participants/0")
+            leader.path("generationNumber").isNull shouldBe true
+            leader.path("position").isNull shouldBe true
+            participants("0").andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            participants("invalid").andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            participants("2").andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("GATHERING_NOT_FOUND"))
+            participants("1", "pending").andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(get("/api/gatherings/1/participants")).andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        }
+    }
+
     fun list(token: String = "approved", filter: String = "ALL", cursor: String? = null) = mvc.perform(
         get("/api/gatherings").header(HttpHeaders.AUTHORIZATION, "Bearer $token").param("filter", filter).apply {
             cursor?.let { param("cursor", it) }
@@ -58,7 +87,7 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
 
             val last = list(cursor = cursor)
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(21))
                 .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
                 .andReturn()
@@ -73,6 +102,20 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
             list(token = "withdrawn", cursor = cursor)
                 .andExpect(status().isForbidden)
                 .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+        }
+    }
+
+    given("소모임 필터로 첫 페이지를 조회했을 때") {
+        then("소모임 커서로 진행 중 카드를 조회하고 같은 커서를 전체 필터에서 거부한다") {
+            val first = list(filter = "GATHERING").andExpect(status().isOk).andReturn()
+            val cursor = mapper.readTree(first.response.contentAsString).path("nextCursor").asText()
+            list(filter = "GATHERING", cursor = cursor)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(21))
+                .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
+            list(cursor = cursor).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
         }
     }
 
@@ -124,18 +167,34 @@ internal class GatheringListControllerTestConfiguration {
 
     @Bean
     fun queries(approval: MemberApprovalAccessService) = GatheringQueries(object : GatheringQueryPort {
+        override fun findParticipants(id: Long): GatheringParticipants? =
+            if (id == 1L) GatheringParticipants(
+                "책 모임", "매주 한 권", "gathering/cover", 5,
+                listOf(GatheringParticipant("모임장", GatheringParticipantRole.LEADER, null, null)),
+            ) else null
+
         override fun find(id: Long): GatheringSummary? = error("Unexpected detail query")
         override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = error("Unexpected unranked query")
 
-        override fun listByRecruitment(asOf: Instant, after: GatheringRecruitmentAnchor?, limit: Int): List<GatheringSummary> {
+        override fun listByRecruitment(
+            asOf: Instant,
+            after: GatheringRecruitmentAnchor?,
+            limit: Int,
+            onlyRecruitingOrActive: Boolean,
+        ): List<GatheringSummary> {
             asOf shouldBe LIST_TIME
             limit shouldBe 21
             after?.closesAt?.let { it shouldBe LIST_TIME.plusSeconds(86_400) }
-            return ((after?.id ?: 0) + 1..21).map { id ->
+            val lastId = if (onlyRecruitingOrActive) 21L else 22L
+            return ((after?.id ?: 0) + 1..lastId).map { id ->
                 val recruiting = id <= 20
                 val closesAt = if (recruiting) LIST_TIME.plusSeconds(86_400) else LIST_TIME
                 val definition = GatheringDefinition(UserId(99), "책 모임", "매주 한 권", "gathering/cover", 5, closesAt)
-                val state = if (recruiting) GatheringState.RECRUITING else GatheringState.ACTIVE
+                val state = when {
+                    recruiting -> GatheringState.RECRUITING
+                    id == 21L -> GatheringState.ACTIVE
+                    else -> GatheringState.REJECTED
+                }
                 GatheringSummary(Gathering(id, definition, LIST_TIME.minusSeconds(60)), 1, state)
             }
         }

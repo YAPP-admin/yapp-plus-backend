@@ -18,7 +18,7 @@ value class GatheringWeek(val number: Int) {
 
 /** YAP-193 defines the calendar; COM-03 allows certification of current and past weeks. */
 class GatheringActivityPeriod(val recruitmentClosingDate: LocalDate) {
-    private val firstMonday = recruitmentClosingDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    private val firstMonday = recruitmentClosingDate.with(WEEK_START)
 
     val endsOn: LocalDate = firstMonday.plusWeeks(GatheringWeek.COUNT.toLong()).minusDays(1)
 
@@ -30,5 +30,12 @@ class GatheringActivityPeriod(val recruitmentClosingDate: LocalDate) {
     fun canSelectWeek(week: GatheringWeek, on: LocalDate): Boolean {
         val currentWeek = weekOn(on) ?: return false
         return week.number <= currentWeek.number
+    }
+
+    companion object {
+        private val WEEK_START = TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)
+
+        internal fun earliestClosingDateStillActiveOn(date: LocalDate): LocalDate =
+            date.with(WEEK_START).minusWeeks((GatheringWeek.COUNT - 1).toLong())
     }
 }

@@ -52,8 +52,13 @@ data class Gathering(
         return checkNotNull(activityPeriod.weekOn(date))
     }
 
-    private companion object {
-        val KOREA: ZoneId = ZoneId.of("Asia/Seoul")
+    companion object {
+        private val KOREA: ZoneId = ZoneId.of("Asia/Seoul")
+
+        /** Inclusive deadline bound for a gathering with a member at close to remain active. */
+        fun earliestActiveRecruitmentClosingAt(now: Instant): Instant =
+            GatheringActivityPeriod.earliestClosingDateStillActiveOn(now.atZone(KOREA).toLocalDate())
+                .atStartOfDay(KOREA).toInstant()
     }
 }
 
