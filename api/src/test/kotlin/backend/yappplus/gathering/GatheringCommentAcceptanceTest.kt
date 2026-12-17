@@ -16,9 +16,11 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Clock
@@ -82,6 +84,93 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(viewer, now).accessToken}")
     fun deleteComment(id: Long) {
         jdbc.update("UPDATE gathering_activity_post_comments SET deleted_at=? WHERE id=?", timestamp, id)
+    }
+
+    fun createRequest(gathering: Long, postId: Long, token: String, json: String) =
+        post(COMMENTS_PATH, gathering, postId)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(json)
+
+    given("COM-03·MEM-05에 따라 승인된 비멤버가 활동 중인 글에 댓글을 작성할 때") {
+        then("200자 본문을 두 번 저장하고 목록과 인증 글 집계에 모두 반영한다") {
+            val leader = user(11)
+            val group = gathering(leader, user(12))
+            val viewer = user(13)
+            val entry = post(group, leader)
+            deleteComment(comment(entry, leader))
+            val token = sessions.issue(viewer, now).accessToken
+            val body = "👩🏽‍💻".repeat(200)
+            val json = mapper.writeValueAsString(mapOf("body" to body, "authorId" to leader))
+
+            val created = (1..2).map { count ->
+                val response = mvc.perform(createRequest(group, entry, token, json)).andExpect(status().isCreated)
+                    .andExpect(jsonPath("$.commentCount").value(count))
+                    .andExpect(jsonPath("$.comment.authorId").value(viewer))
+                    .andExpect(jsonPath("$.comment.authorName").value("댓글 사용자 13"))
+                    .andExpect(jsonPath("$.comment.body").value(body))
+                    .andExpect(jsonPath("$.comment.createdAt").value(now.toString()))
+                    .andExpect(jsonPath("$.comment.edited").value(false))
+                    .andExpect(jsonPath("$.comment.canEdit").value(true))
+                    .andExpect(jsonPath("$.comment.canDelete").value(true))
+                    .andReturn().response
+                mapper.readTree(response.contentAsString).path("comment").also {
+                    it.path("authorProfileImageUrl").isNull shouldBe true
+                    it.path("editedAt").isNull shouldBe true
+                }
+            }
+            (created[0].path("id").asLong() < created[1].path("id").asLong()) shouldBe true
+            val listing = mvc.perform(request(group, entry, viewer)).andExpect(status().isOk).andReturn().response
+            mapper.readTree(listing.contentAsString).path("items").toList() shouldBe created.reversed()
+            mvc.perform(get("/api/gatherings/{gatheringId}/activity", group).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].commentCount").value(2))
+            mvc.perform(get("/api/gatherings/{gatheringId}/posts/{postId}", group, entry).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.commentCount").value(2))
+        }
+    }
+
+    given("댓글 본문, 작성 권한 또는 상위 글 상태가 작성 조건을 충족하지 않을 때") {
+        then("각 오류를 반환하고 거절된 댓글을 저장하지 않는다") {
+            val leader = user(14)
+            val member = user(15)
+            val group = gathering(leader, member)
+            val otherGroup = gathering(member, leader)
+            val entry = post(group, leader)
+            val future = post(group, leader)
+            jdbc.update("UPDATE gathering_activity_posts SET activity_week=14 WHERE id=?", future)
+            val viewer = user(16)
+            val token = sessions.issue(viewer, now).accessToken
+            val pendingToken = sessions.issue(user(17, approved = false), now).accessToken
+            val withdrawn = user(18)
+            val withdrawnToken = sessions.issue(withdrawn, now).accessToken
+            jdbc.update("UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=? WHERE id=?",
+                timestamp, withdrawn)
+            val valid = """{"body":"댓글"}"""
+            val invalidBodies = listOf("{}", """{"body":42}""", """{"body":null}""", """{"body":"　 "}""",
+                mapper.writeValueAsString(mapOf("body" to "👩🏽‍💻".repeat(201))))
+            for (json in invalidBodies) {
+                mvc.perform(createRequest(group, entry, token, json)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            }
+            mvc.perform(createRequest(group, entry, withdrawnToken, valid)).andExpect(status().isUnauthorized)
+            mvc.perform(createRequest(group, entry, pendingToken, valid)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(createRequest(otherGroup, entry, token, valid)).andExpect(status().isNotFound)
+            mvc.perform(createRequest(group, future, token, valid)).andExpect(status().isNotFound)
+
+            jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", timestamp.plusNanos(1_000), group)
+            mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isCreated)
+            jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", timestamp, group)
+            mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_CREATE_CLOSED"))
+            jdbc.update("UPDATE gathering_activity_posts SET deleted_at=? WHERE id=?", timestamp, entry)
+            mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_NOT_FOUND"))
+            jdbc.queryForObject(
+                "SELECT count(*) FROM gathering_activity_post_comments WHERE post_id IN (?, ?)",
+                Long::class.java, entry, future,
+            ) shouldBe 1L
+        }
     }
 
     given("COM-03·MEM-05에 따라 활동 인증 글의 댓글을 조회할 때") {
@@ -196,6 +285,21 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             document.at("/components/schemas/GatheringCommentResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("id", "authorId", "authorName", "authorProfileImageUrl", "body", "createdAt", "edited", "editedAt", "canEdit", "canDelete")
             document.at("/components/schemas/GatheringCommentResponse/properties/createdAt/format").asText() shouldBe "date-time"
+        }
+    }
+
+    given("생성된 댓글 작성 OpenAPI 계약을 확인할 때") {
+        then("Bearer 인증, 필수 본문, 작성 결과와 오류 상태를 제공한다") {
+            val document = mapper.readTree(mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            val operation = document.path("paths").path(COMMENTS_PATH).path("post")
+            operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+            operation.path("requestBody").path("required").asBoolean() shouldBe true
+            operation.path("responses").fieldNames().asSequence().toSet() shouldBe
+                setOf("201", "400", "401", "403", "404", "409", "415", "503")
+            document.at("/components/schemas/GatheringCommentCreateRequest/required").map { it.asText() } shouldBe listOf("body")
+            document.at("/components/schemas/GatheringCommentCreateResponse/required").map { it.asText() }.toSet() shouldBe
+                setOf("comment", "commentCount")
         }
     }
 })

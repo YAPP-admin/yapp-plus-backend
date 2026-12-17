@@ -279,6 +279,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
+| `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글에 댓글 작성 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
@@ -1824,6 +1825,24 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 소모임 활동 인증 글에 댓글 작성
+
+`POST /api/gatherings/{gatheringId}/posts/{postId}/comments`는 활동 중인 소모임의 열람 가능한 글에 댓글을 등록한다. 앱 사용자 Bearer 인증이 필요하다. 작성자는 인증 주체로 설정하며, 승인·미탈퇴 사용자라면 소모임 비멤버도 작성할 수 있다. 같은 사용자가 동일한 본문을 여러 번 보내면 각각 댓글로 등록한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+경로의 `gatheringId`와 `postId`는 양의 정수다. `Content-Type: application/json` 요청의 필수 `body`는 공백뿐인 값과 NUL을 제외한 일반 텍스트다. 화면에 보이는 글자(Unicode 확장 자소 클러스터) 기준 최대 200자이며 입력한 본문을 그대로 저장한다.
+
+성공하면 `201 Created`로 `comment`와 `commentCount`를 반환한다. `comment`는 댓글 목록의 항목과 같은 구조다. 새 댓글의 `edited`는 `false`, `editedAt`은 `null`이며 `canEdit`과 `canDelete`는 `true`다. `commentCount`는 해당 글의 삭제되지 않은 댓글 수로, 새 댓글을 포함한다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON 또는 본문 규칙 위반 |
+| 401 | `AUTHENTICATION_FAILED` | 유효한 앱 사용자 인증 없음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 대상 없음, 경로 소속 불일치, 삭제된 모임·글 또는 열람할 수 없는 글 |
+| 409 | `GATHERING_COMMENT_CREATE_CLOSED` | 열람 가능한 글의 소모임이 이미 종료됨. 종료 시각부터 적용 |
+| 415 | — | 요청 Content-Type이 `application/json`이 아님 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 댓글 저장 또는 회원 승인 확인 실패 |
 
 ## 소모임 활동 인증 글의 본인 댓글 수정
 
