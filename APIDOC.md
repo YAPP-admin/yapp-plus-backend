@@ -279,6 +279,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
+| `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
+| `PUT` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 추가 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/activity` | 주차별 인증 현황과 인증 글 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}` | 인증 글 상세 조회 |
@@ -1788,9 +1790,39 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
+## 어드민 소모임 생성과 멤버 추가
+
+두 API는 `Authorization: Bearer <staffAccessToken>`을 요구한다. 쿼리 파라미터, 쿠키와 별도 성공 헤더는 없다. [YAP-217](https://linear.app/yappplus/issue/YAP-217) · [COM-03·MEM-01·MEM-04·MEM-05·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+`POST /api/admin/gatherings`의 `Content-Type`은 `application/json`이다. 다음 필드는 모두 필수다.
+
+| 필드 | 타입 | 의미 |
+| --- | --- | --- |
+| `leaderUserId` | 양의 int64 | 가입 승인·미탈퇴 모임장. 대상 기수와 회원 분류는 면제된다. |
+| `title`, `subtitle`, `thumbnailReference` | string | 공백만 있는 값을 허용하지 않는다. 제목은 코드 포인트 기준 최대 30자다. |
+| `capacity` | int32 | 모임장 포함 정원. 최소 2명이다. |
+| `recruitmentClosesAt` | date-time | 생성 시각 이후의 모집 마감 시각. |
+| `participationTarget.generationIds` | int64[] | 등록된 양의 기수 ID. 중복 없이 하나 이상 지정한다. |
+| `participationTarget.memberCategories` | string[] | `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` 중 중복 없이 하나 이상 지정한다. |
+
+`201 Created`는 `gatheringId`와 저장한 `participationTarget`을 반환한다. 생성 시 모임장 한 명으로 모집을 시작한다.
+
+`PUT /api/admin/gatherings/{gatheringId}/members/{userId}`의 경로 ID는 양의 int64이고 요청 본문은 없다. 모집 중 또는 활동 중인 소모임에 가입 승인·미탈퇴 회원을 추가한다. 지정된 기수와 분류가 한 기수 소속에서 모두 일치해야 한다. 활동 운영진은 한국 시간 기준 활동 중인 기수의 `STAFF`다. 이전 운영진은 활동이 끝난 기수의 `STAFF` 중 활동 중인 기수에 `STAFF` 소속이 없는 회원이다. 미설정 소모임에는 모든 정상 회원을 추가할 수 있다. 모임장이나 기존 모임멤버에게 같은 요청을 보내도 참여 관계를 유지한다. 성공 시 본문 없이 `204 No Content`를 반환한다.
+
+| HTTP | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 본문, 경로 ID, 기수, 분류 또는 모집 마감 시각 |
+| 401 | `STAFF_AUTHENTICATION_FAILED` | Staff 인증 실패 |
+| 404 | `GATHERING_NOT_FOUND` | 멤버 추가 대상 소모임이 없거나 삭제됨 |
+| 409 | `GATHERING_MEMBERSHIP_CLOSED` | 반려·종료 상태에서 새 멤버 추가 |
+| 409 | `GATHERING_CAPACITY_REACHED` | 정원 초과 |
+| 422 | `GATHERING_PARTICIPANT_INELIGIBLE` | 모임장 또는 새 멤버가 승인·미탈퇴 조건을 충족하지 않거나 새 멤버가 참여 대상 밖에 있음 |
+| 503 | `GATHERING_UNAVAILABLE` | 저장 또는 조회 실패 |
+
+
 ## 어드민 소모임 목록 조회
 
-`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 소모임의 참여 대상 기수와 비교한다. 참여 대상 기수가 없는 기존 소모임은 기수별 결과에서 제외한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
+`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 소모임의 참여 대상 기수와 비교한다. 참여 대상 기수가 없는 소모임은 모든 기수의 목록과 탭별 집계에 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
 
 | Query | 타입 | 의미 |
 | --- | --- | --- |
@@ -1974,6 +2006,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 ## 어드민 소모임 주차별 인증 현황
 
 `GET /api/admin/gatherings/{gatheringId}/certification-status`는 활동 중인 소모임 한 곳의 주차별 인증 현황을 반환한다. 모든 백오피스 Staff가 `Authorization: Bearer <staffAccessToken>`으로 접근하며, 사이드바 기수 선택은 이 조회에 적용하지 않는다. `gatheringId`는 양의 int64다. 쿼리와 요청 본문은 없다. [YAP-208](https://linear.app/yappplus/issue/YAP-208) · [YAP-207 권한 결정](https://linear.app/yappplus/issue/YAP-207#comment-1148664c-0c9d-4bc8-b046-9eb5c91ee4e6) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-01-공통-미반영-원문-10-0)
+
+`participationTarget`은 지정한 대상 기수 `generations: [{ generationId, generationNumber }]`와 `memberCategories`를 반환한다. 기수는 번호 내림차순이다. 각 축의 빈 배열은 해당 축 전체를 뜻한다. 두 축이 미설정인 소모임은 `null`이며 모든 기수의 가입 승인·미탈퇴 회원이 대상이다. [YAP-217](https://linear.app/yappplus/issue/YAP-217)
 
 성공 시 `200 OK`로 JSON을 반환한다. 시각은 ISO 8601 UTC이며 기간의 종료 시각은 배타적이다. 허용된 교차 출처에는 기존 CORS 응답 헤더를 적용한다.
 

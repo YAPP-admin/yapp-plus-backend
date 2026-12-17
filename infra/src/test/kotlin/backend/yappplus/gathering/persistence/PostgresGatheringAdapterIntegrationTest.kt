@@ -6,7 +6,7 @@ import backend.yappplus.gathering.InvalidGatheringDefinitionException
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
-import backend.yappplus.gathering.application.GatheringPersistenceException
+import backend.yappplus.gathering.application.GatheringParticipantIneligibleException
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
@@ -94,7 +94,7 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
             shouldThrow<InvalidGatheringDefinitionException> {
                 commands.create(definition(leader).copy(recruitmentClosesAt = CREATED_AT))
             }
-            shouldThrow<GatheringPersistenceException> {
+            shouldThrow<GatheringParticipantIneligibleException> {
                 commands.create(definition(UserId(Long.MAX_VALUE)))
             }
             val gathering = commands.create(definition(leader))
@@ -143,14 +143,8 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
         then("승인된 비멤버가 조회할 수 있고 삭제된 소모임과 승인되지 않거나 탈퇴한 요청자를 제외한다") {
             val leader = user(jdbc)
             val viewer = user(jdbc)
-            val pending = user(jdbc)
+            val pending = user(jdbc, approved = false)
             val withdrawn = user(jdbc)
-            listOf(viewer, withdrawn).forEach {
-                jdbc.update(
-                    "INSERT INTO members (user_id, review_status, review_source, role, reviewed_at) VALUES (?, 'APPROVED', 'AUTOMATIC', 'PLAYER', now())",
-                    it.value,
-                )
-            }
             jdbc.update("INSERT INTO members (user_id) VALUES (?)", pending.value)
             jdbc.update("UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=now() WHERE id=?", withdrawn.value)
             val deleted = commands.create(definition(leader))
@@ -272,10 +266,15 @@ private val sequence = AtomicInteger(810000)
 private fun definition(leader: UserId) =
     GatheringDefinition(leader, "책 모임", "함께 읽어요", "gathering/thumbnail", 2, CLOSES_AT)
 
-private fun user(jdbc: JdbcTemplate): UserId {
+private fun user(jdbc: JdbcTemplate, approved: Boolean = true): UserId {
     val n = sequence.incrementAndGet()
-    return UserId(checkNotNull(jdbc.queryForObject(
+    val id = checkNotNull(jdbc.queryForObject(
         "INSERT INTO users (name, phone_number, oidc_provider, oidc_subject) VALUES (?, ?, 'GOOGLE', ?) RETURNING id",
         Long::class.java, "회원 $n", "+8210$n", "gathering-$n",
-    )))
+    ))
+    if (approved) jdbc.update(
+        "INSERT INTO members (user_id, review_status, review_source, role, reviewed_at) VALUES (?, 'APPROVED', 'AUTOMATIC', 'PLAYER', now())",
+        id,
+    )
+    return UserId(id)
 }

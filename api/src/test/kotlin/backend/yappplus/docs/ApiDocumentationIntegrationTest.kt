@@ -152,6 +152,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
             "/api/gatherings/{gatheringId}/participants",
             "/api/admin/gatherings",
+            "/api/admin/gatherings/{gatheringId}/members/{userId}",
             "/api/admin/gatherings/{gatheringId}/certification-status",
             "/api/gatherings/{gatheringId}/posts/{postId}/comments",
             "/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}",
@@ -227,6 +228,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         paths.forEach { path ->
             check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
         }
+    }
+
+    test("소모임 생성과 멤버 추가의 Staff 인증 및 인증 현황의 참여 대상 계약을 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val paths = document.path("paths")
+        val create = paths.path("/api/admin/gatherings").path("post")
+        val add = paths.path("/api/admin/gatherings/{gatheringId}/members/{userId}").path("put")
+        check(create.path("security").any { it.has("staffBearerAuth") })
+        check(add.path("security").any { it.has("staffBearerAuth") })
+        check(create.path("requestBody").path("required").asBoolean())
+        check(create.path("responses").has("201"))
+        check(add.path("responses").has("204"))
+        val certification = document.path("components").path("schemas").path("AdminGatheringCertificationResponse")
+        check(certification.path("required").any { it.asText() == "participationTarget" })
     }
 
     test("관리자 전체 기수 목록의 STAFF 인증과 필수 응답 오류 계약을 OpenAPI에 반영한다") {

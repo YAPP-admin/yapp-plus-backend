@@ -54,6 +54,15 @@ internal data class AdminGatheringCertificationResponse(
     val currentWeekStatus: GatheringCertificationStatus,
     @field:Schema(description = "이번 주부터 1주차까지 최신순")
     val weeks: List<AdminGatheringCertificationWeekResponse>,
+    @field:Schema(description = "참여 대상 설정. 전체 대상인 경우 null", nullable = true, requiredMode = Schema.RequiredMode.REQUIRED)
+    val participationTarget: AdminGatheringParticipationTargetResponse?,
+)
+
+internal data class AdminGatheringTargetGenerationResponse(val generationId: Long, val generationNumber: Int)
+
+internal data class AdminGatheringParticipationTargetResponse(
+    val generations: List<AdminGatheringTargetGenerationResponse>,
+    val memberCategories: List<AdminGatheringMemberCategory>,
 )
 
 @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -133,6 +142,12 @@ private fun AdminGatheringCertification.toResponse() = AdminGatheringCertificati
         AdminGatheringCertificationWeekResponse(
             week.week, week.startsAt, week.endsAt, week.status,
             week.post?.let { AdminGatheringCertificationPostResponse(it.id, it.authorName, it.createdAt) },
+        )
+    },
+    participationTarget?.let { target ->
+        AdminGatheringParticipationTargetResponse(
+            target.generations.map { AdminGatheringTargetGenerationResponse(it.generationId, it.generationNumber) },
+            target.memberCategories.map { AdminGatheringMemberCategory.valueOf(it.name) },
         )
     },
 )

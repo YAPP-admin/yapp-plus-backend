@@ -7,6 +7,7 @@ import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -19,12 +20,14 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post as httpPost
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -62,6 +65,8 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
             val request = { get(CERTIFICATION_PATH, gathering).header(HttpHeaders.AUTHORIZATION, "Bearer $token") }
 
             mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.participationTarget").hasJsonPath())
+                .andExpect(jsonPath("$.participationTarget").isEmpty)
                 .andExpect(jsonPath("$.weeks.length()").value(1))
                 .andExpect(jsonPath("$.weeks[0].startsAt").value(CERTIFICATION_CLOSE.toInstant().toString()))
                 .andExpect(jsonPath("$.weeks[0].endsAt").value(CERTIFICATION_MONDAY.toString()))
@@ -96,6 +101,77 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
             mvc.perform(request()).andExpect(status().isOk)
                 .andExpect(jsonPath("$.weeks[1].status").value("NOT_CERTIFIED"))
                 .andExpect(jsonPath("$.completedWeekCount").value(0))
+        }
+    }
+
+    given("YAP-217 어드민이 참여 대상을 지정하고 모임멤버를 추가할 때") {
+        then("모임장은 대상에서 제외하고 멤버는 같은 기수에서 분류가 일치해야 하며 인증 현황에 선택값을 반환한다") {
+            clock.now = CERTIFICATION_CLOSE.minusDays(1).toInstant()
+            val authorization = "Bearer ${fixture.staffToken()}"
+            val current = fixture.generation(21701, LocalDate.of(2026, 12, 1))
+            val past = fixture.generation(21702, LocalDate.of(2025, 12, 1))
+            val other = fixture.generation(21703, LocalDate.of(2024, 12, 1))
+            val leader = fixture.approvedUser("대상 기수 밖 모임장")
+            val matching = fixture.approvedUser("대상 활동회원")
+            val mismatched = fixture.approvedUser("기수와 분류가 다른 소속인 회원")
+            val activeStaff = fixture.approvedUser("활동 운영진")
+            val formerStaff = fixture.approvedUser("이전 운영진")
+            val pending = fixture.user("미승인 회원")
+            val withdrawn = fixture.approvedUser("탈퇴 회원")
+            fixture.membership(matching, current, "PLAYER")
+            fixture.membership(mismatched, current, "OB")
+            fixture.membership(mismatched, other, "PLAYER")
+            fixture.membership(activeStaff, current, "STAFF")
+            fixture.membership(formerStaff, past, "STAFF")
+            fixture.membership(formerStaff, current, "OB")
+            fixture.membership(withdrawn, current, "WITHDRAWN")
+
+            fun create(body: String, token: String = authorization) = mvc.perform(
+                httpPost("/api/admin/gatherings").header(HttpHeaders.AUTHORIZATION, token)
+                    .contentType(MediaType.APPLICATION_JSON).content(body),
+            )
+            fun add(gathering: Long, user: Long) = mvc.perform(
+                put("/api/admin/gatherings/{gatheringId}/members/{userId}", gathering, user)
+                    .header(HttpHeaders.AUTHORIZATION, authorization),
+            )
+            val body = """
+                {"leaderUserId":$leader,"title":"대상 지정 소모임","subtitle":"참여 자격",
+                "thumbnailReference":"gathering/thumbnail","capacity":5,"recruitmentClosesAt":"${CERTIFICATION_CLOSE.toInstant()}",
+                "participationTarget":{"generationIds":[$current,$past],"memberCategories":["PLAYER","ACTIVE_STAFF","FORMER_STAFF"]}}
+            """.trimIndent()
+
+            create(body, "Bearer ${sessions.issue(leader, clock.now).accessToken}").andExpect(status().isUnauthorized)
+            create(body.replace("[$current,$past]", "[]")).andExpect(status().isBadRequest)
+            create(body.replace("[$current,$past]", "[$current,$current]")).andExpect(status().isBadRequest)
+            create(body.replace("$past]", "${Long.MAX_VALUE}]")).andExpect(status().isBadRequest)
+            create(body.replace("PLAYER", "WITHDRAWN")).andExpect(status().isBadRequest)
+            create(body.replace("""["PLAYER","ACTIVE_STAFF","FORMER_STAFF"]""", "[0]")).andExpect(status().isBadRequest)
+            create(body.replace("""{"leaderUserId":$leader,""", """{"leaderUserId":$pending,""")).andExpect(status().isUnprocessableContent)
+            jdbc.queryForObject("SELECT count(*) FROM gatherings WHERE title = '대상 지정 소모임'", Int::class.java) shouldBe 0
+
+            val response = create(body).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.participationTarget.generationIds.length()").value(2))
+                .andReturn().response
+            val gathering = mapper.readTree(response.contentAsString).path("gatheringId").asLong()
+            for (user in listOf(mismatched, pending, withdrawn)) {
+                add(gathering, user).andExpect(status().isUnprocessableContent)
+                    .andExpect(jsonPath("$.code").value("GATHERING_PARTICIPANT_INELIGIBLE"))
+            }
+            for (user in listOf(matching, matching, activeStaff, formerStaff)) {
+                add(gathering, user).andExpect(status().isNoContent)
+            }
+            val unrestricted = fixture.gathering(leader, closesAt = CERTIFICATION_CLOSE)
+            add(unrestricted, mismatched).andExpect(status().isNoContent)
+            add(unrestricted, withdrawn).andExpect(status().isUnprocessableContent)
+
+            clock.now = CERTIFICATION_CLOSE.toInstant()
+            mvc.perform(get(CERTIFICATION_PATH, gathering).header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.participantCount").value(4))
+                .andExpect(jsonPath("$.participationTarget.generations[0].generationNumber").value(21702))
+                .andExpect(jsonPath("$.participationTarget.generations[1].generationId").value(current))
+                .andExpect(jsonPath("$.participationTarget.memberCategories.length()").value(3))
+                .andExpect(jsonPath("$.participationTarget.memberCategories[2]").value("FORMER_STAFF"))
         }
     }
 
@@ -167,6 +243,29 @@ private class AdminCertificationFixture(
         "INSERT INTO users(name, phone_number, oidc_provider, oidc_subject) VALUES (?, ?, 'GOOGLE', ?) RETURNING id",
         Long::class.java, name, "+82107731${(nextUserNumber++).toString().padStart(4, '0')}", UUID.randomUUID().toString(),
     ))
+
+    fun approvedUser(name: String): Long = user(name).also {
+        jdbc.update(
+            "INSERT INTO members (user_id, review_status, review_source, role, reviewed_at) VALUES (?, 'APPROVED', 'AUTOMATIC', 'PLAYER', now())",
+            it,
+        )
+    }
+
+    fun generation(number: Int, start: LocalDate): Long = checkNotNull(jdbc.queryForObject(
+        "INSERT INTO generations (number, name, activity_started_at, activity_ended_at) VALUES (?, ?, ?, ?) RETURNING id",
+        Long::class.java, number, "${number}기", start, start.plusMonths(3),
+    ))
+
+    fun membership(user: Long, generation: Long, status: String) {
+        val at = CERTIFICATION_CLOSE.minusDays(10)
+        jdbc.update(
+            """
+            INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at, withdrawn_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+            user, generation, if (status == "STAFF") "STAFF" else "PLAYER", status, at, at, at.takeIf { status == "WITHDRAWN" },
+        )
+    }
 
     fun gathering(
         leader: Long,

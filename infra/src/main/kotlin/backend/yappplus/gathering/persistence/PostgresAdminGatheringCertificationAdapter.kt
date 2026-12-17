@@ -55,7 +55,7 @@ class PostgresAdminGatheringCertificationAdapter(
                 },
                 gatheringId, summary.gathering.lastActivityWeekAt(now).number, now.atOffset(ZoneOffset.UTC),
             ).toMap()
-            AdminGatheringCertificationSnapshot(summary, leaderName, firstPostsByWeek)
+            AdminGatheringCertificationSnapshot(summary, leaderName, firstPostsByWeek, gatherings.findParticipationTarget(gatheringId))
         }
     } catch (failure: DataAccessException) {
         throw GatheringPersistenceException(failure)

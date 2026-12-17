@@ -1671,7 +1671,11 @@ Staff 참석 응답 정정 감사 기록.
 
 ### `gathering_target_generations`
 
-[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록은 선택한 기수에 연결된 소모임만 조회한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록과 탭 집계는 선택한 기수에 연결된 소모임과 기수 제한이 없는 소모임을 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+### `gathering_target_member_categories`
+
+[V64](infra/src/main/resources/db/migration/V64__create_gathering_target_member_categories.sql)는 소모임별 선택 분류를 저장한다. 기본 키는 `(gathering_id, member_category)`이며 소모임 FK와 `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` CHECK 제약을 둔다. 소모임, 대상 기수, 회원 분류는 같은 트랜잭션에서 저장한다. 대상이 비어 있는 기존 소모임은 해당 축 전체를 허용한다. 기존 행에 대상 연결을 일괄 생성하는 마이그레이션은 없다. [YAP-217](https://linear.app/yappplus/issue/YAP-217)
 
 ### `gathering_members`
 
