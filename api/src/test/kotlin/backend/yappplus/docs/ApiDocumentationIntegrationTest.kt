@@ -150,7 +150,6 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/gatherings/{gatheringId}/posts/{postId}/likes/me",
             "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
             "/api/gatherings/{gatheringId}/participants",
-            "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
             "/api/gatherings/{gatheringId}/posts/{postId}/comments",
 
             "/api/users",
