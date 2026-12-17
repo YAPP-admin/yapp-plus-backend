@@ -1742,7 +1742,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 `INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 송금 대상인 뒤풀이를 한 번씩 반환한다. 송금 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
 
-목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`, 필수 `response`. 목록의 `response`는 로그인한 회원의 현재 응답이며, 참석 조사 대상이면 상세와 동일하게 `UNANSWERED`(미응답), `ATTENDING`(참석), `NOT_ATTENDING`(불참) 중 하나다. `scope=SETTLEMENT`에서 참석 조사 대상이 아닌 회원에게는 `response: null`을 반환한다. (COM-01, COM-02, MEM-05) 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
 참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
 

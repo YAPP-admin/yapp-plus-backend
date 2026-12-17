@@ -26,6 +26,7 @@ data class AfterpartySummary(
     val afterpartyId: Long, val generationId: Long, val generationNumber: Int,
     val definition: AfterpartyDefinition, val state: AfterpartyState, val counts: AfterpartyCounts,
 )
+data class AfterpartyAppListItem(val summary: AfterpartySummary, val response: AfterpartyResponse?)
 data class AfterpartyAppDetail(val summary: AfterpartySummary, val response: AfterpartyResponse)
 data class AfterpartyRecipient(
     val recipientId: Long, val userId: Long, val membershipId: Long, val name: String,
@@ -64,7 +65,7 @@ interface AfterpartyPort {
     fun groups(afterpartyId: Long): List<AfterpartyGroup>
     fun recipients(afterpartyId: Long, filter: AfterpartyResponseFilter, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun adminRespond(afterpartyId: Long, recipientId: Long, staffId: Long, response: AfterpartyResponse): AfterpartySavedResponse
-    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>
+    fun appList(userId: Long, filter: AfterpartyAppFilter, anchor: AfterpartyListAnchor?, limit: Int, scope: AfterpartyAppScope = AfterpartyAppScope.INVITED): AfterpartyPage<AfterpartyAppListItem, AfterpartyListAnchor>
     fun appDetail(afterpartyId: Long, userId: Long): AfterpartyAppDetail
     fun attendees(afterpartyId: Long, userId: Long, anchor: AfterpartyRecipientAnchor?, limit: Int): AfterpartyRecipientPage
     fun respond(afterpartyId: Long, userId: Long, response: AfterpartyResponse): AfterpartySavedResponse
