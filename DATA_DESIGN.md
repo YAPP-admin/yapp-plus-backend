@@ -1649,7 +1649,7 @@ Staff 참석 응답 정정 감사 기록.
 
 ## 소모임
 
-[V59](infra/src/main/resources/db/migration/V59__create_gatherings.sql) · [공통 조회와 모집 상태](docs/domain/gathering.md)
+[V59](infra/src/main/resources/db/migration/V59__create_gatherings.sql) · [V60](infra/src/main/resources/db/migration/V60__create_gathering_activity.sql) · [공통 조회와 모집 상태](docs/domain/gathering.md)
 
 ### `gatherings`
 
@@ -1666,6 +1666,7 @@ Staff 참석 응답 정정 감사 기록.
 | `capacity` | `integer` | 예 | 모임장 포함 정원 |
 | `created_at` | `timestamp with time zone` | 예 | 생성 및 모집 시작 시각 |
 | `recruitment_closes_at` | `timestamp with time zone` | 예 | 생성 시 입력하는 모집 마감 시각 |
+| `activity_ended_at` | `timestamp with time zone` | — | 모집 마감 후 조기 종료 시각. null이면 한국 시간 기준 14주차 종료를 계산한다. |
 | `deleted_at` | `timestamp with time zone` | — | 공통 목록·단건 조회에서 제외하는 삭제 표지 |
 
 ### `gathering_members`
@@ -1680,6 +1681,16 @@ Staff 참석 응답 정정 감사 기록.
 | `leader_user_id` | `bigint` | 예 | 복합 외래 키와 모임장 중복 검사에 쓰이는 소모임의 모임장 |
 | `user_id` | `bigint` | 예 | 추가 참여자 |
 | `joined_at` | `timestamp with time zone` | 예 | 추가 참여 시각. 모집 마감 당시 인원 판정에 사용 |
+
+### 활동 인증 글과 반응
+
+| 테이블 | 필드와 제약 |
+| --- | --- |
+| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(smallint, 1–14), `body`(nullable varchar(500)), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+| `gathering_activity_post_likes` | `post_id`·`user_id`(bigint FK), 두 필드의 복합 PK. |
+| `gathering_activity_post_comments` | `id`(bigint PK), `post_id`·`author_user_id`(bigint FK), `body`(비어 있지 않은 text), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+
+글과 댓글의 삭제 시각은 작성 시각과 같거나 늦어야 한다. 삭제되지 않은 글에 한해 소모임·인증 주차·작성 시각·ID에 페이지 조회용 부분 인덱스를 사용한다. 삭제되지 않은 댓글은 글 ID 부분 인덱스로 집계한다. 주차 완료 상태는 해당 주차의 조회 가능한 글 존재 여부에서 계산한다.
 
 ## 앱 버전
 

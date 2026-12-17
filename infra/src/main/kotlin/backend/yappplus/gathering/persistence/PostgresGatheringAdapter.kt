@@ -3,11 +3,16 @@ package backend.yappplus.gathering.persistence
 import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
+import backend.yappplus.gathering.GatheringWeek
+import backend.yappplus.gathering.application.GatheringActivityPost
+import backend.yappplus.gathering.application.GatheringActivityQueryPort
+import backend.yappplus.gathering.application.GatheringActivitySnapshot
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringPersistenceException
+import backend.yappplus.gathering.application.GatheringPostAnchor
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
@@ -16,6 +21,7 @@ import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionException
 import org.springframework.transaction.support.TransactionTemplate
 import java.sql.ResultSet
@@ -30,8 +36,12 @@ class PostgresGatheringAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
     private val clock: Clock,
-) : GatheringCommandPort, GatheringQueryPort {
+) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort {
     private val writes = TransactionTemplate(transactionManager)
+    private val activityReads = TransactionTemplate(transactionManager).apply {
+        isReadOnly = true
+        isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
+    }
 
     override fun create(definition: GatheringDefinition): Gathering = persistence {
         val createdAt = now()
@@ -51,6 +61,109 @@ class PostgresGatheringAdapter(
     }
 
     override fun find(id: Long): GatheringSummary? = persistence { findAt(id, now()) }
+
+    override fun readActivity(
+        gatheringId: Long,
+        requester: UserId,
+        now: Instant,
+        after: GatheringPostAnchor?,
+        limit: Int,
+    ): GatheringActivitySnapshot? = persistence {
+        activityReads.execute {
+            val summary = findAt(gatheringId, now) ?: return@execute null
+            if (summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
+                return@execute GatheringActivitySnapshot(summary, false, emptySet(), emptyList())
+            }
+
+            val lastWeek = summary.gathering.lastActivityWeekAt(now).number
+            val completedWeeks = jdbc.query(
+                """
+                SELECT DISTINCT activity_week
+                FROM gathering_activity_posts
+                WHERE gathering_id = ? AND activity_week <= ? AND deleted_at IS NULL
+                """.trimIndent(),
+                { rs, _ -> GatheringWeek(rs.getInt(1)) }, gatheringId, lastWeek,
+            ).toSet()
+            val isParticipant = summary.state == GatheringState.ACTIVE &&
+                (summary.gathering.definition.leaderId == requester || memberExists(gatheringId, requester))
+            GatheringActivitySnapshot(
+                summary, isParticipant, completedWeeks, activityPosts(gatheringId, requester, lastWeek, after, limit),
+            )
+        }
+    }
+
+    private fun activityPosts(
+        gatheringId: Long,
+        requester: UserId,
+        lastWeek: Int,
+        after: GatheringPostAnchor?,
+        limit: Int,
+    ): List<GatheringActivityPost> {
+        val boundary = if (after == null) "" else "AND (p.activity_week, p.created_at, p.id) < (?, ?, ?)"
+        val args = buildList {
+            add(gatheringId)
+            add(lastWeek)
+            if (after != null) {
+                add(after.week.number)
+                add(after.createdAt.atOffset(ZoneOffset.UTC))
+                add(after.id)
+            }
+            add(limit)
+            add(requester.value)
+        }
+        return jdbc.query(
+            """
+            WITH page AS (
+                SELECT p.*
+                FROM gathering_activity_posts p
+                WHERE p.gathering_id = ? AND p.activity_week <= ? AND p.deleted_at IS NULL
+                $boundary
+                ORDER BY p.activity_week DESC, p.created_at DESC, p.id DESC
+                LIMIT ?
+            )
+            SELECT p.id, p.activity_week, p.created_at, p.author_user_id, author.name, p.body,
+                   p.photo_references[1:3] AS preview_photos,
+                   cardinality(p.photo_references) AS photo_count,
+                   likes.total AS like_count, likes.mine AS liked_by_me,
+                   (SELECT count(*) FROM gathering_activity_post_comments c
+                    WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count
+            FROM page p
+            JOIN users author ON author.id = p.author_user_id
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS total, coalesce(bool_or(l.user_id = ?), false) AS mine
+                FROM gathering_activity_post_likes l
+                WHERE l.post_id = p.id
+            ) likes
+            ORDER BY p.activity_week DESC, p.created_at DESC, p.id DESC
+            """.trimIndent(),
+            { rs, _ -> rs.activityPost() },
+            *args.toTypedArray(),
+        )
+    }
+
+    private fun ResultSet.activityPost(): GatheringActivityPost {
+        val photos = getArray("preview_photos")
+        val references = try {
+            (photos.array as Array<*>).map { it as String }
+        } finally {
+            photos.free()
+        }
+        return GatheringActivityPost(
+            anchor = GatheringPostAnchor(
+                GatheringWeek(getInt("activity_week")),
+                getObject("created_at", OffsetDateTime::class.java).toInstant(),
+                getLong("id"),
+            ),
+            authorId = UserId(getLong("author_user_id")),
+            authorName = getString("name"),
+            body = getString("body"),
+            photoPreviewReferences = references,
+            photoCount = getInt("photo_count"),
+            likeCount = getLong("like_count"),
+            commentCount = getLong("comment_count"),
+            likedByMe = getBoolean("liked_by_me"),
+        )
+    }
 
     override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = persistence {
         require(limit > 0) { "Gathering query limit must be positive." }
@@ -137,6 +250,7 @@ class PostgresGatheringAdapter(
             id = getLong("id"),
             definition = definition,
             createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
+            activityEndedAt = getObject("activity_ended_at", OffsetDateTime::class.java)?.toInstant(),
         )
         return GatheringSummary(
             gathering, getInt("member_count") + 1, gathering.stateAt(now, getBoolean("has_member_at_close")),

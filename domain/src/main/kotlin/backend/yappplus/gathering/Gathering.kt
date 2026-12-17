@@ -31,15 +31,25 @@ data class Gathering(
     val id: Long,
     val definition: GatheringDefinition,
     val createdAt: Instant,
+    val activityEndedAt: Instant? = null,
 ) {
+    private val activityPeriod = GatheringActivityPeriod(definition.recruitmentClosesAt.atZone(KOREA).toLocalDate())
+
     fun stateAt(now: Instant, hasMemberAtClose: Boolean): GatheringState {
         val closesAt = definition.recruitmentClosesAt
         if (now < closesAt) return GatheringState.RECRUITING
         if (!hasMemberAtClose) return GatheringState.REJECTED
 
-        val period = GatheringActivityPeriod(closesAt.atZone(KOREA).toLocalDate())
-        val endsAt = period.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
+        val naturalEnd = activityPeriod.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
+        val endsAt = activityEndedAt?.let { minOf(it, naturalEnd) } ?: naturalEnd
         return if (now < endsAt) GatheringState.ACTIVE else GatheringState.ENDED
+    }
+
+    /** The caller has established that activity started. The end instant is exclusive. */
+    fun lastActivityWeekAt(now: Instant): GatheringWeek {
+        val lastActiveInstant = activityEndedAt?.let { minOf(now, it.minusNanos(1)) } ?: now
+        val date = minOf(lastActiveInstant.atZone(KOREA).toLocalDate(), activityPeriod.endsOn)
+        return checkNotNull(activityPeriod.weekOn(date))
     }
 
     private companion object {

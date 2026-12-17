@@ -1,5 +1,7 @@
 package backend.yappplus.config
 
+import backend.yappplus.gathering.application.GatheringActivityQuery
+import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.user.application.MemberApprovalAccessService
@@ -11,4 +13,8 @@ class GatheringConfiguration {
     @Bean
     fun gatheringQueries(port: GatheringQueryPort, approval: MemberApprovalAccessService): GatheringQueries =
         GatheringQueries(port, approval)
+
+    @Bean
+    fun gatheringActivityQuery(port: GatheringActivityQueryPort, approval: MemberApprovalAccessService) =
+        GatheringActivityQuery(port, approval)
 }

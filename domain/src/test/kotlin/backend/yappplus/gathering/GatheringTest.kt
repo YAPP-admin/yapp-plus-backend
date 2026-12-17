@@ -27,6 +27,16 @@ class GatheringTest : BehaviorSpec({
             val nextMonday = Instant.parse("2027-03-21T15:00:00Z")
             gathering.stateAt(nextMonday.minusSeconds(1), hasMemberAtClose = true) shouldBe GatheringState.ACTIVE
             gathering.stateAt(nextMonday, hasMemberAtClose = true) shouldBe GatheringState.ENDED
+            gathering.lastActivityWeekAt(nextMonday) shouldBe GatheringWeek(14)
+        }
+
+        then("COM-03에 따라 월요일 0시 조기 종료는 직전 주차까지만 활동에 포함한다") {
+            val endedAt = Instant.parse("2026-12-20T15:00:00Z")
+            val endedGathering = gathering.copy(activityEndedAt = endedAt)
+            endedGathering.stateAt(endedAt.minusNanos(1), hasMemberAtClose = true) shouldBe GatheringState.ACTIVE
+            endedGathering.stateAt(endedAt, hasMemberAtClose = true) shouldBe GatheringState.ENDED
+            endedGathering.lastActivityWeekAt(endedAt.plusSeconds(60)) shouldBe GatheringWeek(1)
+            gathering.lastActivityWeekAt(endedAt) shouldBe GatheringWeek(2)
         }
     }
 })
