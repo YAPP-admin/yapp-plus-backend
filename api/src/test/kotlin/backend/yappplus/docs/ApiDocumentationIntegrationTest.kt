@@ -151,6 +151,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
             "/api/gatherings/{gatheringId}/participants",
             "/api/gatherings/{gatheringId}/posts/{postId}/comments",
+            "/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}",
 
             "/api/users",
             "/api/users/me",
