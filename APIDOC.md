@@ -277,6 +277,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
+| `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `DELETE` | `/api/gatherings/{gatheringId}/posts/{postId}` | 앱 소모임 본인 활동 인증 글 삭제 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
@@ -1780,6 +1781,27 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 어드민 소모임 목록 조회
+
+`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 소모임의 참여 대상 기수와 비교한다. 참여 대상 기수가 없는 기존 소모임은 기수별 결과에서 제외한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
+
+| Query | 타입 | 의미 |
+| --- | --- | --- |
+| `generationId` | 양의 정수, 필수 | 사이드바에서 선택한 기수 ID |
+| `tab` | enum, 선택 | `OPERATING`(기본값) 또는 `ENDED` |
+| `query` | 문자열, 선택 | 이름의 부분 문자열. 앞뒤 공백을 제거하고 대소문자를 무시하며 최대 100자 |
+| `cursor` | 문자열, 선택 | 같은 기수·탭·검색어의 이전 응답 `nextCursor`. 최대 256자 |
+
+`200`은 `items`, `operatingCount`, `endedCount`, `nextCursor`를 반환한다. 두 집계는 같은 기수와 이름 검색을 적용한 각 탭의 전체 건수다. 빈 결과의 `items`는 빈 배열이며 마지막 페이지의 `nextCursor`는 null이다. 정상 응답은 추가 헤더나 쿠키를 요구하지 않는다.
+
+각 행은 `id`, `title`, nullable `leaderName`, `participantCount`, `capacity`, `status`, UTC `createdAt`, UTC `recruitmentClosesAt`를 반환한다. 현재 인원과 정원에는 모임장을 포함한다. 페이지는 최대 20건이며 상태 판정 기준 시각은 첫 페이지에서 정한다.
+
+`OPERATING`에는 `ACTIVE`, `RECRUITING`을 이 순서로 반환한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
+
+- `400 INVALID_GATHERING_REQUEST`는 기수 ID 누락·형식 오류, 알 수 없는 탭, 길이를 초과한 검색어 또는 잘못된 커서에 반환한다.
+- `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증이 없거나 유효하지 않을 때 반환한다. 앱 토큰도 이 오류에 해당한다.
+- `503 GATHERING_UNAVAILABLE`는 저장소 조회에 실패했을 때 반환한다.
 
 ## 앱 소모임 활동 인증 조회
 
