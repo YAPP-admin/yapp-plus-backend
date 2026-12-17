@@ -279,15 +279,16 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             repeat(2) {
                 mvc.perform(fixture.edit(gathering, post, member, update)).andExpect(status().isNoContent)
             }
-            mvc.perform(fixture.detail(gathering, post, member)).andExpect(status().isOk)
+            val edited = mvc.perform(fixture.detail(gathering, post, member)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.id").value(post))
                 .andExpect(jsonPath("$.week").value(2))
                 .andExpect(jsonPath("$.authorId").value(member))
                 .andExpect(jsonPath("$.createdAt").value(createdAt.toInstant().toString()))
                 .andExpect(jsonPath("$.body").value(body))
-                .andExpect(jsonPath("$.photoReferences").value(finalReferences))
                 .andExpect(jsonPath("$.likeCount").value(1))
                 .andExpect(jsonPath("$.commentCount").value(1))
+                .andReturn().response
+            mapper.readTree(edited.contentAsString).path("photoReferences").map { it.asText() } shouldBe finalReferences
             mvc.perform(fixture.request(gathering, member)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.weeks[0].completed").value(false))
                 .andExpect(jsonPath("$.weeks[1].completed").value(true))
