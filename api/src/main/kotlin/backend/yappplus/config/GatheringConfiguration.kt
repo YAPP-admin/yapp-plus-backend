@@ -1,7 +1,9 @@
 package backend.yappplus.config
 
+import backend.yappplus.gathering.application.CreateGatheringComment
 import backend.yappplus.gathering.application.GatheringActivityQuery
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
+import backend.yappplus.gathering.application.GatheringCommentCreatePort
 import backend.yappplus.gathering.application.GatheringCommentQuery
 import backend.yappplus.gathering.application.GatheringCommentQueryPort
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
@@ -24,6 +26,10 @@ class GatheringConfiguration {
         photos: GatheringPhotoUploadPort,
         clock: Clock,
     ) = GatheringPostEdits(port, approval, photos, clock)
+
+    @Bean
+    fun createGatheringComment(port: GatheringCommentCreatePort, approval: MemberApprovalAccessService) =
+        CreateGatheringComment(port, approval)
 
     @Bean
     fun gatheringCommentQuery(port: GatheringCommentQueryPort, approval: MemberApprovalAccessService) =

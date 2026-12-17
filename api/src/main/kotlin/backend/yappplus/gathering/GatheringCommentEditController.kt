@@ -140,10 +140,12 @@ internal class GatheringCommentEditController(private val editComment: EditGathe
 private class InvalidGatheringCommentEditRequestException : RuntimeException()
 
 internal class GatheringCommentEditRequestDeserializer : ValueDeserializer<GatheringCommentEditRequest>() {
-    override fun deserialize(parser: JsonParser, context: DeserializationContext): GatheringCommentEditRequest {
-        val node = context.readTree(parser)
-        val body = node.get("body")
-        if (body?.isString != true || parser.nextToken() != null) throw InvalidGatheringCommentEditRequestException()
-        return GatheringCommentEditRequest(body.stringValue())
-    }
+    override fun deserialize(parser: JsonParser, context: DeserializationContext) =
+        GatheringCommentEditRequest(readGatheringCommentBody(parser, context))
+}
+
+internal fun readGatheringCommentBody(parser: JsonParser, context: DeserializationContext): String {
+    val body = context.readTree(parser).get("body")
+    if (body?.isString != true || parser.nextToken() != null) throw InvalidGatheringCommentBodyException()
+    return body.stringValue()
 }

@@ -1,18 +1,23 @@
 package backend.yappplus.gathering.persistence
 
 import backend.yappplus.gathering.Gathering
+import backend.yappplus.gathering.GatheringCommentBody
 import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringPostContent
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.gathering.GatheringWeek
+import backend.yappplus.gathering.application.CreatedGatheringComment
 import backend.yappplus.gathering.application.GatheringActivityPost
 import backend.yappplus.gathering.application.GatheringActivityPostDetail
+import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringActivitySnapshot
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringComment
 import backend.yappplus.gathering.application.GatheringCommentAnchor
+import backend.yappplus.gathering.application.GatheringCommentCreateClosedException
+import backend.yappplus.gathering.application.GatheringCommentCreatePort
 import backend.yappplus.gathering.application.GatheringCommentQueryPort
 import backend.yappplus.gathering.application.GatheringCommentSnapshot
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
@@ -25,7 +30,6 @@ import backend.yappplus.gathering.application.GatheringPostAnchor
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
-import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
 import backend.yappplus.gathering.application.GatheringPostEditClosedException
@@ -58,7 +62,7 @@ class PostgresGatheringAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
     private val clock: Clock,
-) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringCommentQueryPort, GatheringPostEditPort {
+) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringCommentQueryPort, GatheringCommentCreatePort, GatheringPostEditPort {
     private val writes = TransactionTemplate(transactionManager)
     private val activityReads = TransactionTemplate(transactionManager).apply {
         isReadOnly = true
@@ -346,6 +350,56 @@ class PostgresGatheringAdapter(
         }, id)
     }
 
+    override fun createComment(
+        requester: UserId,
+        gatheringId: Long,
+        postId: Long,
+        body: GatheringCommentBody,
+    ): CreatedGatheringComment = persistence {
+        checkNotNull(writes.execute {
+            // Use the same account → gathering → post lock order as the like writer.
+            val author = jdbc.query(
+                "SELECT author.name FROM users author WHERE author.id = ? AND NOT $AUTHOR_WITHDRAWN FOR SHARE OF author",
+                { rs, _ -> CommentAuthor(rs.getString("name")) }, requester.value,
+            ).singleOrNull() ?: throw MemberApprovalRequiredException()
+            jdbc.query(
+                "SELECT id FROM gatherings WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+                { rs, _ -> rs.getLong("id") }, gatheringId,
+            ).singleOrNull() ?: throw GatheringActivityPostNotFoundException()
+            val week = jdbc.query(
+                """
+                SELECT activity_week FROM gathering_activity_posts
+                WHERE id = ? AND gathering_id = ? AND deleted_at IS NULL FOR UPDATE
+                """.trimIndent(),
+                { rs, _ -> rs.getInt("activity_week") }, postId, gatheringId,
+            ).singleOrNull() ?: throw GatheringActivityPostNotFoundException()
+
+            val now = now()
+            val summary = findAt(gatheringId, now) ?: throw GatheringActivityPostNotFoundException()
+            if (summary.state !in setOf(GatheringState.ACTIVE, GatheringState.ENDED) ||
+                week > summary.gathering.lastActivityWeekAt(now).number
+            ) throw GatheringActivityPostNotFoundException()
+            if (summary.state == GatheringState.ENDED) throw GatheringCommentCreateClosedException()
+
+            val id = checkNotNull(jdbc.queryForObject(
+                """
+                INSERT INTO gathering_activity_post_comments (post_id, author_user_id, body, created_at)
+                VALUES (?, ?, ?, ?) RETURNING id
+                """.trimIndent(), Long::class.java, postId, requester.value, body.value, now.atOffset(ZoneOffset.UTC),
+            ))
+            val count = checkNotNull(jdbc.queryForObject(
+                "SELECT count(*) FROM gathering_activity_post_comments WHERE post_id = ? AND deleted_at IS NULL",
+                Long::class.java, postId,
+            ))
+            CreatedGatheringComment(
+                GatheringComment(GatheringCommentAnchor(now, id), requester, author.name, false, body.value, null),
+                count,
+            )
+        })
+    }
+
+    private data class CommentAuthor(val name: String?)
+
     override fun readComments(
         gatheringId: Long,
         postId: Long,
@@ -496,7 +550,7 @@ class PostgresGatheringAdapter(
         }
     }
 
-    private fun findAt(id: Long, now: Instant): GatheringSummary? = jdbc.query(
+    internal fun findAt(id: Long, now: Instant): GatheringSummary? = jdbc.query(
         "$SUMMARY_SQL AND g.id = ?", { rs, _ -> rs.summaryAt(now) }, id,
     ).singleOrNull()
 
