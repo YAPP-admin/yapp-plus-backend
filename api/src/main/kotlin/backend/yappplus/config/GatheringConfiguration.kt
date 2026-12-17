@@ -20,14 +20,6 @@ import java.time.Clock
 @Configuration(proxyBeanMethods = false)
 class GatheringConfiguration {
     @Bean
-    fun gatheringPostEdits(
-        port: GatheringPostEditPort,
-        approval: MemberApprovalAccessService,
-        photos: GatheringPhotoUploadPort,
-        clock: Clock,
-    ) = GatheringPostEdits(port, approval, photos, clock)
-
-    @Bean
     fun createGatheringComment(port: GatheringCommentCreatePort, approval: MemberApprovalAccessService) =
         CreateGatheringComment(port, approval)
 
@@ -45,4 +37,12 @@ class GatheringConfiguration {
         approval: MemberApprovalAccessService,
         photos: GatheringPhotoReadPort,
     ) = GatheringActivityQuery(port, approval, photos)
+
+    @Bean
+    fun gatheringPostEdits(
+        port: GatheringPostEditPort,
+        approval: MemberApprovalAccessService,
+        photos: GatheringPhotoUploadPort,
+        clock: Clock,
+    ) = GatheringPostEdits(port, approval, photos, clock)
 }
