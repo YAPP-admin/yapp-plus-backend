@@ -39,6 +39,7 @@ private val ACTIVITY_NOW = Instant.parse("2026-12-23T03:00:00Z")
 private val ACTIVITY_CLOSE = OffsetDateTime.parse("2026-12-19T06:00:00Z")
 private const val DETAIL_PATH = "/api/gatherings/{gatheringId}/posts/{postId}"
 private const val LIKE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/likes/me"
+private const val COMMENT_DELETE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}"
 private const val ACTIVITY_PATH = "/api/gatherings/{gatheringId}/activity"
 
 @SpringBootTest(classes = [YappplusApplication::class])
@@ -327,10 +328,101 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-03·MEM-05 활동 중인 소모임에 승인된 비멤버가 작성한 댓글이 있을 때") {
+        then("본인 댓글 삭제와 재시도는 글 상세와 활동 목록의 댓글 수를 한 번만 줄인다") {
+            val leader = fixture.user(81)
+            val member = fixture.user(82)
+            val author = fixture.user(83)
+            val gathering = fixture.gathering(leader, member)
+            val post = fixture.post(gathering, leader, week = 1)
+            val comment = fixture.comment(post, author)
+            fixture.comment(post, member)
+            jdbc.update("INSERT INTO gathering_activity_post_likes (post_id, user_id) VALUES (?, ?)", post, author)
+            val auth = fixture.bearer(author)
+
+            mvc.perform(fixture.detail(gathering, post, author))
+                .andExpect(jsonPath("$.commentCount").value(2))
+            repeat(2) {
+                mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, comment).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isNoContent).andReturn().response.contentAsString shouldBe ""
+                mvc.perform(fixture.detail(gathering, post, author))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.commentCount").value(1))
+                    .andExpect(jsonPath("$.likeCount").value(1))
+                    .andExpect(jsonPath("$.photoUrls.length()").value(4))
+            }
+            mvc.perform(fixture.request(gathering, author))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items[0].commentCount").value(1))
+                .andExpect(jsonPath("$.weeks[0].completed").value(true))
+            jdbc.queryForObject(
+                "SELECT deleted_at FROM gathering_activity_post_comments WHERE id = ?", OffsetDateTime::class.java, comment,
+            )?.toInstant() shouldBe ACTIVITY_NOW
+        }
+
+        then("인증과 작성자 권한, 경로 소속, 부모 글과 활동 종료 시각을 검증한다") {
+            val leader = fixture.user(84)
+            val member = fixture.user(85)
+            val author = fixture.user(86)
+            val pending = fixture.user(87, approved = false)
+            val gathering = fixture.gathering(leader, member)
+            val otherGathering = fixture.gathering(leader, member)
+            val post = fixture.post(gathering, leader, week = 1)
+            val otherPost = fixture.post(gathering, leader, week = 1)
+            val comment = fixture.comment(post, author)
+            val pendingComment = fixture.comment(post, pending)
+            val auth = fixture.bearer(author)
+            val now = ACTIVITY_NOW.atOffset(ZoneOffset.UTC)
+
+            mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, comment))
+                .andExpect(status().isUnauthorized)
+            mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, 0).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, pendingComment)
+                .header(HttpHeaders.AUTHORIZATION, fixture.bearer(pending)))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, comment)
+                .header(HttpHeaders.AUTHORIZATION, fixture.bearer(leader)))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_AUTHOR_REQUIRED"))
+            for ((gatheringId, postId) in listOf(gathering to otherPost, otherGathering to post)) {
+                mvc.perform(delete(COMMENT_DELETE_PATH, gatheringId, postId, comment).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isNotFound)
+                    .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_NOT_FOUND"))
+            }
+
+            val ending = fixture.gathering(leader, member, endedAt = now)
+            val endingPost = fixture.post(ending, leader, week = 1)
+            val endingComment = fixture.comment(endingPost, author)
+            mvc.perform(delete(COMMENT_DELETE_PATH, ending, endingPost, endingComment).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_DELETE_CLOSED"))
+            jdbc.update("UPDATE gathering_activity_posts SET deleted_at = ? WHERE id = ?", now, post)
+            mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, comment).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNotFound)
+            jdbc.update("UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=? WHERE id=?", now, author)
+            mvc.perform(delete(COMMENT_DELETE_PATH, ending, endingPost, endingComment).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isUnauthorized)
+            jdbc.queryForObject(
+                "SELECT count(*) FROM gathering_activity_post_comments WHERE id IN (?, ?, ?) AND deleted_at IS NULL",
+                Int::class.java, comment, endingComment, pendingComment,
+            ) shouldBe 3
+        }
+    }
+
     given("OpenAPI에서 앱 활동 인증 조회 계약을 확인할 때") {
         then("Bearer 인증·경로 ID·커서·성공 및 상태별 오류를 문서화한다") {
             val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response
             val doc = mapper.readTree(response.contentAsString)
+            val commentDelete = doc.path("paths").path(COMMENT_DELETE_PATH).path("delete")
+            commentDelete.path("security").any { it.has("userBearerAuth") } shouldBe true
+            commentDelete.path("parameters").map { it.path("name").asText() }.toSet() shouldBe
+                setOf("gatheringId", "postId", "commentId")
+            commentDelete.path("responses").fieldNames().asSequence().toSet() shouldBe
+                setOf("204", "400", "401", "403", "404", "409", "503")
+            commentDelete.path("responses").path("204").has("content") shouldBe false
             for (method in listOf("put", "delete")) {
                 val likeOperation = doc.path("paths").path(LIKE_PATH).path(method)
                 likeOperation.path("security").any { it.has("userBearerAuth") } shouldBe true
@@ -396,6 +488,13 @@ private class ActivityFixture(private val jdbc: JdbcTemplate, private val users:
             VALUES (?, ?, ?, ?, ARRAY['photo/1', 'photo/2', 'photo/3', 'photo/4']) RETURNING id
             """.trimIndent(), Long::class.java, gathering, author, week, createdAt,
         ))
+
+    fun comment(post: Long, author: Long): Long = checkNotNull(jdbc.queryForObject(
+        """
+        INSERT INTO gathering_activity_post_comments (post_id, author_user_id, body, created_at)
+        VALUES (?, ?, '활동 댓글', ?) RETURNING id
+        """.trimIndent(), Long::class.java, post, author, ACTIVITY_NOW.atOffset(ZoneOffset.UTC).minusMinutes(10),
+    ))
 
     fun bearer(user: Long): String = "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}"
 
