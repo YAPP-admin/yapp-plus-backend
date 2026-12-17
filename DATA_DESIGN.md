@@ -1696,6 +1696,8 @@ Staff 참석 응답 정정 감사 기록.
 
 본인 댓글 삭제는 살아 있는 요청자 계정과 모임→글→댓글 순으로 행을 잠근 뒤, 활동 중에 해당 댓글의 `deleted_at`만 갱신한다. 재시도는 기존 삭제 시각을 보존한다. [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 
+인증 글 삭제는 트랜잭션에서 탈퇴 여부를 확인한 사용자 행, 소모임 행, 해당 인증 글 행 순서로 잠근다. 현재 참여 중인 작성자와 활동 가능 시각을 확인한 후 글의 `deleted_at`만 기록한다. 사진 참조·댓글·좋아요 행은 글에 연결된 상태로 보존한다. 앱과 어드민의 글 및 주차 인증 집계는 `deleted_at IS NULL`인 글을 기준으로 한다. [YAP-205](https://linear.app/yappplus/issue/YAP-205) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
 ## 앱 버전
 
 ### `app_version_policies`
