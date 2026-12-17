@@ -433,7 +433,7 @@ class PostgresGatheringAdapter(
         }
     }
 
-    private fun findAt(id: Long, now: Instant): GatheringSummary? = jdbc.query(
+    internal fun findAt(id: Long, now: Instant): GatheringSummary? = jdbc.query(
         "$SUMMARY_SQL AND g.id = ?", { rs, _ -> rs.summaryAt(now) }, id,
     ).singleOrNull()
 
