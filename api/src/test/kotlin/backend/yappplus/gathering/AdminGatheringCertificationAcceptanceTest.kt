@@ -1,0 +1,216 @@
+package backend.yappplus.gathering
+
+import backend.yappplus.ApiTestContainerConfiguration
+import backend.yappplus.YappplusApplication
+import backend.yappplus.auth.application.SessionPort
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post as httpPost
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.ObjectMapper
+import java.time.Clock
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
+
+private const val CERTIFICATION_PATH = "/api/admin/gatherings/{gatheringId}/certification-status"
+private val CERTIFICATION_CLOSE = OffsetDateTime.parse("2026-12-19T06:00:00Z")
+private val CERTIFICATION_MONDAY = Instant.parse("2026-12-20T15:00:00Z")
+
+@SpringBootTest(classes = [YappplusApplication::class])
+@AutoConfigureMockMvc
+@Import(ApiTestContainerConfiguration::class, CertificationClockConfiguration::class)
+@ApplyExtension(SpringExtension::class)
+internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
+    mvc: MockMvc,
+    jdbc: JdbcTemplate,
+    mapper: ObjectMapper,
+    clock: CertificationClock,
+    sessions: SessionPort,
+) : BehaviorSpec({
+    val fixture = AdminCertificationFixture(jdbc, mvc, mapper)
+
+    given("COM-03 활동 중인 특정 소모임을 백오피스 Staff가 조회할 때") {
+        then("서울 월요일에 주차가 전환되고 첫 유효 글과 이번 주 완료 집계가 삭제 후에도 일치한다") {
+            clock.now = CERTIFICATION_MONDAY.minusSeconds(1)
+            val token = fixture.staffToken()
+            val leader = fixture.user("모임장")
+            val member = fixture.user("모임멤버")
+            val gathering = fixture.gathering(leader, member)
+            val other = fixture.gathering(member, leader)
+            val first = fixture.post(gathering, leader, 2, CERTIFICATION_MONDAY.atOffset(ZoneOffset.UTC))
+            val second = fixture.post(gathering, member, 2, CERTIFICATION_MONDAY.atOffset(ZoneOffset.UTC))
+            fixture.post(gathering, member, 1, CERTIFICATION_CLOSE.plusHours(1))
+            fixture.post(other, member, 2, CERTIFICATION_MONDAY.atOffset(ZoneOffset.UTC))
+            val request = { get(CERTIFICATION_PATH, gathering).header(HttpHeaders.AUTHORIZATION, "Bearer $token") }
+
+            mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks.length()").value(1))
+                .andExpect(jsonPath("$.weeks[0].startsAt").value(CERTIFICATION_CLOSE.toInstant().toString()))
+                .andExpect(jsonPath("$.weeks[0].endsAt").value(CERTIFICATION_MONDAY.toString()))
+
+            clock.now = CERTIFICATION_MONDAY
+            mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.gatheringId").value(gathering.toInt()))
+                .andExpect(jsonPath("$.leaderName").value("모임장"))
+                .andExpect(jsonPath("$.participantCount").value(2))
+                .andExpect(jsonPath("$.currentWeekStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$.completedWeekCount").value(2))
+                .andExpect(jsonPath("$.countedWeekCount").value(2))
+                .andExpect(jsonPath("$.weeks[0].week").value(2))
+                .andExpect(jsonPath("$.weeks[0].post.id").value(first.toInt()))
+                .andExpect(jsonPath("$.weeks[0].post.authorName").value("모임장"))
+                .andExpect(jsonPath("$.weeks[0].post.createdAt").value(CERTIFICATION_MONDAY.toString()))
+
+            jdbc.update("UPDATE gathering_activity_posts SET deleted_at = created_at WHERE id = ?", first)
+            mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks[0].post.id").value(second.toInt()))
+                .andExpect(jsonPath("$.weeks[0].post.authorName").value("모임멤버"))
+
+            jdbc.update("UPDATE gathering_activity_posts SET deleted_at = created_at WHERE id = ?", second)
+            mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.currentWeekStatus").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.completedWeekCount").value(1))
+                .andExpect(jsonPath("$.countedWeekCount").value(1))
+                .andExpect(jsonPath("$.weeks[0].post").isEmpty)
+
+            jdbc.update("UPDATE gathering_activity_posts SET deleted_at = ? WHERE gathering_id = ? AND activity_week = 1",
+                clock.now.atOffset(ZoneOffset.UTC), gathering)
+            mvc.perform(request()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks[1].status").value("NOT_CERTIFIED"))
+                .andExpect(jsonPath("$.completedWeekCount").value(0))
+        }
+    }
+
+    given("ADM-01 Staff 토큰과 소모임 활동 기간을 검증할 때") {
+        then("일반 사용자 토큰을 거부하고 ID 오류와 모집·반려·종료 상태를 구분한다") {
+            clock.now = CERTIFICATION_MONDAY
+            val leader = fixture.user("기간 모임장")
+            val member = fixture.user("기간 멤버")
+            val active = fixture.gathering(leader, member)
+            val recruiting = fixture.gathering(leader, closesAt = clock.now.plusSeconds(1).atOffset(ZoneOffset.UTC))
+            val rejected = fixture.gathering(leader)
+            val ended = fixture.gathering(leader, member, endedAt = clock.now.atOffset(ZoneOffset.UTC))
+            val naturallyEnded = fixture.gathering(leader, member, closesAt = CERTIFICATION_CLOSE.minusWeeks(13))
+            val deleted = fixture.gathering(leader, member)
+            jdbc.update("UPDATE gatherings SET deleted_at = ? WHERE id = ?", clock.now.atOffset(ZoneOffset.UTC), deleted)
+            val token = fixture.staffToken()
+            val userSession = sessions.issue(leader, clock.now)
+            val request = { id: Any -> get(CERTIFICATION_PATH, id).header(HttpHeaders.AUTHORIZATION, "Bearer $token") }
+
+            mvc.perform(get(CERTIFICATION_PATH, active)).andExpect(status().isUnauthorized)
+            mvc.perform(get(CERTIFICATION_PATH, active).header(HttpHeaders.AUTHORIZATION, "Bearer ${userSession.accessToken}"))
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("STAFF_AUTHENTICATION_FAILED"))
+            for (id in listOf(0, "invalid")) {
+                mvc.perform(request(id)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            }
+            mvc.perform(request(deleted)).andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("GATHERING_NOT_FOUND"))
+            clock.now = CERTIFICATION_MONDAY.minusSeconds(1)
+            mvc.perform(request(naturallyEnded)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks.length()").value(14))
+            clock.now = CERTIFICATION_MONDAY
+
+            for (id in listOf(recruiting, rejected, ended, naturallyEnded)) {
+                mvc.perform(request(id)).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("GATHERING_NOT_ACTIVE"))
+            }
+        }
+
+        then("생성 OpenAPI에 Staff 인증과 현황 응답 계약이 표시된다") {
+            val path = "$.paths['$CERTIFICATION_PATH'].get"
+            mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+                .andExpect(jsonPath("$path.security[0].staffBearerAuth").isArray)
+                .andExpect(jsonPath("$path.responses['200'].content['application/json'].schema['\$ref']").isNotEmpty)
+                .andExpect(jsonPath("$path.responses['409']").exists())
+        }
+    }
+})
+
+private class AdminCertificationFixture(
+    private val jdbc: JdbcTemplate,
+    private val mvc: MockMvc,
+    private val mapper: ObjectMapper,
+) {
+    fun staffToken(): String {
+        val loginId = "cert-${UUID.randomUUID().toString().take(12)}"
+        jdbc.update("INSERT INTO staff(login_id, password_hash) VALUES (?, ?)", loginId, STAFF_TEST_PASSWORD_HASH)
+        val response = mvc.perform(
+            httpPost("/api/admin/auth/sessions").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"loginId":"$loginId","password":"test-password"}"""),
+        ).andExpect(status().isOk).andReturn().response
+        return mapper.readTree(response.contentAsString).path("accessToken").asText()
+    }
+
+    private var nextUserNumber = 1
+
+    fun user(name: String): Long = checkNotNull(jdbc.queryForObject(
+        "INSERT INTO users(name, phone_number, oidc_provider, oidc_subject) VALUES (?, ?, 'GOOGLE', ?) RETURNING id",
+        Long::class.java, name, "+82107731${(nextUserNumber++).toString().padStart(4, '0')}", UUID.randomUUID().toString(),
+    ))
+
+    fun gathering(
+        leader: Long,
+        member: Long? = null,
+        closesAt: OffsetDateTime = CERTIFICATION_CLOSE,
+        endedAt: OffsetDateTime? = null,
+    ): Long {
+        val id = checkNotNull(jdbc.queryForObject(
+            """
+            INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity, created_at,
+                                    recruitment_closes_at, activity_ended_at)
+            VALUES (?, '인증 모임', '주차 인증 테스트', 'thumbnail', 5, ?, ?, ?) RETURNING id
+            """.trimIndent(),
+            Long::class.java, leader, closesAt.minusDays(2), closesAt, endedAt,
+        ))
+        member?.let {
+            jdbc.update(
+                "INSERT INTO gathering_members (gathering_id, leader_user_id, user_id, joined_at) VALUES (?, ?, ?, ?)",
+                id, leader, it, closesAt.minusDays(1),
+            )
+        }
+        return id
+    }
+
+    fun post(gathering: Long, author: Long, week: Int, createdAt: OffsetDateTime): Long = checkNotNull(jdbc.queryForObject(
+        """
+        INSERT INTO gathering_activity_posts (gathering_id, author_user_id, activity_week, photo_references, created_at)
+        VALUES (?, ?, ?, ARRAY['photo'], ?) RETURNING id
+        """.trimIndent(),
+        Long::class.java, gathering, author, week, createdAt,
+    ))
+}
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class CertificationClockConfiguration {
+    @Bean
+    @Primary
+    fun certificationClock() = CertificationClock()
+}
+
+internal class CertificationClock : Clock() {
+    var now: Instant = CERTIFICATION_MONDAY
+
+    override fun instant(): Instant = now
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(now, zone)
+}
