@@ -35,13 +35,19 @@ data class Gathering(
 ) {
     private val activityPeriod = GatheringActivityPeriod(definition.recruitmentClosesAt.atZone(KOREA).toLocalDate())
 
+    val activityEndsAt: Instant
+        get() = activityPeriod.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
+
+    fun activityWeekStartsAt(week: GatheringWeek): Instant =
+        if (week.number == 1) definition.recruitmentClosesAt
+        else activityPeriod.weekStartsOn(week).atStartOfDay(KOREA).toInstant()
+
     fun stateAt(now: Instant, hasMemberAtClose: Boolean): GatheringState {
         val closesAt = definition.recruitmentClosesAt
         if (now < closesAt) return GatheringState.RECRUITING
         if (!hasMemberAtClose) return GatheringState.REJECTED
 
-        val naturalEnd = activityPeriod.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
-        val endsAt = activityEndedAt?.let { minOf(it, naturalEnd) } ?: naturalEnd
+        val endsAt = activityEndedAt?.let { minOf(it, activityEndsAt) } ?: activityEndsAt
         return if (now < endsAt) GatheringState.ACTIVE else GatheringState.ENDED
     }
 
