@@ -1,5 +1,7 @@
 package backend.yappplus.config
 
+import backend.yappplus.gathering.application.AdminGatheringList
+import backend.yappplus.gathering.application.AdminGatheringListPort
 import backend.yappplus.gathering.application.CreateGatheringComment
 import backend.yappplus.gathering.application.GatheringActivityQuery
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
@@ -19,6 +21,9 @@ import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
 class GatheringConfiguration {
+    @Bean
+    fun adminGatheringList(port: AdminGatheringListPort) = AdminGatheringList(port)
+
     @Bean
     fun createGatheringComment(port: GatheringCommentCreatePort, approval: MemberApprovalAccessService) =
         CreateGatheringComment(port, approval)

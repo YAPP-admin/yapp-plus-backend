@@ -1669,6 +1669,10 @@ Staff 참석 응답 정정 감사 기록.
 | `activity_ended_at` | `timestamp with time zone` | — | 모집 마감 후 조기 종료 시각. null이면 한국 시간 기준 14주차 종료를 계산한다. |
 | `deleted_at` | `timestamp with time zone` | — | 공통 목록·단건 조회에서 제외하는 삭제 표지 |
 
+### `gathering_target_generations`
+
+[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록은 선택한 기수에 연결된 소모임만 조회한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
 ### `gathering_members`
 
 - `PK (gathering_id, user_id)`

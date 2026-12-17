@@ -69,21 +69,29 @@ class PostgresGatheringAdapter(
         isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
     }
 
-    override fun create(definition: GatheringDefinition): Gathering = persistence {
-        val createdAt = now()
-        val stored = definition.copy(recruitmentClosesAt = definition.recruitmentClosesAt.truncatedTo(ChronoUnit.MICROS))
-        stored.requireClosingAfterCreation(createdAt)
-        val id = checkNotNull(jdbc.queryForObject(
-            """
-            INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
-                                    created_at, recruitment_closes_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
-            """.trimIndent(),
-            Long::class.java, stored.leaderId.value, stored.title, stored.subtitle,
-            stored.thumbnailReference, stored.capacity, createdAt.atOffset(ZoneOffset.UTC),
-            stored.recruitmentClosesAt.atOffset(ZoneOffset.UTC),
-        ))
-        Gathering(id, stored, createdAt)
+    override fun create(definition: GatheringDefinition, targetGenerationIds: Set<Long>): Gathering = persistence {
+        checkNotNull(writes.execute {
+            val createdAt = now()
+            val stored = definition.copy(recruitmentClosesAt = definition.recruitmentClosesAt.truncatedTo(ChronoUnit.MICROS))
+            stored.requireClosingAfterCreation(createdAt)
+            val id = checkNotNull(jdbc.queryForObject(
+                """
+                INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
+                                        created_at, recruitment_closes_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """.trimIndent(),
+                Long::class.java, stored.leaderId.value, stored.title, stored.subtitle,
+                stored.thumbnailReference, stored.capacity, createdAt.atOffset(ZoneOffset.UTC),
+                stored.recruitmentClosesAt.atOffset(ZoneOffset.UTC),
+            ))
+            if (targetGenerationIds.isNotEmpty()) {
+                jdbc.batchUpdate(
+                    "INSERT INTO gathering_target_generations (gathering_id, generation_id) VALUES (?, ?)",
+                    targetGenerationIds.sorted().map { generationId -> arrayOf<Any>(id, generationId) },
+                )
+            }
+            Gathering(id, stored, createdAt)
+        })
     }
 
     override fun reservePhoto(target: GatheringPostEditTarget, reservation: GatheringPhotoReservation) {
