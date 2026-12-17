@@ -43,6 +43,7 @@ private const val DETAIL_PATH = "/api/gatherings/{gatheringId}/posts/{postId}"
 private const val LIKE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/likes/me"
 private const val ACTIVITY_PATH = "/api/gatherings/{gatheringId}/activity"
 private const val COMMENT_EDIT_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}"
+private const val COMMENT_LIST_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/comments"
 
 @SpringBootTest(classes = [YappplusApplication::class])
 @AutoConfigureMockMvc
@@ -250,14 +251,15 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             val comment = fixture.comment(post, author, createdAt)
             val newer = fixture.comment(post, member, createdAt.plusSeconds(1))
             val newBody = "👩‍👩‍👦e\u0301".repeat(100)
-            fun order() = jdbc.queryForList(
-                """
-                SELECT id FROM gathering_activity_post_comments
-                WHERE post_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC
-                """.trimIndent(), Long::class.java, post,
-            )
+            fun comments() = mapper.readTree(
+                mvc.perform(fixture.comments(gathering, post, author))
+                    .andExpect(status().isOk).andReturn().response.contentAsString,
+            ).path("items")
 
-            order() shouldBe listOf(newer, comment)
+            val initial = comments()
+            initial.map { it.path("id").asLong() } shouldBe listOf(newer, comment)
+            initial[1].path("edited").asBoolean() shouldBe false
+            initial[1].path("editedAt").isNull shouldBe true
             mvc.perform(fixture.edit(gathering, post, comment, author, mapper.writeValueAsString(mapOf("body" to newBody))))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.id").value(comment))
@@ -265,7 +267,12 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.createdAt").value(createdAt.toString()))
                 .andExpect(jsonPath("$.edited").value(true))
                 .andExpect(jsonPath("$.editedAt").value(ACTIVITY_NOW.toString()))
-            order() shouldBe listOf(newer, comment)
+            val updated = comments()
+            updated.map { it.path("id").asLong() } shouldBe listOf(newer, comment)
+            updated[1].path("body").asText() shouldBe newBody
+            updated[1].path("createdAt").asText() shouldBe createdAt.toString()
+            updated[1].path("edited").asBoolean() shouldBe true
+            updated[1].path("editedAt").asText() shouldBe ACTIVITY_NOW.toString()
             jdbc.queryForObject(
                 "SELECT author_user_id FROM gathering_activity_post_comments WHERE id = ? AND post_id = ?",
                 Long::class.java, comment, post,
@@ -473,6 +480,8 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 setOf("200", "400", "401", "403", "404", "409", "415", "503")
             doc.at("/components/schemas/GatheringCommentEditRequest/properties/body/type").asText() shouldBe "string"
             doc.at("/components/schemas/GatheringCommentEditResponse/properties/editedAt/format").asText() shouldBe "date-time"
+            doc.at("/components/schemas/GatheringCommentResponse/properties/edited/type").asText() shouldBe "boolean"
+            doc.at("/components/schemas/GatheringCommentResponse/properties/editedAt/format").asText() shouldBe "date-time"
         }
     }
 })
@@ -539,6 +548,10 @@ private class ActivityFixture(private val jdbc: JdbcTemplate, private val users:
             .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
             .contentType(MediaType.APPLICATION_JSON)
             .content(body)
+
+    fun comments(gathering: Long, post: Long, user: Long) =
+        get(COMMENT_LIST_PATH, gathering, post)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
 }
 
 @TestConfiguration(proxyBeanMethods = false)
