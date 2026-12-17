@@ -124,6 +124,7 @@ class ApiContractCustomizer {
             "backend.yappplus.post",
             "backend.yappplus.notification",
             "backend.yappplus.attendance",
+            "backend.yappplus.gathering",
             "backend.yappplus.member.application",
             "backend.yappplus.attendance.application",
             "backend.yappplus.user.application",

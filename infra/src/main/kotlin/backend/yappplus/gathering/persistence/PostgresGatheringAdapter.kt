@@ -9,6 +9,7 @@ import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringQueryPort
+import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
 import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
@@ -57,6 +58,34 @@ class PostgresGatheringAdapter(
         jdbc.query(
             "$SUMMARY_SQL AND g.id > ? ORDER BY g.id LIMIT ?",
             { rs, _ -> rs.summaryAt(now) }, afterId ?: Long.MIN_VALUE, limit,
+        )
+    }
+
+    override fun listByRecruitment(
+        asOf: Instant,
+        after: GatheringRecruitmentAnchor?,
+        limit: Int,
+    ): List<GatheringSummary> = persistence {
+        require(limit > 0) { "Gathering query limit must be positive." }
+        val cutoff = asOf.atOffset(ZoneOffset.UTC)
+        val conditions = if (after == null) "" else {
+            "AND ($RECRUITMENT_ORDER) > (?, ?, ?)"
+        }
+        val parameters = if (after == null) {
+            arrayOf(cutoff, cutoff, limit)
+        } else {
+            arrayOf(cutoff, cutoff, after.closesAt <= asOf, after.closesAt.atOffset(ZoneOffset.UTC), after.id, cutoff, limit)
+        }
+        jdbc.query(
+            """
+            $SUMMARY_SQL
+              AND g.created_at <= ?
+              $conditions
+            ORDER BY $RECRUITMENT_ORDER
+            LIMIT ?
+            """.trimIndent(),
+            { rs, _ -> rs.summaryAt(asOf) },
+            *parameters,
         )
     }
 
@@ -125,6 +154,8 @@ class PostgresGatheringAdapter(
     }
 
     private companion object {
+        const val RECRUITMENT_ORDER = "(g.recruitment_closes_at <= ?), g.recruitment_closes_at, g.id"
+
         val SUMMARY_SQL = """
             SELECT g.*, participants.member_count, participants.has_member_at_close
             FROM gatherings g

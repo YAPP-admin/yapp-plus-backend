@@ -1754,6 +1754,27 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 <a id="사용자-afterparty-정산"></a>
 
+## 앱 모임 목록
+
+`GET /api/gatherings`는 앱 사용자 Bearer 인증을 요구한다. [YAP-194의 결정](https://linear.app/yappplus/issue/YAP-194)과 [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)에 따라 비멤버를 포함한 승인·미탈퇴 사용자가 매 페이지를 조회할 수 있다.
+
+| 쿼리 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `filter` | string enum | 아니요 | `ALL`(기본), `GATHERING`. 첫 출시에는 두 필터 모두 소모임을 조회한다. |
+| `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
+
+`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
+
+| 카드 필드 | 타입 및 값 |
+| --- | --- |
+| `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
+| `title`, `subtitle`, `thumbnailReference` | 필수 문자열. 썸네일은 대표 이미지 참조다. |
+| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. |
+| `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
+| `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
+
+오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
 ## 사용자 정산
 
 모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 뒤풀이에 초대된 승인·미탈퇴 회원은 `UNANSWERED`, `ATTENDING`, `NOT_ATTENDING` 모두 투표 마감 시각(`deadline`)부터 신규 정산 후보 조회, 증빙 사진 업로드 예약 및 첨부, 정산 생성이 가능하다. 정산을 생성해도 기존 참석 응답은 유지된다. 마감 전 신규 정산 요청은 `409 SETTLEMENT_VOTING_OPEN`이다. 운영진이 마감을 연장하면 새 마감 시각까지 신규 정산이 닫힌다. `settlementId`를 지정한 후보 조회와 사진 업로드 예약 등 기존 정산 수정 기능은 작성자 전용이며 투표 마감 시각과 무관하다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
