@@ -278,6 +278,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
+| `DELETE` | `/api/gatherings/{gatheringId}/posts/{postId}` | 앱 소모임 본인 활동 인증 글 삭제 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
@@ -1824,6 +1825,21 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 앱 소모임 활동 인증 글 삭제
+
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}`는 승인·미탈퇴 상태의 앱 사용자 Bearer 인증과 양의 정수 경로 ID를 요구한다. 활동 중인 소모임의 모임장 또는 모임멤버가 본인의 글을 삭제할 수 있다. 요청 본문·쿼리·추가 헤더·쿠키는 없다. 성공하면 본문·추가 헤더·쿠키 없이 `204 No Content`를 반환한다. [YAP-205](https://linear.app/yappplus/issue/YAP-205) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+삭제된 글과 그 사진·댓글·좋아요는 글 조회에서 제외한다. 활동 목록을 다시 읽으면 같은 주차에 글이 남아 있는 동안 인증 완료가 유지되며, 마지막 글을 지우면 미인증으로 돌아간다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 경로 ID가 양의 long이 아님 |
+| 401 | `AUTHENTICATION_FAILED` | 토큰이 없거나 유효하지 않음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED`, `GATHERING_POST_DELETE_FORBIDDEN` | 승인된 계정이 아니거나 작성자·현재 참여 조건을 충족하지 않음 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 해당 모임의 글을 찾을 수 없음. 다른 모임의 글이나 삭제된 글에 대한 재요청도 포함 |
+| 409 | `GATHERING_POST_DELETE_CLOSED` | 모임이 활동 중이 아님. 종료 시각 정각부터 적용 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 소모임 저장소 또는 승인 상태 조회를 사용할 수 없음 |
 
 ## 소모임 활동 인증 글의 본인 댓글 수정
 
