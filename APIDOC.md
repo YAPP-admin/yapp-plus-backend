@@ -1936,3 +1936,18 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 - `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
 
 앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.
+
+### 소모임 인증 글 좋아요 추가·취소
+
+`PUT /api/gatherings/{gatheringId}/posts/{postId}/likes/me`는 본인 좋아요를 추가하고 `DELETE`는 취소한다. 앱 사용자 Bearer 인증이 필요하다. 승인·미탈퇴 사용자는 활동 중인 소모임의 열람 가능한 글에 좋아요를 누르거나 취소할 수 있다. 비멤버도 같은 권한을 갖는다. [YAP-200](https://linear.app/yappplus/issue/YAP-200) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+두 경로 변수는 양의 정수 ID다. 요청 본문과 쿼리 파라미터는 없다. 성공 응답은 `200 OK`이며 `likedByMe`(boolean)와 `likeCount`(int64)를 반환한다. 같은 요청을 반복해도 좋아요 행은 한 건만 추가되거나 삭제된다. 응답 집계는 이번 요청을 적용한 시점의 값이며 이후 요청으로 달라질 수 있다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 경로 ID가 양의 정수가 아님 |
+| 401 | `AUTHENTICATION_FAILED` | 인증 정보가 없거나 유효하지 않음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 유효 계정이 필요함 |
+| 404 | `GATHERING_NOT_FOUND` | 모임이나 글이 없거나 삭제됨, 글이 다른 모임 소속이거나 열람 가능한 주차 밖에 있음 |
+| 409 | `GATHERING_POST_LIKES_CLOSED` | 모집 중, 반려 또는 종료 상태라 변경할 수 없음 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_UNAVAILABLE` | 승인 조회 또는 저장소 사용 실패 |
