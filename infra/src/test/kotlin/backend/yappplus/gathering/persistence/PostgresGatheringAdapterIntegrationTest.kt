@@ -1,0 +1,201 @@
+package backend.yappplus.gathering.persistence
+
+import backend.yappplus.gathering.GatheringDefinition
+import backend.yappplus.gathering.GatheringState
+import backend.yappplus.gathering.InvalidGatheringDefinitionException
+import backend.yappplus.gathering.application.GatheringCapacityReachedException
+import backend.yappplus.gathering.application.GatheringCommandPort
+import backend.yappplus.gathering.application.GatheringMembershipClosedException
+import backend.yappplus.gathering.application.GatheringPersistenceException
+import backend.yappplus.gathering.application.GatheringQueries
+import backend.yappplus.gathering.application.GatheringQueryPort
+import backend.yappplus.testing.ClonedPostgresTestConfiguration
+import backend.yappplus.user.UserId
+import backend.yappplus.user.application.MemberApprovalAccessService
+import backend.yappplus.user.application.MemberApprovalRequiredException
+import backend.yappplus.user.persistence.JdbcMemberApprovalAccessAdapter
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.SpringBootConfiguration
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.JdbcTemplate
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@SpringBootTest(
+    classes = [GatheringPersistenceTestApplication::class],
+    properties = [
+        "spring.config.import=classpath:application-db.yml",
+        "spring.autoconfigure.exclude=org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
+    ],
+)
+@ApplyExtension(SpringExtension::class)
+class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
+    commands: GatheringCommandPort,
+    reads: GatheringQueryPort,
+    jdbc: JdbcTemplate,
+    queries: GatheringQueries,
+    clock: GatheringTestClock,
+) : BehaviorSpec({
+    beforeEach { clock.now = CREATED_AT }
+
+    given("소모임과 참여 관계를 저장할 때") {
+        then("모임장을 한 번만 집계하고 동시 추가에도 정원을 넘지 않는다") {
+            val leader = user(jdbc)
+            val first = user(jdbc)
+            val second = user(jdbc)
+            val gathering = commands.create(definition(leader))
+            commands.addMember(gathering.id, leader)
+            reads.find(gathering.id)?.participantCount shouldBe 1
+
+            val start = CountDownLatch(1)
+            Executors.newFixedThreadPool(2).use { executor ->
+                val additions = listOf(first, second).map { member ->
+                    executor.submit<Boolean> {
+                        start.await()
+                        try {
+                            commands.addMember(gathering.id, member)
+                            commands.addMember(gathering.id, member)
+                            true
+                        } catch (_: GatheringCapacityReachedException) {
+                            false
+                        }
+                    }
+                }
+                start.countDown()
+                additions.count { it.get(10, TimeUnit.SECONDS) } shouldBe 1
+            }
+            val summary = checkNotNull(reads.find(gathering.id))
+            summary.gathering shouldBe gathering
+            summary.participantCount shouldBe 2
+        }
+
+        then("마감 시각과 참조 무결성, 참여자 중복을 PostgreSQL이 강제한다") {
+            val leader = user(jdbc)
+            val member = user(jdbc)
+            shouldThrow<InvalidGatheringDefinitionException> {
+                commands.create(definition(leader).copy(recruitmentClosesAt = CREATED_AT))
+            }
+            shouldThrow<GatheringPersistenceException> {
+                commands.create(definition(UserId(Long.MAX_VALUE)))
+            }
+            val gathering = commands.create(definition(leader))
+            commands.addMember(gathering.id, member)
+            shouldThrow<DataIntegrityViolationException> {
+                jdbc.update("UPDATE gatherings SET recruitment_closes_at = NULL WHERE id = ?", gathering.id)
+            }
+            shouldThrow<DataIntegrityViolationException> {
+                jdbc.update("UPDATE gatherings SET capacity = 1 WHERE id = ?", gathering.id)
+            }
+            listOf(member, leader, UserId(Long.MAX_VALUE)).forEach { invalid ->
+                shouldThrow<DataIntegrityViolationException> {
+                    jdbc.update(
+                        "INSERT INTO gathering_members (gathering_id, leader_user_id, user_id, joined_at) VALUES (?, ?, ?, now())",
+                        gathering.id, leader.value, invalid.value,
+                    )
+                }
+            }
+        }
+    }
+
+    given("모집 마감과 활동 종료 경계에서") {
+        then("모임장만 있는 소모임은 마감 시 반려되고 모집 중 멤버가 합류한 모임은 활동을 시작한다") {
+            val leader = user(jdbc)
+            val member = user(jdbc)
+            val lateMember = user(jdbc)
+            val rejected = commands.create(definition(leader))
+            val active = commands.create(definition(leader).copy(capacity = 3))
+            clock.now = CLOSES_AT.minusNanos(1_000)
+            commands.addMember(active.id, member)
+            reads.find(rejected.id)?.state shouldBe GatheringState.RECRUITING
+
+            clock.now = CLOSES_AT
+            reads.find(rejected.id)?.state shouldBe GatheringState.REJECTED
+            shouldThrow<GatheringMembershipClosedException> { commands.addMember(rejected.id, lateMember) }
+            reads.find(active.id)?.state shouldBe GatheringState.ACTIVE
+            commands.addMember(active.id, lateMember)
+            reads.find(active.id)?.participantCount shouldBe 3
+
+            clock.now = Instant.parse("2027-03-21T15:00:00Z")
+            reads.find(active.id)?.state shouldBe GatheringState.ENDED
+        }
+    }
+
+    given("앱과 어드민이 같은 조회를 사용할 때") {
+        then("승인된 비멤버가 조회할 수 있고 삭제된 소모임과 승인되지 않거나 탈퇴한 요청자를 제외한다") {
+            val leader = user(jdbc)
+            val viewer = user(jdbc)
+            val pending = user(jdbc)
+            val withdrawn = user(jdbc)
+            listOf(viewer, withdrawn).forEach {
+                jdbc.update(
+                    "INSERT INTO members (user_id, review_status, review_source, role, reviewed_at) VALUES (?, 'APPROVED', 'AUTOMATIC', 'PLAYER', now())",
+                    it.value,
+                )
+            }
+            jdbc.update("INSERT INTO members (user_id) VALUES (?)", pending.value)
+            jdbc.update("UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=now() WHERE id=?", withdrawn.value)
+            val deleted = commands.create(definition(leader))
+            val visible = commands.create(definition(leader))
+            jdbc.update("UPDATE gatherings SET deleted_at = created_at WHERE id = ?", deleted.id)
+
+            queries.appFind(viewer, visible.id)?.gathering shouldBe visible
+            queries.appList(viewer, deleted.id - 1, 1).map { it.gathering.id } shouldBe listOf(visible.id)
+            queries.adminList(deleted.id - 1, 1) shouldBe queries.appList(viewer, deleted.id - 1, 1)
+            queries.appFind(viewer, deleted.id) shouldBe null
+            queries.adminFind(deleted.id) shouldBe null
+            shouldThrow<MemberApprovalRequiredException> { queries.appFind(pending, visible.id) }
+            shouldThrow<MemberApprovalRequiredException> { queries.appList(withdrawn, null, 1) }
+        }
+    }
+})
+
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@Import(ClonedPostgresTestConfiguration::class, PostgresGatheringAdapter::class, JdbcMemberApprovalAccessAdapter::class)
+internal class GatheringPersistenceTestApplication {
+    @Bean
+    fun clock() = GatheringTestClock()
+
+    @Bean
+    fun queries(port: GatheringQueryPort, approval: JdbcMemberApprovalAccessAdapter) =
+        GatheringQueries(port, MemberApprovalAccessService(approval))
+}
+
+class GatheringTestClock : Clock() {
+    @Volatile
+    var now: Instant = CREATED_AT
+
+    override fun instant(): Instant = now
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(now, zone)
+}
+
+private val CREATED_AT = Instant.parse("2026-12-17T00:00:00Z")
+private val CLOSES_AT = Instant.parse("2026-12-19T06:00:00Z")
+private val sequence = AtomicInteger(810000)
+
+private fun definition(leader: UserId) =
+    GatheringDefinition(leader, "책 모임", "함께 읽어요", "gathering/thumbnail", 2, CLOSES_AT)
+
+private fun user(jdbc: JdbcTemplate): UserId {
+    val n = sequence.incrementAndGet()
+    return UserId(checkNotNull(jdbc.queryForObject(
+        "INSERT INTO users (name, phone_number, oidc_provider, oidc_subject) VALUES (?, ?, 'GOOGLE', ?) RETURNING id",
+        Long::class.java, "회원 $n", "+8210$n", "gathering-$n",
+    )))
+}

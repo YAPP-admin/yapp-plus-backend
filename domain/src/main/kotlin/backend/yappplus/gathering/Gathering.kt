@@ -1,0 +1,50 @@
+package backend.yappplus.gathering
+
+import backend.yappplus.user.UserId
+import java.time.Instant
+import java.time.ZoneId
+
+data class GatheringDefinition(
+    val leaderId: UserId,
+    val title: String,
+    val subtitle: String,
+    val thumbnailReference: String,
+    val capacity: Int,
+    val recruitmentClosesAt: Instant,
+) {
+    init {
+        if (title.isBlank() || title.codePointCount(0, title.length) > 30 ||
+            subtitle.isBlank() || thumbnailReference.isBlank() || capacity < 2
+        ) {
+            throw InvalidGatheringDefinitionException()
+        }
+    }
+
+    fun requireClosingAfterCreation(createdAt: Instant) {
+        if (recruitmentClosesAt <= createdAt) throw InvalidGatheringDefinitionException()
+    }
+}
+
+enum class GatheringState { RECRUITING, REJECTED, ACTIVE, ENDED }
+
+data class Gathering(
+    val id: Long,
+    val definition: GatheringDefinition,
+    val createdAt: Instant,
+) {
+    fun stateAt(now: Instant, hasMemberAtClose: Boolean): GatheringState {
+        val closesAt = definition.recruitmentClosesAt
+        if (now < closesAt) return GatheringState.RECRUITING
+        if (!hasMemberAtClose) return GatheringState.REJECTED
+
+        val period = GatheringActivityPeriod(closesAt.atZone(KOREA).toLocalDate())
+        val endsAt = period.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
+        return if (now < endsAt) GatheringState.ACTIVE else GatheringState.ENDED
+    }
+
+    private companion object {
+        val KOREA: ZoneId = ZoneId.of("Asia/Seoul")
+    }
+}
+
+class InvalidGatheringDefinitionException : RuntimeException("Invalid gathering definition.")
