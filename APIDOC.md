@@ -274,7 +274,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 어드민 계정 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}` | 어드민 소모임 지정 주차 인증 상세 조회 |
-| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션, 출석 UI 상태와 출결 판정 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
@@ -511,7 +511,9 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
     "latitude": 37.5823741,
     "longitude": 126.8864512,
     "detailAddress": "2층",
-    "attendanceStatus": "NOT_OPEN"
+    "attendanceStatus": "NOT_OPEN",
+    "attendanceDisplayStatus": "UNDECIDED",
+    "canSubmitTeamPhoto": false
   }
 }
 ```
@@ -545,6 +547,20 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 | `REJECTED` | TEAM 최신 반려 사진에서 참석 선택. 상세 조회로 반려 사유 확인 |
 
 TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원으로 포함된 가장 최근 사진으로 판단한다. 승인 사진 미선택으로 결석 처리된 팀원은 `ABSENT`이며 팀 이동 후 다른 사진으로 자동 정정되지 않는다, `REJECTED` 사진의 선택자는 `REJECTED`이며 종료 후에도 유지한다. 반려 사진의 미선택자는 기존 시간창에 따라 `AVAILABLE` 또는 `NOT_OPEN`을 받는다. 제출 후 새로 합류한 팀원에게 과거 사진의 개인 상태를 적용하지 않는다. 승인으로 체크인이 반영되면 `CHECKED_IN`이다. 개인 수동 정정과 현재 체크인이 사진 상태보다 우선한다. `session.canSubmitTeamPhoto`는 항상 boolean이며 TEAM의 현재 팀 소속 PLAYER가 진행 시간 내, 출석 미마감, 팀 승인 사진 없음 조건을 충족하면 true다. 승인 사진의 미선택자와 REGULAR는 false다.
+
+`session.attendanceDisplayStatus`는 세션이 있을 때 항상 포함한다. 현재 활동 기수의 PLAYER에게는 본인 출석 이력과 같은 판정 기준을 적용하며 운영진의 최신 정정을 우선한다. 출석 자격이 없으면 null이다. (HOME-01, ATT-02, ATT-05, ATT-06)
+
+| 값 | 의미 |
+| --- | --- |
+| `UNDECIDED` | 판정 전 |
+| `PRESENT` | 출석 |
+| `LATE` | 지각 |
+| `EARLY_LEAVE` | 조퇴 |
+| `LATE_AND_EARLY_LEAVE` | 지각과 조퇴 모두 해당 |
+| `ABSENT` | 결석 |
+| `EXCUSED_ABSENCE` | 레거시 공결 |
+
+홈의 출석 동작은 `attendanceStatus`와 `canSubmitTeamPhoto`로 제어하고, 달력 배지와 판정 안내 문구는 `attendanceDisplayStatus`를 사용한다.
 
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token

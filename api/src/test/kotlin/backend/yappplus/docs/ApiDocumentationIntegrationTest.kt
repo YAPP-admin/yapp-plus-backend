@@ -881,7 +881,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
         check(schema.path("properties").path("attendanceStatus").path("enum").map { it.asText() }.toSet() ==
             setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL", "ABSENT", "REJECTED"))
-        check(setOf("attendanceStatus", "canSubmitTeamPhoto").all { it in schema.path("required").map { node -> node.asText() } })
+        val displayStatus = schema.path("properties").path("attendanceDisplayStatus").path("oneOf")
+        check(displayStatus.single { it.path("enum").isArray }.path("enum").map { it.asText() }.toSet() ==
+            setOf("UNDECIDED", "PRESENT", "LATE", "EARLY_LEAVE", "LATE_AND_EARLY_LEAVE", "ABSENT", "EXCUSED_ABSENCE"))
+        check(displayStatus.any { it.path("type").asText() == "null" })
+        val required = schema.path("required").map { it.asText() }
+        check(required.containsAll(listOf("attendanceStatus", "attendanceDisplayStatus", "canSubmitTeamPhoto")))
         check("checkedInAt" !in schema.path("properties").fieldNames().asSequence().toList())
         check("CHECKED_IN" in document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText())
         val description = document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText()

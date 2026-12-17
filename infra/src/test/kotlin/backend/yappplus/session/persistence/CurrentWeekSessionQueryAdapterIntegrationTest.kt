@@ -1,6 +1,7 @@
 package backend.yappplus.session.persistence
 
 import backend.yappplus.session.SessionId
+import backend.yappplus.attendance.AttendancePresenceStatus
 import backend.yappplus.session.application.CurrentWeekAttendanceSnapshot
 import backend.yappplus.session.application.CurrentWeekSessionQueryPort
 import backend.yappplus.session.application.CurrentGenerationSessionsQueryPort
@@ -162,20 +163,25 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
         fun memberId(user: Long = userId, generation: Long = generationId): Long = jdbcTemplate.queryForObject(
             "SELECT id FROM memberships WHERE user_id = ? AND generation_id = ?", Long::class.java, user, generation,
         )!!
+        val checkedInAt = Instant.parse("2026-10-24T05:01:00Z")
         fun insertRecord(member: Long = memberId(), generation: Long = generationId, session: Long = targetSessionId,
                          status: String = "PRESENT", method: String = "CODE") {
             jdbcTemplate.update(
                 "INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status, checked_in_at, verification_method) VALUES (?, ?, ?, ?, ?, ?)",
-                generation, session, member, status, Timestamp.from(Instant.parse("2026-10-24T05:01:00Z")), method,
+                generation, session, member, status, Timestamp.from(checkedInAt), method,
             )
         }
         fun current() = port.findAttendance(UserId(userId), GenerationId(generationId), SessionId(targetSessionId))
+
+        val presentSnapshot = CurrentWeekAttendanceSnapshot(
+            MembershipStatus.PLAYER, true, presenceStatus = AttendancePresenceStatus.PRESENT, checkedInAt = checkedInAt,
+        )
 
         listOf("PRESENT", "LATE_ONE_HOUR", "LATE_THREE_HOUR", "EARLY_LEAVE", "ABSENT").forEach { status ->
             then("현재 인증 시각이 있으면 $status 판정과 관계없이 체크인 완료를 조회한다") {
                 rollback {
                     insertRecord(status = status)
-                    current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+                    current() shouldBe presentSnapshot.copy(presenceStatus = AttendancePresenceStatus.valueOf(status))
                 }
             }
         }
@@ -192,7 +198,7 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
                 insertRecord(member = memberId(userId, otherGenerationId), generation = otherGenerationId, session = otherGenerationSession)
                 current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, false)
                 insertRecord()
-                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+                current() shouldBe presentSnapshot
             }
         }
 
@@ -202,7 +208,7 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
                     location_road_address = NULL, location_latitude = NULL, location_longitude = NULL, location_detail_address = NULL WHERE id = ?""", targetSessionId)
                 current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, false)
                 insertRecord(method = "TEAM")
-                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.PLAYER, true)
+                current() shouldBe presentSnapshot
             }
         }
 
@@ -210,10 +216,10 @@ internal class CurrentWeekSessionQueryAdapterIntegrationTest @Autowired construc
             rollback {
                 insertRecord(method = "STAFF")
                 jdbcTemplate.update("UPDATE memberships SET status = 'OB' WHERE id = ?", memberId())
-                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, true)
+                current() shouldBe presentSnapshot.copy(membershipStatus = MembershipStatus.OB)
                 jdbcTemplate.update("UPDATE attendance_records SET presence_status = 'ABSENT', checked_in_at = NULL, verification_method = NULL WHERE membership_id = ? AND session_id = ?",
                     memberId(), targetSessionId)
-                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, false)
+                current() shouldBe CurrentWeekAttendanceSnapshot(MembershipStatus.OB, false, presenceStatus = AttendancePresenceStatus.ABSENT)
             }
         }
 
