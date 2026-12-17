@@ -1777,6 +1777,38 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
+## 앱 소모임 활동 인증 조회
+
+`GET /api/gatherings/{gatheringId}/activity`는 활동 중이거나 종료된 소모임의 주차 요약과 인증 글 목록을 반환한다. 앱 사용자 Bearer 인증이 필요하며 소모임 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. [YAP-197](https://linear.app/yappplus/issue/YAP-197) · [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+| 입력 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| 경로 `gatheringId` | int64 | 예 | 양의 소모임 ID |
+| 쿼리 `cursor` | string | 아니요 | 1–512자. 같은 사용자·소모임의 이전 응답 `nextCursor`. 생략하면 첫 페이지다. |
+
+`200` 응답 필드는 아래와 같다. 모든 필드가 응답에 포함된다.
+
+| 필드 | 타입 및 의미 |
+| --- | --- |
+| `weeks` | `{week: int, completed: boolean}` 배열. 한국 시간 기준 1주차부터 현재 주차 또는 실제 마지막 활동 주차까지 오름차순으로 제공한다. 삭제되지 않은 글이 주차에 하나 이상 있으면 `completed: true`다. |
+| `canWrite` | boolean. 활동 중인 모임장·모임멤버만 `true`다. |
+| `items` | 인증 글 배열. 선택한 인증 주차·실제 작성 시각·글 ID 내림차순으로 최대 20건을 제공한다. 글이 없으면 빈 배열이다. |
+| `nextCursor` | nullable string. 이어 읽을 글이 없으면 `null`이다. |
+
+글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 ID 또는 커서 |
+| 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
+| 404 | `GATHERING_NOT_FOUND` | 없거나 삭제된 소모임 |
+| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 모집 중이거나 반려된 소모임 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+
+오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
 ## 앱 소모임 참여자 조회
 
 `GET /api/gatherings/{gatheringId}/participants`는 양의 long 소모임 ID와 앱 사용자 Bearer 인증을 요구한다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)와 [YAP-196](https://linear.app/yappplus/issue/YAP-196)의 결정에 따라 승인·미탈퇴 사용자가 소속 여부와 관계없이 조회한다.

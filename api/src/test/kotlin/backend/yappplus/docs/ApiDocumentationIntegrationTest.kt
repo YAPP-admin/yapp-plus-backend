@@ -145,6 +145,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary",
             "/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients",
             "/api/gatherings",
+            "/api/gatherings/{gatheringId}/activity",
             "/api/gatherings/{gatheringId}/participants",
 
             "/api/users",

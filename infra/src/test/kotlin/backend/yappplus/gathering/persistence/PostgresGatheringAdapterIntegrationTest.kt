@@ -214,13 +214,17 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
                 val rejected = create(asOf)
                 val active = create(asOf)
                 commands.addMember(active.id, member)
+                val earlyEnded = create(asOf.minusSeconds(3_600))
+                commands.addMember(earlyEnded.id, member)
+                jdbc.update("UPDATE gatherings SET activity_ended_at = ? WHERE id = ?", asOf.atOffset(ZoneOffset.UTC), earlyEnded.id)
                 val recruiting = create(asOf.plusSeconds(60))
                 val deleted = create(asOf.plusSeconds(30))
                 jdbc.update("UPDATE gatherings SET deleted_at = ? WHERE id = ?", asOf.atOffset(ZoneOffset.UTC), deleted.id)
 
                 val before = reads.listByRecruitment(asOf.minusNanos(1_000), null, 10, onlyRecruitingOrActive = true)
-                before.map { it.gathering.id } shouldBe listOf(rejected.id, active.id, recruiting.id, endsAtCutoff.id)
-                before.last().state shouldBe GatheringState.ACTIVE
+                before.map { it.gathering.id } shouldBe listOf(rejected.id, active.id, recruiting.id, endsAtCutoff.id, earlyEnded.id)
+                before.takeLast(2).map { it.state } shouldBe listOf(GatheringState.ACTIVE, GatheringState.ACTIVE)
+                reads.listByRecruitment(asOf, null, 10).single { it.gathering.id == earlyEnded.id }.state shouldBe GatheringState.ENDED
 
                 val first = reads.listByRecruitment(asOf, null, 1, onlyRecruitingOrActive = true).single()
                 first.gathering.id shouldBe recruiting.id
