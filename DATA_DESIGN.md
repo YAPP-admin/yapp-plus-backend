@@ -1692,6 +1692,8 @@ Staff 참석 응답 정정 감사 기록.
 
 글과 댓글의 삭제 시각은 작성 시각과 같거나 늦어야 한다. 삭제되지 않은 글에 한해 소모임·인증 주차·작성 시각·ID에 페이지 조회용 부분 인덱스를 사용한다. 삭제되지 않은 댓글은 글 ID 부분 인덱스로 조회·집계한다. 댓글 페이지는 같은 글의 최초 작성 시각과 댓글 ID를 내림차순으로 탐색한다. 주차 완료 상태는 해당 주차의 조회 가능한 글 존재 여부에서 계산한다.
 
+댓글 작성은 작성자 계정, 모임, 인증 글 순으로 잠근 뒤 현재 열람 가능 여부와 활동 상태를 확인한다. 댓글 추가와 삭제되지 않은 댓글의 집계를 같은 트랜잭션에서 처리한다. 동일 본문은 매번 별도 ID로 저장되며 200자 제한은 서버에서 검사한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md)
+
 본인 댓글 삭제는 살아 있는 요청자 계정과 모임→글→댓글 순으로 행을 잠근 뒤, 활동 중에 해당 댓글의 `deleted_at`만 갱신한다. 재시도는 기존 삭제 시각을 보존한다. [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 
 인증 글 삭제는 트랜잭션에서 탈퇴 여부를 확인한 사용자 행, 소모임 행, 해당 인증 글 행 순서로 잠근다. 현재 참여 중인 작성자와 활동 가능 시각을 확인한 후 글의 `deleted_at`만 기록한다. 사진 참조·댓글·좋아요 행은 글에 연결된 상태로 보존한다. 앱과 어드민의 글 및 주차 인증 집계는 `deleted_at IS NULL`인 글을 기준으로 한다. [YAP-205](https://linear.app/yappplus/issue/YAP-205) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
