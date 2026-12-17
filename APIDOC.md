@@ -279,6 +279,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status` | 어드민 진행 중 소모임 주차별 인증 현황 조회 |
 | `DELETE` | `/api/gatherings/{gatheringId}/posts/{postId}` | 앱 소모임 본인 활동 인증 글 삭제 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
 | `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글에 댓글 작성 |
@@ -1895,6 +1896,32 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 409 | `GATHERING_COMMENT_EDIT_CLOSED` | 모집 중·반려·종료로 수정할 수 없는 소모임 |
 | 415 | — | 지원하지 않는 요청 Content-Type |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 회원 승인 확인 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+
+## 어드민 소모임 주차별 인증 현황
+
+`GET /api/admin/gatherings/{gatheringId}/certification-status`는 활동 중인 소모임 한 곳의 주차별 인증 현황을 반환한다. 모든 백오피스 Staff가 `Authorization: Bearer <staffAccessToken>`으로 접근하며, 사이드바 기수 선택은 이 조회에 적용하지 않는다. `gatheringId`는 양의 int64다. 쿼리와 요청 본문은 없다. [YAP-208](https://linear.app/yappplus/issue/YAP-208) · [YAP-207 권한 결정](https://linear.app/yappplus/issue/YAP-207#comment-1148664c-0c9d-4bc8-b046-9eb5c91ee4e6) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-01-공통-미반영-원문-10-0)
+
+성공 시 `200 OK`로 JSON을 반환한다. 시각은 ISO 8601 UTC이며 기간의 종료 시각은 배타적이다. 허용된 교차 출처에는 기존 CORS 응답 헤더를 적용한다.
+
+| 응답 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `gatheringId`, `title` | int64, string | 소모임 ID와 이름 |
+| `activityStartedAt`, `activityEndsAt` | date-time | 모집 마감부터 14주차 다음 월요일 한국 시간 0시까지 |
+| `leaderName`, `participantCount` | string 또는 null, int32 | 모임장 이름과 모임장을 포함한 멤버 수 |
+| `completedWeekCount`, `countedWeekCount` | int32 | 완료한 주차 수와 집계 대상 주차 수. 지난 주차는 모두 분모에 포함하고 이번 주는 인증을 마친 경우 두 값에 포함한다. 첫 주에 인증이 없으면 각각 0이다. |
+| `currentWeekStatus` | enum | `COMPLETED` 또는 `IN_PROGRESS` |
+| `weeks[]` | 배열 | 이번 주부터 1주차까지 주차 내림차순 |
+| `weeks[].week`, `weeks[].startsAt`, `weeks[].endsAt` | int32, date-time, date-time | 주차 번호(1~14)와 실제 기간. 1주차는 모집 마감 시각에 시작한다. 이후 주차는 한국 시간 월요일 0시에 전환한다. |
+| `weeks[].status` | enum | 유효한 인증 글이 있으면 `COMPLETED`, 글이 없는 이번 주는 `IN_PROGRESS`, 글이 없는 지난 주차는 `NOT_CERTIFIED` |
+| `weeks[].post` | 객체 또는 null | 삭제되지 않은 글 중 작성 시각과 ID 순으로 가장 먼저 등록된 글의 `id`(int64), `authorName`(string 또는 null), `createdAt`(date-time). 해당 주차에 글이 없으면 null이다. |
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | ID가 양의 int64가 아님 |
+| 401 | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff 인증이 없음 |
+| 404 | `GATHERING_NOT_FOUND` | 소모임이 없거나 삭제됨 |
+| 409 | `GATHERING_NOT_ACTIVE` | 모집 중, 반려 또는 종료 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 
 ## 앱 소모임 참여자 조회
