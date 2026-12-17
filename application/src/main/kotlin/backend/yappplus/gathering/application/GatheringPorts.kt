@@ -4,6 +4,7 @@ import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.user.UserId
+import backend.yappplus.user.Position
 import java.time.Instant
 
 data class GatheringSummary(
@@ -14,8 +15,27 @@ data class GatheringSummary(
 
 data class GatheringRecruitmentAnchor(val closesAt: Instant, val id: Long)
 
+enum class GatheringParticipantRole { LEADER, MEMBER }
+
+data class GatheringParticipant(
+    val name: String,
+    val role: GatheringParticipantRole,
+    val generationNumber: Int?,
+    val position: Position?,
+)
+
+data class GatheringParticipants(
+    val title: String,
+    val subtitle: String,
+    val thumbnailReference: String,
+    val capacity: Int,
+    val participants: List<GatheringParticipant>,
+)
+
 interface GatheringQueryPort {
     fun find(id: Long): GatheringSummary?
+
+    fun findParticipants(id: Long): GatheringParticipants?
 
     /** Visible gatherings in ascending ID order, starting after the given ID. */
     fun list(afterId: Long?, limit: Int): List<GatheringSummary>

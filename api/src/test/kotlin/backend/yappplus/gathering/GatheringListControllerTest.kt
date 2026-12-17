@@ -3,6 +3,9 @@ package backend.yappplus.gathering
 import backend.yappplus.auth.UserAuthenticationFilter
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.gathering.application.GatheringQueries
+import backend.yappplus.gathering.application.GatheringParticipant
+import backend.yappplus.gathering.application.GatheringParticipantRole
+import backend.yappplus.gathering.application.GatheringParticipants
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
@@ -28,11 +31,37 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
-@WebMvcTest(controllers = [GatheringListController::class])
+@WebMvcTest(controllers = [GatheringListController::class, GatheringParticipantsController::class])
 @Import(GatheringListControllerTestConfiguration::class)
 @ApplyExtension(SpringExtension::class)
 internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) : BehaviorSpec({
     val mapper = JsonMapper.builder().build()
+    given("앱이 소모임 참여자 탭을 열 때") {
+        then("현재 인원과 빈 기수 값을 직렬화하고 권한과 ID 오류를 구분한다") {
+            fun participants(id: String, token: String = "approved") = mvc.perform(
+                get("/api/gatherings/$id/participants").header(HttpHeaders.AUTHORIZATION, "Bearer $token"),
+            )
+            val result = participants("1").andExpect(status().isOk)
+                .andExpect(jsonPath("$.participantCount").value(1))
+                .andExpect(jsonPath("$.capacity").value(5))
+                .andExpect(jsonPath("$.participants[0].role").value("LEADER"))
+                .andReturn().response
+            val leader = mapper.readTree(result.contentAsString).at("/participants/0")
+            leader.path("generationNumber").isNull shouldBe true
+            leader.path("position").isNull shouldBe true
+            participants("0").andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            participants("invalid").andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            participants("2").andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("GATHERING_NOT_FOUND"))
+            participants("1", "pending").andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(get("/api/gatherings/1/participants")).andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"))
+        }
+    }
+
     fun list(token: String = "approved", filter: String = "ALL", cursor: String? = null) = mvc.perform(
         get("/api/gatherings").header(HttpHeaders.AUTHORIZATION, "Bearer $token").param("filter", filter).apply {
             cursor?.let { param("cursor", it) }
@@ -138,6 +167,12 @@ internal class GatheringListControllerTestConfiguration {
 
     @Bean
     fun queries(approval: MemberApprovalAccessService) = GatheringQueries(object : GatheringQueryPort {
+        override fun findParticipants(id: Long): GatheringParticipants? =
+            if (id == 1L) GatheringParticipants(
+                "책 모임", "매주 한 권", "gathering/cover", 5,
+                listOf(GatheringParticipant("모임장", GatheringParticipantRole.LEADER, null, null)),
+            ) else null
+
         override fun find(id: Long): GatheringSummary? = error("Unexpected detail query")
         override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = error("Unexpected unranked query")
 
