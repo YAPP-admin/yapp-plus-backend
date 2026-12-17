@@ -275,6 +275,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
+| `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
@@ -1822,6 +1823,26 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 소모임 활동 인증 글의 본인 댓글 수정
+
+`PATCH /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 앱 사용자 Bearer 인증과 `Content-Type: application/json`을 요구한다. 경로의 세 ID는 모두 양의 int64다. 승인·미탈퇴인 댓글 작성자가 활동 중인 소모임에서 호출할 수 있으며 소모임 소속은 필요하지 않다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-203](https://linear.app/yappplus/issue/YAP-203)
+
+요청 본문은 필수 문자열 필드 `body`를 받는다. 본문 전체가 공백일 수 없으며 확장 자소 클러스터 기준 최대 200자다. 가족 이모지나 결합 문자처럼 화면에서 한 글자로 보이는 시퀀스를 1자로 센다. [YAP-202](https://linear.app/yappplus/issue/YAP-202)
+
+`200 OK` JSON 응답은 댓글 `id`(int64), 수정한 `body`(문자열), 최초 `createdAt`(UTC date-time), `edited`(boolean, true), 마지막 `editedAt`(UTC date-time)을 반환한다. 기존 작성자, 글 소속, 댓글 수와 최초 작성 시각·ID 기준 목록 순서를 유지한다. 허용된 교차 출처에는 공통 CORS 응답 헤더를 적용한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON, 본문 값 또는 길이 |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 없음 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
+| 403 | `GATHERING_COMMENT_AUTHOR_REQUIRED` | 댓글 작성자만 수정 가능 |
+| 404 | `GATHERING_COMMENT_NOT_FOUND` | 없는 대상, 소속이 다른 글·댓글, 삭제된 대상 또는 아직 볼 수 없는 주차의 글 |
+| 409 | `GATHERING_COMMENT_EDIT_CLOSED` | 모집 중·반려·종료로 수정할 수 없는 소모임 |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 회원 승인 확인 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 
 ## 앱 소모임 참여자 조회
 
