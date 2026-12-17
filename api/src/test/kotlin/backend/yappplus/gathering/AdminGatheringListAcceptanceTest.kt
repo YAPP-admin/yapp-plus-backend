@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 @SpringBootTest(classes = [YappplusApplication::class])
@@ -48,8 +49,8 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             val leader = users.create("책 모임장", "+821055703771", OidcIdentity(OidcProvider.GOOGLE, "admin-gathering-leader", null))
             val member = users.create("참여자", "+821055703772", OidcIdentity(OidcProvider.GOOGLE, "admin-gathering-member", null))
             val now = ADMIN_LIST_NOW.atOffset(ZoneOffset.UTC)
-            val target = generation(jdbc, 82371)
-            val other = generation(jdbc, 82372)
+            val target = generation(jdbc, 82371, LocalDate.of(2025, 1, 1))
+            val other = generation(jdbc, 82372, LocalDate.of(2025, 7, 1))
             val auth = staffAuthorization(jdbc, staff, "admin-gathering-list")
 
             fun create(
@@ -170,11 +171,11 @@ internal class AdminGatheringListClockConfiguration {
     fun adminGatheringListTestClock(): Clock = Clock.fixed(ADMIN_LIST_NOW, ZoneOffset.UTC)
 }
 
-private fun generation(jdbc: JdbcTemplate, number: Int): Long = checkNotNull(jdbc.queryForObject(
+private fun generation(jdbc: JdbcTemplate, number: Int, startsAt: LocalDate): Long = checkNotNull(jdbc.queryForObject(
     """
     INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
-    VALUES (?, '소모임 목록 테스트 기수', '2025-01-01', '2025-12-31') RETURNING id
-    """.trimIndent(), Long::class.java, number,
+    VALUES (?, '소모임 목록 테스트 기수', ?, ?) RETURNING id
+    """.trimIndent(), Long::class.java, number, startsAt, startsAt.plusMonths(6).minusDays(1),
 ))
 
 private fun staffAuthorization(jdbc: JdbcTemplate, staff: StaffAuthenticationService, login: String): String {

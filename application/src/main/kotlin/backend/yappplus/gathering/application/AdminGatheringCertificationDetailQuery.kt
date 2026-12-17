@@ -5,10 +5,10 @@ import backend.yappplus.gathering.GatheringWeek
 import java.time.Instant
 
 interface AdminGatheringCertificationDetailPort {
-    fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationSnapshot?
+    fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetailSnapshot?
 }
 
-data class AdminGatheringCertificationSnapshot(
+data class AdminGatheringCertificationDetailSnapshot(
     val summary: GatheringSummary,
     val post: AdminGatheringCertificationPost?,
 )
