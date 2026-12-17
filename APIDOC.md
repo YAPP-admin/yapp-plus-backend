@@ -275,9 +275,11 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
+| `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status` | 어드민 진행 중 소모임 주차별 인증 현황 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
@@ -1824,6 +1826,26 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
 
+## 소모임 활동 인증 글의 본인 댓글 수정
+
+`PATCH /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 앱 사용자 Bearer 인증과 `Content-Type: application/json`을 요구한다. 경로의 세 ID는 모두 양의 int64다. 승인·미탈퇴인 댓글 작성자가 활동 중인 소모임에서 호출할 수 있으며 소모임 소속은 필요하지 않다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-203](https://linear.app/yappplus/issue/YAP-203)
+
+요청 본문은 필수 문자열 필드 `body`를 받는다. 본문 전체가 공백일 수 없으며 확장 자소 클러스터 기준 최대 200자다. 가족 이모지나 결합 문자처럼 화면에서 한 글자로 보이는 시퀀스를 1자로 센다. [YAP-202](https://linear.app/yappplus/issue/YAP-202)
+
+`200 OK` JSON 응답은 댓글 `id`(int64), 수정한 `body`(문자열), 최초 `createdAt`(UTC date-time), `edited`(boolean, true), 마지막 `editedAt`(UTC date-time)을 반환한다. 기존 작성자, 글 소속, 댓글 수와 최초 작성 시각·ID 기준 목록 순서를 유지한다. 허용된 교차 출처에는 공통 CORS 응답 헤더를 적용한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON, 본문 값 또는 길이 |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 없음 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
+| 403 | `GATHERING_COMMENT_AUTHOR_REQUIRED` | 댓글 작성자만 수정 가능 |
+| 404 | `GATHERING_COMMENT_NOT_FOUND` | 없는 대상, 소속이 다른 글·댓글, 삭제된 대상 또는 아직 볼 수 없는 주차의 글 |
+| 409 | `GATHERING_COMMENT_EDIT_CLOSED` | 모집 중·반려·종료로 수정할 수 없는 소모임 |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 회원 승인 확인 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+
 ## 어드민 소모임 주차별 인증 현황
 
 `GET /api/admin/gatherings/{gatheringId}/certification-status`는 활동 중인 소모임 한 곳의 주차별 인증 현황을 반환한다. 모든 백오피스 Staff가 `Authorization: Bearer <staffAccessToken>`으로 접근하며, 사이드바 기수 선택은 이 조회에 적용하지 않는다. `gatheringId`는 양의 int64다. 쿼리와 요청 본문은 없다. [YAP-208](https://linear.app/yappplus/issue/YAP-208) · [YAP-207 권한 결정](https://linear.app/yappplus/issue/YAP-207#comment-1148664c-0c9d-4bc8-b046-9eb5c91ee4e6) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-01-공통-미반영-원문-10-0)
@@ -1867,6 +1889,40 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 모임장은 한 번만 반환한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md)의 탈퇴·제적 계정은 목록과 현재 인원에서 제외한다. 빈자리는 `capacity`와 `participantCount`로 표시한다. 아바타는 앱에서 직군에 따라 표시할 예정이다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 ID는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`, 없거나 삭제된 소모임은 `404 GATHERING_NOT_FOUND`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 조회 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 앱 소모임 활동 인증 글 댓글 목록 조회
+
+`GET /api/gatherings/{gatheringId}/posts/{postId}/comments`는 앱 사용자 Bearer 인증을 요구한다. 소모임 비멤버를 포함한 승인·미탈퇴 사용자가 활동 중이거나 종료된 소모임의 공개 인증 글을 조회한다. [YAP-201](https://linear.app/yappplus/issue/YAP-201) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md)
+
+| 요청 위치와 이름 | 형식 | 필수 | 계약 |
+| --- | --- | --- | --- |
+| 경로 `gatheringId`, `postId` | int64 | 예 | 양의 소모임 ID와 해당 소모임에 속한 인증 글 ID |
+| 쿼리 `cursor` | string | 아니요 | 이전 응답의 `nextCursor` 그대로 전달. 첫 페이지는 생략 |
+
+요청 본문은 없다. 삭제된 댓글을 제외하고 한 페이지에 최대 20건을 반환한다. 최초 작성 시각 내림차순이며 같은 시각에는 댓글 ID 내림차순이다. 수정해도 정렬 위치는 유지된다. 다음 페이지는 커서보다 오래된 댓글부터 이어진다. 페이지 중간에 위쪽에 추가된 댓글은 첫 페이지를 다시 조회하면 보인다. 커서가 가리키는 댓글이 삭제돼도 다음 페이지를 조회할 수 있다.
+
+| 200 필드 | 계약 |
+| --- | --- |
+| `items[]` | 댓글 배열. 댓글이 없으면 `[]` |
+| `items[].id` | 댓글 ID (int64) |
+| `items[].authorId`, `items[].authorName`, `items[].authorProfileImageUrl` | 작성자 ID (int64 또는 `null`), 표시 이름 (string), 프로필 URL (string 또는 `null`). URL이 `null`이면 앱 기본 이미지. 탈퇴 작성자는 이름을 `탈퇴 사용자`로 표시하고 ID와 URL은 `null` |
+| `items[].body`, `items[].createdAt` | 본문 (string)과 최초 작성 시각 (ISO 8601 UTC). 탈퇴 작성자의 본문도 보존 |
+| `items[].edited`, `items[].editedAt` | 수정 여부 (boolean) 및 마지막 수정 시각 (UTC date-time). 미수정 댓글은 각각 `false`, `null`. 정렬과 커서는 최초 `createdAt`과 ID를 사용한다. [YAP-203](https://linear.app/yappplus/issue/YAP-203) |
+| `items[].canEdit`, `items[].canDelete` | 각각 수정·삭제 가능 여부 (boolean). 활동 중인 소모임의 본인 댓글에만 `true`. 종료 시 둘 다 `false` |
+| `nextCursor` | 다음 페이지가 있으면 string, 마지막 페이지나 빈 목록이면 `null` |
+
+응답 필드는 항상 포함한다. 글 상세 및 활동 목록의 댓글 수는 같은 글의 삭제되지 않은 댓글 수이며, 탈퇴 작성자의 댓글도 포함한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 ID·커서 또는 다른 글의 커서 |
+| 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 없거나 삭제된 글·소모임, 소모임과 글 불일치 또는 아직 활동이 시작되지 않은 소모임 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
+| 503 | `GATHERING_UNAVAILABLE` | 조회 저장소 장애 |
+
+오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
 ## 사용자 정산
 
@@ -1977,6 +2033,21 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 - `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
 
 앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.
+
+### 소모임 활동 인증 글의 본인 댓글 삭제
+
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 활동 중인 소모임에서 승인·미탈퇴 작성자가 본인 댓글을 삭제한다. 승인·미탈퇴한 비멤버도 본인이 작성한 댓글을 삭제할 수 있다. 앱 사용자 Bearer 인증과 양의 정수 ID 세 개가 필요하다. 요청 본문과 쿼리 파라미터는 없다. [YAP-206](https://linear.app/yappplus/issue/YAP-206) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md#com-03-소모임-미반영-원문-9-3)
+
+성공 응답은 본문이 없는 `204 No Content`다. 같은 권한과 활동 상태에서 재시도해도 `204`를 반환하고 최초 삭제 시각을 유지한다. 삭제된 댓글은 이후 댓글 목록과 활동 인증 글의 유효 댓글 수에서 제외된다. 인증 글, 사진, 좋아요와 주차 인증 상태는 유지된다.
+
+| 상태 | 오류 코드와 조건 |
+| --- | --- |
+| `400` | `INVALID_GATHERING_REQUEST` (ID 형식이 잘못됐거나 양수가 아님) |
+| `401` | `AUTHENTICATION_FAILED` (인증 실패) |
+| `403` | `MEMBER_APPROVAL_REQUIRED` (승인·미탈퇴 조건 미충족), `GATHERING_COMMENT_AUTHOR_REQUIRED` (댓글 작성자가 아님) |
+| `404` | `GATHERING_COMMENT_NOT_FOUND` (경로 소속 불일치, 대상 없음, 상위 모임·글이 삭제됐거나 글이 열람 범위 밖임) |
+| `409` | `GATHERING_COMMENT_DELETE_CLOSED` (소모임이 활동 중이 아님. 종료 시각부터 적용) |
+| `503` | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` (모임 저장소 또는 회원 승인 조회 실패) |
 
 ### 소모임 인증 글 좋아요 추가·취소
 
