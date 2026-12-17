@@ -71,18 +71,19 @@ internal class GatheringListController(private val queries: GatheringQueries, pr
     @Operation(
         summary = "앱 모임 목록 조회",
         description = "비멤버를 포함한 승인·미탈퇴 사용자가 조회한다. 첫 출시에는 소모임을 최대 20건 반환한다. " +
-            "모집 중 우선, 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시는 첫 페이지의 기준 시각을 사용한다.",
+            "소모임(GATHERING) 필터에는 모집 중·진행 중만 포함하며 진행 중은 CLOSED(마감)로 표시한다. " +
+            "모집 중 우선, 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 상태 필터와 모집 표시는 첫 페이지의 기준 시각을 사용한다.",
     )
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = GatheringListResponse::class))]),
         ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "MEMBER_APPROVAL_CHECK_UNAVAILABLE / GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
     fun list(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
-        @Parameter(description = "전체(ALL, 기본값) 또는 소모임(GATHERING)")
+        @Parameter(description = "전체(ALL, 기본값) 또는 모집 중·진행 중 소모임(GATHERING)")
         @RequestParam(defaultValue = "ALL") filter: GatheringListFilter,
         @Parameter(description = "같은 사용자·필터의 이전 응답 nextCursor", schema = Schema(maxLength = 512))
         @RequestParam(required = false) cursor: String?,
@@ -91,7 +92,9 @@ internal class GatheringListController(private val queries: GatheringQueries, pr
         val scope = "gathering-list-v1|$userId|$filter"
         val pageCursor = cursor?.let { decodeCursor(it, scope, now) }
         val asOf = pageCursor?.asOf ?: now
-        val page = queries.appRecruitmentPage(UserId(userId), asOf, pageCursor?.anchor)
+        val page = queries.appRecruitmentPage(
+            UserId(userId), asOf, pageCursor?.anchor, onlyRecruitingOrActive = filter == GatheringListFilter.GATHERING,
+        )
         val nextCursor = page.nextAnchor?.let { anchor ->
             Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("$scope|$asOf|${anchor.closesAt}|${anchor.id}".toByteArray(Charsets.UTF_8))

@@ -58,7 +58,7 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
 
             val last = list(cursor = cursor)
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(21))
                 .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
                 .andReturn()
@@ -73,6 +73,20 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
             list(token = "withdrawn", cursor = cursor)
                 .andExpect(status().isForbidden)
                 .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+        }
+    }
+
+    given("소모임 필터로 첫 페이지를 조회했을 때") {
+        then("소모임 커서로 진행 중 카드를 조회하고 같은 커서를 전체 필터에서 거부한다") {
+            val first = list(filter = "GATHERING").andExpect(status().isOk).andReturn()
+            val cursor = mapper.readTree(first.response.contentAsString).path("nextCursor").asText()
+            list(filter = "GATHERING", cursor = cursor)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(21))
+                .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
+            list(cursor = cursor).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
         }
     }
 
@@ -127,15 +141,25 @@ internal class GatheringListControllerTestConfiguration {
         override fun find(id: Long): GatheringSummary? = error("Unexpected detail query")
         override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = error("Unexpected unranked query")
 
-        override fun listByRecruitment(asOf: Instant, after: GatheringRecruitmentAnchor?, limit: Int): List<GatheringSummary> {
+        override fun listByRecruitment(
+            asOf: Instant,
+            after: GatheringRecruitmentAnchor?,
+            limit: Int,
+            onlyRecruitingOrActive: Boolean,
+        ): List<GatheringSummary> {
             asOf shouldBe LIST_TIME
             limit shouldBe 21
             after?.closesAt?.let { it shouldBe LIST_TIME.plusSeconds(86_400) }
-            return ((after?.id ?: 0) + 1..21).map { id ->
+            val lastId = if (onlyRecruitingOrActive) 21L else 22L
+            return ((after?.id ?: 0) + 1..lastId).map { id ->
                 val recruiting = id <= 20
                 val closesAt = if (recruiting) LIST_TIME.plusSeconds(86_400) else LIST_TIME
                 val definition = GatheringDefinition(UserId(99), "책 모임", "매주 한 권", "gathering/cover", 5, closesAt)
-                val state = if (recruiting) GatheringState.RECRUITING else GatheringState.ACTIVE
+                val state = when {
+                    recruiting -> GatheringState.RECRUITING
+                    id == 21L -> GatheringState.ACTIVE
+                    else -> GatheringState.REJECTED
+                }
                 GatheringSummary(Gathering(id, definition, LIST_TIME.minusSeconds(60)), 1, state)
             }
         }
