@@ -7,13 +7,18 @@ import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
+import backend.yappplus.gathering.application.GatheringParticipant
+import backend.yappplus.gathering.application.GatheringParticipantRole
+import backend.yappplus.gathering.application.GatheringParticipants
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
 import backend.yappplus.user.UserId
+import backend.yappplus.user.Position
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.ResultSetExtractor
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionException
@@ -51,6 +56,30 @@ class PostgresGatheringAdapter(
     }
 
     override fun find(id: Long): GatheringSummary? = persistence { findAt(id, now()) }
+
+    override fun findParticipants(id: Long): GatheringParticipants? = persistence {
+        jdbc.query(PARTICIPANTS_SQL, ResultSetExtractor { rows ->
+            if (!rows.next()) {
+                null
+            } else {
+                val title = rows.getString("title")
+                val subtitle = rows.getString("subtitle")
+                val thumbnailReference = rows.getString("thumbnail_reference")
+                val capacity = rows.getInt("capacity")
+                val participants = buildList {
+                    do {
+                        val name = rows.getString("name") ?: continue
+                        val role = if (rows.getBoolean("is_leader")) GatheringParticipantRole.LEADER else GatheringParticipantRole.MEMBER
+                        add(GatheringParticipant(
+                            name, role, rows.getObject("generation_number", Int::class.javaObjectType),
+                            rows.getString("position")?.let(Position::valueOf),
+                        ))
+                    } while (rows.next())
+                }
+                GatheringParticipants(title, subtitle, thumbnailReference, capacity, participants)
+            }
+        }, id)
+    }
 
     override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = persistence {
         require(limit > 0) { "Gathering query limit must be positive." }
@@ -154,6 +183,33 @@ class PostgresGatheringAdapter(
     }
 
     private companion object {
+        val PARTICIPANTS_SQL = """
+            SELECT g.title, g.subtitle, g.thumbnail_reference, g.capacity,
+                   participant.name, participant.is_leader, representative.generation_number, representative.position
+            FROM gatherings g
+            LEFT JOIN LATERAL (
+                SELECT u.id, u.name, roster.joined_at, roster.is_leader
+                FROM (
+                    SELECT g.leader_user_id AS user_id, g.created_at AS joined_at, true AS is_leader
+                    UNION ALL
+                    SELECT gm.user_id, gm.joined_at, false FROM gathering_members gm WHERE gm.gathering_id = g.id
+                ) roster
+                JOIN users u ON u.id = roster.user_id AND u.deleted_at IS NULL
+                WHERE NOT EXISTS (SELECT 1 FROM memberships past WHERE past.user_id = u.id)
+                   OR EXISTS (SELECT 1 FROM memberships active WHERE active.user_id = u.id AND active.status <> 'WITHDRAWN')
+            ) participant ON true
+            LEFT JOIN LATERAL (
+                SELECT gen.number AS generation_number, ms.position
+                FROM memberships ms
+                JOIN generations gen ON gen.id = ms.generation_id
+                WHERE ms.user_id = participant.id AND ms.status <> 'WITHDRAWN'
+                ORDER BY gen.number DESC
+                LIMIT 1
+            ) representative ON true
+            WHERE g.id = ? AND g.deleted_at IS NULL
+            ORDER BY participant.is_leader DESC, participant.joined_at, participant.id
+        """.trimIndent()
+
         const val RECRUITMENT_ORDER = "(g.recruitment_closes_at <= ?), g.recruitment_closes_at, g.id"
 
         val SUMMARY_SQL = """
