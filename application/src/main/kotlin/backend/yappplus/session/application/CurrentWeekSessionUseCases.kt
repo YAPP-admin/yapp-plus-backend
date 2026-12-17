@@ -1,7 +1,11 @@
 package backend.yappplus.session.application
 
-import backend.yappplus.attendance.AttendanceVerificationWindow
+import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.AttendanceScore
+import backend.yappplus.attendance.AttendanceScoreInput
+import backend.yappplus.attendance.AttendanceVerificationWindow
+import backend.yappplus.attendance.StaffAttendanceOverride
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionType
@@ -48,6 +52,7 @@ data class CurrentWeekSessionDetailView(
     val detailAddress: String? = null,
     val endDate: LocalDate = date,
     val canSubmitTeamPhoto: Boolean = false,
+    val attendanceDisplayStatus: AttendanceDisplayStatus? = null,
 )
 
 fun interface FindCurrentWeekSessionUseCase {
@@ -62,6 +67,11 @@ data class CurrentWeekAttendanceSnapshot(
     val approvedWithoutSelection: Boolean = false,
     val rejectedWithSelection: Boolean = false,
     val teamAcceptsPhoto: Boolean = false,
+    val presenceStatus: AttendancePresenceStatus = AttendancePresenceStatus.UNDECIDED,
+    val checkedInAt: Instant? = null,
+    val earlyLeaveAt: Instant? = null,
+    val explicitStaffOverride: StaffAttendanceOverride? = null,
+    val normalPresentFromTeamPhoto: Boolean = false,
 )
 
 interface CurrentWeekSessionQueryPort {
@@ -96,8 +106,9 @@ class CurrentWeekSessionService(
         val session = selection.session
             ?: return CurrentWeekSessionView(weekStartDate, weekEndDate, null)
         val attendance = port.findAttendance(userId, generationId, requireNotNull(session.id))
+        val eligible = attendance.membershipStatus == MembershipStatus.PLAYER
         val attendanceStatus = attendanceStatus(
-            eligible = attendance.membershipStatus == MembershipStatus.PLAYER,
+            eligible = eligible,
             checkedIn = attendance.checkedIn,
             pendingTeamApproval = attendance.pendingTeamApproval,
             approvedWithoutSelection = attendance.approvedWithoutSelection,
@@ -124,6 +135,19 @@ class CurrentWeekSessionService(
                 longitude = session.location?.longitude,
                 detailAddress = session.location?.detailAddress,
                 attendanceStatus = attendanceStatus,
+                attendanceDisplayStatus = if (eligible) AttendanceScore.displayStatus(
+                    AttendanceScoreInput(
+                        startsAt = session.startsAt,
+                        endsAt = session.endsAt,
+                        status = attendance.presenceStatus,
+                        checkedInAt = attendance.checkedInAt,
+                        earlyLeaveAt = attendance.earlyLeaveAt,
+                        closed = session.attendanceClosedAt != null,
+                        staffOverrideStatus = attendance.staffOverrideStatus,
+                        explicitStaffOverride = attendance.explicitStaffOverride,
+                        normalPresentFromTeamPhoto = attendance.normalPresentFromTeamPhoto,
+                    ),
+                ) else null,
                 canSubmitTeamPhoto = session.type == SessionType.TEAM &&
                     attendance.membershipStatus == MembershipStatus.PLAYER && attendance.teamAcceptsPhoto &&
                     !attendance.approvedWithoutSelection && session.attendanceClosedAt == null &&

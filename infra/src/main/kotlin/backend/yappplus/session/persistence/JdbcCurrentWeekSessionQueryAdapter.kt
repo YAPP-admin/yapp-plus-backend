@@ -2,6 +2,7 @@ package backend.yappplus.session.persistence
 
 import backend.yappplus.session.GenerationSession
 import backend.yappplus.attendance.AttendancePresenceStatus
+import backend.yappplus.attendance.persistence.explicitStaffOverride
 import backend.yappplus.session.SessionId
 import backend.yappplus.session.SessionLocation
 import backend.yappplus.session.SessionType
@@ -112,7 +113,8 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
     ): CurrentWeekAttendanceSnapshot = translatePersistenceFailure {
         jdbcTemplate.query(
             """
-            SELECT m.status, ar.checked_in_at IS NOT NULL AS checked_in, ar.staff_override_status,
+            SELECT m.status, ar.presence_status, ar.checked_in_at, ar.early_leave_at, ar.staff_override_status,
+                   ar.staff_selected_statuses, ar.staff_override_at, ar.normal_present_from_team_photo,
                    ar.staff_override_status IS NULL AND photo.status = 'PENDING'
                        AND photo.deleted_at IS NULL AS pending_team_approval,
                    EXISTS (
@@ -144,14 +146,24 @@ internal class JdbcCurrentWeekSessionQueryAdapter(
             ) photo ON TRUE
             WHERE m.user_id = ? AND m.generation_id = ?
             """.trimIndent(),
-            { resultSet, _ -> CurrentWeekAttendanceSnapshot(
-                MembershipStatus.valueOf(resultSet.getString("status")), resultSet.getBoolean("checked_in"),
-                resultSet.getBoolean("pending_team_approval"),
-                resultSet.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf),
-                approvedWithoutSelection = resultSet.getBoolean("approved_without_selection"),
-                rejectedWithSelection = resultSet.getBoolean("rejected_with_selection"),
-                teamAcceptsPhoto = resultSet.getBoolean("team_accepts_photo"),
-            ) },
+            { resultSet, _ ->
+                val checkedInAt = resultSet.getTimestamp("checked_in_at")?.toInstant()
+                CurrentWeekAttendanceSnapshot(
+                    membershipStatus = MembershipStatus.valueOf(resultSet.getString("status")),
+                    checkedIn = checkedInAt != null,
+                    pendingTeamApproval = resultSet.getBoolean("pending_team_approval"),
+                    staffOverrideStatus = resultSet.getString("staff_override_status")?.let(AttendancePresenceStatus::valueOf),
+                    approvedWithoutSelection = resultSet.getBoolean("approved_without_selection"),
+                    rejectedWithSelection = resultSet.getBoolean("rejected_with_selection"),
+                    teamAcceptsPhoto = resultSet.getBoolean("team_accepts_photo"),
+                    presenceStatus = resultSet.getString("presence_status")?.let(AttendancePresenceStatus::valueOf)
+                        ?: AttendancePresenceStatus.UNDECIDED,
+                    checkedInAt = checkedInAt,
+                    earlyLeaveAt = resultSet.getTimestamp("early_leave_at")?.toInstant(),
+                    explicitStaffOverride = resultSet.explicitStaffOverride(),
+                    normalPresentFromTeamPhoto = resultSet.getBoolean("normal_present_from_team_photo"),
+                )
+            },
             sessionId.value, sessionId.value, sessionId.value, sessionId.value, userId.value, generationId.value,
         ).singleOrNull() ?: CurrentWeekAttendanceSnapshot(null, false)
     }
