@@ -94,6 +94,7 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
         ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 GATHERING_POST_EDIT_FORBIDDEN", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_POST_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "409", description = "GATHERING_POST_EDIT_CLOSED 또는 GATHERING_POST_FUTURE_WEEK", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()]),
         ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE, MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
     fun edit(
@@ -117,6 +118,7 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
         ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 GATHERING_POST_EDIT_FORBIDDEN", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_POST_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "409", description = "GATHERING_POST_EDIT_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()]),
         ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE, MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
     fun reservePhoto(

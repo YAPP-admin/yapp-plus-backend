@@ -11,6 +11,10 @@ import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringActivitySnapshot
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
+import backend.yappplus.gathering.application.GatheringComment
+import backend.yappplus.gathering.application.GatheringCommentAnchor
+import backend.yappplus.gathering.application.GatheringCommentQueryPort
+import backend.yappplus.gathering.application.GatheringCommentSnapshot
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringParticipant
@@ -54,7 +58,7 @@ class PostgresGatheringAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
     private val clock: Clock,
-) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringPostEditPort {
+) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringCommentQueryPort, GatheringPostEditPort {
     private val writes = TransactionTemplate(transactionManager)
     private val activityReads = TransactionTemplate(transactionManager).apply {
         isReadOnly = true
@@ -240,12 +244,7 @@ class PostgresGatheringAdapter(
                 """
                 SELECT $ACTIVITY_POST_COLUMNS,
                        p.photo_references AS full_photos,
-                       (author.deleted_at IS NOT NULL OR (
-                           EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = author.id)
-                           AND NOT EXISTS (
-                               SELECT 1 FROM memberships m WHERE m.user_id = author.id AND m.status <> 'WITHDRAWN'
-                           )
-                       )) AS author_withdrawn
+                       $AUTHOR_WITHDRAWN AS author_withdrawn
                 FROM gathering_activity_posts p
                 $ACTIVITY_POST_JOINS
                 WHERE p.gathering_id = ? AND p.id = ? AND p.activity_week <= ? AND p.deleted_at IS NULL
@@ -345,6 +344,75 @@ class PostgresGatheringAdapter(
                 GatheringParticipants(title, subtitle, thumbnailReference, capacity, participants)
             }
         }, id)
+    }
+
+    override fun readComments(
+        gatheringId: Long,
+        postId: Long,
+        now: Instant,
+        after: GatheringCommentAnchor?,
+        limit: Int,
+    ): GatheringCommentSnapshot? = persistence {
+        activityReads.execute {
+            val summary = findAt(gatheringId, now) ?: return@execute null
+            if (summary.state != GatheringState.ACTIVE && summary.state != GatheringState.ENDED) {
+                return@execute null
+            }
+            val visible = jdbc.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM gathering_activity_posts
+                    WHERE id = ? AND gathering_id = ? AND activity_week <= ? AND deleted_at IS NULL
+                )
+                """.trimIndent(),
+                Boolean::class.java, postId, gatheringId, summary.gathering.lastActivityWeekAt(now).number,
+            ) == true
+            if (!visible) return@execute null
+
+            GatheringCommentSnapshot(summary.state == GatheringState.ACTIVE, commentPage(postId, after, limit))
+        }
+    }
+
+    private fun commentPage(postId: Long, after: GatheringCommentAnchor?, limit: Int): List<GatheringComment> {
+        val boundary = if (after == null) "" else "AND (created_at, id) < (?, ?)"
+        val args = buildList {
+            add(postId)
+            if (after != null) {
+                add(after.createdAt.atOffset(ZoneOffset.UTC))
+                add(after.id)
+            }
+            add(limit)
+        }
+        return jdbc.query(
+            """
+            WITH page AS (
+                SELECT id, author_user_id, body, created_at, edited_at
+                FROM gathering_activity_post_comments
+                WHERE post_id = ? AND deleted_at IS NULL
+                $boundary
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+            )
+            SELECT c.*, author.name, $AUTHOR_WITHDRAWN AS author_withdrawn
+            FROM page c
+            JOIN users author ON author.id = c.author_user_id
+            ORDER BY c.created_at DESC, c.id DESC
+            """.trimIndent(),
+            { rs, _ ->
+                GatheringComment(
+                    anchor = GatheringCommentAnchor(
+                        rs.getObject("created_at", OffsetDateTime::class.java).toInstant(),
+                        rs.getLong("id"),
+                    ),
+                    authorId = UserId(rs.getLong("author_user_id")),
+                    authorName = rs.getString("name"),
+                    authorWithdrawn = rs.getBoolean("author_withdrawn"),
+                    body = rs.getString("body"),
+                    editedAt = rs.getObject("edited_at", OffsetDateTime::class.java)?.toInstant(),
+                )
+            },
+            *args.toTypedArray(),
+        )
     }
 
     override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = persistence {
@@ -468,6 +536,15 @@ class PostgresGatheringAdapter(
     }
 
     private companion object {
+        val AUTHOR_WITHDRAWN = """
+            (author.deleted_at IS NOT NULL OR (
+                EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = author.id)
+                AND NOT EXISTS (
+                    SELECT 1 FROM memberships m WHERE m.user_id = author.id AND m.status <> 'WITHDRAWN'
+                )
+            ))
+        """.trimIndent()
+
         val ACTIVITY_POST_COLUMNS = """
             p.id, p.activity_week, p.created_at, p.author_user_id, author.name, p.body,
             p.photo_references[1:3] AS preview_photos,
