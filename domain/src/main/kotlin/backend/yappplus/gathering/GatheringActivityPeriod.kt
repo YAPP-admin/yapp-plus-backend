@@ -22,6 +22,9 @@ class GatheringActivityPeriod(val recruitmentClosingDate: LocalDate) {
 
     val endsOn: LocalDate = firstMonday.plusWeeks(GatheringWeek.COUNT.toLong()).minusDays(1)
 
+    internal fun weekStartsOn(week: GatheringWeek): LocalDate =
+        firstMonday.plusWeeks((week.number - 1).toLong())
+
     fun weekOn(date: LocalDate): GatheringWeek? {
         if (date < recruitmentClosingDate || date > endsOn) return null
         return GatheringWeek(ChronoUnit.WEEKS.between(firstMonday, date).toInt() + 1)

@@ -273,6 +273,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/auth/sessions` | 독립 어드민 계정 로그인 및 어드민 액세스 토큰 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 어드민 계정 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}` | 어드민 소모임 지정 주차 인증 상세 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
@@ -1812,6 +1813,22 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 어드민 소모임 지정 주차 인증 상세
+
+`GET /api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}`는 진행 중인 소모임 한 곳의 활동 주차 상세를 반환한다. `Authorization: Bearer <staffAccessToken>`이 필요하며 모든 백오피스 Staff가 사이드바의 선택 기수와 관계없이 조회할 수 있다. `gatheringId`는 양의 long, `weekNumber`는 `1`~`14` 정수다. 추가 요청 헤더, 본문, 쿼리, 쿠키 또는 추가 정상 응답 헤더·쿠키는 없다. [YAP-209 기획 결정](https://linear.app/yappplus/issue/YAP-209#comment-a342b042-4e29-4b90-952a-c075337863d3) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+`200` JSON은 `gatheringId`, `title`, `weekNumber`, `startsAt`(포함), `endsAt`(미포함), `status`, `representativePost`를 반환한다. 시각은 UTC ISO 8601이고 주차 경계는 한국 시간 기준이다. 1주차는 모집 마감 시각에 시작하고 다음 주차부터 월요일 0시에 시작한다. 유효 글이 있으면 `COMPLETED`, 글이 없는 현재 주차는 `IN_PROGRESS`, 글이 없는 지난 주차는 `NOT_CERTIFIED`이며 글이 없는 경우 `representativePost`는 `null`이다.
+
+`representativePost`는 삭제되지 않은 글 중 작성 시각·ID가 가장 빠른 한 건이다. `id`, `authorName`, `createdAt`, `body`, `photoUrls`, `likeCount`, `commentCount`, `comments`를 포함한다. 선택 본문과 표시할 수 없는 작성자 이름은 `null`이며, 탈퇴가 확인된 글·댓글 작성자는 `탈퇴 사용자`로 표시한다. `photoUrls`는 등록 순서의 5분 유효 읽기 URL이며 첫 사진이 대표 사진이다. `commentCount`는 삭제되지 않은 전체 댓글 수다. `comments`는 그중 작성 시각·ID 내림차순 최대 20개이며 각 항목에 `id`, `authorName`, `body`를 제공한다. 댓글이 없으면 빈 배열이다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| `400` | `INVALID_GATHERING_REQUEST` | 경로 형식 또는 범위 오류, 미래 주차 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff Bearer 토큰 없음 |
+| `404` | `GATHERING_NOT_FOUND` | 존재하지 않거나 삭제된 소모임 |
+| `409` | `GATHERING_NOT_ACTIVE` | 모집 중·반려·종료 상태 |
+| `503` | `GATHERING_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` | 조회 저장소 또는 사진 URL 발급 장애 |
 
 ## 앱 소모임 활동 인증 글 상세
 
