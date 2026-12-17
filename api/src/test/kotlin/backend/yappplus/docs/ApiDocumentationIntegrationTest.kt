@@ -1143,6 +1143,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(resolved(vote).path("enum").map { it.asText() }.toSet() == setOf("ATTENDING", "NOT_ATTENDING"))
         val correction = schemas.path("AdminAfterpartyResponseRequest").path("properties").path("response")
         check(resolved(correction).path("enum").map { it.asText() }.toSet() == setOf("UNANSWERED", "ATTENDING", "NOT_ATTENDING"))
+        val listItem = schemas.path("AppAfterpartyListItemResponse")
+        check(listItem.path("required").any { it.asText() == "response" })
+        val listResponse = listItem.path("properties").path("response").path("oneOf")
+        check(listResponse.any { it.path("type").asText() == "null" }) { listItem.toString() }
+        val detailResponse = schemas.path("AppAfterpartyDetailResponse").path("properties").path("response")
+        val responseValues = resolved(detailResponse).path("enum").map { it.asText() }.toSet()
+        check(responseValues == setOf("UNANSWERED", "ATTENDING", "NOT_ATTENDING"))
+        check(listResponse.any { resolved(it).path("enum").map { value -> value.asText() }.toSet() == responseValues })
         val attendee = schemas.path("AfterpartyAttendeeResponse")
         check(attendee.path("properties").path("isMe").path("type").asText() == "boolean") { attendee.toString() }
         check(attendee.path("required").map { it.asText() }.contains("isMe"))

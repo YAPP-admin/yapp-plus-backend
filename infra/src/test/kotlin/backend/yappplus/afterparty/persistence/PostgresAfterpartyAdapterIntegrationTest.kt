@@ -108,12 +108,12 @@ class PostgresAfterpartyAdapterIntegrationTest @Autowired constructor(
             val f = fixture(jdbc)
             val ids = (1..21).map { port.create(f.command()).afterpartyId }
             val first = port.appList(f.users[0], AfterpartyAppFilter.OPEN, null, 20)
-            first.items.map { it.afterpartyId } shouldBe ids.reversed().take(20)
-            port.appList(f.users[0], AfterpartyAppFilter.ALL, first.nextAnchor, 20).items.map { it.afterpartyId } shouldBe listOf(ids.first())
+            first.items.map { it.summary.afterpartyId } shouldBe ids.reversed().take(20)
+            port.appList(f.users[0], AfterpartyAppFilter.ALL, first.nextAnchor, 20).items.map { it.summary.afterpartyId } shouldBe listOf(ids.first())
             port.adminList(f.generationId, AfterpartyPeriod.UPCOMING, null, 20).items.map { it.afterpartyId } shouldBe ids.take(20)
             clock.time.set(BASE.plusSeconds(3600))
             port.appList(f.users[0], AfterpartyAppFilter.OPEN, null, 20).items shouldBe emptyList()
-            port.appList(f.users[0], AfterpartyAppFilter.CLOSED, null, 20).items.first().state shouldBe AfterpartyState.CLOSED
+            port.appList(f.users[0], AfterpartyAppFilter.CLOSED, null, 20).items.first().summary.state shouldBe AfterpartyState.CLOSED
             port.adminList(f.generationId, AfterpartyPeriod.UPCOMING, null, 20).items shouldBe emptyList()
             val closed = port.adminList(f.generationId, AfterpartyPeriod.PAST, null, 20)
             closed.items.map { it.afterpartyId } shouldBe ids.reversed().take(20)

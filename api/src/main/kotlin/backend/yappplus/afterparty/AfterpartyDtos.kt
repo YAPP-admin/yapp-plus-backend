@@ -76,6 +76,9 @@ data class AppAfterpartyListItemResponse(
     val startsAt: Instant,
     val startsAtDisplay: String,
     val deadline: Instant, val deadlineDisplay: String, val respondedCount: Int, val state: AfterpartyState,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true,
+        description = "로그인한 회원의 현재 참석 응답. 정산용 목록에서 참석 조사 대상이 아니면 null.")
+    val response: AfterpartyResponse?,
 ) {
     @get:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "투표 마감 시각부터 true. 초대 등 사용자 권한은 별도 적용.")
     val settlementOpen: Boolean get() = state != AfterpartyState.OPEN

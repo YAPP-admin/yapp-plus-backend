@@ -84,7 +84,7 @@ class PostgresAfterpartyAdapter(
         args.add(limit + 1)
         val rows = jdbc.query("$SUMMARY_SQL WHERE a.generation_id=? AND a.deadline ${if (future) ">" else "<="} ? $cursor ORDER BY a.starts_at ${if (future) "ASC" else "DESC"}, a.id ${if (future) "ASC" else "DESC"} LIMIT ?",
             { rs, _ -> summaryRow(rs, now) }, *args.toTypedArray())
-        listPage(rows, limit)
+        listPage(rows, limit) { it }
     }
 
     override fun adminDetail(afterpartyId: Long) = read { summary(afterpartyId, now()) }
@@ -114,8 +114,9 @@ class PostgresAfterpartyAdapter(
         val args = mutableListOf<Any>(userId)
         val scopeSql = when (scope) {
             AfterpartyAppScope.INVITED ->
-                "EXISTS (SELECT 1 $RECIPIENT_FROM WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP)"
+                "own_response.response IS NOT NULL"
             AfterpartyAppScope.SETTLEMENT -> {
+                args.add(userId)
                 args.add(userId)
                 "EXISTS (SELECT 1 $SETTLEMENT_WITH_ACTIVE_CREATOR AND s.afterparty_id=a.id AND $SETTLEMENT_VISIBLE_TO_USER)"
             }
@@ -127,9 +128,18 @@ class PostgresAfterpartyAdapter(
         }
         val cursor = anchor?.let { args.add(ts(it.startsAt)); args.add(it.id); " AND (a.starts_at,a.id)<(?,?)" }.orEmpty()
         args.add(limit + 1)
-        val rows = jdbc.query("""$SUMMARY_SQL WHERE $scopeSql $filterSql $cursor
-            ORDER BY a.starts_at DESC,a.id DESC LIMIT ?""", { rs, _ -> summaryRow(rs, now) }, *args.toTypedArray())
-        listPage(rows, limit)
+        val rows = jdbc.query(
+            """$SUMMARY_SELECT, own_response.response $SUMMARY_FROM
+                LEFT JOIN LATERAL (
+                    SELECT r.response $RECIPIENT_FROM
+                    WHERE r.afterparty_id=a.id AND r.user_id=? AND $LIVE_MEMBERSHIP
+                ) own_response ON TRUE
+                WHERE $scopeSql $filterSql $cursor
+                ORDER BY a.starts_at DESC,a.id DESC LIMIT ?""",
+            { rs, _ -> AfterpartyAppListItem(summaryRow(rs, now), rs.getString("response")?.let(AfterpartyResponse::valueOf)) },
+            *args.toTypedArray(),
+        )
+        listPage(rows, limit, AfterpartyAppListItem::summary)
     }
 
     override fun appDetail(afterpartyId: Long, userId: Long) = read {
@@ -209,9 +219,10 @@ class PostgresAfterpartyAdapter(
     private fun recipientRow(rs: ResultSet) = AfterpartyRecipient(rs.getLong("id"), rs.getLong("user_id"), rs.getLong("membership_id"),
         rs.getString("name"), rs.nullLong("team_id_at_creation"), rs.getString("team_name_at_creation"), rs.getString("position")?.let(Position::valueOf),
         AfterpartyResponse.valueOf(rs.getString("response")), rs.getTimestamp("responded_at")?.toInstant())
-    private fun listPage(rows: List<AfterpartySummary>, limit: Int): AfterpartyPage<AfterpartySummary, AfterpartyListAnchor> {
+    private fun <T> listPage(rows: List<T>, limit: Int, summary: (T) -> AfterpartySummary): AfterpartyPage<T, AfterpartyListAnchor> {
         val page = rows.take(limit)
-        return AfterpartyPage(page, page.lastOrNull()?.takeIf { rows.size > limit }?.let { AfterpartyListAnchor(it.definition.startsAt, it.afterpartyId) })
+        val last = page.lastOrNull()?.takeIf { rows.size > limit }?.let(summary)
+        return AfterpartyPage(page, last?.let { AfterpartyListAnchor(it.definition.startsAt, it.afterpartyId) })
     }
     private fun requireGeneration(id: Long) {
         if (jdbc.queryForObject("SELECT count(*) FROM generations WHERE id=?", Int::class.java, id) == 0) throw AfterpartyGenerationNotFoundException()
@@ -228,12 +239,14 @@ class PostgresAfterpartyAdapter(
         const val LIVE_MEMBERSHIP = "u.deleted_at IS NULL AND ms.status<>'WITHDRAWN' AND m.review_status='APPROVED'"
         const val RECIPIENT_FROM = "FROM afterparty_recipients r JOIN memberships ms ON ms.id=r.membership_id JOIN users u ON u.id=r.user_id JOIN members m ON m.id=ms.member_id"
         const val RECIPIENT_SELECT = "SELECT r.id,r.user_id,r.membership_id,u.name,r.team_id_at_creation,r.team_name_at_creation,ms.position,r.response,r.responded_at"
-        val SUMMARY_SQL = """SELECT a.id,a.generation_id,g.number,a.title,a.content,a.hyperlink,a.starts_at,a.deadline,
+        val SUMMARY_SELECT = """SELECT a.id,a.generation_id,g.number,a.title,a.content,a.hyperlink,a.starts_at,a.deadline,
             (SELECT string_agg(ar.status,',' ORDER BY ar.status) FROM afterparty_invitation_roles ar WHERE ar.afterparty_id=a.id) roles,
-            c.total,c.attending,c.not_attending FROM afterparties a JOIN generations g ON g.id=a.generation_id
+            c.total,c.attending,c.not_attending"""
+        val SUMMARY_FROM = """FROM afterparties a JOIN generations g ON g.id=a.generation_id
             CROSS JOIN LATERAL (SELECT count(*) total,count(*) FILTER(WHERE r.response='ATTENDING') attending,
                 count(*) FILTER(WHERE r.response='NOT_ATTENDING') not_attending $RECIPIENT_FROM
                 WHERE r.afterparty_id=a.id AND $LIVE_MEMBERSHIP) c"""
+        val SUMMARY_SQL = "$SUMMARY_SELECT $SUMMARY_FROM"
         fun marks(size: Int) = List(size) { "?" }.joinToString(",")
         fun ts(value: Instant) = Timestamp.from(value)
         fun ResultSet.nullLong(column: String): Long? = getLong(column).takeUnless { wasNull() }

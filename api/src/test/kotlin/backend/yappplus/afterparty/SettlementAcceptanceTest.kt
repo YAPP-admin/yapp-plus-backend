@@ -325,7 +325,7 @@ internal class SettlementAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk).andExpect(jsonPath("$.paymentStatus").value("PAID"))
         }
 
-        then("정산용 뒤풀이 목록은 미초대 납부 대상과 미응답 정산자를 포함하고 조회 권한을 잃으면 제외한다") {
+        then("COM-01·COM-02·MEM-05 정산용 목록은 조사 대상 여부를 구분하고 정산 조회 권한을 적용한다") {
             val f = fixture(creatorResponse = AfterpartyResponse.UNANSWERED)
             val other = fixture()
             val (targetId, targetToken) = other.people.first()
@@ -348,6 +348,15 @@ internal class SettlementAcceptanceTest @Autowired constructor(
             parties(invitedToken, scope = null) shouldBe listOf(f.afterparty)
             parties(invitedToken) shouldBe emptyList()
             parties(ownerToken) shouldBe listOf(f.afterparty)
+            fun settlementListResponse(token: String): JsonNode {
+                val result = mvc.perform(get("/api/afterparties").param("scope", "SETTLEMENT")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return json(result)["items"].single().path("response")
+            }
+
+            settlementListResponse(ownerToken).asText() shouldBe "UNANSWERED"
+            settlementListResponse(targetToken).isNull shouldBe true
             val reopenedDeadline = reopenVoting(f)
             parties(targetToken, filter = "OPEN") shouldBe listOf(f.afterparty)
             parties(targetToken, filter = "CLOSED") shouldBe emptyList()
