@@ -9,6 +9,7 @@ import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringQueryPort
+import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.testing.ClonedPostgresTestConfiguration
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
@@ -160,6 +161,38 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
             queries.adminFind(deleted.id) shouldBe null
             shouldThrow<MemberApprovalRequiredException> { queries.appFind(pending, visible.id) }
             shouldThrow<MemberApprovalRequiredException> { queries.appList(withdrawn, null, 1) }
+        }
+    }
+
+    given("마감 시각으로 소모임 목록을 페이지 조회할 때") {
+        then("모집 중 우선과 마감 시각·ID 오름차순을 유지하고 삭제 항목은 제외한다") {
+            val asOf = Instant.parse("2025-12-17T06:00:00Z")
+            clock.now = asOf.minusSeconds(3_600)
+            val leader = user(jdbc)
+            fun create(secondsFromCutoff: Long) =
+                commands.create(definition(leader).copy(recruitmentClosesAt = asOf.plusSeconds(secondsFromCutoff)))
+
+            val closedAtCutoff = create(0)
+            val later = create(120)
+            val first = create(60)
+            val tied = create(60)
+            val closedEarlier = create(-60)
+            val deleted = create(30)
+            jdbc.update("UPDATE gatherings SET deleted_at = ? WHERE id = ?", asOf.atOffset(ZoneOffset.UTC), deleted.id)
+
+            val page = reads.listByRecruitment(asOf, null, 2)
+            page.map { it.gathering.id } shouldBe listOf(first.id, tied.id)
+            page.map { it.state } shouldBe listOf(GatheringState.RECRUITING, GatheringState.RECRUITING)
+            val anchor = GatheringRecruitmentAnchor(tied.definition.recruitmentClosesAt, tied.id)
+
+            clock.now = asOf.plusSeconds(150)
+            create(180)
+            val next = reads.listByRecruitment(asOf, anchor, 3)
+            next.map { it.gathering.id } shouldBe listOf(later.id, closedEarlier.id, closedAtCutoff.id)
+            next.map { it.state } shouldBe listOf(GatheringState.RECRUITING, GatheringState.REJECTED, GatheringState.REJECTED)
+
+            val last = GatheringRecruitmentAnchor(closedAtCutoff.definition.recruitmentClosesAt, closedAtCutoff.id)
+            reads.listByRecruitment(asOf, last, 2) shouldBe emptyList()
         }
     }
 })

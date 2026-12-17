@@ -4,6 +4,7 @@ import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.user.UserId
+import java.time.Instant
 
 data class GatheringSummary(
     val gathering: Gathering,
@@ -11,11 +12,16 @@ data class GatheringSummary(
     val state: GatheringState,
 )
 
+data class GatheringRecruitmentAnchor(val closesAt: Instant, val id: Long)
+
 interface GatheringQueryPort {
     fun find(id: Long): GatheringSummary?
 
     /** Visible gatherings in ascending ID order, starting after the given ID. */
     fun list(afterId: Long?, limit: Int): List<GatheringSummary>
+
+    /** Open recruitment first, then deadline and ID ascending, at the page's original evaluation time. */
+    fun listByRecruitment(asOf: Instant, after: GatheringRecruitmentAnchor?, limit: Int): List<GatheringSummary>
 }
 
 /** Storage operations for authenticated admin use cases. */
