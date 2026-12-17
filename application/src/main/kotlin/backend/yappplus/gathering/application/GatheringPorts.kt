@@ -21,7 +21,12 @@ interface GatheringQueryPort {
     fun list(afterId: Long?, limit: Int): List<GatheringSummary>
 
     /** Open recruitment first, then deadline and ID ascending, at the page's original evaluation time. */
-    fun listByRecruitment(asOf: Instant, after: GatheringRecruitmentAnchor?, limit: Int): List<GatheringSummary>
+    fun listByRecruitment(
+        asOf: Instant,
+        after: GatheringRecruitmentAnchor?,
+        limit: Int,
+        onlyRecruitingOrActive: Boolean = false,
+    ): List<GatheringSummary>
 }
 
 /** Storage operations for authenticated admin use cases. */

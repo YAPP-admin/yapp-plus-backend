@@ -65,27 +65,43 @@ class PostgresGatheringAdapter(
         asOf: Instant,
         after: GatheringRecruitmentAnchor?,
         limit: Int,
+        onlyRecruitingOrActive: Boolean,
     ): List<GatheringSummary> = persistence {
         require(limit > 0) { "Gathering query limit must be positive." }
         val cutoff = asOf.atOffset(ZoneOffset.UTC)
-        val conditions = if (after == null) "" else {
+        val visibilityCondition = if (onlyRecruitingOrActive) {
+            """AND (g.recruitment_closes_at > ? OR
+                    (participants.has_member_at_close AND g.recruitment_closes_at >= ?))"""
+        } else ""
+        val cursorCondition = if (after == null) "" else {
             "AND ($RECRUITMENT_ORDER) > (?, ?, ?)"
         }
-        val parameters = if (after == null) {
-            arrayOf(cutoff, cutoff, limit)
-        } else {
-            arrayOf(cutoff, cutoff, after.closesAt <= asOf, after.closesAt.atOffset(ZoneOffset.UTC), after.id, cutoff, limit)
+        val parameters = buildList {
+            add(cutoff)
+            if (onlyRecruitingOrActive) {
+                add(cutoff)
+                add(Gathering.earliestActiveRecruitmentClosingAt(asOf).atOffset(ZoneOffset.UTC))
+            }
+            if (after != null) {
+                add(cutoff)
+                add(after.closesAt <= asOf)
+                add(after.closesAt.atOffset(ZoneOffset.UTC))
+                add(after.id)
+            }
+            add(cutoff)
+            add(limit)
         }
         jdbc.query(
             """
             $SUMMARY_SQL
               AND g.created_at <= ?
-              $conditions
+              $visibilityCondition
+              $cursorCondition
             ORDER BY $RECRUITMENT_ORDER
             LIMIT ?
             """.trimIndent(),
             { rs, _ -> rs.summaryAt(asOf) },
-            *parameters,
+            *parameters.toTypedArray(),
         )
     }
 

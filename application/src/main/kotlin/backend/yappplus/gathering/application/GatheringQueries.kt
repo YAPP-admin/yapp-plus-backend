@@ -24,9 +24,10 @@ class GatheringQueries(
         requester: UserId,
         asOf: Instant,
         after: GatheringRecruitmentAnchor?,
+        onlyRecruitingOrActive: Boolean,
     ): GatheringRecruitmentPage {
         approval.requireApproved(requester)
-        val rows = gatherings.listByRecruitment(asOf, after, PAGE_SIZE + 1)
+        val rows = gatherings.listByRecruitment(asOf, after, PAGE_SIZE + 1, onlyRecruitingOrActive)
         val items = rows.take(PAGE_SIZE)
         val next = if (rows.size > PAGE_SIZE) items.last().gathering.let {
             GatheringRecruitmentAnchor(it.definition.recruitmentClosesAt, it.id)

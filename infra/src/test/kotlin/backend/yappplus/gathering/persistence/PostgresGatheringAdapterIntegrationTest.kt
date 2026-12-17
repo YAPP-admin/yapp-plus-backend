@@ -28,6 +28,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -51,6 +53,7 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
     jdbc: JdbcTemplate,
     queries: GatheringQueries,
     clock: GatheringTestClock,
+    transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
     beforeEach { clock.now = CREATED_AT }
 
@@ -193,6 +196,46 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
 
             val last = GatheringRecruitmentAnchor(closedAtCutoff.definition.recruitmentClosesAt, closedAtCutoff.id)
             reads.listByRecruitment(asOf, last, 2) shouldBe emptyList()
+        }
+    }
+
+    given("COM-03의 모집 마감과 활동 종료가 같은 시각에 발생할 때") {
+        then("소모임 필터는 반려·종료·삭제를 페이지 제한 전에 제외한다") {
+            TransactionTemplate(transactionManager).executeWithoutResult { transaction ->
+                transaction.setRollbackOnly()
+                val asOf = Instant.parse("2024-04-07T15:00:00Z")
+                clock.now = Instant.parse("2023-12-30T00:00:00Z")
+                val leader = user(jdbc)
+                val member = user(jdbc)
+                fun create(closesAt: Instant) = commands.create(definition(leader).copy(recruitmentClosesAt = closesAt))
+
+                val endsAtCutoff = create(Instant.parse("2023-12-31T15:00:00Z"))
+                commands.addMember(endsAtCutoff.id, member)
+                val rejected = create(asOf)
+                val active = create(asOf)
+                commands.addMember(active.id, member)
+                val recruiting = create(asOf.plusSeconds(60))
+                val deleted = create(asOf.plusSeconds(30))
+                jdbc.update("UPDATE gatherings SET deleted_at = ? WHERE id = ?", asOf.atOffset(ZoneOffset.UTC), deleted.id)
+
+                val before = reads.listByRecruitment(asOf.minusNanos(1_000), null, 10, onlyRecruitingOrActive = true)
+                before.map { it.gathering.id } shouldBe listOf(rejected.id, active.id, recruiting.id, endsAtCutoff.id)
+                before.last().state shouldBe GatheringState.ACTIVE
+
+                val first = reads.listByRecruitment(asOf, null, 1, onlyRecruitingOrActive = true).single()
+                first.gathering.id shouldBe recruiting.id
+                first.state shouldBe GatheringState.RECRUITING
+                first.participantCount shouldBe 1
+
+                val anchor = GatheringRecruitmentAnchor(recruiting.definition.recruitmentClosesAt, recruiting.id)
+                val next = reads.listByRecruitment(asOf, anchor, 1, onlyRecruitingOrActive = true).single()
+                next.gathering.id shouldBe active.id
+                next.state shouldBe GatheringState.ACTIVE
+                next.participantCount shouldBe 2
+                reads.listByRecruitment(
+                    asOf, GatheringRecruitmentAnchor(asOf, active.id), 1, onlyRecruitingOrActive = true,
+                ) shouldBe emptyList()
+            }
         }
     }
 })

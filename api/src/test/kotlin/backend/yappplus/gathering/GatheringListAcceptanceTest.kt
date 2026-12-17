@@ -39,9 +39,10 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
             val doc = JsonMapper.builder().build().readTree(response.contentAsString)
             val list = doc.at("/paths/~1api~1gatherings/get")
             list.path("security").any { it.has("userBearerAuth") } shouldBe true
-            val filter = list.path("parameters").single { it.path("name").asText() == "filter" }.path("schema")
-            filter.path("default").asText() shouldBe "ALL"
-            filter.path("enum").map { it.asText() } shouldBe listOf("ALL", "GATHERING")
+            val filter = list.path("parameters").single { it.path("name").asText() == "filter" }
+            filter.path("description").asText().contains("모집 중·진행 중") shouldBe true
+            filter.path("schema").path("default").asText() shouldBe "ALL"
+            filter.path("schema").path("enum").map { it.asText() } shouldBe listOf("ALL", "GATHERING")
             list.path("parameters").any { it.path("name").asText() == "cursor" } shouldBe true
             list.path("responses").fieldNames().asSequence().toSet().containsAll(setOf("200", "400", "401", "403", "503")) shouldBe true
             doc.at("/components/schemas/GatheringListResponse/required").map { it.asText() }.toSet() shouldBe setOf("items", "nextCursor")
@@ -50,7 +51,7 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
     }
 
     given("승인된 비멤버가 실제 앱 토큰으로 소모임을 조회할 때") {
-        then("삭제된 소모임을 제외하고 탈퇴한 토큰의 목록 접근을 막는다") {
+        then("소모임 필터에서 삭제·반려 항목을 제외하고 탈퇴한 토큰의 목록 접근을 막는다") {
             val now = clock.instant().atOffset(ZoneOffset.UTC)
             val leader = users.create("모임장", "+821055703501", OidcIdentity(OidcProvider.GOOGLE, "gathering-list-leader", null))
             val viewer = users.create("비멤버", "+821055703502", OidcIdentity(OidcProvider.GOOGLE, "gathering-list-viewer", null))
@@ -59,18 +60,22 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
                 now, viewer.id,
             )
             val token = sessions.issue(viewer.id, clock.instant()).accessToken
-            fun create(deleted: Boolean): Long = checkNotNull(jdbc.queryForObject(
+            fun create(closesInMinutes: Long, deleted: Boolean = false): Long = checkNotNull(jdbc.queryForObject(
                 """
                 INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
                                         created_at, recruitment_closes_at, deleted_at)
                 VALUES (?, '책 모임', '매주 한 권', 'gathering/cover', 3, ?, ?, ?) RETURNING id
                 """.trimIndent(),
-                Long::class.java, leader.id, now.minusMinutes(1), now.plusHours(if (deleted) 1 else 2), now.takeIf { deleted },
+                Long::class.java, leader.id, now.minusHours(2), now.plusMinutes(closesInMinutes), now.takeIf { deleted },
             ))
-            create(deleted = true)
-            val visible = create(deleted = false)
+            create(closesInMinutes = 60, deleted = true)
+            create(closesInMinutes = -60)
+            val filteredRequest = get("/api/gatherings")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer $token").param("filter", "GATHERING")
+            mvc.perform(filteredRequest).andExpect(status().isOk).andExpect(jsonPath("$.items").isEmpty())
 
-            mvc.perform(get("/api/gatherings").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+            val visible = create(closesInMinutes = 120)
+            mvc.perform(filteredRequest)
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(visible))

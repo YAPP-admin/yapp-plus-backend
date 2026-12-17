@@ -28,5 +28,13 @@ class GatheringTest : BehaviorSpec({
             gathering.stateAt(nextMonday.minusSeconds(1), hasMemberAtClose = true) shouldBe GatheringState.ACTIVE
             gathering.stateAt(nextMonday, hasMemberAtClose = true) shouldBe GatheringState.ENDED
         }
+
+        then("COM-03의 활동 중 모집 마감 하한은 서울 월요일 자정에 한 주 이동한다") {
+            val nextMonday = Instant.parse("2027-03-21T15:00:00Z")
+            Gathering.earliestActiveRecruitmentClosingAt(nextMonday.minusNanos(1_000)) shouldBe
+                Instant.parse("2026-12-13T15:00:00Z")
+            Gathering.earliestActiveRecruitmentClosingAt(nextMonday) shouldBe
+                Instant.parse("2026-12-20T15:00:00Z")
+        }
     }
 })

@@ -1760,7 +1760,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 쿼리 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `filter` | string enum | 아니요 | `ALL`(기본), `GATHERING`. 첫 출시에는 두 필터 모두 소모임을 조회한다. |
+| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 첫 페이지의 기준 시각에 모집 중·진행 중인 소모임만 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
 | `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
 
 `200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
@@ -1769,7 +1769,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | --- | --- |
 | `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
 | `title`, `subtitle`, `thumbnailReference` | 필수 문자열. 썸네일은 대표 이미지 참조다. |
-| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. |
+| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
 | `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
 | `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
 
