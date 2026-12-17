@@ -17,6 +17,7 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키와 백엔드의 저
 | 공지·과제 공지·읽음 처리·회원 글 · [`BOARD-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-01-공지-원문-4-6-7-1--7-3)·[`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-02-회원-글-미반영-원문-7-4) | 공지는 [`posts`](#posts), 과제 공지는 `category_code = ASSIGNMENT`와 [`assignment_post_details`](#assignment_post_details), 읽음은 [`post_acknowledgements`](#post_acknowledgements)다. 회원 글은 미반영이다. |
 | 알림함·운영진 알림·푸시 · [`NOTI-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-01-알림-공통-원문-5장)·[`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) | 알림함은 [`notification_recipients`](#notification_recipients), 발송 작업은 [`notification_jobs`](#notification_jobs) 또는 공지용 [`post_push_jobs`](#post_push_jobs)다. 기기별 배달은 [`notification_deliveries`](#notification_deliveries)와 [`post_push_deliveries`](#post_push_deliveries)에 별도 기록한다. |
 | 뒤풀이·정산자·정산 대상·송금 완료 · [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1)·[`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 뒤풀이는 [`afterparties`](#afterparties)와 초대·응답 [`afterparty_recipients`](#afterparty_recipients)다. 정산자는 [`afterparty_settlements.creator_user_id`](#afterparty_settlements), 정산 대상은 [`afterparty_settlement_recipients`](#afterparty_settlement_recipients), 본인의 송금 표시는 `payment_status`의 `PAID`·`UNPAID`다. 정산 대상의 뒤풀이 초대 행 참조 `afterparty_recipient_id`는 nullable이다. |
+| 소모임 · [`COM-03`](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) | 모임장은 [`gatherings.leader_user_id`](#gatherings), 추가 참여자는 [`gathering_members.user_id`](#gathering_members)에 저장한다. |
 | 강제 업데이트 · [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | [`app_version_policies.minimum_build_version`](#app_version_policies)은 플랫폼별 최소 지원 빌드다. 저장 가능한 0은 강제 업데이트 비활성 값이다. |
 
 ## 테이블 찾아보기
@@ -28,13 +29,14 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키와 백엔드의 저
 | [세션·출결](#세션출결) | 세션, 코드, 출결·점수 이력, 사전 보고, 팀 사진 |
 | [공지](#공지) · [알림](#알림) | 공지와 수신 범위·읽음, 이미지, 사용자 알림·푸시 배달 |
 | [뒤풀이·정산](#뒤풀이정산) | 초대·투표, 정산·납부, 첨부 |
+| [소모임](#소모임) | 모임장, 정원, 모집 마감, 모임멤버 |
 | [앱 버전](#앱-버전) | 플랫폼별 최소 빌드 |
 | [뷰와 마이그레이션 이력](#뷰와-마이그레이션-이력) | 현재 뷰, 과거 식별자와 제거된 구조 |
 | [개발 전용 FK와 운영 이력](#개발-전용-fk와-운영-이력) | 기본 스키마와 개발의 삭제 규칙 차이 |
 
 ## 기준과 주요 관계
 
-- 기준은 [Flyway V1~V58](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
+- 기준은 [Flyway V1~V59](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
 - 필드 표의 `필수`는 PostgreSQL `NOT NULL`을 뜻함
 - 일반 조회 인덱스와 SQL 기본값은 마이그레이션 참고
 
@@ -1645,6 +1647,40 @@ Staff 참석 응답 정정 감사 기록.
 | `completed_at` | `timestamp with time zone` | — | 최종 완료 시각 |
 | `attempts` | `integer` | 예 | 작업 시도 횟수 |
 
+## 소모임
+
+[V59](infra/src/main/resources/db/migration/V59__create_gatherings.sql) · [공통 조회와 모집 상태](docs/domain/gathering.md)
+
+### `gatherings`
+
+- `PK (id)`, `UNIQUE (id, leader_user_id)`, `FK (leader_user_id) → users(id)`
+- `capacity >= 2`, `created_at < recruitment_closes_at`, `deleted_at >= created_at`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 소모임 식별자 |
+| `leader_user_id` | `bigint` | 예 | 정원에 포함되는 모임장 |
+| `title` | `character varying(30)` | 예 | 비어 있지 않은 제목 |
+| `subtitle` | `text` | 예 | 비어 있지 않은 부제 |
+| `thumbnail_reference` | `text` | 예 | 대표 이미지 한 장의 참조 |
+| `capacity` | `integer` | 예 | 모임장 포함 정원 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 및 모집 시작 시각 |
+| `recruitment_closes_at` | `timestamp with time zone` | 예 | 생성 시 입력하는 모집 마감 시각 |
+| `deleted_at` | `timestamp with time zone` | — | 공통 목록·단건 조회에서 제외하는 삭제 표지 |
+
+### `gathering_members`
+
+- `PK (gathering_id, user_id)`
+- `FK (gathering_id, leader_user_id) → gatherings(id, leader_user_id)`, `FK (user_id) → users(id)`
+- `user_id <> leader_user_id`로 모임장의 중복 등록을 방지한다.
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `gathering_id` | `bigint` | 예 | 소속 소모임 |
+| `leader_user_id` | `bigint` | 예 | 복합 외래 키와 모임장 중복 검사에 쓰이는 소모임의 모임장 |
+| `user_id` | `bigint` | 예 | 추가 참여자 |
+| `joined_at` | `timestamp with time zone` | 예 | 추가 참여 시각. 모집 마감 당시 인원 판정에 사용 |
+
 ## 앱 버전
 
 ### `app_version_policies`
@@ -1686,7 +1722,7 @@ Staff 참석 응답 정정 감사 기록.
 
 | 분류 | 반복 마이그레이션 처리 | 확인 범위 |
 | --- | --- | --- |
-| 기본 스키마 | Flyway가 `.sql`만 실행 | 격리 PostgreSQL 17에서 V58까지 적용 |
+| 기본 스키마 | Flyway가 `.sql`만 실행 | V59까지 적용하는 PostgreSQL 17 테스트 구성 |
 | 논리 개발 | `ENVIRONMENT=dev`와 개발 전용 플래그가 활성일 때 [개발용 반복 마이그레이션](infra/src/main/resources/db/migration/R__dev_test_user_personal_cascade.devsql) 인식 | 격리 개발 스키마에서 기본 스키마와 비교. 테이블·필드는 동일하며 아래 36개 FK를 `ON DELETE CASCADE`로 변경 |
 | 운영자 전환 경로 | 전환 전에 성공한 반복 마이그레이션 이력과 체크섬 확인 | 실제 운영 DB의 FK 상태는 별도 확인 대상 |
 
