@@ -48,7 +48,7 @@ class GatheringCommentQuery(
     ): GatheringCommentPage {
         approval.requireApproved(requester)
         val snapshot = comments.readComments(gatheringId, postId, now, after, PAGE_SIZE + 1)
-            ?: throw GatheringPostCommentsNotFoundException()
+            ?: throw GatheringActivityPostNotFoundException()
         val items = snapshot.comments.take(PAGE_SIZE).map { comment ->
             val canManage = snapshot.activityOpen && comment.authorId == requester && !comment.authorWithdrawn
             GatheringCommentItem(comment, canEdit = canManage, canDelete = canManage)
@@ -61,5 +61,3 @@ class GatheringCommentQuery(
         const val PAGE_SIZE = 20
     }
 }
-
-class GatheringPostCommentsNotFoundException : RuntimeException("Gathering activity post not found.")

@@ -3,10 +3,10 @@ package backend.yappplus.gathering
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringCommentAnchor
 import backend.yappplus.gathering.application.GatheringCommentQuery
 import backend.yappplus.gathering.application.GatheringPersistenceException
-import backend.yappplus.gathering.application.GatheringPostCommentsNotFoundException
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
 import backend.yappplus.user.application.MemberApprovalRequiredException
@@ -69,7 +69,7 @@ internal class GatheringCommentController(private val query: GatheringCommentQue
     @GetMapping("/api/gatherings/{gatheringId}/posts/{postId}/comments")
     @Operation(
         summary = "소모임 활동 인증 글의 댓글 목록 조회",
-        description = "COM-03·MEM-05. 승인·미탈퇴 사용자는 소모임 소속 여부와 관계없이 열람할 수 있다. " +
+        description = "COM-03·MEM-04·MEM-05. 승인·미탈퇴 사용자는 소모임 소속 여부와 관계없이 열람할 수 있다. " +
             "삭제된 댓글은 제외하고 종료된 소모임은 읽기 전용이다.",
     )
     @ApiResponses(
@@ -120,8 +120,8 @@ internal class GatheringCommentController(private val query: GatheringCommentQue
     fun approvalRequired(exception: MemberApprovalRequiredException) =
         error(HttpStatus.FORBIDDEN, ApiErrorCode.MEMBER_APPROVAL_REQUIRED, exception.message)
 
-    @ExceptionHandler(GatheringPostCommentsNotFoundException::class)
-    fun notFound(exception: GatheringPostCommentsNotFoundException) =
+    @ExceptionHandler(GatheringActivityPostNotFoundException::class)
+    fun notFound(exception: GatheringActivityPostNotFoundException) =
         error(HttpStatus.NOT_FOUND, ApiErrorCode.GATHERING_POST_NOT_FOUND, exception.message)
 
     @ExceptionHandler(MemberApprovalCheckUnavailableException::class)

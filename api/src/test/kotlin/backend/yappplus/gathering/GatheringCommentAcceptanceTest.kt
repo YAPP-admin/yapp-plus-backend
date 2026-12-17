@@ -169,13 +169,15 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
 
             jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", timestamp, group)
             val token = sessions.issue(viewer, now).accessToken
-            mvc.perform(get("/api/gatherings/{gatheringId}/activity", group)
+            val detail = mapper.readTree(mvc.perform(get("/api/gatherings/{gatheringId}/posts/{postId}", group, entry)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
-                .andExpect(status().isOk).andExpect(jsonPath("$.items[0].commentCount").value(3))
-            mvc.perform(request(group, entry, viewer)).andExpect(status().isOk)
+                .andExpect(status().isOk).andReturn().response.contentAsString)
+            val comments = mapper.readTree(mvc.perform(request(group, entry, viewer)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].canEdit").value(false))
                 .andExpect(jsonPath("$.items[0].canDelete").value(false))
+                .andReturn().response.contentAsString)
+            detail.path("commentCount").asInt() shouldBe comments.path("items").size()
         }
     }
 
@@ -183,6 +185,8 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
         then("Bearer 인증, 경로 ID, 커서와 오류 상태를 제공한다") {
             val document = mapper.readTree(mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
+            val detail = document.path("paths").path("/api/gatherings/{gatheringId}/posts/{postId}").path("get")
+            detail.path("responses").has("200") shouldBe true
             val operation = document.path("paths").path(COMMENTS_PATH).path("get")
             operation.path("security").any { it.has("userBearerAuth") } shouldBe true
             operation.path("parameters").map { it.path("name").asText() }.toSet() shouldBe setOf("gatheringId", "postId", "cursor")

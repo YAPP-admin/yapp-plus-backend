@@ -2,10 +2,11 @@ package backend.yappplus.config
 
 import backend.yappplus.gathering.application.GatheringActivityQuery
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
-import backend.yappplus.gathering.application.GatheringQueries
-import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringCommentQuery
 import backend.yappplus.gathering.application.GatheringCommentQueryPort
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
+import backend.yappplus.gathering.application.GatheringQueries
+import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.user.application.MemberApprovalAccessService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -21,6 +22,9 @@ class GatheringConfiguration {
         GatheringQueries(port, approval)
 
     @Bean
-    fun gatheringActivityQuery(port: GatheringActivityQueryPort, approval: MemberApprovalAccessService) =
-        GatheringActivityQuery(port, approval)
+    fun gatheringActivityQuery(
+        port: GatheringActivityQueryPort,
+        approval: MemberApprovalAccessService,
+        photos: GatheringPhotoReadPort,
+    ) = GatheringActivityQuery(port, approval, photos)
 }

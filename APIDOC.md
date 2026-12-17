@@ -1810,6 +1810,20 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
+## 앱 소모임 활동 인증 글 상세
+
+`GET /api/gatherings/{gatheringId}/posts/{postId}`는 활동 중이거나 종료된 모임의 인증 글 한 건을 반환한다. 앱 사용자 Bearer 인증이 필요하며 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. 두 경로 ID는 양의 정수다. 추가 요청 헤더, 쿼리, 본문 또는 쿠키와 추가 정상 응답 헤더 또는 쿠키는 없다. [YAP-199](https://linear.app/yappplus/issue/YAP-199) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4)
+
+`200` JSON 응답은 `id`, `week`(1~14), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
+
+| 상태 | 오류 코드와 조건 |
+| --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` · 잘못된 경로 ID |
+| 401 | `AUTHENTICATION_FAILED` · 사용자 인증 실패 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
+| 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
 ## 앱 소모임 참여자 조회
 
 `GET /api/gatherings/{gatheringId}/participants`는 양의 long 소모임 ID와 앱 사용자 Bearer 인증을 요구한다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)와 [YAP-196](https://linear.app/yappplus/issue/YAP-196)의 결정에 따라 승인·미탈퇴 사용자가 소속 여부와 관계없이 조회한다.
