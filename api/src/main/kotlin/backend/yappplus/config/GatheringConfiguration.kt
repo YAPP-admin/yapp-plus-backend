@@ -5,12 +5,24 @@ import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringQueryPort
+import backend.yappplus.gathering.application.GatheringPhotoUploadPort
+import backend.yappplus.gathering.application.GatheringPostEditPort
+import backend.yappplus.gathering.application.GatheringPostEdits
 import backend.yappplus.user.application.MemberApprovalAccessService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
 class GatheringConfiguration {
+    @Bean
+    fun gatheringPostEdits(
+        port: GatheringPostEditPort,
+        approval: MemberApprovalAccessService,
+        photos: GatheringPhotoUploadPort,
+        clock: Clock,
+    ) = GatheringPostEdits(port, approval, photos, clock)
+
     @Bean
     fun gatheringQueries(port: GatheringQueryPort, approval: MemberApprovalAccessService): GatheringQueries =
         GatheringQueries(port, approval)

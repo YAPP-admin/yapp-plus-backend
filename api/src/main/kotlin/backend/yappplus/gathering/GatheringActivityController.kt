@@ -96,6 +96,8 @@ internal data class GatheringActivityPostDetailResponse(
     val body: String?,
     @field:Schema(description = "등록 순서대로 제공되는 5분 유효 사진 읽기 URL")
     val photoUrls: List<String>,
+    @field:Schema(description = "사진 URL과 같은 순서의 수정 요청용 참조", requiredMode = Schema.RequiredMode.REQUIRED)
+    val photoReferences: List<String>,
     val likeCount: Long,
     val commentCount: Long,
     val likedByMe: Boolean,
@@ -162,12 +164,12 @@ internal class GatheringActivityController(private val query: GatheringActivityQ
         @PathVariable postId: Long,
     ): GatheringActivityPostDetailResponse {
         if (gatheringId <= 0 || postId <= 0) throw InvalidActivityRequestException("Invalid gathering ID or post ID.")
-        val (post, withdrawn, photoUrls) = query.readPost(UserId(userId), gatheringId, postId, clock.instant())
+        val (post, withdrawn, photoUrls, photoReferences) = query.readPost(UserId(userId), gatheringId, postId, clock.instant())
         return GatheringActivityPostDetailResponse(
             post.anchor.id, post.anchor.week.number, post.anchor.createdAt,
             post.authorId.value.takeUnless { withdrawn },
             if (withdrawn) "탈퇴 사용자" else requireNotNull(post.authorName),
-            null, post.body, photoUrls, post.likeCount, post.commentCount, post.likedByMe,
+            null, post.body, photoUrls, photoReferences, post.likeCount, post.commentCount, post.likedByMe,
         )
     }
 

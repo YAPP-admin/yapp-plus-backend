@@ -1686,9 +1686,11 @@ Staff 참석 응답 정정 감사 기록.
 
 | 테이블 | 필드와 제약 |
 | --- | --- |
-| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(smallint, 1–14), `body`(nullable varchar(500)), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(smallint, 1–14), `body`(nullable text, 도메인에서 확장 자소 클러스터 500자 검증), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
 | `gathering_activity_post_likes` | `post_id`·`user_id`(bigint FK), 두 필드의 복합 PK. |
 | `gathering_activity_post_comments` | `id`(bigint PK), `post_id`·`author_user_id`(bigint FK), `body`(비어 있지 않은 text), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+
+`gathering_post_photo_uploads`는 사진 객체 키 `reference`를 PK로 사용한다. `post_id`와 `uploader_user_id`는 글·업로더 FK다. `content_type`, `size_bytes`, `checksum_sha256`, `expires_at`은 예약 검증에 사용한다. `attached_at`은 글 반영 트랜잭션에서 최초 한 번 기록한다. 삭제된 글과 이미 사용한 예약으로는 신규 첨부할 수 없다.
 
 글과 댓글의 삭제 시각은 작성 시각과 같거나 늦어야 한다. 삭제되지 않은 글에 한해 소모임·인증 주차·작성 시각·ID에 페이지 조회용 부분 인덱스를 사용한다. 삭제되지 않은 댓글은 글 ID 부분 인덱스로 집계한다. 주차 완료 상태는 해당 주차의 조회 가능한 글 존재 여부에서 계산한다.
 

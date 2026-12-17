@@ -277,6 +277,10 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/activity` | 주차별 인증 현황과 인증 글 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/posts/{postId}` | 인증 글 상세 조회 |
+| `PUT` | `/api/gatherings/{gatheringId}/posts/{postId}` | 소모임 활동 인증 글 수정 |
+| `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/photo-uploads` | 인증 글 수정 사진 업로드 예약 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
@@ -1813,7 +1817,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 `GET /api/gatherings/{gatheringId}/posts/{postId}`는 활동 중이거나 종료된 모임의 인증 글 한 건을 반환한다. 앱 사용자 Bearer 인증이 필요하며 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. 두 경로 ID는 양의 정수다. 추가 요청 헤더, 쿼리, 본문 또는 쿠키와 추가 정상 응답 헤더 또는 쿠키는 없다. [YAP-199](https://linear.app/yappplus/issue/YAP-199) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4)
 
-`200` JSON 응답은 `id`, `week`(1~14), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
+`200` JSON 응답은 `id`, `week`(1~14), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. `photoReferences`는 같은 순서의 전체 사진 참조다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
 
 | 상태 | 오류 코드와 조건 |
 | --- | --- |
@@ -1822,6 +1826,52 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 앱 소모임 활동 인증 글 수정
+
+[YAP-204](https://linear.app/yappplus/issue/YAP-204) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-승인-회원-접근-범위)
+
+두 API 모두 앱 사용자 Bearer 인증, 양의 `int64` 경로 ID `gatheringId`와 `postId`, `Content-Type: application/json`을 요구한다. 쿼리와 쿠키는 사용하지 않는다. 승인·미탈퇴 상태이며 활동 중인 모임에 현재 참여하는 작성자만 요청할 수 있다.
+
+### 사진 업로드 예약
+
+`POST /api/gatherings/{gatheringId}/posts/{postId}/photo-uploads`는 요청당 사진 한 장을 예약한다.
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `contentType` | string | 예 | `image/jpeg` 또는 `image/png` |
+| `sizeBytes` | int64 | 예 | 1–10,485,760바이트 |
+| `checksumSha256` | string | 예 | 파일 SHA-256 다이제스트의 표준 Base64 인코딩 |
+
+`201` JSON 응답은 `reference`, `uploadUrl`, `uploadHeaders`(문자열 맵), `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 별도 정상 응답 헤더는 없다. 앱은 발급 후 5분 이내에 `uploadUrl`에 지정된 헤더와 원본 파일을 `PUT`한다. 예약은 생성 후 1시간 유효하다. 성공한 파일 PUT의 `reference`를 아래 글 수정 요청에 포함하면 서버가 파일 형식·크기·체크섬·파일 서명과 예약 대상을 확인한다.
+
+### 글 수정
+
+`PUT /api/gatherings/{gatheringId}/posts/{postId}`는 주차와 본문, 최종 사진 목록을 한 번에 반영한다.
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `weekNumber` | int32 | 예 | 1–14. 수정 시점 기준 현재 또는 지난 활동 주차 |
+| `body` | string | 아니요 | 확장 자소 클러스터 기준 최대 500자. 생략하거나 null이면 본문을 지운다. |
+| `photoReferences` | string[] | 예 | 1–10개. 이 글의 기존 참조와 이 글에 예약한 본인 소유의 완료된 신규 업로드를 최종 순서로 보낸다. 첫 사진을 대표로 사용한다. |
+
+성공 응답은 `204`이며 본문과 별도 헤더는 없다. 글 ID·작성자·최초 작성 시각·댓글·좋아요는 유지된다. 이전 주차에 유효한 글이 남지 않으면 미인증으로 표시된다. 실패하면 이전 글을 보존한다.
+
+| 상태 | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON 또는 입력값 |
+| 400 | `INVALID_GATHERING_PHOTO_UPLOAD` | 현재 글에서 사용할 수 없는 사진 참조, 만료된 예약, 파일 미업로드 또는 파일 검증 실패. 수정 요청에 해당한다. |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 누락 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 회원이 아님 |
+| 403 | `GATHERING_POST_EDIT_FORBIDDEN` | 작성자가 아니거나 현재 모임에 참여하고 있지 않음 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 글 또는 모임이 없거나 삭제됨. 글이 다른 모임에 속한 경우 포함. |
+| 409 | `GATHERING_POST_EDIT_CLOSED` | 활동 시작 전, 반려 또는 종료 |
+| 409 | `GATHERING_POST_FUTURE_WEEK` | 미래 주차. 수정 요청에 해당한다. |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 조회 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 저장소 장애 |
+
+오류 응답은 공통 `ErrorResponse` 형식을 사용한다. 허용 교차 출처 요청에는 공통 CORS 응답 헤더를 적용한다.
 
 ## 앱 소모임 참여자 조회
 
