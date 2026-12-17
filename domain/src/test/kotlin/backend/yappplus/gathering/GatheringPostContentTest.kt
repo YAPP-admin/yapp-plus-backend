@@ -31,6 +31,18 @@ class GatheringPostContentTest : FunSpec({
         shouldThrow<IllegalArgumentException> { GatheringPostContent("글".repeat(501), listOf("photo-1")) }
     }
 
+    test("COM-03 인증 본문에서 이모지와 결합 문자를 각각 한 글자로 세어 500자까지만 허용한다") {
+        val body = "👩‍💻e\u0301".repeat(250)
+
+        GatheringPostContent(body, listOf("photo-1")).body shouldBe body
+        shouldThrow<IllegalArgumentException> { GatheringPostContent(body + "글", listOf("photo-1")) }
+    }
+
+    test("사진 순서를 바꾸면 첫 번째 사진이 대표 사진이 된다") {
+        GatheringPostContent(null, listOf("photo-1", "photo-2")).representativePhotoReference shouldBe "photo-1"
+        GatheringPostContent(null, listOf("photo-2", "photo-1")).representativePhotoReference shouldBe "photo-2"
+    }
+
     test("호출자가 전달하거나 조회한 목록을 바꿔도 검증된 사진 목록을 유지한다") {
         val photos = mutableListOf("photo-1", "photo-2")
         val content = GatheringPostContent(null, photos)
