@@ -24,8 +24,8 @@ import java.time.Duration
 
 @Component
 internal class S3GatheringPhotoAdapter(
-    @Value("\${GATHERING_PHOTO_BUCKET:}") private val bucket: String,
-    @Value("\${GATHERING_PHOTO_REGION:ap-northeast-2}") region: String,
+    @Value("\${GATHERING_PHOTO_BUCKET:\${POST_IMAGE_BUCKET:}}") private val bucket: String,
+    @Value("\${GATHERING_PHOTO_REGION:\${AWS_REGION:ap-northeast-2}}") region: String,
 ) : GatheringPhotoReadPort, GatheringPhotoUploadPort {
     private val presigner = S3Presigner.builder().region(Region.of(region)).build()
     private val s3 = S3Client.builder().region(Region.of(region)).build()
@@ -57,9 +57,15 @@ internal class S3GatheringPhotoAdapter(
         storageCall {
             val reference = reservation.reference
             val spec = reservation.spec
-            val head = s3.headObject(
-                HeadObjectRequest.builder().bucket(bucket).key(reference).checksumMode(ChecksumMode.ENABLED).build(),
-            )
+            val head = try {
+                s3.headObject(
+                    HeadObjectRequest.builder().bucket(bucket).key(reference).checksumMode(ChecksumMode.ENABLED).build(),
+                )
+            } catch (failure: S3Exception) {
+                // S3 returns 403 for a missing object when the role has no bucket-list permission.
+                if (failure.statusCode() == 403 || failure.statusCode() == 404) throw InvalidGatheringPhotoUploadException()
+                throw failure
+            }
             if (head.contentType() != spec.contentType || head.contentLength() != spec.sizeBytes ||
                 head.checksumSHA256() != spec.checksumSha256
             ) {
@@ -79,9 +85,6 @@ internal class S3GatheringPhotoAdapter(
         if (bucket.isBlank()) throw GatheringPhotoUnavailableException()
         return try {
             block()
-        } catch (failure: S3Exception) {
-            if (failure.statusCode() == 404) throw InvalidGatheringPhotoUploadException()
-            throw GatheringPhotoUnavailableException(failure)
         } catch (failure: SdkException) {
             throw GatheringPhotoUnavailableException(failure)
         }
