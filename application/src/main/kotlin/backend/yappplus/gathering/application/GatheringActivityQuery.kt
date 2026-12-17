@@ -27,7 +27,19 @@ data class GatheringActivitySnapshot(
     val posts: List<GatheringActivityPost>,
 )
 
+data class GatheringActivityPostDetail(
+    val post: GatheringActivityPost,
+    val authorWithdrawn: Boolean,
+    val photoReferences: List<String>,
+)
+
+fun interface GatheringPhotoReadPort {
+    fun issueReadUrl(reference: String): String
+}
+
 interface GatheringActivityQueryPort {
+    fun readPost(gatheringId: Long, postId: Long, requester: UserId, now: Instant): GatheringActivityPostDetail?
+
     /** Visibility, completion and the page rows come from the same storage snapshot. */
     fun readActivity(
         gatheringId: Long,
@@ -50,7 +62,15 @@ data class GatheringActivityPage(
 class GatheringActivityQuery(
     private val activities: GatheringActivityQueryPort,
     private val approval: MemberApprovalAccessService,
+    private val photos: GatheringPhotoReadPort,
 ) {
+    fun readPost(requester: UserId, gatheringId: Long, postId: Long, now: Instant): GatheringActivityPostView {
+        approval.requireApproved(requester)
+        val detail = activities.readPost(gatheringId, postId, requester, now)
+            ?: throw GatheringActivityPostNotFoundException()
+        return GatheringActivityPostView(detail.post, detail.authorWithdrawn, detail.photoReferences.map(photos::issueReadUrl))
+    }
+
     fun read(requester: UserId, gatheringId: Long, now: Instant, after: GatheringPostAnchor?): GatheringActivityPage {
         approval.requireApproved(requester)
         val activity = activities.readActivity(gatheringId, requester, now, after, PAGE_SIZE + 1)
@@ -75,5 +95,14 @@ class GatheringActivityQuery(
         const val PAGE_SIZE = 20
     }
 }
+
+data class GatheringActivityPostView(
+    val post: GatheringActivityPost,
+    val authorWithdrawn: Boolean,
+    val photoUrls: List<String>,
+)
+
+class GatheringActivityPostNotFoundException : RuntimeException("Gathering activity post not found.")
+class GatheringPhotoUnavailableException(cause: Throwable? = null) : RuntimeException("Gathering photo storage is unavailable.", cause)
 
 class GatheringActivityNotStartedException : RuntimeException("Gathering activity has not started.")

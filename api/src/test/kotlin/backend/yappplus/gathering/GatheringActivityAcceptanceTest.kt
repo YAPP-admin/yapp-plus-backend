@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.user.OidcProvider
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
@@ -36,8 +37,9 @@ import java.util.concurrent.TimeUnit
 
 private val ACTIVITY_NOW = Instant.parse("2026-12-23T03:00:00Z")
 private val ACTIVITY_CLOSE = OffsetDateTime.parse("2026-12-19T06:00:00Z")
-private const val ACTIVITY_PATH = "/api/gatherings/{gatheringId}/activity"
+private const val DETAIL_PATH = "/api/gatherings/{gatheringId}/posts/{postId}"
 private const val LIKE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/likes/me"
+private const val ACTIVITY_PATH = "/api/gatherings/{gatheringId}/activity"
 
 @SpringBootTest(classes = [YappplusApplication::class])
 @AutoConfigureMockMvc
@@ -49,6 +51,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
     jdbc: JdbcTemplate,
     users: UserPort,
     sessions: SessionPort,
+    photos: RecordingGatheringPhotos,
 ) : BehaviorSpec({
     val fixture = ActivityFixture(jdbc, users, sessions)
     val mapper = JsonMapper.builder().build()
@@ -154,11 +157,90 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
         }
     }
 
-    given("COM-03·MEM-05 활동 중인 인증 글에 승인된 비멤버가 반응할 때") {
-        then("동시 추가와 취소 재시도는 본인 좋아요 한 건만 변경하고 목록 집계에도 반영한다") {
+    given("COM-03·MEM-04·MEM-05 종료된 모임의 탈퇴 작성자가 남긴 인증 글이 있을 때") {
+        then("승인된 비멤버가 순서대로 모든 사진과 목록과 동일한 집계를 받는다") {
             val leader = fixture.user(10)
             val member = fixture.user(11)
             val viewer = fixture.user(12)
+            val ended = ACTIVITY_NOW.atOffset(ZoneOffset.UTC).minusMinutes(15)
+            val gathering = fixture.gathering(leader, member, endedAt = ended)
+            val post = fixture.post(gathering, leader, week = 2)
+            jdbc.update("INSERT INTO gathering_activity_post_likes (post_id, user_id) VALUES (?, ?)", post, viewer)
+            jdbc.update(
+                """
+                INSERT INTO gathering_activity_post_comments (post_id, author_user_id, body, created_at, deleted_at)
+                VALUES (?, ?, '보존 댓글', ?, NULL), (?, ?, '삭제 댓글', ?, ?)
+                """.trimIndent(), post, leader, ended, post, member, ended, ended,
+            )
+            jdbc.update(
+                "UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=? WHERE id=?",
+                ended, leader,
+            )
+            val listing = mvc.perform(fixture.request(gathering, viewer)).andExpect(status().isOk).andReturn().response
+            val detail = mvc.perform(fixture.detail(gathering, post, viewer)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.authorName").value("탈퇴 사용자"))
+                .andExpect(jsonPath("$.id").value(post))
+                .andExpect(jsonPath("$.photoUrls[0]").value("https://photos.test/photo/1"))
+                .andExpect(jsonPath("$.photoUrls[3]").value("https://photos.test/photo/4"))
+                .andExpect(jsonPath("$.photoUrls.length()").value(4))
+                .andExpect(jsonPath("$.commentCount").value(1))
+                .andReturn().response
+            val listedPost = mapper.readTree(listing.contentAsString).path("items").first()
+            val detailedPost = mapper.readTree(detail.contentAsString)
+            listOf("likeCount", "likedByMe", "commentCount").forEach { field ->
+                detailedPost.path(field) shouldBe listedPost.path(field)
+            }
+            detailedPost.path("authorId").isNull shouldBe true
+            detailedPost.path("authorProfileImageUrl").isNull shouldBe true
+            detailedPost.has("comments") shouldBe false
+        }
+    }
+
+    given("인증 글이 없거나 다른 모임 소속이거나 열람 권한이 없을 때") {
+        then("오류 응답을 반환하고 사진 읽기 URL을 발급하지 않는다") {
+            val leader = fixture.user(13)
+            val member = fixture.user(14)
+            val viewer = fixture.user(15)
+            val pending = fixture.user(16, approved = false)
+            val withdrawn = fixture.user(17)
+            val gathering = fixture.gathering(leader, member)
+            val other = fixture.gathering(leader, member)
+            val post = fixture.post(gathering, leader, week = 1)
+            mvc.perform(fixture.detail(gathering, post, viewer)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.authorId").value(leader))
+                .andExpect(jsonPath("$.authorName").value("인증 사용자 13"))
+                .andExpect(jsonPath("$.likedByMe").value(false))
+            val withdrawnRequest = fixture.detail(gathering, post, withdrawn)
+            jdbc.update(
+                "UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=? WHERE id=?",
+                ACTIVITY_NOW.atOffset(ZoneOffset.UTC), withdrawn,
+            )
+            val before = photos.issued.get()
+            mvc.perform(withdrawnRequest).andExpect(status().isUnauthorized)
+
+            mvc.perform(get(DETAIL_PATH, gathering, post)).andExpect(status().isUnauthorized)
+            mvc.perform(fixture.detail(gathering, post, pending)).andExpect(status().isForbidden)
+            mvc.perform(fixture.detail(gathering, 0, viewer)).andExpect(status().isBadRequest)
+            mvc.perform(fixture.detail(other, post, viewer)).andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_NOT_FOUND"))
+            mvc.perform(fixture.detail(gathering, Long.MAX_VALUE, viewer)).andExpect(status().isNotFound)
+            jdbc.update(
+                "UPDATE gathering_activity_posts SET deleted_at=? WHERE id=?",
+                ACTIVITY_NOW.atOffset(ZoneOffset.UTC), post,
+            )
+            mvc.perform(fixture.detail(gathering, post, viewer)).andExpect(status().isNotFound)
+            val remaining = fixture.post(gathering, leader, week = 1)
+            jdbc.update("UPDATE gatherings SET deleted_at=? WHERE id=?", ACTIVITY_NOW.atOffset(ZoneOffset.UTC), gathering)
+            mvc.perform(fixture.detail(gathering, remaining, viewer)).andExpect(status().isNotFound)
+            photos.issued.get() shouldBe before
+        }
+    }
+
+    given("COM-03·MEM-05 활동 중인 인증 글에 승인된 비멤버가 반응할 때") {
+        then("동시 추가와 취소 재시도는 본인 좋아요 한 건만 변경하고 목록 집계에도 반영한다") {
+            val leader = fixture.user(30)
+            val member = fixture.user(31)
+            val viewer = fixture.user(32)
             val gathering = fixture.gathering(leader, member)
             val post = fixture.post(gathering, leader, week = 1)
             jdbc.update("INSERT INTO gathering_activity_post_likes (post_id, user_id) VALUES (?, ?)", post, leader)
@@ -181,6 +263,10 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.items[0].likedByMe").value(true))
                 .andExpect(jsonPath("$.items[0].likeCount").value(2))
 
+            mvc.perform(fixture.detail(gathering, post, viewer)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.likedByMe").value(true))
+                .andExpect(jsonPath("$.likeCount").value(2))
+
             repeat(2) {
                 mvc.perform(delete(LIKE_PATH, gathering, post).header(HttpHeaders.AUTHORIZATION, fixture.bearer(viewer)))
                     .andExpect(status().isOk)
@@ -190,15 +276,18 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             mvc.perform(fixture.request(gathering, viewer)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.items[0].likedByMe").value(false))
                 .andExpect(jsonPath("$.items[0].likeCount").value(1))
+            mvc.perform(fixture.detail(gathering, post, viewer)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.likedByMe").value(false))
+                .andExpect(jsonPath("$.likeCount").value(1))
         }
     }
 
     given("좋아요 요청이 읽기 전용 모임이나 열람할 수 없는 글에 도착할 때") {
         then("글의 소속과 상태를 검증하고 미승인·탈퇴 계정의 요청을 거절한다") {
-            val leader = fixture.user(13)
-            val member = fixture.user(14)
-            val viewer = fixture.user(15)
-            val pending = fixture.user(16, approved = false)
+            val leader = fixture.user(33)
+            val member = fixture.user(34)
+            val viewer = fixture.user(35)
+            val pending = fixture.user(36, approved = false)
             val gathering = fixture.gathering(leader, member)
             val post = fixture.post(gathering, leader, week = 1)
             val otherGathering = fixture.gathering(member, leader)
@@ -251,6 +340,10 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             }
             doc.at("/components/schemas/GatheringPostLikeResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("likedByMe", "likeCount")
+            val detail = doc.path("paths").path(DETAIL_PATH).path("get")
+            detail.path("security").any { it.has("userBearerAuth") } shouldBe true
+            detail.path("parameters").map { it.path("name").asText() }.toSet() shouldBe setOf("gatheringId", "postId")
+            detail.path("responses").fieldNames().asSequence().toSet() shouldBe setOf("200", "400", "401", "403", "404", "503")
             val operation = doc.path("paths").path(ACTIVITY_PATH).path("get")
             operation.path("security").any { it.has("userBearerAuth") } shouldBe true
             operation.path("parameters").map { it.path("name").asText() }.toSet() shouldBe setOf("gatheringId", "cursor")
@@ -304,10 +397,13 @@ private class ActivityFixture(private val jdbc: JdbcTemplate, private val users:
             """.trimIndent(), Long::class.java, gathering, author, week, createdAt,
         ))
 
-    fun request(gathering: Long, user: Long) = get(ACTIVITY_PATH, gathering)
-        .header(HttpHeaders.AUTHORIZATION, bearer(user))
-
     fun bearer(user: Long): String = "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}"
+
+    fun detail(gathering: Long, post: Long, user: Long) = get(DETAIL_PATH, gathering, post)
+        .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
+
+    fun request(gathering: Long, user: Long) = get(ACTIVITY_PATH, gathering)
+        .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
 }
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -315,4 +411,17 @@ internal class GatheringActivityClockConfiguration {
     @Bean
     @Primary
     fun gatheringActivityClock(): Clock = Clock.fixed(ACTIVITY_NOW, ZoneOffset.UTC)
+
+    @Bean
+    @Primary
+    fun recordingGatheringPhotos() = RecordingGatheringPhotos()
+}
+
+internal class RecordingGatheringPhotos : GatheringPhotoReadPort {
+    val issued = java.util.concurrent.atomic.AtomicInteger()
+
+    override fun issueReadUrl(reference: String): String {
+        issued.incrementAndGet()
+        return "https://photos.test/$reference"
+    }
 }

@@ -5,6 +5,7 @@ import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.gathering.GatheringWeek
 import backend.yappplus.gathering.application.GatheringActivityPost
+import backend.yappplus.gathering.application.GatheringActivityPostDetail
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringActivitySnapshot
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
@@ -97,6 +98,39 @@ class PostgresGatheringAdapter(
         }
     }
 
+    override fun readPost(
+        gatheringId: Long,
+        postId: Long,
+        requester: UserId,
+        now: Instant,
+    ): GatheringActivityPostDetail? = persistence {
+        activityReads.execute {
+            val summary = findAt(gatheringId, now) ?: return@execute null
+            if (summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
+                return@execute null
+            }
+            jdbc.query(
+                """
+                SELECT $ACTIVITY_POST_COLUMNS,
+                       p.photo_references AS full_photos,
+                       (author.deleted_at IS NOT NULL OR (
+                           EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = author.id)
+                           AND NOT EXISTS (
+                               SELECT 1 FROM memberships m WHERE m.user_id = author.id AND m.status <> 'WITHDRAWN'
+                           )
+                       )) AS author_withdrawn
+                FROM gathering_activity_posts p
+                $ACTIVITY_POST_JOINS
+                WHERE p.gathering_id = ? AND p.id = ? AND p.activity_week <= ? AND p.deleted_at IS NULL
+                """.trimIndent(),
+                { rs, _ ->
+                    GatheringActivityPostDetail(rs.activityPost(), rs.getBoolean("author_withdrawn"), rs.references("full_photos"))
+                },
+                requester.value, gatheringId, postId, summary.gathering.lastActivityWeekAt(now).number,
+            ).singleOrNull()
+        }
+    }
+
     private fun activityPosts(
         gatheringId: Long,
         requester: UserId,
@@ -126,19 +160,9 @@ class PostgresGatheringAdapter(
                 ORDER BY p.activity_week DESC, p.created_at DESC, p.id DESC
                 LIMIT ?
             )
-            SELECT p.id, p.activity_week, p.created_at, p.author_user_id, author.name, p.body,
-                   p.photo_references[1:3] AS preview_photos,
-                   cardinality(p.photo_references) AS photo_count,
-                   likes.total AS like_count, likes.mine AS liked_by_me,
-                   (SELECT count(*) FROM gathering_activity_post_comments c
-                    WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count
+            SELECT $ACTIVITY_POST_COLUMNS
             FROM page p
-            JOIN users author ON author.id = p.author_user_id
-            CROSS JOIN LATERAL (
-                SELECT count(*) AS total, coalesce(bool_or(l.user_id = ?), false) AS mine
-                FROM gathering_activity_post_likes l
-                WHERE l.post_id = p.id
-            ) likes
+            $ACTIVITY_POST_JOINS
             ORDER BY p.activity_week DESC, p.created_at DESC, p.id DESC
             """.trimIndent(),
             { rs, _ -> rs.activityPost() },
@@ -146,14 +170,17 @@ class PostgresGatheringAdapter(
         )
     }
 
-    private fun ResultSet.activityPost(): GatheringActivityPost {
-        val photos = getArray("preview_photos")
-        val references = try {
+    private fun ResultSet.references(column: String): List<String> {
+        val photos = getArray(column)
+        return try {
             (photos.array as Array<*>).map { it as String }
         } finally {
             photos.free()
         }
-        return GatheringActivityPost(
+    }
+
+    private fun ResultSet.activityPost(): GatheringActivityPost =
+        GatheringActivityPost(
             anchor = GatheringPostAnchor(
                 GatheringWeek(getInt("activity_week")),
                 getObject("created_at", OffsetDateTime::class.java).toInstant(),
@@ -162,13 +189,12 @@ class PostgresGatheringAdapter(
             authorId = UserId(getLong("author_user_id")),
             authorName = getString("name"),
             body = getString("body"),
-            photoPreviewReferences = references,
+            photoPreviewReferences = references("preview_photos"),
             photoCount = getInt("photo_count"),
             likeCount = getLong("like_count"),
             commentCount = getLong("comment_count"),
             likedByMe = getBoolean("liked_by_me"),
         )
-    }
 
     override fun findParticipants(id: Long): GatheringParticipants? = persistence {
         jdbc.query(PARTICIPANTS_SQL, ResultSetExtractor { rows ->
@@ -315,6 +341,24 @@ class PostgresGatheringAdapter(
     }
 
     private companion object {
+        val ACTIVITY_POST_COLUMNS = """
+            p.id, p.activity_week, p.created_at, p.author_user_id, author.name, p.body,
+            p.photo_references[1:3] AS preview_photos,
+            cardinality(p.photo_references) AS photo_count,
+            likes.total AS like_count, likes.mine AS liked_by_me,
+            (SELECT count(*) FROM gathering_activity_post_comments c
+             WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count
+        """.trimIndent()
+
+        val ACTIVITY_POST_JOINS = """
+            JOIN users author ON author.id = p.author_user_id
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS total, coalesce(bool_or(l.user_id = ?), false) AS mine
+                FROM gathering_activity_post_likes l
+                WHERE l.post_id = p.id
+            ) likes
+        """.trimIndent()
+
         val PARTICIPANTS_SQL = """
             SELECT g.title, g.subtitle, g.thumbnail_reference, g.capacity,
                    participant.name, participant.is_leader, representative.generation_number, representative.position

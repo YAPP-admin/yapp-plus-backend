@@ -25,6 +25,8 @@
 
 근거는 [Gradle 설정](settings.gradle.kts), [API 빌드](api/build.gradle.kts), [Spring 설정](api/src/main/resources/application.yaml)이다.
 
+소모임 인증 글 상세는 승인과 글 열람 범위를 확인한 뒤 저장된 사진 객체 키로 5분 유효 S3 읽기 URL을 서명한다. 인증 사진 전용 버킷은 `GATHERING_PHOTO_BUCKET`, 리전은 `GATHERING_PHOTO_REGION`(기본값 `ap-northeast-2`)으로 설정한다. 서명 자격 증명에는 해당 버킷의 사진 객체 읽기 권한이 필요하다.
+
 소모임의 도메인 경계와 미정인 제품 결정은 [소모임 도메인 설계](docs/domain/gathering.md)에 기록한다.
 
 앱의 활동 기록 조회는 `GatheringActivityQuery`에서 가입 승인을 확인하고 PostgreSQL 어댑터의 읽기 전용 반복 읽기 트랜잭션으로 상태·주차 완료·인증 글 페이지를 조회한다.
