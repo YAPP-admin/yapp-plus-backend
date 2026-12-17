@@ -4,7 +4,7 @@ import backend.yappplus.gathering.GatheringWeek
 import backend.yappplus.gathering.application.AdminGatheringCertificationComment
 import backend.yappplus.gathering.application.AdminGatheringCertificationDetailPort
 import backend.yappplus.gathering.application.AdminGatheringCertificationPost
-import backend.yappplus.gathering.application.AdminGatheringCertificationSnapshot
+import backend.yappplus.gathering.application.AdminGatheringCertificationDetailSnapshot
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
@@ -27,11 +27,11 @@ class PostgresAdminGatheringCertificationDetailAdapter(
         isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
     }
 
-    override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationSnapshot? = try {
+    override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetailSnapshot? = try {
         reads.execute {
             val summary = gatherings.findAt(gatheringId, now) ?: return@execute null
             val post = representativePost(gatheringId, week)
-            AdminGatheringCertificationSnapshot(summary, post?.copy(comments = comments(post.id)))
+            AdminGatheringCertificationDetailSnapshot(summary, post?.copy(comments = comments(post.id)))
         }
     } catch (failure: DataAccessException) {
         throw GatheringPersistenceException(failure)

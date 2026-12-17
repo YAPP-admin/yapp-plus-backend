@@ -25,7 +25,7 @@
 
 근거는 [Gradle 설정](settings.gradle.kts), [API 빌드](api/build.gradle.kts), [Spring 설정](api/src/main/resources/application.yaml)이다.
 
-소모임 인증 글 상세는 승인과 글 열람 범위를 확인한 뒤 저장된 사진 객체 키로 5분 유효 S3 읽기 URL을 서명한다. 인증 사진 전용 버킷은 `GATHERING_PHOTO_BUCKET`, 리전은 `GATHERING_PHOTO_REGION`(기본값 `ap-northeast-2`)으로 설정한다. 서명 자격 증명에는 해당 버킷의 사진 객체 읽기 권한이 필요하다.
+소모임 인증 글 상세는 승인과 글 열람 범위를 확인한 뒤 저장된 사진 객체 키로 5분 유효 S3 읽기 URL을 서명한다. `GATHERING_PHOTO_BUCKET`이 지정되면 해당 버킷을 사용하고, 기본 연결은 배포 환경의 공용 비공개 이미지 버킷 `POST_IMAGE_BUCKET`이다. 리전은 `GATHERING_PHOTO_REGION`, `AWS_REGION`, `ap-northeast-2` 순서로 적용한다. 소모임 인증 글 수정 사진도 같은 버킷을 사용한다. 서버는 `gathering-post-uploads/` 하위에 5분 유효 쓰기 URL을 서명하며 앱은 응답의 서명된 헤더를 보낸다. 쓰기 URL의 `If-None-Match: *`는 같은 키에 대한 재업로드를 방지한다. 실행 역할은 사진 객체 읽기와 쓰기 권한을 사용한다. 전용 버킷을 지정해도 같은 객체 권한이 필요하다. 업로드의 S3 메타데이터 조회가 403 또는 404이면 요청에서 사용할 수 없는 사진으로 처리한다. 사진에 대해서는 저장 형식·크기·체크섬·파일 시그니처를 확인하고 글과 예약 상태를 한 DB 트랜잭션에서 반영한다. 미사용 업로드의 자동 정리는 별도 작업이다.
 
 소모임의 도메인 경계와 미정인 제품 결정은 [소모임 도메인 설계](docs/domain/gathering.md)에 기록한다.
 

@@ -22,9 +22,9 @@ internal class AdminGatheringCertificationDetailQueryTest : BehaviorSpec({
         1L, "작성자", closesAt, null, listOf("first", "second"), 1, 0, emptyList(),
     )
     val details = object : AdminGatheringCertificationDetailPort {
-        override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationSnapshot? {
+        override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetailSnapshot? {
             if (gatheringId != gathering.id) return null
-            return AdminGatheringCertificationSnapshot(
+            return AdminGatheringCertificationDetailSnapshot(
                 GatheringSummary(gathering, 2, gathering.stateAt(now, hasMemberAtClose = true)),
                 if (week.number == 1) representative else null,
             )

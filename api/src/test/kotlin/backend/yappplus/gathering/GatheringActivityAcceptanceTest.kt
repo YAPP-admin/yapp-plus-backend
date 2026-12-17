@@ -6,6 +6,10 @@ import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
+import backend.yappplus.gathering.application.GatheringPhotoReservation
+import backend.yappplus.gathering.application.GatheringPhotoUpload
+import backend.yappplus.gathering.application.GatheringPhotoUploadPort
+import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadException
 import backend.yappplus.user.OidcProvider
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
@@ -27,10 +31,12 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -40,6 +46,7 @@ import java.util.concurrent.TimeUnit
 private val ACTIVITY_NOW = Instant.parse("2026-12-23T03:00:00Z")
 private val ACTIVITY_CLOSE = OffsetDateTime.parse("2026-12-19T06:00:00Z")
 private const val DETAIL_PATH = "/api/gatherings/{gatheringId}/posts/{postId}"
+private const val RESERVATION_PATH = "$DETAIL_PATH/photo-uploads"
 private const val LIKE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/likes/me"
 private const val COMMENT_DELETE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}"
 private const val ACTIVITY_PATH = "/api/gatherings/{gatheringId}/activity"
@@ -238,6 +245,107 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             jdbc.update("UPDATE gatherings SET deleted_at=? WHERE id=?", ACTIVITY_NOW.atOffset(ZoneOffset.UTC), gathering)
             mvc.perform(fixture.detail(gathering, remaining, viewer)).andExpect(status().isNotFound)
             photos.issued.get() shouldBe before
+        }
+    }
+
+    given("COM-03·MEM-05 현재 참여 중인 작성자가 첫 주의 마지막 인증 글을 수정할 때") {
+        then("새 사진과 재정렬한 기존 사진을 반영하고 댓글과 좋아요를 보존한다") {
+            val leader = fixture.user(60)
+            val member = fixture.user(61)
+            val gathering = fixture.gathering(leader, member)
+            val post = fixture.post(gathering, member, week = 1)
+            val createdAt = ACTIVITY_NOW.atOffset(ZoneOffset.UTC).minusHours(1)
+            jdbc.update("INSERT INTO gathering_activity_post_likes (post_id, user_id) VALUES (?, ?)", post, leader)
+            jdbc.update(
+                "INSERT INTO gathering_activity_post_comments (post_id, author_user_id, body, created_at) VALUES (?, ?, ?, ?)",
+                post, leader, "보존 댓글", createdAt,
+            )
+
+            val upload = mvc.perform(fixture.reserve(gathering, post, member)).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.uploadHeaders['If-None-Match']").value("*"))
+                .andReturn().response
+            val reference = mapper.readTree(upload.contentAsString).path("reference").asText()
+            val body = "👩‍💻".repeat(500)
+            val finalReferences = listOf("photo/4", reference, "photo/1")
+            val update = mapper.writeValueAsString(mapOf("weekNumber" to 2, "body" to body, "photoReferences" to finalReferences))
+            mvc.perform(fixture.edit(gathering, post, member, update)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+            mvc.perform(fixture.detail(gathering, post, member)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.week").value(1))
+                .andExpect(jsonPath("$.photoReferences[0]").value("photo/1"))
+                .andExpect(jsonPath("$.body").isEmpty)
+
+            photos.completedUploads.add(reference)
+            repeat(2) {
+                mvc.perform(fixture.edit(gathering, post, member, update)).andExpect(status().isNoContent)
+            }
+            val edited = mvc.perform(fixture.detail(gathering, post, member)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.id").value(post))
+                .andExpect(jsonPath("$.week").value(2))
+                .andExpect(jsonPath("$.authorId").value(member))
+                .andExpect(jsonPath("$.createdAt").value(createdAt.toInstant().toString()))
+                .andExpect(jsonPath("$.body").value(body))
+                .andExpect(jsonPath("$.likeCount").value(1))
+                .andExpect(jsonPath("$.commentCount").value(1))
+                .andReturn().response
+            mapper.readTree(edited.contentAsString).path("photoReferences").map { it.asText() } shouldBe finalReferences
+            mvc.perform(fixture.request(gathering, member)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks[0].completed").value(false))
+                .andExpect(jsonPath("$.weeks[1].completed").value(true))
+                .andExpect(jsonPath("$.items[0].photoPreviewReferences[0]").value("photo/4"))
+
+            val pastWeek = """{"weekNumber":1,"photoReferences":["photo/1"]}"""
+            mvc.perform(fixture.edit(gathering, post, member, pastWeek)).andExpect(status().isNoContent)
+            mvc.perform(fixture.detail(gathering, post, member)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.week").value(1))
+                .andExpect(jsonPath("$.body").isEmpty)
+            mvc.perform(fixture.edit(gathering, post, member, update)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+        }
+    }
+
+    given("인증 글 수정 요청의 작성자·참여 상태·주차·사진이 유효하지 않을 때") {
+        then("요청을 거절하고 대상 글의 본문과 사진을 보존한다") {
+            val leader = fixture.user(62)
+            val member = fixture.user(63)
+            val pending = fixture.user(64, approved = false)
+            val gathering = fixture.gathering(leader, member)
+            val post = fixture.post(gathering, member, week = 1)
+            val anotherPost = fixture.post(gathering, member, week = 2)
+            val valid = """{"weekNumber":1,"body":"수정","photoReferences":["photo/1"]}"""
+
+            mvc.perform(put(DETAIL_PATH, gathering, post).contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isUnauthorized)
+            mvc.perform(fixture.edit(gathering, post, leader, valid)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_EDIT_FORBIDDEN"))
+            mvc.perform(fixture.edit(gathering, post, pending, valid)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(fixture.edit(gathering, post, member, """{"weekNumber":1,"photoReferences":[]}"""))
+                .andExpect(status().isBadRequest)
+            mvc.perform(fixture.edit(gathering, post, member, valid.replace("\"weekNumber\":1", "\"weekNumber\":3")))
+                .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("GATHERING_POST_FUTURE_WEEK"))
+
+            mvc.perform(fixture.reserve(gathering, anotherPost, member, size = 10_485_761L)).andExpect(status().isBadRequest)
+            mvc.perform(fixture.reserve(gathering, anotherPost, member, contentType = "image/gif")).andExpect(status().isBadRequest)
+            val otherUpload = mvc.perform(fixture.reserve(gathering, anotherPost, member)).andExpect(status().isCreated)
+                .andReturn().response
+            val otherRef = mapper.readTree(otherUpload.contentAsString).path("reference").asText()
+            photos.completedUploads.add(otherRef)
+            mvc.perform(fixture.edit(gathering, anotherPost, member, valid.replace("photo/1", otherRef)))
+                .andExpect(status().isNoContent)
+            mvc.perform(fixture.edit(gathering, post, member, valid.replace("photo/1", otherRef)))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+
+            val ended = ACTIVITY_NOW.atOffset(ZoneOffset.UTC).minusMinutes(1)
+            jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", ended, gathering)
+            mvc.perform(fixture.edit(gathering, post, member, valid)).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_EDIT_CLOSED"))
+            jdbc.update("UPDATE gatherings SET activity_ended_at=NULL WHERE id=?", gathering)
+            jdbc.update("DELETE FROM gathering_members WHERE gathering_id=? AND user_id=?", gathering, member)
+            mvc.perform(fixture.edit(gathering, post, member, valid)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_EDIT_FORBIDDEN"))
+            jdbc.queryForObject("SELECT body FROM gathering_activity_posts WHERE id=?", String::class.java, post) shouldBe null
+            jdbc.queryForObject("SELECT photo_references[1] FROM gathering_activity_posts WHERE id=?", String::class.java, post) shouldBe "photo/1"
         }
     }
 
@@ -548,6 +656,17 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             doc.at("/components/schemas/GatheringPostLikeResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("likedByMe", "likeCount")
             val detail = doc.path("paths").path(DETAIL_PATH).path("get")
+            val writeOperations = mapOf(DETAIL_PATH to ("put" to "204"), RESERVATION_PATH to ("post" to "201"))
+            writeOperations.forEach { (path, methodAndStatus) ->
+                val (method, successStatus) = methodAndStatus
+                val operation = doc.path("paths").path(path).path(method)
+                operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+                operation.path("responses").fieldNames().asSequence().toSet() shouldBe
+                    setOf(successStatus, "400", "401", "403", "404", "409", "415", "503")
+                operation.path("requestBody").path("required").asBoolean() shouldBe true
+            }
+            doc.at("/components/schemas/GatheringPostEditRequest/properties/photoReferences/minItems").asInt() shouldBe 1
+            doc.at("/components/schemas/GatheringPostEditRequest/properties/photoReferences/maxItems").asInt() shouldBe 10
             detail.path("security").any { it.has("userBearerAuth") } shouldBe true
             detail.path("parameters").map { it.path("name").asText() }.toSet() shouldBe setOf("gatheringId", "postId")
             detail.path("responses").fieldNames().asSequence().toSet() shouldBe setOf("200", "400", "401", "403", "404", "503")
@@ -619,6 +738,16 @@ private class ActivityFixture(private val jdbc: JdbcTemplate, private val users:
             """.trimIndent(), Long::class.java, gathering, author, week, createdAt,
         ))
 
+    fun edit(gathering: Long, post: Long, user: Long, body: String) = put(DETAIL_PATH, gathering, post)
+        .contentType(MediaType.APPLICATION_JSON).content(body)
+        .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
+
+    fun reserve(gathering: Long, postId: Long, user: Long, size: Long = 10L, contentType: String = "image/png") =
+        post(RESERVATION_PATH, gathering, postId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""{"contentType":"$contentType","sizeBytes":$size,"checksumSha256":"${"A".repeat(43)}="}""")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(user, ACTIVITY_NOW).accessToken}")
+
     fun comment(post: Long, author: Long): Long = checkNotNull(jdbc.queryForObject(
         """
         INSERT INTO gathering_activity_post_comments (post_id, author_user_id, body, created_at)
@@ -664,7 +793,18 @@ internal class GatheringActivityClockConfiguration {
     fun recordingGatheringPhotos() = RecordingGatheringPhotos()
 }
 
-internal class RecordingGatheringPhotos : GatheringPhotoReadPort {
+internal class RecordingGatheringPhotos : GatheringPhotoReadPort, GatheringPhotoUploadPort {
+    val completedUploads = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    override fun signUpload(reservation: GatheringPhotoReservation, ttl: Duration) = GatheringPhotoUpload(
+        reservation.reference, "https://uploads.test/${reservation.reference}", mapOf("If-None-Match" to "*"),
+        ACTIVITY_NOW.plus(ttl), reservation.expiresAt,
+    )
+
+    override fun verifyUpload(reservation: GatheringPhotoReservation) {
+        if (reservation.reference !in completedUploads) throw InvalidGatheringPhotoUploadException()
+    }
+
     val issued = java.util.concurrent.atomic.AtomicInteger()
 
     override fun issueReadUrl(reference: String): String {

@@ -3,6 +3,7 @@ package backend.yappplus.gathering.persistence
 import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringCommentBody
 import backend.yappplus.gathering.GatheringDefinition
+import backend.yappplus.gathering.GatheringPostContent
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.gathering.GatheringWeek
 import backend.yappplus.gathering.application.CreatedGatheringComment
@@ -29,12 +30,21 @@ import backend.yappplus.gathering.application.GatheringPostAnchor
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
+import backend.yappplus.gathering.application.GatheringPhotoReservation
+import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.gathering.application.GatheringPostEditClosedException
+import backend.yappplus.gathering.application.GatheringPostEditForbiddenException
+import backend.yappplus.gathering.application.GatheringPostEditPort
+import backend.yappplus.gathering.application.GatheringPostEditTarget
+import backend.yappplus.gathering.application.GatheringPostFutureWeekException
+import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadException
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalRequiredException
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.ResultSetExtractor
+import org.springframework.jdbc.support.SqlArrayValue
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -52,7 +62,7 @@ class PostgresGatheringAdapter(
     private val jdbc: JdbcTemplate,
     transactionManager: PlatformTransactionManager,
     private val clock: Clock,
-) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringCommentQueryPort, GatheringCommentCreatePort {
+) : GatheringCommandPort, GatheringQueryPort, GatheringActivityQueryPort, GatheringCommentQueryPort, GatheringCommentCreatePort, GatheringPostEditPort {
     private val writes = TransactionTemplate(transactionManager)
     private val activityReads = TransactionTemplate(transactionManager).apply {
         isReadOnly = true
@@ -75,6 +85,121 @@ class PostgresGatheringAdapter(
         ))
         Gathering(id, stored, createdAt)
     }
+
+    override fun reservePhoto(target: GatheringPostEditTarget, reservation: GatheringPhotoReservation) {
+        persistence {
+            writes.executeWithoutResult {
+                lockEditablePost(target)
+                val spec = reservation.spec
+                jdbc.update(
+                    """
+                    INSERT INTO gathering_post_photo_uploads
+                        (reference, post_id, uploader_user_id, content_type, size_bytes, checksum_sha256, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """.trimIndent(),
+                    reservation.reference, target.postId, target.author.value, spec.contentType, spec.sizeBytes,
+                    spec.checksumSha256, reservation.expiresAt.atOffset(ZoneOffset.UTC),
+                )
+            }
+        }
+    }
+
+    override fun uploadsToVerify(
+        target: GatheringPostEditTarget,
+        week: GatheringWeek,
+        photoReferences: List<String>,
+    ): List<GatheringPhotoReservation> = persistence {
+        checkNotNull(writes.execute { newUploads(target, week, photoReferences) })
+    }
+
+    override fun edit(
+        target: GatheringPostEditTarget,
+        week: GatheringWeek,
+        content: GatheringPostContent,
+        verifiedUploads: Set<GatheringPhotoReservation>,
+    ) {
+        persistence {
+            writes.executeWithoutResult {
+                val uploads = newUploads(target, week, content.photoReferences)
+                val updatedAt = now()
+                if (uploads.any { it !in verifiedUploads || it.expiresAt <= updatedAt }) {
+                    throw InvalidGatheringPhotoUploadException()
+                }
+                for (upload in uploads) {
+                    jdbc.update(
+                        "UPDATE gathering_post_photo_uploads SET attached_at = ? WHERE reference = ?",
+                        updatedAt.atOffset(ZoneOffset.UTC), upload.reference,
+                    )
+                }
+                jdbc.update(
+                    "UPDATE gathering_activity_posts SET activity_week = ?, body = ?, photo_references = ? WHERE id = ?",
+                    week.number, content.body, SqlArrayValue("text", *content.photoReferences.toTypedArray()), target.postId,
+                )
+            }
+        }
+    }
+
+    private fun newUploads(
+        target: GatheringPostEditTarget,
+        week: GatheringWeek,
+        photoReferences: List<String>,
+    ): List<GatheringPhotoReservation> {
+        val existingPhotos = lockEditablePost(target, week)
+        return (photoReferences.toSet() - existingPhotos.toSet()).map { findUnattachedUpload(target, it) }
+    }
+
+    private fun lockEditablePost(target: GatheringPostEditTarget, week: GatheringWeek? = null): List<String> {
+        // Follow the account → gathering → post lock order used by other post writes.
+        jdbc.query(
+            "SELECT id FROM users WHERE id = ? AND deleted_at IS NULL FOR SHARE",
+            { rs, _ -> rs.getLong(1) }, target.author.value,
+        ).singleOrNull() ?: throw MemberApprovalRequiredException()
+        val leaderId = jdbc.query(
+            "SELECT leader_user_id FROM gatherings WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+            { rs, _ -> rs.getLong(1) }, target.gatheringId,
+        ).singleOrNull() ?: throw GatheringActivityPostNotFoundException()
+        val (authorId, photos) = jdbc.query(
+            """
+            SELECT author_user_id, photo_references FROM gathering_activity_posts
+            WHERE id = ? AND gathering_id = ? AND deleted_at IS NULL FOR UPDATE
+            """.trimIndent(),
+            { rs, _ -> rs.getLong("author_user_id") to rs.references("photo_references") },
+            target.postId, target.gatheringId,
+        ).singleOrNull() ?: throw GatheringActivityPostNotFoundException()
+
+        if (authorId != target.author.value) throw GatheringPostEditForbiddenException()
+        if (leaderId != authorId) {
+            val membership = jdbc.query(
+                "SELECT user_id FROM gathering_members WHERE gathering_id = ? AND user_id = ? FOR KEY SHARE",
+                { rs, _ -> rs.getLong(1) }, target.gatheringId, authorId,
+            ).singleOrNull()
+            if (membership == null) throw GatheringPostEditForbiddenException()
+        }
+        val now = now()
+        val summary = findAt(target.gatheringId, now) ?: throw GatheringActivityPostNotFoundException()
+        if (summary.state != GatheringState.ACTIVE) throw GatheringPostEditClosedException()
+        if (week != null && week.number > summary.gathering.lastActivityWeekAt(now).number) {
+            throw GatheringPostFutureWeekException()
+        }
+        return photos
+    }
+
+    private fun findUnattachedUpload(target: GatheringPostEditTarget, reference: String): GatheringPhotoReservation =
+        jdbc.query(
+            """
+            SELECT content_type, size_bytes, checksum_sha256, expires_at FROM gathering_post_photo_uploads
+            WHERE reference = ? AND post_id = ? AND uploader_user_id = ? AND attached_at IS NULL AND expires_at > ?
+            FOR UPDATE
+            """.trimIndent(),
+            { rs, _ ->
+                GatheringPhotoReservation(
+                    reference,
+                    GatheringPhotoUploadSpec(rs.getString("content_type"), rs.getLong("size_bytes"), rs.getString("checksum_sha256")),
+                    rs.getObject("expires_at", OffsetDateTime::class.java).toInstant(),
+                )
+            },
+            reference, target.postId, target.author.value, now().atOffset(ZoneOffset.UTC),
+        ).singleOrNull() ?: throw InvalidGatheringPhotoUploadException()
 
     override fun find(id: Long): GatheringSummary? = persistence { findAt(id, now()) }
 

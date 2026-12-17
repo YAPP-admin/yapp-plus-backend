@@ -68,7 +68,9 @@ class GatheringActivityQuery(
         approval.requireApproved(requester)
         val detail = activities.readPost(gatheringId, postId, requester, now)
             ?: throw GatheringActivityPostNotFoundException()
-        return GatheringActivityPostView(detail.post, detail.authorWithdrawn, detail.photoReferences.map(photos::issueReadUrl))
+        return GatheringActivityPostView(
+            detail.post, detail.authorWithdrawn, detail.photoReferences.map(photos::issueReadUrl), detail.photoReferences,
+        )
     }
 
     fun read(requester: UserId, gatheringId: Long, now: Instant, after: GatheringPostAnchor?): GatheringActivityPage {
@@ -100,6 +102,7 @@ data class GatheringActivityPostView(
     val post: GatheringActivityPost,
     val authorWithdrawn: Boolean,
     val photoUrls: List<String>,
+    val photoReferences: List<String>,
 )
 
 class GatheringActivityPostNotFoundException : RuntimeException("Gathering activity post not found.")
