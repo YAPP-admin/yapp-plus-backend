@@ -14,6 +14,7 @@ data class AdminGatheringCertificationSnapshot(
     val summary: GatheringSummary,
     val leaderName: String?,
     val firstPostsByWeek: Map<GatheringWeek, GatheringCertificationPost>,
+    val participationTarget: GatheringParticipationTarget? = null,
 )
 
 interface AdminGatheringCertificationPort {
@@ -41,6 +42,7 @@ data class AdminGatheringCertification(
     val countedWeekCount: Int,
     val currentWeekStatus: GatheringCertificationStatus,
     val weeks: List<AdminGatheringCertificationWeek>,
+    val participationTarget: GatheringParticipationTarget?,
 )
 
 class AdminGatheringCertificationQuery(private val port: AdminGatheringCertificationPort) {
@@ -74,6 +76,7 @@ class AdminGatheringCertificationQuery(private val port: AdminGatheringCertifica
             countedWeekCount = weeks.count { it.status != GatheringCertificationStatus.IN_PROGRESS },
             currentWeekStatus = currentStatus,
             weeks = weeks,
+            participationTarget = snapshot.participationTarget,
         )
     }
 }

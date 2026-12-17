@@ -104,13 +104,14 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             addBeforeClose(ended)
             create(title = "달리기")
             create(generationIds = listOf(other))
-            create(generationIds = emptyList())
+            val unrestricted = create(generationIds = emptyList())
+            val unrestrictedEnded = create(generationIds = emptyList(), closeMinutesFromNow = 0)
             create(deleted = true)
 
             val first = request()
-            first.path("operatingCount").asLong() shouldBe 22L
-            first.path("endedCount").asLong() shouldBe 2L
-            first.path("items").map { it.path("id").asLong() } shouldBe listOf(active) + recruiting.asReversed().take(19)
+            first.path("operatingCount").asLong() shouldBe 23L
+            first.path("endedCount").asLong() shouldBe 3L
+            first.path("items").map { it.path("id").asLong() } shouldBe listOf(active, unrestricted) + recruiting.asReversed().take(18)
             first.path("items").first().let {
                 it.path("status").asText() shouldBe "ACTIVE"
                 it.path("leaderName").asText() shouldBe "책 모임장"
@@ -119,13 +120,14 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             }
             val cursor = first.path("nextCursor").asText()
             val second = request(cursor = cursor)
-            second.path("items").map { it.path("id").asLong() } shouldBe recruiting.take(2).asReversed()
+            second.path("items").map { it.path("id").asLong() } shouldBe recruiting.take(3).asReversed()
             second.path("nextCursor").isNull shouldBe true
-            second.path("operatingCount").asLong() shouldBe 22L
+            second.path("operatingCount").asLong() shouldBe 23L
             val completed = request(tab = "ENDED")
             completed.path("items").map { it.path("id").asLong() to it.path("status").asText() } shouldBe
-                listOf(rejected to "REJECTED", ended to "ENDED")
-            request(generationId = other).path("operatingCount").asLong() shouldBe 2L
+                listOf(unrestrictedEnded to "REJECTED", rejected to "REJECTED", ended to "ENDED")
+            request(generationId = other).path("operatingCount").asLong() shouldBe 3L
+            request(generationId = other).path("endedCount").asLong() shouldBe 1L
             val empty = request(query = "%")
             empty.path("items").size() shouldBe 0
             empty.path("operatingCount").asLong() shouldBe 0L

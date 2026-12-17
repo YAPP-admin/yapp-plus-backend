@@ -64,7 +64,7 @@ internal data class AdminGatheringRowResponse(
 internal class AdminGatheringListController(private val gatherings: AdminGatheringList, private val clock: Clock) {
     @Operation(
         summary = "어드민 소모임 목록 조회",
-        description = "Staff 계정이 선택 기수를 참여 대상으로 지정한 소모임을 20건씩 조회한다. " +
+        description = "Staff 계정이 선택 기수를 대상으로 지정했거나 대상 기수가 없는 소모임을 20건씩 조회한다. " +
             "운영 중 탭은 활동 중이 모집 중보다 먼저 오며 각 그룹은 생성 시각·ID 내림차순이다. " +
             "종료 탭은 종료·반려를 생성 시각·ID 내림차순으로 반환한다. " +
             "이름 검색은 양쪽 탭 집계에 반영하며 목록에는 선택한 탭의 결과만 반환한다.",

@@ -38,6 +38,11 @@ import backend.yappplus.gathering.application.GatheringPostEditPort
 import backend.yappplus.gathering.application.GatheringPostEditTarget
 import backend.yappplus.gathering.application.GatheringPostFutureWeekException
 import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadException
+import backend.yappplus.gathering.application.GatheringMemberCategory
+import backend.yappplus.gathering.application.GatheringParticipantIneligibleException
+import backend.yappplus.gathering.application.GatheringParticipationTarget
+import backend.yappplus.gathering.application.GatheringTargetGeneration
+import backend.yappplus.gathering.application.InvalidGatheringTargetException
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalRequiredException
@@ -54,6 +59,7 @@ import java.sql.ResultSet
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
@@ -69,11 +75,23 @@ class PostgresGatheringAdapter(
         isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
     }
 
-    override fun create(definition: GatheringDefinition, targetGenerationIds: Set<Long>): Gathering = persistence {
+    override fun create(
+        definition: GatheringDefinition,
+        targetGenerationIds: Set<Long>,
+        targetMemberCategories: Set<GatheringMemberCategory>,
+    ): Gathering = persistence {
         checkNotNull(writes.execute {
             val createdAt = now()
             val stored = definition.copy(recruitmentClosesAt = definition.recruitmentClosesAt.truncatedTo(ChronoUnit.MICROS))
             stored.requireClosingAfterCreation(createdAt)
+            requireApprovedParticipant(stored.leaderId)
+            if (targetGenerationIds.isNotEmpty()) {
+                val existingIds = jdbc.query(
+                    "SELECT id FROM generations WHERE id = ANY (?) ORDER BY id FOR KEY SHARE",
+                    { rs, _ -> rs.getLong(1) }, SqlArrayValue("bigint", *targetGenerationIds.toTypedArray()),
+                )
+                if (existingIds.size != targetGenerationIds.size) throw InvalidGatheringTargetException()
+            }
             val id = checkNotNull(jdbc.queryForObject(
                 """
                 INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
@@ -90,8 +108,30 @@ class PostgresGatheringAdapter(
                     targetGenerationIds.sorted().map { generationId -> arrayOf<Any>(id, generationId) },
                 )
             }
+            if (targetMemberCategories.isNotEmpty()) {
+                jdbc.batchUpdate(
+                    "INSERT INTO gathering_target_member_categories (gathering_id, member_category) VALUES (?, ?)",
+                    targetMemberCategories.sorted().map { category -> arrayOf<Any>(id, category.name) },
+                )
+            }
             Gathering(id, stored, createdAt)
         })
+    }
+
+    internal fun findParticipationTarget(gatheringId: Long): GatheringParticipationTarget? = persistence {
+        val generations = jdbc.query(
+            """
+            SELECT gen.id, gen.number
+            FROM gathering_target_generations target JOIN generations gen ON gen.id = target.generation_id
+            WHERE target.gathering_id = ? ORDER BY gen.number DESC
+            """.trimIndent(),
+            { rs, _ -> GatheringTargetGeneration(rs.getLong("id"), rs.getInt("number")) }, gatheringId,
+        )
+        val categories = jdbc.query(
+            "SELECT member_category FROM gathering_target_member_categories WHERE gathering_id = ?",
+            { rs, _ -> GatheringMemberCategory.valueOf(rs.getString(1)) }, gatheringId,
+        ).sorted()
+        if (generations.isEmpty() && categories.isEmpty()) null else GatheringParticipationTarget(generations, categories)
     }
 
     override fun reservePhoto(target: GatheringPostEditTarget, reservation: GatheringPhotoReservation) {
@@ -535,6 +575,8 @@ class PostgresGatheringAdapter(
     override fun addMember(gatheringId: Long, userId: UserId) {
         persistence {
             writes.executeWithoutResult {
+                // Keep the account → gathering order used by activity writes.
+                val approved = lockApprovedParticipant(userId)
                 // The same lock must be held by any writer that changes capacity or the recruitment deadline.
                 val leaderId = jdbc.query(
                     "SELECT leader_user_id FROM gatherings WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
@@ -550,12 +592,65 @@ class PostgresGatheringAdapter(
                 if (summary.participantCount >= summary.gathering.definition.capacity) {
                     throw GatheringCapacityReachedException()
                 }
+                if (!approved || !matchesParticipationTarget(gatheringId, userId, now)) {
+                    throw GatheringParticipantIneligibleException()
+                }
                 jdbc.update(
                     "INSERT INTO gathering_members (gathering_id, leader_user_id, user_id, joined_at) VALUES (?, ?, ?, ?)",
                     gatheringId, leaderId, userId.value, now.atOffset(ZoneOffset.UTC),
                 )
             }
         }
+    }
+
+    private fun requireApprovedParticipant(userId: UserId) {
+        if (!lockApprovedParticipant(userId)) throw GatheringParticipantIneligibleException()
+    }
+
+    private fun lockApprovedParticipant(userId: UserId): Boolean = jdbc.query(
+        """
+        SELECT u.id FROM users u JOIN members member ON member.user_id = u.id
+        WHERE u.id = ? AND u.deleted_at IS NULL AND member.review_status = 'APPROVED'
+          AND (NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = u.id)
+               OR EXISTS (SELECT 1 FROM memberships WHERE user_id = u.id AND status <> 'WITHDRAWN'))
+        FOR SHARE OF u, member
+        """.trimIndent(),
+        { rs, _ -> rs.getLong(1) }, userId.value,
+    ).isNotEmpty()
+
+    private fun matchesParticipationTarget(gatheringId: Long, userId: UserId, now: Instant): Boolean {
+        val today = now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate()
+        return jdbc.queryForObject(
+            """
+            WITH target_generations AS (
+                SELECT generation_id FROM gathering_target_generations WHERE gathering_id = ?
+            ), target_categories AS (
+                SELECT member_category FROM gathering_target_member_categories WHERE gathering_id = ?
+            ), active_staff AS (
+                SELECT 1 FROM memberships ms JOIN generations gen ON gen.id = ms.generation_id
+                WHERE ms.user_id = ? AND ms.status = 'STAFF' AND ?::date BETWEEN gen.activity_started_at AND gen.activity_ended_at
+            )
+            SELECT (NOT EXISTS (SELECT 1 FROM target_generations) AND NOT EXISTS (SELECT 1 FROM target_categories))
+               OR EXISTS (
+                SELECT 1
+                FROM memberships ms JOIN generations gen ON gen.id = ms.generation_id
+                WHERE ms.user_id = ? AND ms.status <> 'WITHDRAWN'
+                  AND (NOT EXISTS (SELECT 1 FROM target_generations)
+                       OR ms.generation_id IN (SELECT generation_id FROM target_generations))
+                  AND (NOT EXISTS (SELECT 1 FROM target_categories)
+                       OR CASE
+                           WHEN ms.status = 'STAFF' AND ?::date BETWEEN gen.activity_started_at AND gen.activity_ended_at
+                               THEN 'ACTIVE_STAFF'
+                           WHEN ms.status = 'STAFF' AND gen.activity_ended_at < ?::date
+                               AND NOT EXISTS (SELECT 1 FROM active_staff) THEN 'FORMER_STAFF'
+                           WHEN ms.status IN ('PLAYER', 'OB', 'COMPLETED_MEMBER') THEN ms.status
+                       END IN (SELECT member_category FROM target_categories))
+                FOR SHARE OF ms
+            )
+            """.trimIndent(),
+            Boolean::class.java,
+            gatheringId, gatheringId, userId.value, today, userId.value, today, today,
+        ) == true
     }
 
     internal fun findAt(id: Long, now: Instant): GatheringSummary? = jdbc.query(

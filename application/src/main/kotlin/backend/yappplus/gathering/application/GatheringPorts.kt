@@ -51,7 +51,11 @@ interface GatheringQueryPort {
 
 /** Storage operations for authenticated admin use cases. */
 interface GatheringCommandPort {
-    fun create(definition: GatheringDefinition, targetGenerationIds: Set<Long> = emptySet()): Gathering
+    fun create(
+        definition: GatheringDefinition,
+        targetGenerationIds: Set<Long> = emptySet(),
+        targetMemberCategories: Set<GatheringMemberCategory> = emptySet(),
+    ): Gathering
 
     /** An existing member's addition is idempotent. The leader already participates. */
     fun addMember(gatheringId: Long, userId: UserId)

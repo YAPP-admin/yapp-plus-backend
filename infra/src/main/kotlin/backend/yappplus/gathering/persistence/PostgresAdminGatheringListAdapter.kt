@@ -49,8 +49,7 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                                WHEN g.recruitment_closes_at < :activeSince OR g.activity_ended_at <= :asOf THEN 'ENDED'
                                ELSE 'ACTIVE'
                            END AS state
-                    FROM gathering_target_generations target
-                    JOIN gatherings g ON g.id = target.gathering_id
+                    FROM gatherings g
                     JOIN users leader ON leader.id = g.leader_user_id
                     CROSS JOIN LATERAL (
                         SELECT (count(*) + 1)::integer AS participant_count,
@@ -58,7 +57,12 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                         FROM gathering_members m
                         WHERE m.gathering_id = g.id AND m.joined_at <= :asOf
                     ) members
-                    WHERE target.generation_id = :generationId
+                    WHERE EXISTS (SELECT 1 FROM generations WHERE id = :generationId)
+                      AND (
+                          EXISTS (SELECT 1 FROM gathering_target_generations target
+                                  WHERE target.gathering_id = g.id AND target.generation_id = :generationId)
+                          OR NOT EXISTS (SELECT 1 FROM gathering_target_generations target WHERE target.gathering_id = g.id)
+                      )
                       AND g.deleted_at IS NULL AND g.created_at <= :asOf
                       AND strpos(lower(g.title), lower(:query)) > 0
                 ),
