@@ -303,6 +303,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics` | 회원별 마감 감점 사건 조회 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos/presign` | TEAM 출석 사진 업로드 URL 발급 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos` | TEAM 출석 사진 최종 제출 |
+| `GET` | `/api/sessions/{sessionId}/team-attendance-photos/feed` | 해당 기수의 세션별 승인 사진 상세 피드 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance` | 어드민 세션 출석 현황 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 회원별 출결 상세·사건 이력 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 출결 상태 강제 변경 |
@@ -504,6 +505,25 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 - `404 TEAM_PHOTO_NOT_FOUND`: 없거나 삭제된 세션.
 - `409 TEAM_PHOTO_UNAVAILABLE`: TEAM이 아닌 세션.
 - `503 TEAM_PHOTO_STORAGE_FAILED`: DB 조회 또는 URL 발급 실패. 내부 예외는 노출하지 않는다.
+
+## 팀 세션 주차별 인증 사진 상세 피드
+
+[HOME-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#home-03-팀-세션-사진-출석-원문-4-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+`GET /api/sessions/{sessionId}/team-attendance-photos/feed`는 사용자 Bearer 인증과 정수 `sessionId`를 요구한다. 요청 본문·쿼리·쿠키는 없다. 가입 승인된 현재 활동 기수의 PLAYER·STAFF가 해당 기수에서 이미 시작한 TEAM 세션을 조회한다. `200` 응답은 `Cache-Control: no-store`와 `{sessionId, sessionTitle, items}`를 반환한다.
+
+각 항목은 `photoId, teamId, teamName, uploader, uploadedAt, uploadedTime, attendedCount, teamMemberCount, imageUrl, imageUrlExpiresAt`을 제공한다. `uploader`는 `{userId, name, position}`이며 탈퇴한 업로더는 null이다. 이름·직군이 없으면 해당 필드는 null이다. `uploadedAt`은 ISO 8601 시각, `uploadedTime`은 Asia/Seoul 기준 `MM.dd HH:mm`이다. 업로드 시각과 사진 ID의 내림차순으로 어드민에서 최종 승인한 사진만 반환한다. 승인 사진이 없으면 `items: []`다. YAP-255에서 확정한 상세 피드에는 승인 전 팀의 자리표시가 없다.
+
+`teamMemberCount`는 사진 제출 당시 팀 명단 인원이다. `attendedCount`는 그 명단의 동일 세션 출결에 운영진 정정을 우선 적용해 출석·지각·조퇴를 센 값이다. 결석·출석 인정 결석·미정 및 출결 기록이 없는 팀원은 제외한다. 버전 고정 이미지 링크는 최대 5분이며 사진 업로드 후 6개월을 넘지 않는다. 보관 만료·삭제 시 메타데이터를 보존하고 `imageUrl`과 `imageUrlExpiresAt`은 null이다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `TEAM_PHOTO_INVALID` | 세션 ID 형식 오류 |
+| 401 | `AUTHENTICATION_FAILED` | 앱 사용자 인증 실패 |
+| 403 | `MEMBER_APPROVAL_REQUIRED`, `TEAM_PHOTO_NOT_ELIGIBLE` | 가입 미승인 또는 기수 소속·역할 불충족 |
+| 404 | `TEAM_PHOTO_NOT_FOUND` | 세션 없음·삭제·시작 전 또는 현재 활동 기수 범위 밖 |
+| 409 | `TEAM_PHOTO_UNAVAILABLE` | TEAM 세션이 아님 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `TEAM_PHOTO_STORAGE_FAILED` | 가입 승인 확인, DB 조회 또는 URL 발급 실패 |
 
 ## 사용자 앱 이번 주 세션
 

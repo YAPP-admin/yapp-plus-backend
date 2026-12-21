@@ -218,6 +218,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision",
+            "/api/sessions/{sessionId}/team-attendance-photos/feed",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
