@@ -32,6 +32,9 @@ import backend.yappplus.attendance.application.UserTeamPhotoQueryPort
 import backend.yappplus.attendance.application.UserTeamPhotoQueryService
 import backend.yappplus.attendance.application.UserTeamMembersQueryPort
 import backend.yappplus.attendance.application.UserTeamMembersQueryService
+import backend.yappplus.attendance.application.CurrentWeekTeamPhotoProgressService
+import backend.yappplus.attendance.application.TeamPhotoProgressQueryPort
+import backend.yappplus.session.application.CurrentWeekSessionQueryPort
 import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
@@ -73,6 +76,13 @@ class AttendanceConfiguration {
     @Bean
     fun userTeamMembersQueryService(port: UserTeamMembersQueryPort): UserTeamMembersQueryService =
         UserTeamMembersQueryService(port)
+
+    @Bean
+    fun currentWeekTeamPhotoProgressService(
+        sessions: CurrentWeekSessionQueryPort,
+        progress: TeamPhotoProgressQueryPort,
+        clock: Clock,
+    ): CurrentWeekTeamPhotoProgressService = CurrentWeekTeamPhotoProgressService(sessions, progress, clock)
 
     @Bean
     fun userTeamPhotoQueryService(port: UserTeamPhotoQueryPort, storage: TeamPhotoStoragePort, clock: Clock): UserTeamPhotoQueryService =

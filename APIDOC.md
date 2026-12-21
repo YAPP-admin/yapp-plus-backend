@@ -310,6 +310,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
 | `GET` | `/api/sessions/{sessionId}/team-members` | TEAM 사진 참석자 선택용 현재 본인 팀원 조회 |
+| `GET` | `/api/sessions/current-week/team-attendance-photos` | 이번 주에 시작한 TEAM 세션의 팀별 인증 현황 조회 |
 | `GET` | `/api/sessions/{sessionId}/team-attendance-photos` | 사용자 본인 팀의 최신 제출 사진·업로드 정보 조회 |
 | `GET` | `/api/generations/{generationId}/team-attendance-photos` | 앱 기수별 팀 세션 승인 사진 모아보기 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
@@ -458,6 +459,18 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 - `503 TEAM_PHOTO_STORAGE_FAILED`: 조회 실패. 내부 DB 정보는 노출하지 않는다.
 
 ## 사용자 팀 출석 사진 조회
+
+### 이번 주 팀 세션 인증 현황
+
+`GET /api/sessions/current-week/team-attendance-photos`는 사용자 `Authorization: Bearer <access-token>`을 요구한다. 가입 승인된 대상 기수의 `PLAYER`와 `STAFF`만 조회할 수 있다. 요청 parameter/body는 없다.
+
+현재 활동 기수에서 KST 기준 이번 주 일요일 00:00 이후부터 요청 시각까지 시작한 삭제되지 않은 TEAM 세션을 대상으로 한다. 진행 중 세션(시작 ≤ 현재 < 종료)을 시작 시각·ID 내림차순으로 우선 선택하며, 없으면 종료 시각·시작 시각·ID 내림차순으로 종료 세션을 선택한다. 집계 대상 세션은 홈 카드와 다를 수 있다.
+
+`200` 응답은 `Cache-Control: no-store`와 함께 `sessionId`, `sessionName`, `approvedTeamCount`, `totalTeamCount`, `teams[]`를 반환한다. 해당 기수의 삭제되지 않은 전체 팀을 ID 오름차순으로 반환하며 각 팀은 `teamId`, `teamName`, `approved`, `uploaderPosition`을 포함한다. 승인 완료 팀만 집계하고, 제출자의 해당 기수 소속에서 직군을 읽는다. 미승인 또는 직군 미등록이면 `uploaderPosition: null`이다. 팀이 없으면 두 집계는 0이며 `teams: []`다.
+
+오류는 `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED` 또는 `TEAM_PHOTO_PROGRESS_NOT_ELIGIBLE`, `404 TEAM_PHOTO_NOT_FOUND`(활동 기수 또는 대상 TEAM 세션 없음), `409 ACTIVE_GENERATION_CONFLICT`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `ATTENDANCE_UNAVAILABLE`이다. (HOME-01, HOME-03, MEM-02, MEM-05)
+
+### 본인 팀 사진 상세
 
 `GET /api/sessions/{sessionId}/team-attendance-photos` — 사용자 Bearer 인증, `sessionId` 필수, 요청 본문 없음. 응답은 `Cache-Control: no-store`다.
 
