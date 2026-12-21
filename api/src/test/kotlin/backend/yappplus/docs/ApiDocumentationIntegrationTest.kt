@@ -207,6 +207,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/attendance-reports/{reportId}",
             "/api/attendance-verifications",
             "/api/attendance-scores/me",
+            "/api/sessions/current-week/team-attendance-photos",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",
             "/api/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance",

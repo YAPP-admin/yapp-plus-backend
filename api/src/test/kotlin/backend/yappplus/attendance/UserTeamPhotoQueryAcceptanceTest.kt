@@ -45,6 +45,87 @@ internal class UserTeamPhotoQueryAcceptanceTest @Autowired constructor(
     fun request(f: PhotoQueryFixture, user: Int = 1) = mvc.perform(get("/api/sessions/${f.session}/team-attendance-photos")
         .header(HttpHeaders.AUTHORIZATION, "Bearer ${f.tokens[user]}"))
 
+    val progressPath = "/api/sessions/current-week/team-attendance-photos"
+    fun progress(f: PhotoQueryFixture, user: Int = 1) = mvc.perform(
+        get(progressPath).header(HttpHeaders.AUTHORIZATION, "Bearer ${f.tokens[user]}"),
+    )
+
+    fun activate(f: PhotoQueryFixture) {
+        jdbc.update("UPDATE generations SET activity_started_at='2026-11-01', activity_ended_at='2026-12-31' WHERE id=?", f.generation)
+        jdbc.update("UPDATE sessions SET starts_at='2026-11-23T01:00:00Z', ends_at='2026-11-23T03:00:00Z' WHERE id=?", f.session)
+    }
+
+    fun addSession(f: PhotoQueryFixture, start: String, end: String, type: String = "TEAM"): Long =
+        jdbc.queryForObject(
+            """INSERT INTO sessions(generation_id,name,session_type,starts_at,ends_at,location_name)
+                VALUES (?,'다른 세션',?,?::timestamptz,?::timestamptz,?) RETURNING id""",
+            Long::class.java, f.generation, type, start, end, if (type == "REGULAR") "정규 세션 장소" else null,
+        )!!
+
+    given("이번 주 팀 세션 인증 현황") {
+        then("진행 중 팀 세션을 고르고 승인 팀과 제출자의 직군을 팀 ID 순서로 반환한다") {
+            isolated { f ->
+                activate(f)
+                addSession(f, "2026-11-22T01:00:00Z", "2026-11-22T03:00:00Z")
+                addSession(f, "2026-11-23T01:30:00Z", "2026-11-23T03:00:00Z", "REGULAR")
+                addSession(f, "2026-11-23T05:00:00Z", "2026-11-23T07:00:00Z")
+                val photo = f.photo()
+                jdbc.update("UPDATE team_attendance_photos SET status='APPROVED' WHERE id=?", photo)
+                jdbc.update("UPDATE memberships SET position='DESIGN' WHERE id=?", f.members[0])
+                f.photo(teamId = f.otherTeam, uploaderIndex = 2, roster = listOf(f.members[2]))
+                jdbc.update("INSERT INTO teams(generation_id,name,deleted_at) VALUES (?,'삭제된 팀',now())", f.generation)
+
+                progress(f).andExpect(status().isOk).andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(content().json(
+                        """{"sessionId":${f.session},"sessionName":"조회 세션","approvedTeamCount":1,"totalTeamCount":2,
+                        "teams":[{"teamId":${f.team},"teamName":"사진 팀","approved":true,"uploaderPosition":"DESIGN"},
+                        {"teamId":${f.otherTeam},"teamName":"다른 팀","approved":false,"uploaderPosition":null}]}""",
+                        org.springframework.test.json.JsonCompareMode.STRICT,
+                    ))
+            }
+        }
+
+        then("진행 중인 팀 세션이 없으면 최근 종료 세션을 고르고 시작 전과 이전 주 세션만 남으면 404를 반환한다") {
+            isolated { f ->
+                activate(f)
+                jdbc.update("UPDATE sessions SET starts_at='2026-11-22T01:00:00Z', ends_at='2026-11-22T04:00:00Z' WHERE id=?", f.session)
+                val recent = addSession(f, "2026-11-23T00:00:00Z", "2026-11-23T02:00:00Z")
+                addSession(f, "2026-11-23T02:00:01Z", "2026-11-23T05:00:00Z")
+                addSession(f, "2026-11-29T03:00:00Z", "2026-11-29T05:00:00Z")
+                addSession(f, "2026-11-21T14:00:00Z", "2026-11-23T05:00:00Z")
+                progress(f).andExpect(status().isOk).andExpect(jsonPath("$.sessionId").value(recent))
+                jdbc.update("UPDATE sessions SET deleted_at=now() WHERE id IN (?,?)", f.session, recent)
+                progress(f).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("TEAM_PHOTO_NOT_FOUND"))
+            }
+        }
+
+        then("같은 기수 STAFF는 조회할 수 있고 다른 기수 STAFF와 미인증 사용자는 거절한다") {
+            isolated { f ->
+                activate(f)
+                jdbc.update("UPDATE memberships SET team_id=NULL, joined_as='STAFF', status='STAFF' WHERE id=?", f.members[1])
+                jdbc.update("UPDATE members SET role='STAFF' WHERE user_id=?", f.users[1])
+                progress(f).andExpect(status().isOk)
+                val otherGeneration = jdbc.queryForObject(
+                    "INSERT INTO generations(number,name,activity_started_at,activity_ended_at) VALUES (21602,'다른 기수','2160-01-01','2160-06-30') RETURNING id", Long::class.java,
+                )!!
+                jdbc.update("UPDATE memberships SET generation_id=? WHERE id=?", otherGeneration, f.members[1])
+                progress(f).andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("TEAM_PHOTO_PROGRESS_NOT_ELIGIBLE"))
+                mvc.perform(get(progressPath)).andExpect(status().isUnauthorized)
+            }
+        }
+
+        then("생성 OpenAPI에 인증과 응답 스키마를 공개한다") {
+            val operation = "$.paths['$progressPath'].get"
+            mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+                .andExpect(jsonPath("$operation.security[0].userBearerAuth").exists())
+                .andExpect(jsonPath("$operation.responses['200'].content['application/json'].schema['\$ref']")
+                    .value("#/components/schemas/CurrentWeekTeamPhotoProgressResponse"))
+                .andExpect(jsonPath("$operation.responses['403'].description",
+                    org.hamcrest.Matchers.containsString("TEAM_PHOTO_PROGRESS_NOT_ELIGIBLE")))
+        }
+    }
+
     given("제출 당시 팀원 명단과 현재 PLAYER 사용자") {
         then("미선택 팀원도 사진과 업로드 주체 및 선택 인원을 조회한다") {
             isolated { f ->
