@@ -201,6 +201,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/generations",
             "/api/app-versions/minimum",
             "/api/generations/current/sessions",
+            "/api/generations/{generationId}/team-attendance-photos",
             "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-reports/current-week",
