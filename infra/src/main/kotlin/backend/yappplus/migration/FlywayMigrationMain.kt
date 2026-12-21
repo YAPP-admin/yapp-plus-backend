@@ -22,9 +22,26 @@ fun main() {
             username.endsWith(".qujrioktbgiboetdhyui")
         ) { "The operating history mode requires a manual main release targeting the live database." }
     }
-    val flyway = configuredMigrationFlyway(jdbcUrl, username, password, devCascade, operatingHistory)
+    val recoverDevV62 = System.getenv("FLYWAY_RECOVER_DEV_V62") == "true"
+    if (recoverDevV62) {
+        require(devCascade && !operatingHistory && operation == FlywayOperation.MIGRATE &&
+            System.getenv("GITHUB_REF") == "refs/heads/dev" &&
+            System.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        ) { "V62 recovery requires a manual development migration deployment." }
+    }
+    val standardFlyway = configuredMigrationFlyway(jdbcUrl, username, password, devCascade, operatingHistory)
+    val flyway = if (recoverDevV62) {
+        verifyDevV62State(standardFlyway, afterRecovery = false)
+        configuredMigrationFlyway(jdbcUrl, username, password, devCascade, devV62OutOfOrder = true)
+    } else {
+        standardFlyway
+    }
 
     executeFlywayOperation(flyway, operation)
+    if (recoverDevV62) {
+        executeFlywayOperation(standardFlyway, FlywayOperation.CHECK)
+        verifyDevV62State(standardFlyway, afterRecovery = true)
+    }
     if (devCascade) {
         flyway.configuration.dataSource.connection.use(::verifyDevCascadeActions)
     }
@@ -38,12 +55,14 @@ internal fun configuredMigrationFlyway(
     password: String,
     devCascade: Boolean,
     operatingHistory: Boolean = false,
+    devV62OutOfOrder: Boolean = false,
 ): Flyway {
     val flyway = Flyway.configure()
         .dataSource(jdbcUrl, username, password)
         .locations("classpath:db/migration")
         .sqlMigrationSuffixes(*(if (devCascade || operatingHistory) arrayOf(".sql", ".devsql") else arrayOf(".sql")))
-        .group(operatingHistory)
+        .group(operatingHistory || devV62OutOfOrder)
+        .outOfOrder(devV62OutOfOrder)
         .load()
 
     if (devCascade) {
@@ -62,6 +81,41 @@ internal fun configuredMigrationFlyway(
         }) { "The operating database must already contain the unchanged historical repeatable migration." }
     }
     return flyway
+}
+
+internal fun verifyDevV62State(flyway: Flyway, afterRecovery: Boolean) {
+    val info = flyway.info()
+    val states = info.all().filter { it.version?.version in setOf("62", "63", "64") }
+        .associate { it.version.version to it.state }
+    val schemaVersion = info.current()?.version?.version
+    flyway.configuration.dataSource.connection.use { connection ->
+        connection.isReadOnly = true
+        connection.createStatement().use { statement ->
+            statement.executeQuery(
+                """
+                SELECT to_regclass('public.gathering_target_generations') IS NOT NULL,
+                       to_regclass('public.gathering_target_member_categories') IS NOT NULL
+                """.trimIndent(),
+            ).use { rows ->
+                check(rows.next())
+                val tables = listOf(rows.getBoolean(1), rows.getBoolean(2))
+                val stage = if (afterRecovery) "after" else "before"
+                println("Development Flyway $stage V62 recovery: current=$schemaVersion, states=$states, " +
+                    "target table existence (V62, V64)=$tables.")
+                if (afterRecovery) {
+                    check(states["62"] == MigrationState.OUT_OF_ORDER && states["63"] == MigrationState.SUCCESS &&
+                        states["64"] == MigrationState.SUCCESS && schemaVersion == "64" && tables.all { it }
+                    ) { "V62/V64 recovery did not produce the expected development schema." }
+                } else {
+                    check(states["62"] == MigrationState.IGNORED && states["63"] == MigrationState.SUCCESS &&
+                        states["64"] == MigrationState.PENDING && schemaVersion == "63" && tables.none { it } &&
+                        info.all().filter { it.version != null && it.state == MigrationState.IGNORED }
+                            .all { it.version.version == "62" }
+                    ) { "Development schema differs from the expected V63 state with only V62 missing out of order." }
+                }
+            }
+        }
+    }
 }
 
 internal fun devCascadeEnabled(environment: String?, flag: String?): Boolean {

@@ -10,6 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.nio.file.Files
+import java.nio.file.Path
 import java.sql.Timestamp
 import java.time.Instant
 
@@ -55,6 +57,37 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
                 constraint,
             )!!
             check("GOOGLE" in definition) { "$constraint 제약에 GOOGLE이 없습니다: $definition" }
+        }
+    }
+
+    test("개발 V62 복구는 V63이 먼저 적용된 이력에서 V62와 V64를 적용하고 일반 검증이 가능하다") {
+        PostgreSQLContainer("postgres:17-alpine").use { recoveryDb ->
+            recoveryDb.start()
+            val source = Path.of(checkNotNull(javaClass.getResource("/db/migration")).toURI())
+            val v62 = "V62__create_gathering_target_generations.sql"
+            val migrations = Files.createTempDirectory("flyway-v62-recovery")
+            try {
+                Files.list(source).use { paths ->
+                    paths.filter { it.fileName.toString().endsWith(".sql") && it.fileName.toString() != v62 }
+                        .forEach { Files.copy(it, migrations.resolve(it.fileName)) }
+                }
+                val config = Flyway.configure().dataSource(recoveryDb.jdbcUrl, recoveryDb.username, recoveryDb.password)
+                    .locations("filesystem:$migrations")
+                config.target(MigrationVersion.fromVersion("63")).load().migrate()
+                Files.copy(source.resolve(v62), migrations.resolve(v62))
+
+                val standard = config.target(MigrationVersion.LATEST).load()
+                verifyDevV62State(standard, afterRecovery = false)
+                shouldThrow<FlywayException> { executeFlywayOperation(standard, FlywayOperation.MIGRATE) }
+
+                val recovery = config.outOfOrder(true).group(true).load()
+                executeFlywayOperation(recovery, FlywayOperation.MIGRATE)
+                executeFlywayOperation(standard, FlywayOperation.CHECK)
+                verifyDevV62State(standard, afterRecovery = true)
+                shouldThrow<IllegalStateException> { verifyDevV62State(standard, afterRecovery = false) }
+            } finally {
+                migrations.toFile().deleteRecursively()
+            }
         }
     }
 

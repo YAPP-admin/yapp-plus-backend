@@ -6,6 +6,11 @@ on:
       - main
       - dev
   workflow_dispatch:
+    inputs:
+      recover_dev_flyway_v62:
+        description: Apply the missing V62 after V63 in the development database
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,8 +33,14 @@ jobs:
     steps:
       - name: Validate deployment branch
         shell: bash
+        env:
+          RECOVER_DEV_FLYWAY_V62: ${{ inputs.recover_dev_flyway_v62 || false }}
         run: |
           set -euo pipefail
+          if [[ "${RECOVER_DEV_FLYWAY_V62}" == "true" && "${GITHUB_REF}" != "refs/heads/dev" ]]; then
+            echo "V62 recovery requires the dev branch." >&2
+            exit 1
+          fi
           case "${GITHUB_REF}" in
             refs/heads/dev|refs/heads/main) ;;
             *)
@@ -246,6 +257,7 @@ jobs:
         shell: bash
         env:
           FLYWAY_OPERATION: MIGRATE
+          FLYWAY_RECOVER_DEV_V62: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_dev_flyway_v62 || false }}
         run: ./scripts/flyway/migrate.sh
 
   preflight-prod:
