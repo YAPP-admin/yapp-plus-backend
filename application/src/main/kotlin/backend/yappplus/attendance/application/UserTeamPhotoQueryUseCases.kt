@@ -43,12 +43,23 @@ class UserTeamPhotoQueryService(
 ) {
     fun find(sessionId: Long, userId: UserId): UserTeamPhotoView? {
         val photo = port.find(sessionId, userId) ?: return null
-        val now = clock.instant()
-        val retentionEnd = photo.uploadedAt.atZone(ZoneOffset.UTC).plusMonths(6).toInstant()
-        val ttlSeconds = minOf(Duration.between(now, retentionEnd).seconds, 300L)
-        if (photo.imageDeleted || ttlSeconds <= 0) return UserTeamPhotoView(photo, null, null)
-        val ttl = Duration.ofSeconds(ttlSeconds)
-        val url = storage.presignGet(photo.imageKey, photo.objectVersionId, ttl)
-        return UserTeamPhotoView(photo, url, now.plus(ttl))
+        val image = storage.readLink(photo.imageKey, photo.objectVersionId, photo.uploadedAt, photo.imageDeleted, clock.instant())
+        return UserTeamPhotoView(photo, image?.url, image?.expiresAt)
     }
+}
+
+data class TeamPhotoReadLink(val url: String, val expiresAt: Instant)
+
+internal fun TeamPhotoStoragePort.readLink(
+    imageKey: String,
+    objectVersionId: String,
+    uploadedAt: Instant,
+    imageDeleted: Boolean,
+    now: Instant,
+): TeamPhotoReadLink? {
+    val retentionEnd = uploadedAt.atZone(ZoneOffset.UTC).plusMonths(6).toInstant()
+    val ttlSeconds = minOf(Duration.between(now, retentionEnd).seconds, 300L)
+    if (imageDeleted || ttlSeconds <= 0) return null
+    val ttl = Duration.ofSeconds(ttlSeconds)
+    return TeamPhotoReadLink(presignGet(imageKey, objectVersionId, ttl), now.plus(ttl))
 }

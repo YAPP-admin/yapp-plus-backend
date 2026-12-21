@@ -19,6 +19,7 @@
 | [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1) | 현행 생성 경로는 한 기수에 초대를 확정한다. 뒤풀이 삭제와 초대·취소 푸시는 미반영이다. [뒤풀이 계약](#뒤풀이--기수-초대-및-참석-조사) |
 | [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 투표 마감부터 승인된 초대 회원의 응답과 무관하게 신규 정산을 허용한다. 목록은 본인 관여 정산만 제공한다. [현행 정산 계약](#사용자-정산) · [정산 인수 테스트](api/src/test/kotlin/backend/yappplus/afterparty/SettlementAcceptanceTest.kt) |
 | [`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) · [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 서버는 미송금 상태에서 24시간마다 보내며 `UNPAID` 복귀 24시간 뒤부터 다시 예약한다. [알림 예약 구현](infra/src/main/kotlin/backend/yappplus/notification/persistence/SettlementNotificationPlanner.kt) |
+| [`HOME-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#home-03-팀-세션-사진-출석-원문-4-3) · [`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) | [기수별 팀 세션 사진 모아보기](#기수별-팀-세션-사진-모아보기)는 YAP-253의 결정에 따라 운영진 최종 승인 사진만 반환하며 승인 전 팀의 자리표시는 제공하지 않는다. |
 | [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | 아래 [최소 빌드 조회](#앱-최소-지원-빌드)를 제공한다. 백엔드의 다른 앱 API에 요청 빌드를 기준으로 한 공통 차단은 없다. |
 
 ## 앱 공통 승인 권한과 로그인 응답
@@ -310,6 +311,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
 | `GET` | `/api/sessions/{sessionId}/team-members` | TEAM 사진 참석자 선택용 현재 본인 팀원 조회 |
 | `GET` | `/api/sessions/{sessionId}/team-attendance-photos` | 사용자 본인 팀의 최신 제출 사진·업로드 정보 조회 |
+| `GET` | `/api/generations/{generationId}/team-attendance-photos` | 앱 기수별 팀 세션 승인 사진 모아보기 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
@@ -420,6 +422,14 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 현재 활성 기수가 없거나 해당 기수의 요청자 기수 소속이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
 TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 제출 당시 명단 권한자에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 기수별 팀 세션 사진 모아보기
+
+`GET /api/generations/{generationId}/team-attendance-photos`는 사용자 Bearer 토큰과 양의 정수 `generationId` path parameter를 요구한다. 기수 ID는 기수 목록의 ID다. 해당 기수는 한국 날짜 기준 활동 기간 내여야 하며, 가입 승인된 해당 기수의 `PLAYER`·`STAFF`만 접근할 수 있다. 요청 본문·query·cookie는 없다.
+
+`200` 응답은 `{ "sessions": [{ "sessionId", "title", "startsAt", "photos": [{ "photoId", "teamId", "teamName", "approvedAt", "imageUrl", "imageUrlExpiresAt" }] }] }`이고 `Cache-Control: no-store`를 적용한다. 시작 시각이 조회 시각 이하인 미삭제 TEAM 세션을 시작 시각·세션 ID 내림차순으로 반환한다. 시작한 세션이 없으면 `sessions: []`, 세션에 운영진 최종 승인 사진이 없으면 세션 제목과 `photos: []`를 반환한다. 사진은 승인 시각·사진 ID 내림차순이며 승인 시각이 없는 기존 승인 행은 마지막으로 정렬한다. 심사 대기·반려·교체·자동 승인 사진과 승인 전 팀 자리표시는 반환하지 않는다. 시각은 ISO 8601 형식이고 `approvedAt`은 저장된 승인 시각이 없으면 null이다. 버전 고정 이미지 URL은 최대 5분이며 업로드 후 6개월 보관 만료나 삭제 시 URL과 만료 시각 모두 null이다.
+
+잘못된 기수 ID 형식은 `400 INVALID_REQUEST`, 미인증은 `401 AUTHENTICATION_FAILED`, 가입 미승인은 `403 MEMBER_APPROVAL_REQUIRED`, 기수 소속·활동 기간 불충족 또는 없는 기수는 `403 TEAM_PHOTO_NOT_ELIGIBLE`이다. 승인 확인 오류는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 조회 또는 이미지 URL 발급 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다.
 
 ## 사용자 TEAM 사진 참석자 선택 명단
 
