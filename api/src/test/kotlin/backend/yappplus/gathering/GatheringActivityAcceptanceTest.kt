@@ -69,7 +69,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
     val mapper = JsonMapper.builder().build()
 
     given("COM-03 활동 인증 탭을 승인된 사용자와 미승인 사용자가 조회할 때") {
-        then("비멤버도 읽을 수 있고 활동 중 참가자만 작성할 수 있다") {
+        then("승인된 비멤버도 사진을 읽을 수 있고 활동 중 참가자만 작성할 수 있다") {
             val leader = fixture.user(1)
             val member = fixture.user(2)
             val nonMember = fixture.user(3)
@@ -92,9 +92,22 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 .andReturn().response
             mapper.readTree(empty.contentAsString).path("nextCursor").isNull shouldBe true
 
+            fixture.post(gathering, leader, week = 1)
+            val before = photos.issued.get()
+            mvc.perform(get(ACTIVITY_PATH, gathering)).andExpect(status().isUnauthorized)
+            mvc.perform(fixture.request(gathering, pending)).andExpect(status().isForbidden)
+            photos.issued.get() shouldBe before
+
+            repeat(2) {
+                mvc.perform(fixture.request(gathering, nonMember)).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].photoPreviewUrls.length()").value(3))
+            }
+            photos.issued.get() shouldBe before + 6
+
             jdbc.update("UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=? WHERE id=?",
                 ACTIVITY_NOW.atOffset(ZoneOffset.UTC), nonMember)
             mvc.perform(authenticatedRequest).andExpect(status().isUnauthorized)
+            photos.issued.get() shouldBe before + 6
         }
     }
 
@@ -138,6 +151,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 """.trimIndent(), weekTwo.last(), leader, now, weekTwo.last(), member, now, now,
             )
 
+            val before = photos.issued.get()
             val first = mvc.perform(fixture.request(gathering, viewer)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.weeks[0].completed").value(true))
                 .andExpect(jsonPath("$.weeks[1].completed").value(true))
@@ -150,7 +164,12 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 .andReturn().response
             val firstPage = mapper.readTree(first.contentAsString)
             firstPage.path("items").map { it.path("id").asLong() } shouldBe weekTwo.asReversed().take(20)
-            firstPage.path("items").first().path("body").isNull shouldBe true
+            val firstPost = firstPage.path("items").first()
+            firstPost.path("body").isNull shouldBe true
+            firstPost.path("photoPreviewReferences").map { it.asText() } shouldBe listOf("photo/1", "photo/2", "photo/3")
+            firstPost.path("photoPreviewUrls").map { it.asText() } shouldBe
+                listOf("https://photos.test/photo/1", "https://photos.test/photo/2", "https://photos.test/photo/3")
+            photos.issued.get() shouldBe before + 20 * 3
             val cursor = firstPage.path("nextCursor").asText()
             mvc.perform(fixture.request(gathering, leader).param("cursor", cursor)).andExpect(status().isBadRequest)
             mvc.perform(fixture.request(gathering, viewer).param("cursor", "invalid")).andExpect(status().isBadRequest)
@@ -677,7 +696,15 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                 .containsAll(setOf("200", "400", "401", "403", "404", "409", "503")) shouldBe true
             doc.at("/components/schemas/GatheringActivityResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("weeks", "canWrite", "items", "nextCursor")
-            doc.at("/components/schemas/GatheringActivityPostResponse/properties/createdAt/format").asText() shouldBe "date-time"
+            val itemSchema = doc.at("/components/schemas/GatheringActivityPostResponse")
+            itemSchema.at("/properties/createdAt/format").asText() shouldBe "date-time"
+            itemSchema.path("required").map { it.asText() }.contains("photoPreviewUrls") shouldBe true
+            val previews = itemSchema.at("/properties/photoPreviewUrls")
+            previews.path("type").asText() shouldBe "array"
+            previews.path("maxItems").asInt() shouldBe 3
+            previews.at("/items/format").asText() shouldBe "uri"
+            previews.at("/items/example").asText().contains("X-Amz-Expires=300") shouldBe true
+            operation.at("/responses/503/description").asText().contains("GATHERING_PHOTO_UNAVAILABLE") shouldBe true
         }
         then("댓글 수정 경로·요청 본문·수정 시각 및 오류 응답을 문서화한다") {
             val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response

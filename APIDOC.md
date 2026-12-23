@@ -1918,7 +1918,31 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `items` | 인증 글 배열. 선택한 인증 주차·실제 작성 시각·글 ID 내림차순으로 최대 20건을 제공한다. 글이 없으면 빈 배열이다. |
 | `nextCursor` | nullable string. 이어 읽을 글이 없으면 `null`이다. |
 
-글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoPreviewUrls`(같은 순서의 5분 유효 서명 읽기 URL 배열), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+
+사진 URL은 목록을 요청할 때마다 발급한다. 각 URL은 같은 인덱스의 사진 참조에 대응하며, 미리보기로 제공할 사진이 없으면 빈 배열이다.
+
+```json
+{
+  "weeks": [{"week": 1, "completed": true}],
+  "canWrite": false,
+  "items": [{
+    "id": 123,
+    "authorId": 42,
+    "week": 1,
+    "createdAt": "2026-12-19T08:00:00Z",
+    "authorName": "김얍",
+    "body": null,
+    "photoPreviewReferences": ["activity/1.jpg"],
+    "photoPreviewUrls": ["https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example"],
+    "photoCount": 1,
+    "likeCount": 0,
+    "commentCount": 0,
+    "likedByMe": false
+  }],
+  "nextCursor": null
+}
+```
 
 | HTTP | 오류 코드 | 조건 |
 | --- | --- | --- |
@@ -1929,6 +1953,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 모집 중이거나 반려된 소모임 |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 읽기 URL 발급 실패 |
 
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
