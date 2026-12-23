@@ -1842,10 +1842,13 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 카드 필드 | 타입 및 값 |
 | --- | --- |
 | `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
-| `title`, `subtitle`, `thumbnailReference` | 필수 문자열. 썸네일은 대표 이미지 참조다. |
+| `title`, `subtitle` | 필수 문자열. |
+| `thumbnailReference` | 대표 이미지의 절대 HTTPS URL 또는 기본 이미지 표시용 빈 문자열. 필수 문자열. |
 | `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
 | `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
 | `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
+
+목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
@@ -2121,7 +2124,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 200 필드 | 계약 |
 | --- | --- |
-| `id`, `title`, `subtitle`, `thumbnailReference` | 소모임 ID와 상세 화면 헤더 |
+| `id`, `title`, `subtitle` | 소모임 ID와 상세 화면 헤더 |
+| `thumbnailReference` | 필수 문자열. 앱 모임 목록과 동일한 대표 이미지 HTTPS URL 계약을 적용한다. |
 | `participantCount`, `capacity` | 표시하는 현재 인원과 모임장을 포함한 정원 |
 | `participants[]` | 참여자 전원. 모임장 우선, 합류 시각 오름차순, 시각이 같으면 사용자 ID 오름차순 |
 | `participants[].name`, `participants[].role` | 이름과 역할 (`LEADER`, `MEMBER`) |
