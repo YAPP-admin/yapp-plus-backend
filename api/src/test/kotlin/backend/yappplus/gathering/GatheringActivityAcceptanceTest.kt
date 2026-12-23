@@ -46,6 +46,8 @@ import java.util.concurrent.TimeUnit
 private val ACTIVITY_NOW = Instant.parse("2026-12-23T03:00:00Z")
 private val ACTIVITY_CLOSE = OffsetDateTime.parse("2026-12-19T06:00:00Z")
 private const val DETAIL_PATH = "/api/gatherings/{gatheringId}/posts/{postId}"
+private const val CREATE_PATH = "/api/gatherings/{gatheringId}/posts"
+private const val CREATE_RESERVATION_PATH = "/api/gatherings/{gatheringId}/post-photo-uploads"
 private const val RESERVATION_PATH = "$DETAIL_PATH/photo-uploads"
 private const val LIKE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/likes/me"
 private const val COMMENT_DELETE_PATH = "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}"
@@ -635,6 +637,119 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-03 활동 중인 소모임에 인증 글을 작성할 때") {
+        then("모임장과 모임멤버가 지난 주차에 사진을 순서대로 올리면 상세와 활동 주차에 반영된다") {
+            val leader = fixture.user(91)
+            val member = fixture.user(92)
+            val gathering = fixture.gathering(leader, member)
+            for (author in listOf(leader, member)) {
+                val references = List(2) {
+                    val reservation = mvc.perform(fixture.reserveCreation(gathering, author))
+                        .andExpect(status().isCreated)
+                        .andExpect(jsonPath("$.uploadHeaders['If-None-Match']").value("*"))
+                        .andReturn().response
+                    mapper.readTree(reservation.contentAsString).path("reference").asText().also {
+                        photos.completedUploads.add(it)
+                    }
+                }
+                val body = fixture.createBody(1, references)
+                val result = mvc.perform(fixture.createPost(gathering, author, body))
+                    .andExpect(status().isCreated)
+                    .andExpect(jsonPath("$.authorId").value(author))
+                    .andExpect(jsonPath("$.week").value(1))
+                    .andExpect(jsonPath("$.photoReferences[0]").value(references[0]))
+                    .andExpect(jsonPath("$.photoReferences[1]").value(references[1]))
+                    .andExpect(jsonPath("$.photoUrls[0]").value("https://photos.test/${references[0]}"))
+                    .andExpect(jsonPath("$.likeCount").value(0))
+                    .andExpect(jsonPath("$.commentCount").value(0))
+                    .andExpect(jsonPath("$.likedByMe").value(false))
+                    .andReturn().response
+                val id = mapper.readTree(result.contentAsString).path("id").asLong()
+                result.getHeader(HttpHeaders.LOCATION) shouldBe "/api/gatherings/$gathering/posts/$id"
+                mvc.perform(fixture.detail(gathering, id, leader)).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.photoReferences[0]").value(references[0]))
+                mvc.perform(fixture.edit(gathering, id, author, body)).andExpect(status().isNoContent)
+                mvc.perform(fixture.createPost(gathering, author, body)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+            }
+            mvc.perform(fixture.request(gathering, member)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks[0].completed").value(true))
+                .andExpect(jsonPath("$.items.length()").value(2))
+        }
+
+        then("실패한 요청은 예약을 소비하지 않고 같은 예약의 동시 작성은 한 건만 커밋된다") {
+            val leader = fixture.user(93)
+            val member = fixture.user(94)
+            val outsider = fixture.user(95)
+            val pending = fixture.user(96, approved = false)
+            val gathering = fixture.gathering(leader, member)
+            val other = fixture.gathering(member, leader)
+            val now = ACTIVITY_NOW.atOffset(ZoneOffset.UTC)
+            val closed = fixture.gathering(member, leader, endedAt = now)
+            val recruiting = fixture.gathering(leader, member, closesAt = now.plusHours(1))
+            val rejected = fixture.gathering(leader)
+            val reservation = mvc.perform(fixture.reserveCreation(gathering, leader))
+                .andExpect(status().isCreated).andReturn().response
+            val reference = mapper.readTree(reservation.contentAsString).path("reference").asText()
+            val body = fixture.createBody(2, listOf(reference))
+
+            mvc.perform(post(CREATE_PATH, gathering)).andExpect(status().isUnauthorized)
+            mvc.perform(post(CREATE_RESERVATION_PATH, gathering)).andExpect(status().isUnauthorized)
+            mvc.perform(fixture.createPost(gathering, pending, body)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            mvc.perform(fixture.reserveCreation(gathering, outsider)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("GATHERING_POST_CREATE_FORBIDDEN"))
+            mvc.perform(fixture.createPost(gathering, outsider, body)).andExpect(status().isForbidden)
+            mvc.perform(fixture.createPost(Long.MAX_VALUE, leader, body)).andExpect(status().isNotFound)
+            for (inactive in listOf(closed, recruiting, rejected)) {
+                mvc.perform(fixture.createPost(inactive, leader, body)).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("GATHERING_POST_CREATE_CLOSED"))
+            }
+            mvc.perform(fixture.createPost(gathering, leader, fixture.createBody(3, listOf(reference))))
+                .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("GATHERING_POST_FUTURE_WEEK"))
+            for (invalid in listOf(
+                """{"weekNumber":2}""",
+                fixture.createBody(2, emptyList()),
+                fixture.createBody(2, List(11) { "photo/$it" }),
+                fixture.createBody(2, listOf(reference, reference)),
+                fixture.createBody(2, listOf(reference), "a".repeat(501)),
+            )) {
+                mvc.perform(fixture.createPost(gathering, leader, invalid)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_GATHERING_REQUEST"))
+            }
+            mvc.perform(fixture.createPost(gathering, leader, body)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+
+            photos.completedUploads.add(reference)
+            mvc.perform(fixture.createPost(gathering, member, body)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+            mvc.perform(fixture.createPost(other, leader, body)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+            val legacyPost = fixture.post(gathering, leader, 1)
+            val editReservation = mvc.perform(fixture.reserve(gathering, legacyPost, leader))
+                .andExpect(status().isCreated).andReturn().response
+            val editReference = mapper.readTree(editReservation.contentAsString).path("reference").asText()
+            photos.completedUploads.add(editReference)
+            mvc.perform(fixture.createPost(gathering, leader, fixture.createBody(2, listOf(editReference))))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+            mvc.perform(fixture.edit(gathering, legacyPost, leader, body)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_GATHERING_PHOTO_UPLOAD"))
+
+            val requests = List(2) { fixture.createPost(gathering, leader, body) }
+            val executor = Executors.newFixedThreadPool(2)
+            try {
+                requests.map { request ->
+                    executor.submit<Int> { mvc.perform(request).andReturn().response.status }
+                }.map { it.get(10, TimeUnit.SECONDS) }.sorted() shouldBe listOf(201, 400)
+            } finally {
+                executor.shutdownNow()
+            }
+            mvc.perform(fixture.request(gathering, leader)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks[1].completed").value(true))
+                .andExpect(jsonPath("$.items.length()").value(2))
+        }
+    }
+
     given("OpenAPI에서 앱 활동 인증 조회 계약을 확인할 때") {
         then("Bearer 인증·경로 ID·커서·성공 및 상태별 오류를 문서화한다") {
             val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response
@@ -656,7 +771,10 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             doc.at("/components/schemas/GatheringPostLikeResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("likedByMe", "likeCount")
             val detail = doc.path("paths").path(DETAIL_PATH).path("get")
-            val writeOperations = mapOf(DETAIL_PATH to ("put" to "204"), RESERVATION_PATH to ("post" to "201"))
+            val writeOperations = mapOf(
+                DETAIL_PATH to ("put" to "204"), RESERVATION_PATH to ("post" to "201"),
+                CREATE_PATH to ("post" to "201"), CREATE_RESERVATION_PATH to ("post" to "201"),
+            )
             writeOperations.forEach { (path, methodAndStatus) ->
                 val (method, successStatus) = methodAndStatus
                 val operation = doc.path("paths").path(path).path(method)
@@ -665,6 +783,8 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
                     setOf(successStatus, "400", "401", "403", "404", "409", "415", "503")
                 operation.path("requestBody").path("required").asBoolean() shouldBe true
             }
+            doc.path("paths").path(CREATE_PATH).path("post").path("responses").path("201")
+                .path("headers").has("Location") shouldBe true
             doc.at("/components/schemas/GatheringPostEditRequest/properties/photoReferences/minItems").asInt() shouldBe 1
             doc.at("/components/schemas/GatheringPostEditRequest/properties/photoReferences/maxItems").asInt() shouldBe 10
             detail.path("security").any { it.has("userBearerAuth") } shouldBe true
@@ -737,6 +857,21 @@ private class ActivityFixture(private val jdbc: JdbcTemplate, private val users:
             VALUES (?, ?, ?, ?, ARRAY['photo/1', 'photo/2', 'photo/3', 'photo/4']) RETURNING id
             """.trimIndent(), Long::class.java, gathering, author, week, createdAt,
         ))
+
+    fun reserveCreation(gathering: Long, user: Long) =
+        post(CREATE_RESERVATION_PATH, gathering)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""{"contentType":"image/png","sizeBytes":10,"checksumSha256":"${"A".repeat(43)}="}""")
+            .header(HttpHeaders.AUTHORIZATION, bearer(user))
+
+    fun createBody(week: Int, references: List<String>, body: String? = null): String =
+        JsonMapper.builder().build().writeValueAsString(
+            mapOf("weekNumber" to week, "photoReferences" to references, "body" to body),
+        )
+
+    fun createPost(gathering: Long, user: Long, body: String) = post(CREATE_PATH, gathering)
+        .contentType(MediaType.APPLICATION_JSON).content(body)
+        .header(HttpHeaders.AUTHORIZATION, bearer(user))
 
     fun edit(gathering: Long, post: Long, user: Long, body: String) = put(DETAIL_PATH, gathering, post)
         .contentType(MediaType.APPLICATION_JSON).content(body)

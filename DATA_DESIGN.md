@@ -1700,6 +1700,8 @@ Staff 참석 응답 정정 감사 기록.
 
 [V63](infra/src/main/resources/db/migration/V63__support_gathering_post_edits.sql)은 인증 글 본문을 text로 바꾸고 사진 업로드 예약을 저장한다. `gathering_post_photo_uploads`는 사진 객체 키 `reference`를 PK로 사용한다. `post_id`와 `uploader_user_id`는 글·업로더 FK다. `content_type`, `size_bytes`, `checksum_sha256`, `expires_at`은 예약 검증에 사용한다. `attached_at`은 글 반영 트랜잭션에서 최초 한 번 기록한다. 삭제된 글과 이미 사용한 예약으로는 신규 첨부할 수 없다.
 
+[V65](infra/src/main/resources/db/migration/V65__support_gathering_post_creation.sql)는 사진 예약에 nullable `gathering_id` FK를 추가하고 `post_id`를 nullable로 바꾼다. 작성용 예약은 `gathering_id`와 업로더로 범위를 지정하고 `post_id` 없이 생성한다. 글 저장과 같은 트랜잭션에서 `post_id`와 `attached_at`을 기록한다. 수정용 예약은 생성 시점부터 `post_id`를 갖고 `gathering_id`는 null이다. 기존 수정용 예약은 그대로 유효하다. [YAP-258](https://linear.app/yappplus/issue/YAP-258)
+
 글과 댓글의 삭제 시각은 작성 시각과 같거나 늦어야 한다. 삭제되지 않은 글에 한해 소모임·인증 주차·작성 시각·ID에 페이지 조회용 부분 인덱스를 사용한다. 삭제되지 않은 댓글은 글 ID 부분 인덱스로 조회·집계한다. 댓글 페이지는 같은 글의 최초 작성 시각과 댓글 ID를 내림차순으로 탐색한다. 주차 완료 상태는 해당 주차의 조회 가능한 글 존재 여부에서 계산한다.
 
 댓글 작성은 작성자 계정, 모임, 인증 글 순으로 잠근 뒤 현재 열람 가능 여부와 활동 상태를 확인한다. 댓글 추가와 삭제되지 않은 댓글의 집계를 같은 트랜잭션에서 처리한다. 동일 본문은 매번 별도 ID로 저장되며 200자 제한은 서버에서 검사한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md)

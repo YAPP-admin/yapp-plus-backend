@@ -5,6 +5,7 @@ import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringActivityNotStartedException
 import backend.yappplus.gathering.application.GatheringActivityPost
+import backend.yappplus.gathering.application.GatheringActivityPostView
 import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringActivityQuery
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
@@ -164,13 +165,7 @@ internal class GatheringActivityController(private val query: GatheringActivityQ
         @PathVariable postId: Long,
     ): GatheringActivityPostDetailResponse {
         if (gatheringId <= 0 || postId <= 0) throw InvalidActivityRequestException("Invalid gathering ID or post ID.")
-        val (post, withdrawn, photoUrls, photoReferences) = query.readPost(UserId(userId), gatheringId, postId, clock.instant())
-        return GatheringActivityPostDetailResponse(
-            post.anchor.id, post.anchor.week.number, post.anchor.createdAt,
-            post.authorId.value.takeUnless { withdrawn },
-            if (withdrawn) "탈퇴 사용자" else requireNotNull(post.authorName),
-            null, post.body, photoUrls, photoReferences, post.likeCount, post.commentCount, post.likedByMe,
-        )
+        return query.readPost(UserId(userId), gatheringId, postId, clock.instant()).toDetailResponse()
     }
 
     @ExceptionHandler(GatheringActivityPostNotFoundException::class)
@@ -211,6 +206,14 @@ internal class GatheringActivityController(private val query: GatheringActivityQ
     private fun error(status: HttpStatus, code: ApiErrorCode, message: String?) =
         ResponseEntity.status(status).body(ErrorResponse(code.name, message))
 }
+
+internal fun GatheringActivityPostView.toDetailResponse(): GatheringActivityPostDetailResponse =
+    GatheringActivityPostDetailResponse(
+        post.anchor.id, post.anchor.week.number, post.anchor.createdAt,
+        post.authorId.value.takeUnless { authorWithdrawn },
+        if (authorWithdrawn) "탈퇴 사용자" else requireNotNull(post.authorName),
+        null, post.body, photoUrls, photoReferences, post.likeCount, post.commentCount, post.likedByMe,
+    )
 
 private fun GatheringActivityPost.toResponse() = GatheringActivityPostResponse(
     anchor.id, anchor.week.number, anchor.createdAt, authorId.value, authorName, body,

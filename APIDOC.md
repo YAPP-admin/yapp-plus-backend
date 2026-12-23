@@ -285,6 +285,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/activity` | 주차별 인증 현황과 인증 글 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/posts/{postId}` | 인증 글 상세 조회 |
+| `POST` | `/api/gatherings/{gatheringId}/posts` | 소모임 활동 인증 글 작성 |
+| `POST` | `/api/gatherings/{gatheringId}/post-photo-uploads` | 인증 글 작성 사진 업로드 예약 |
 | `PUT` | `/api/gatherings/{gatheringId}/posts/{postId}` | 소모임 활동 인증 글 수정 |
 | `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/photo-uploads` | 인증 글 수정 사진 업로드 예약 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status` | 어드민 진행 중 소모임 주차별 인증 현황 조회 |
@@ -1961,6 +1963,33 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
 | 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 앱 소모임 활동 인증 글 작성
+
+[YAP-258](https://linear.app/yappplus/issue/YAP-258) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+앱 사용자 Bearer 인증, 양의 int64 `gatheringId`, `Content-Type: application/json`이 필요하다. 쿼리와 쿠키는 사용하지 않는다. 승인·미탈퇴 상태인 현재 모임장 또는 모임멤버가 활동 중인 모임에서 예약하고 작성할 수 있다.
+
+1. `POST /api/gatherings/{gatheringId}/post-photo-uploads`로 사진 한 장을 예약한다. 예를 들어 PNG 파일이라면 `{"contentType":"image/png","sizeBytes":2048,"checksumSha256":"<파일 SHA-256 다이제스트의 Base64>"}`를 보낸다. JPEG·PNG만 허용하며 크기는 1~10,485,760바이트다. `201` JSON은 `reference`, `uploadUrl`, `uploadHeaders`(문자열 맵), `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 별도 정상 응답 헤더는 없다.
+2. 발급 후 5분 이내에 `uploadUrl`로 지정된 `uploadHeaders`와 원본 파일을 PUT한다. 각 사진에 대해 이 과정을 반복한다. 예약은 1시간 유효하다.
+3. `POST /api/gatherings/{gatheringId}/posts`로 `{"weekNumber":1,"body":"이번 주 활동 기록","photoReferences":["<예약 응답의 reference>"]}`를 보낸다. `weekNumber`(int32, 필수)는 1~14의 현재 또는 지난 활동 주차다. `body`(string, 선택)는 확장 자소 클러스터 기준 최대 500자로, 생략하거나 null이면 본문 없이 저장한다. `photoReferences`(string[], 필수)는 해당 소모임에서 요청자가 작성용으로 예약하고 업로드한 미사용 참조 1~10개다. 중복 참조는 거절하고 배열 순서대로 저장한다. 첫 사진을 대표로 사용한다.
+
+작성 성공은 `201 Created`이며 `Location: /api/gatherings/{gatheringId}/posts/{postId}`와 상세 조회와 같은 JSON(`id`, `week`, `createdAt`, `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`)을 반환한다. 초기 집계는 `0`, `0`, `false`다. 작성자는 인증 주체이며 이미 완료된 주차에도 새 글을 작성할 수 있다. 작성 응답을 받지 못하면 활동 목록을 새로고침해 게시 여부를 확인한다. 글 저장이 완료된 예약은 다시 사용할 수 없다.
+
+| 상태 | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID·JSON·입력값 또는 중복 참조 |
+| 400 | `INVALID_GATHERING_PHOTO_UPLOAD` | 유효한 작성용 예약이 아니거나 파일 미업로드·검증 실패. 작성 요청에 해당한다. |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 누락 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 회원이 아님 |
+| 403 | `GATHERING_POST_CREATE_FORBIDDEN` | 현재 모임에 참여하지 않음 |
+| 404 | `GATHERING_NOT_FOUND` | 모임이 없거나 삭제됨 |
+| 409 | `GATHERING_POST_CREATE_CLOSED` | 활동 시작 전·반려·종료 |
+| 409 | `GATHERING_POST_FUTURE_WEEK` | 미래 주차. 작성 요청에 해당한다. |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 조회 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 저장소 또는 URL 발급 장애 |
 
 ## 앱 소모임 활동 인증 글 수정
 
