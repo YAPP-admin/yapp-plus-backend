@@ -7,6 +7,7 @@ import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringParticipantRole
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringQueries
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
@@ -32,6 +33,11 @@ internal data class GatheringParticipantsResponse(
     val id: Long,
     val title: String,
     val subtitle: String,
+    @field:Schema(
+        description = GATHERING_THUMBNAIL_DESCRIPTION,
+        example = GATHERING_THUMBNAIL_EXAMPLE,
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
     val thumbnailReference: String,
     @field:Schema(description = "목록에 표시되는 현재 인원")
     val participantCount: Int,
@@ -52,7 +58,10 @@ internal data class GatheringParticipantResponse(
 @RestController
 @Tag(name = "User Gathering")
 @SecurityRequirement(name = "userBearerAuth")
-internal class GatheringParticipantsController(private val queries: GatheringQueries) {
+internal class GatheringParticipantsController(
+    private val queries: GatheringQueries,
+    private val thumbnails: GatheringThumbnailUrls,
+) {
     @GetMapping("/api/gatherings/{gatheringId}/participants")
     @Operation(
         summary = "앱 소모임 참여자 조회",
@@ -74,7 +83,7 @@ internal class GatheringParticipantsController(private val queries: GatheringQue
         if (gatheringId <= 0) throw InvalidGatheringIdException()
         val result = queries.appParticipants(UserId(userId), gatheringId)
         return GatheringParticipantsResponse(
-            gatheringId, result.title, result.subtitle, result.thumbnailReference,
+            gatheringId, result.title, result.subtitle, thumbnails.resolve(result.thumbnailReference),
             result.participants.size, result.capacity,
             result.participants.map { GatheringParticipantResponse(it.name, it.role, it.generationNumber, it.position) },
         )
