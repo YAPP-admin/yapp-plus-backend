@@ -7,6 +7,7 @@ import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
 import backend.yappplus.user.application.MemberApprovalRequiredException
@@ -33,6 +34,11 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 
+internal const val GATHERING_THUMBNAIL_DESCRIPTION =
+    "별도 인증 헤더 없이 표시하는 절대 HTTPS URL. 저장 키의 서명 URL은 최대 5분 유효하며 API 재조회로 갱신한다. " +
+        "변환할 수 없으면 빈 문자열을 반환하며 앱은 기본 이미지를 표시한다."
+internal const val GATHERING_THUMBNAIL_EXAMPLE = "https://images.example.com/gatherings/reading-club.jpg"
+
 internal enum class GatheringListFilter { ALL, GATHERING }
 
 internal enum class GatheringCardType { GATHERING }
@@ -52,7 +58,11 @@ internal data class GatheringCardResponse(
     val id: Long,
     val title: String,
     val subtitle: String,
-    @field:Schema(description = "대표 이미지 참조")
+    @field:Schema(
+        description = GATHERING_THUMBNAIL_DESCRIPTION,
+        example = GATHERING_THUMBNAIL_EXAMPLE,
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
     val thumbnailReference: String,
     val recruitmentStatus: GatheringRecruitmentStatus,
     @field:Schema(description = "카드 날짜의 기준이 되는 모집 마감 시각(UTC)", type = "string", format = "date-time")
@@ -66,7 +76,11 @@ internal data class GatheringCardResponse(
 @RestController
 @Tag(name = "User Gathering", description = "앱 모임 목록")
 @SecurityRequirement(name = "userBearerAuth")
-internal class GatheringListController(private val queries: GatheringQueries, private val clock: Clock) {
+internal class GatheringListController(
+    private val queries: GatheringQueries,
+    private val clock: Clock,
+    private val thumbnails: GatheringThumbnailUrls,
+) {
     @GetMapping("/api/gatherings")
     @Operation(
         summary = "앱 모임 목록 조회",
@@ -99,7 +113,7 @@ internal class GatheringListController(private val queries: GatheringQueries, pr
             Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("$scope|$asOf|${anchor.closesAt}|${anchor.id}".toByteArray(Charsets.UTF_8))
         }
-        return GatheringListResponse(page.items.map(GatheringSummary::toCard), nextCursor)
+        return GatheringListResponse(page.items.map { it.toCard(thumbnails) }, nextCursor)
     }
 
     @ExceptionHandler(InvalidGatheringCursorException::class, MethodArgumentTypeMismatchException::class)
@@ -121,10 +135,11 @@ internal class GatheringListController(private val queries: GatheringQueries, pr
         ResponseEntity.status(status).body(ErrorResponse(code.name, message))
 }
 
-private fun GatheringSummary.toCard(): GatheringCardResponse {
+private fun GatheringSummary.toCard(thumbnails: GatheringThumbnailUrls): GatheringCardResponse {
     val definition = gathering.definition
     return GatheringCardResponse(
-        GatheringCardType.GATHERING, gathering.id, definition.title, definition.subtitle, definition.thumbnailReference,
+        GatheringCardType.GATHERING, gathering.id, definition.title, definition.subtitle,
+        thumbnails.resolve(definition.thumbnailReference),
         if (state == GatheringState.RECRUITING) GatheringRecruitmentStatus.RECRUITING else GatheringRecruitmentStatus.CLOSED,
         definition.recruitmentClosesAt, participantCount, definition.capacity,
     )

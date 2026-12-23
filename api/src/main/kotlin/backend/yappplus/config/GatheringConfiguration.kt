@@ -16,6 +16,7 @@ import backend.yappplus.gathering.application.GatheringPostCreatePort
 import backend.yappplus.gathering.application.GatheringPostCreation
 import backend.yappplus.gathering.application.GatheringPostEditPort
 import backend.yappplus.gathering.application.GatheringPostEdits
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.user.application.MemberApprovalAccessService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -37,6 +38,9 @@ class GatheringConfiguration {
     @Bean
     fun gatheringQueries(port: GatheringQueryPort, approval: MemberApprovalAccessService): GatheringQueries =
         GatheringQueries(port, approval)
+
+    @Bean
+    fun gatheringThumbnailUrls(photos: GatheringPhotoReadPort) = GatheringThumbnailUrls(photos)
 
     @Bean
     fun gatheringActivityQuery(

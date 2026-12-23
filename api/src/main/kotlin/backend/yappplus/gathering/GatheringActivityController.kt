@@ -4,9 +4,9 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringActivityNotStartedException
-import backend.yappplus.gathering.application.GatheringActivityPost
-import backend.yappplus.gathering.application.GatheringActivityPostView
 import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
+import backend.yappplus.gathering.application.GatheringActivityPostPreview
+import backend.yappplus.gathering.application.GatheringActivityPostView
 import backend.yappplus.gathering.application.GatheringActivityQuery
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
 import backend.yappplus.gathering.application.GatheringNotFoundException
@@ -18,6 +18,7 @@ import backend.yappplus.user.application.MemberApprovalRequiredException
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -72,6 +73,19 @@ internal data class GatheringActivityPostResponse(
     val body: String?,
     @field:Schema(description = "등록 순서대로 앞의 최대 3장에 대한 사진 참조")
     val photoPreviewReferences: List<String>,
+    @field:ArraySchema(
+        maxItems = 3,
+        schema = Schema(
+            type = "string",
+            format = "uri",
+            example = "https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example",
+        ),
+        arraySchema = Schema(
+            description = "사진 참조와 같은 등록 순서의 5분 유효 사진 읽기 URL. 조회할 때마다 발급한다.",
+            requiredMode = Schema.RequiredMode.REQUIRED,
+        ),
+    )
+    val photoPreviewUrls: List<String>,
     @field:Schema(description = "등록한 사진 전체 개수")
     val photoCount: Int,
     val likeCount: Long,
@@ -121,7 +135,7 @@ internal class GatheringActivityController(private val query: GatheringActivityQ
         ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "409", description = "GATHERING_ACTIVITY_NOT_STARTED (모집 중 또는 반려)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE, MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
     fun read(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
@@ -136,7 +150,7 @@ internal class GatheringActivityController(private val query: GatheringActivityQ
         return GatheringActivityResponse(
             page.weeks.map { GatheringActivityWeekResponse(it.number, it.completed) },
             page.canWrite,
-            page.items.map(GatheringActivityPost::toResponse),
+            page.items.map(GatheringActivityPostPreview::toResponse),
             page.nextAnchor?.let {
                 Base64.getUrlEncoder().withoutPadding()
                     .encodeToString("$scope${it.week.number}|${it.createdAt}|${it.id}".toByteArray(Charsets.UTF_8))
@@ -215,9 +229,9 @@ internal fun GatheringActivityPostView.toDetailResponse(): GatheringActivityPost
         null, post.body, photoUrls, photoReferences, post.likeCount, post.commentCount, post.likedByMe,
     )
 
-private fun GatheringActivityPost.toResponse() = GatheringActivityPostResponse(
-    anchor.id, anchor.week.number, anchor.createdAt, authorId.value, authorName, body,
-    photoPreviewReferences, photoCount, likeCount, commentCount, likedByMe,
+private fun GatheringActivityPostPreview.toResponse() = GatheringActivityPostResponse(
+    post.anchor.id, post.anchor.week.number, post.anchor.createdAt, post.authorId.value, post.authorName, post.body,
+    post.photoPreviewReferences, photoPreviewUrls, post.photoCount, post.likeCount, post.commentCount, post.likedByMe,
 )
 
 private class InvalidActivityRequestException(message: String = "Invalid gathering ID or cursor.") : RuntimeException(message)

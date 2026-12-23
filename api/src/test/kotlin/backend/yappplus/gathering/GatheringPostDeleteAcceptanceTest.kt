@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.user.OidcProvider
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
@@ -214,4 +215,8 @@ internal class GatheringPostDeleteClockConfiguration {
     @Bean
     @Primary
     fun gatheringPostDeleteClock(): Clock = Clock.fixed(Instant.parse("2026-12-20T15:00:00Z"), ZoneOffset.UTC)
+
+    @Bean
+    @Primary
+    fun gatheringPostDeletePhotoReader() = GatheringPhotoReadPort { "https://photos.test/$it" }
 }

@@ -52,10 +52,15 @@ interface GatheringActivityQueryPort {
 
 data class GatheringActivityWeek(val number: Int, val completed: Boolean)
 
+data class GatheringActivityPostPreview(
+    val post: GatheringActivityPost,
+    val photoPreviewUrls: List<String>,
+)
+
 data class GatheringActivityPage(
     val weeks: List<GatheringActivityWeek>,
     val canWrite: Boolean,
-    val items: List<GatheringActivityPost>,
+    val items: List<GatheringActivityPostPreview>,
     val nextAnchor: GatheringPostAnchor?,
 )
 
@@ -88,7 +93,9 @@ class GatheringActivityQuery(
         return GatheringActivityPage(
             weeks = weeks,
             canWrite = state == GatheringState.ACTIVE && activity.isParticipant,
-            items = items,
+            items = items.map { post ->
+                GatheringActivityPostPreview(post, post.photoPreviewReferences.map(photos::issueReadUrl))
+            },
             nextAnchor = if (activity.posts.size > PAGE_SIZE) items.last().anchor else null,
         )
     }

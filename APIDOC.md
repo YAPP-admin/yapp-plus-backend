@@ -1844,10 +1844,13 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 카드 필드 | 타입 및 값 |
 | --- | --- |
 | `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
-| `title`, `subtitle`, `thumbnailReference` | 필수 문자열. 썸네일은 대표 이미지 참조다. |
+| `title`, `subtitle` | 필수 문자열. |
+| `thumbnailReference` | 대표 이미지의 절대 HTTPS URL 또는 기본 이미지 표시용 빈 문자열. 필수 문자열. |
 | `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
 | `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
 | `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
+
+목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
@@ -1920,7 +1923,31 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `items` | 인증 글 배열. 선택한 인증 주차·실제 작성 시각·글 ID 내림차순으로 최대 20건을 제공한다. 글이 없으면 빈 배열이다. |
 | `nextCursor` | nullable string. 이어 읽을 글이 없으면 `null`이다. |
 
-글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoPreviewUrls`(같은 순서의 5분 유효 서명 읽기 URL 배열), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+
+사진 URL은 목록을 요청할 때마다 발급한다. 각 URL은 같은 인덱스의 사진 참조에 대응하며, 미리보기로 제공할 사진이 없으면 빈 배열이다.
+
+```json
+{
+  "weeks": [{"week": 1, "completed": true}],
+  "canWrite": false,
+  "items": [{
+    "id": 123,
+    "authorId": 42,
+    "week": 1,
+    "createdAt": "2026-12-19T08:00:00Z",
+    "authorName": "김얍",
+    "body": null,
+    "photoPreviewReferences": ["activity/1.jpg"],
+    "photoPreviewUrls": ["https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example"],
+    "photoCount": 1,
+    "likeCount": 0,
+    "commentCount": 0,
+    "likedByMe": false
+  }],
+  "nextCursor": null
+}
+```
 
 | HTTP | 오류 코드 | 조건 |
 | --- | --- | --- |
@@ -1931,6 +1958,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 모집 중이거나 반려된 소모임 |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 읽기 URL 발급 실패 |
 
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
@@ -2125,7 +2153,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 200 필드 | 계약 |
 | --- | --- |
-| `id`, `title`, `subtitle`, `thumbnailReference` | 소모임 ID와 상세 화면 헤더 |
+| `id`, `title`, `subtitle` | 소모임 ID와 상세 화면 헤더 |
+| `thumbnailReference` | 필수 문자열. 앱 모임 목록과 동일한 대표 이미지 HTTPS URL 계약을 적용한다. |
 | `participantCount`, `capacity` | 표시하는 현재 인원과 모임장을 포함한 정원 |
 | `participants[]` | 참여자 전원. 모임장 우선, 합류 시각 오름차순, 시각이 같으면 사용자 ID 오름차순 |
 | `participants[].name`, `participants[].role` | 이름과 역할 (`LEADER`, `MEMBER`) |

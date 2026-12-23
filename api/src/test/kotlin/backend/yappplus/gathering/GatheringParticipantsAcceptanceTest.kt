@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.user.OidcProvider
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
@@ -13,8 +14,11 @@ import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.http.HttpHeaders
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.annotation.DirtiesContext
@@ -28,7 +32,7 @@ import java.time.ZoneOffset
 
 @SpringBootTest(classes = [YappplusApplication::class])
 @AutoConfigureMockMvc
-@Import(ApiTestContainerConfiguration::class)
+@Import(ApiTestContainerConfiguration::class, GatheringThumbnailTestConfiguration::class)
 @ApplyExtension(SpringExtension::class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 internal class GatheringParticipantsAcceptanceTest @Autowired constructor(
@@ -106,13 +110,21 @@ internal class GatheringParticipantsAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.id").value(visible))
                     .andExpect(jsonPath("$.title").value("책 모임"))
                     .andExpect(jsonPath("$.subtitle").value("매주 한 권"))
-                    .andExpect(jsonPath("$.thumbnailReference").value("gathering/cover"))
+                    .andExpect(jsonPath("$.thumbnailReference").value("https://images.example.test/gathering/cover"))
                     .andExpect(jsonPath("$.participantCount").value(4))
                     .andExpect(jsonPath("$.capacity").value(7))
                     .andReturn().response
                 mapper.readTree(response.contentAsString)
             }
             payloads.first() shouldBe payloads.last()
+            val listResponse = mvc.perform(
+                get("/api/gatherings").header(
+                    HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(outsider, clock.instant()).accessToken}",
+                ),
+            ).andExpect(status().isOk).andReturn().response
+            val card = mapper.readTree(listResponse.contentAsString).path("items").single { it.path("id").asLong() == visible }
+            card.path("thumbnailReference") shouldBe payloads.first().path("thumbnailReference")
+
             val participants = payloads.first().path("participants")
             participants.map { it.path("name").asText() } shouldBe listOf("모임장", "가장 먼저 가입", "동시 가입 첫째", "동시 가입 둘째")
             participants.map { it.path("role").asText() } shouldBe listOf("LEADER", "MEMBER", "MEMBER", "MEMBER")
@@ -140,8 +152,22 @@ internal class GatheringParticipantsAcceptanceTest @Autowired constructor(
                 it.path("name").asText() == "gatheringId" && it.path("in").asText() == "path" && it.path("required").asBoolean()
             } shouldBe true
             operation.path("responses").fieldNames().asSequence().toSet().containsAll(setOf("200", "400", "401", "403", "404", "503")) shouldBe true
+            listOf("GatheringCardResponse", "GatheringParticipantsResponse").forEach { schema ->
+                val thumbnail = doc.at("/components/schemas/$schema/properties/thumbnailReference")
+                thumbnail.path("type").asText() shouldBe "string"
+                thumbnail.path("example").asText() shouldBe GATHERING_THUMBNAIL_EXAMPLE
+                thumbnail.path("description").asText() shouldBe GATHERING_THUMBNAIL_DESCRIPTION
+                doc.at("/components/schemas/$schema/required").any { it.asText() == "thumbnailReference" } shouldBe true
+            }
             doc.at("/components/schemas/GatheringParticipantResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("name", "role", "generationNumber", "position")
         }
     }
 })
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class GatheringThumbnailTestConfiguration {
+    @Bean
+    @Primary
+    fun thumbnailTestStorage() = GatheringPhotoReadPort { key -> "https://images.example.test/$key" }
+}

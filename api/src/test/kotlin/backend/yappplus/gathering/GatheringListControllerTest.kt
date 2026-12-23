@@ -9,6 +9,7 @@ import backend.yappplus.gathering.application.GatheringParticipants
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringRecruitmentAnchor
 import backend.yappplus.gathering.application.GatheringSummary
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.user.MemberReviewStatus
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
@@ -77,7 +78,7 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
                 .andExpect(jsonPath("$.items[0].id").value(1))
                 .andExpect(jsonPath("$.items[0].title").value("책 모임"))
                 .andExpect(jsonPath("$.items[0].subtitle").value("매주 한 권"))
-                .andExpect(jsonPath("$.items[0].thumbnailReference").value("gathering/cover"))
+                .andExpect(jsonPath("$.items[0].thumbnailReference").value("https://images.example.test/gathering/cover"))
                 .andExpect(jsonPath("$.items[0].recruitmentStatus").value("RECRUITING"))
                 .andExpect(jsonPath("$.items[0].recruitmentClosesAt").value("2026-12-18T00:00:00Z"))
                 .andExpect(jsonPath("$.items[0].participantCount").value(1))
@@ -164,6 +165,9 @@ internal class GatheringListControllerTestConfiguration {
     @Bean
     fun authenticationFilter(port: AccessTokenAuthenticationPort, clock: Clock, approval: MemberApprovalAccessService) =
         UserAuthenticationFilter(port, clock, approval)
+
+    @Bean
+    fun thumbnails() = GatheringThumbnailUrls { key -> "https://images.example.test/$key" }
 
     @Bean
     fun queries(approval: MemberApprovalAccessService) = GatheringQueries(object : GatheringQueryPort {
