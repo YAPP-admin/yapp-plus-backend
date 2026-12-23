@@ -59,38 +59,52 @@ class GatheringPostEdits(
 ) {
     fun reservePhoto(target: GatheringPostEditTarget, spec: GatheringPhotoUploadSpec): GatheringPhotoUpload {
         approval.requireApproved(target.author)
-        val decodedChecksum = try {
-            Base64.getDecoder().decode(spec.checksumSha256)
-        } catch (_: IllegalArgumentException) {
-            throw InvalidGatheringPostEditException()
-        }
-        if (spec.contentType !in setOf("image/jpeg", "image/png") || spec.sizeBytes !in 1..10_485_760 ||
-            decodedChecksum.size != 32 || Base64.getEncoder().encodeToString(decodedChecksum) != spec.checksumSha256
-        ) {
-            throw InvalidGatheringPostEditException()
-        }
-        val reservation = GatheringPhotoReservation(
-            "gathering-post-uploads/${UUID.randomUUID()}", spec, clock.instant().plus(Duration.ofHours(1)),
-        )
+        val reservation = newGatheringPhotoReservation(spec, clock.instant())
         posts.reservePhoto(target, reservation)
-        return photos.signUpload(reservation, Duration.ofMinutes(5))
+        return photos.signUpload(reservation, GATHERING_UPLOAD_TTL)
     }
 
     fun edit(target: GatheringPostEditTarget, weekNumber: Int, body: String?, photoReferences: List<String>) {
         approval.requireApproved(target.author)
-        val (week, content) = try {
-            require(body?.contains('\u0000') != true && photoReferences.none { '\u0000' in it })
-            GatheringWeek(weekNumber) to GatheringPostContent(body, photoReferences)
-        } catch (_: IllegalArgumentException) {
-            throw InvalidGatheringPostEditException()
-        }
+        val (week, content) = gatheringPostInput(weekNumber, body, photoReferences)
         val uploads = posts.uploadsToVerify(target, week, content.photoReferences)
         uploads.forEach(photos::verifyUpload)
         posts.edit(target, week, content, uploads.toSet())
     }
 }
 
-class InvalidGatheringPostEditException : RuntimeException("Invalid gathering post edit or photo upload request.")
+internal val GATHERING_UPLOAD_TTL: Duration = Duration.ofMinutes(5)
+
+internal fun newGatheringPhotoReservation(spec: GatheringPhotoUploadSpec, now: Instant): GatheringPhotoReservation {
+    val decodedChecksum = try {
+        Base64.getDecoder().decode(spec.checksumSha256)
+    } catch (_: IllegalArgumentException) {
+        throw InvalidGatheringPostWriteException()
+    }
+    if (spec.contentType !in setOf("image/jpeg", "image/png") || spec.sizeBytes !in 1..10_485_760 ||
+        decodedChecksum.size != 32 || Base64.getEncoder().encodeToString(decodedChecksum) != spec.checksumSha256
+    ) {
+        throw InvalidGatheringPostWriteException()
+    }
+    return GatheringPhotoReservation(
+        "gathering-post-uploads/${UUID.randomUUID()}", spec, now.plus(Duration.ofHours(1)),
+    )
+}
+
+internal fun gatheringPostInput(
+    weekNumber: Int,
+    body: String?,
+    photoReferences: List<String>,
+): Pair<GatheringWeek, GatheringPostContent> {
+    return try {
+        require(body?.contains('\u0000') != true && photoReferences.none { '\u0000' in it })
+        GatheringWeek(weekNumber) to GatheringPostContent(body, photoReferences)
+    } catch (_: IllegalArgumentException) {
+        throw InvalidGatheringPostWriteException()
+    }
+}
+
+class InvalidGatheringPostWriteException : RuntimeException("Invalid gathering post or photo upload request.")
 class InvalidGatheringPhotoUploadException : RuntimeException("Photo is not on this post or is not a valid completed upload.")
 class GatheringPostEditForbiddenException : RuntimeException("Only the author who currently participates can edit this post.")
 class GatheringPostEditClosedException : RuntimeException("The gathering is not active.")

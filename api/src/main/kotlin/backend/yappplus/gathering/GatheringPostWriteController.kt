@@ -4,22 +4,28 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
+import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
 import backend.yappplus.gathering.application.GatheringPhotoUpload
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.gathering.application.GatheringPostCreateClosedException
+import backend.yappplus.gathering.application.GatheringPostCreateForbiddenException
+import backend.yappplus.gathering.application.GatheringPostCreateTarget
+import backend.yappplus.gathering.application.GatheringPostCreation
 import backend.yappplus.gathering.application.GatheringPostEditClosedException
 import backend.yappplus.gathering.application.GatheringPostEditForbiddenException
 import backend.yappplus.gathering.application.GatheringPostEdits
 import backend.yappplus.gathering.application.GatheringPostEditTarget
 import backend.yappplus.gathering.application.GatheringPostFutureWeekException
 import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadException
-import backend.yappplus.gathering.application.InvalidGatheringPostEditException
+import backend.yappplus.gathering.application.InvalidGatheringPostWriteException
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
 import backend.yappplus.user.application.MemberApprovalRequiredException
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
@@ -40,12 +46,14 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import java.net.URI
 import java.time.Instant
 
-internal data class GatheringPostEditRequest(
+@Schema(name = "GatheringPostEditRequest")
+internal data class GatheringPostWriteRequest(
     @field:Schema(minimum = "1", maximum = "14", description = "현재 또는 지난 활동 주차", requiredMode = Schema.RequiredMode.REQUIRED)
     val weekNumber: Int,
-    @field:Schema(description = "최종 본문. 확장 자소 클러스터 기준 500자 이하. null 또는 생략하면 본문을 지운다.", nullable = true)
+    @field:Schema(description = "확장 자소 클러스터 기준 500자 이하. null 또는 생략하면 본문 없이 저장한다.", nullable = true)
     val body: String?,
     @field:ArraySchema(
         arraySchema = Schema(description = "최종 사진 순서. 첫 참조가 대표 사진이다.", requiredMode = Schema.RequiredMode.REQUIRED),
@@ -67,7 +75,7 @@ internal data class GatheringPhotoReservationRequest(
 )
 
 internal data class GatheringPhotoReservationResponse(
-    @field:Schema(description = "수정 요청에 사용하는 사진 참조", requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Schema(description = "작성 또는 수정 요청에 사용하는 사진 참조", requiredMode = Schema.RequiredMode.REQUIRED)
     val reference: String,
     @field:Schema(description = "파일을 PUT할 서명 URL", requiredMode = Schema.RequiredMode.REQUIRED)
     val uploadUrl: String,
@@ -80,11 +88,59 @@ internal data class GatheringPhotoReservationResponse(
 )
 
 @RestController
-@RequestMapping("/api/gatherings/{gatheringId}/posts/{postId}")
+@RequestMapping("/api/gatherings/{gatheringId}")
 @Tag(name = "User Gathering")
 @SecurityRequirement(name = "userBearerAuth")
-internal class GatheringPostEditController(private val edits: GatheringPostEdits) {
-    @PutMapping
+internal class GatheringPostWriteController(
+    private val edits: GatheringPostEdits,
+    private val creation: GatheringPostCreation,
+) {
+    @PostMapping("/posts")
+    @Operation(summary = "소모임 활동 인증 글 작성", description = "COM-03·MEM-05. 활동 중인 소모임의 현재 참여자가 현재 또는 지난 주차에 인증 글을 올린다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "작성 완료",
+            headers = [Header(name = "Location", description = "인증 글 상세 경로", schema = Schema(type = "string"))],
+            content = [Content(schema = Schema(implementation = GatheringActivityPostDetailResponse::class))]),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST 또는 INVALID_GATHERING_PHOTO_UPLOAD", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 GATHERING_POST_CREATE_FORBIDDEN", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_POST_CREATE_CLOSED 또는 GATHERING_POST_FUTURE_WEEK", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE, MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun create(
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(minimum = "1")) @PathVariable gatheringId: Long,
+        @RequestBody request: GatheringPostWriteRequest,
+    ): ResponseEntity<GatheringActivityPostDetailResponse> {
+        val response = creation.createPost(
+            createTarget(gatheringId, userId), request.weekNumber, request.body, request.references(),
+        ).toDetailResponse()
+        return ResponseEntity.created(URI.create("/api/gatherings/$gatheringId/posts/${response.id}")).body(response)
+    }
+
+    @PostMapping("/post-photo-uploads")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "소모임 인증 글 작성 사진 업로드 예약", description = "COM-03·MEM-05. 작성 전에 사용할 JPEG·PNG 한 장을 예약한다. 파일 PUT 뒤 인증 글 작성 요청에서 업로드를 검증한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "예약 완료", content = [Content(schema = Schema(implementation = GatheringPhotoReservationResponse::class))]),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 GATHERING_POST_CREATE_FORBIDDEN", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_POST_CREATE_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE, MEMBER_APPROVAL_CHECK_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun reserveCreationPhoto(
+        @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(minimum = "1")) @PathVariable gatheringId: Long,
+        @RequestBody request: GatheringPhotoReservationRequest,
+    ): GatheringPhotoReservationResponse =
+        creation.reservePhoto(createTarget(gatheringId, userId), request.toSpec()).toResponse()
+
+    @PutMapping("/posts/{postId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "소모임 활동 인증 글 수정", description = "COM-03·MEM-05. 활동 중인 소모임에 현재 참여하는 작성자가 글의 주차·본문·사진 순서를 수정한다.")
     @ApiResponses(
@@ -101,14 +157,13 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @Parameter(schema = Schema(minimum = "1")) @PathVariable gatheringId: Long,
         @Parameter(schema = Schema(minimum = "1")) @PathVariable postId: Long,
-        @RequestBody request: GatheringPostEditRequest,
+        @RequestBody request: GatheringPostWriteRequest,
     ) {
         val target = target(gatheringId, postId, userId)
-        val references = request.photoReferences.map { it ?: throw InvalidGatheringPostEditException() }
-        edits.edit(target, request.weekNumber, request.body, references)
+        edits.edit(target, request.weekNumber, request.body, request.references())
     }
 
-    @PostMapping("/photo-uploads")
+    @PostMapping("/posts/{postId}/photo-uploads")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "소모임 인증 글 수정 사진 업로드 예약", description = "COM-03·MEM-05. 수정 대상 글에서 사용할 JPEG·PNG 한 장의 업로드를 예약한다. 파일 PUT 뒤 인증 글 수정 요청에서 업로드를 검증한다.")
     @ApiResponses(
@@ -128,11 +183,10 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
         @RequestBody request: GatheringPhotoReservationRequest,
     ): GatheringPhotoReservationResponse {
         val target = target(gatheringId, postId, userId)
-        val spec = GatheringPhotoUploadSpec(request.contentType, request.sizeBytes, request.checksumSha256)
-        return edits.reservePhoto(target, spec).toResponse()
+        return edits.reservePhoto(target, request.toSpec()).toResponse()
     }
 
-    @ExceptionHandler(InvalidGatheringPostEditException::class, HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class)
+    @ExceptionHandler(InvalidGatheringPostWriteException::class, HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class)
     fun invalidRequest() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_GATHERING_REQUEST, "Invalid gathering request.")
 
     @ExceptionHandler(InvalidGatheringPhotoUploadException::class)
@@ -142,6 +196,18 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
     @ExceptionHandler(MemberApprovalRequiredException::class)
     fun approvalRequired(exception: MemberApprovalRequiredException) =
         error(HttpStatus.FORBIDDEN, ApiErrorCode.MEMBER_APPROVAL_REQUIRED, exception.message)
+
+    @ExceptionHandler(GatheringPostCreateForbiddenException::class)
+    fun createForbidden(exception: GatheringPostCreateForbiddenException) =
+        error(HttpStatus.FORBIDDEN, ApiErrorCode.GATHERING_POST_CREATE_FORBIDDEN, exception.message)
+
+    @ExceptionHandler(GatheringNotFoundException::class)
+    fun gatheringNotFound(exception: GatheringNotFoundException) =
+        error(HttpStatus.NOT_FOUND, ApiErrorCode.GATHERING_NOT_FOUND, exception.message)
+
+    @ExceptionHandler(GatheringPostCreateClosedException::class)
+    fun createClosed(exception: GatheringPostCreateClosedException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_POST_CREATE_CLOSED, exception.message)
 
     @ExceptionHandler(GatheringPostEditForbiddenException::class)
     fun forbidden(exception: GatheringPostEditForbiddenException) =
@@ -171,8 +237,13 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
     fun photoUnavailable(exception: GatheringPhotoUnavailableException) =
         error(HttpStatus.SERVICE_UNAVAILABLE, ApiErrorCode.GATHERING_PHOTO_UNAVAILABLE, exception.message)
 
+    private fun createTarget(gatheringId: Long, userId: Long): GatheringPostCreateTarget {
+        if (gatheringId <= 0) throw InvalidGatheringPostWriteException()
+        return GatheringPostCreateTarget(gatheringId, UserId(userId))
+    }
+
     private fun target(gatheringId: Long, postId: Long, userId: Long): GatheringPostEditTarget {
-        if (gatheringId <= 0 || postId <= 0) throw InvalidGatheringPostEditException()
+        if (gatheringId <= 0 || postId <= 0) throw InvalidGatheringPostWriteException()
         return GatheringPostEditTarget(gatheringId, postId, UserId(userId))
     }
 
@@ -182,3 +253,9 @@ internal class GatheringPostEditController(private val edits: GatheringPostEdits
 
 private fun GatheringPhotoUpload.toResponse() =
     GatheringPhotoReservationResponse(reference, uploadUrl, uploadHeaders, uploadExpiresAt, reservationExpiresAt)
+
+private fun GatheringPostWriteRequest.references(): List<String> =
+    photoReferences.map { it ?: throw InvalidGatheringPostWriteException() }
+
+private fun GatheringPhotoReservationRequest.toSpec() =
+    GatheringPhotoUploadSpec(contentType, sizeBytes, checksumSha256)

@@ -12,6 +12,8 @@ import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringQueries
 import backend.yappplus.gathering.application.GatheringQueryPort
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
+import backend.yappplus.gathering.application.GatheringPostCreatePort
+import backend.yappplus.gathering.application.GatheringPostCreation
 import backend.yappplus.gathering.application.GatheringPostEditPort
 import backend.yappplus.gathering.application.GatheringPostEdits
 import backend.yappplus.gathering.application.GatheringThumbnailUrls
@@ -54,4 +56,13 @@ class GatheringConfiguration {
         photos: GatheringPhotoUploadPort,
         clock: Clock,
     ) = GatheringPostEdits(port, approval, photos, clock)
+
+    @Bean
+    fun gatheringPostCreation(
+        port: GatheringPostCreatePort,
+        approval: MemberApprovalAccessService,
+        uploads: GatheringPhotoUploadPort,
+        reads: GatheringPhotoReadPort,
+        clock: Clock,
+    ) = GatheringPostCreation(port, approval, uploads, reads, clock)
 }
