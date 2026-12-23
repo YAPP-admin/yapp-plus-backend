@@ -703,7 +703,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             previews.path("type").asText() shouldBe "array"
             previews.path("maxItems").asInt() shouldBe 3
             previews.at("/items/format").asText() shouldBe "uri"
-            previews.at("/example/0").asText().contains("X-Amz-Expires=300") shouldBe true
+            previews.at("/items/example").asText().contains("X-Amz-Expires=300") shouldBe true
             operation.at("/responses/503/description").asText().contains("GATHERING_PHOTO_UNAVAILABLE") shouldBe true
         }
         then("댓글 수정 경로·요청 본문·수정 시각 및 오류 응답을 문서화한다") {

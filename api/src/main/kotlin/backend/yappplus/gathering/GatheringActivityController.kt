@@ -74,11 +74,14 @@ internal data class GatheringActivityPostResponse(
     val photoPreviewReferences: List<String>,
     @field:ArraySchema(
         maxItems = 3,
-        schema = Schema(type = "string", format = "uri"),
+        schema = Schema(
+            type = "string",
+            format = "uri",
+            example = "https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example",
+        ),
         arraySchema = Schema(
             description = "사진 참조와 같은 등록 순서의 5분 유효 사진 읽기 URL. 조회할 때마다 발급한다.",
             requiredMode = Schema.RequiredMode.REQUIRED,
-            example = """["https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example"]""",
         ),
     )
     val photoPreviewUrls: List<String>,
