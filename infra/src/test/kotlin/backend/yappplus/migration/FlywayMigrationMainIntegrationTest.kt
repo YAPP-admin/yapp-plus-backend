@@ -60,7 +60,7 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
         }
     }
 
-    test("개발 V62 복구는 V63이 먼저 적용된 이력에서 V62와 V64를 적용하고 일반 검증이 가능하다") {
+    test("개발 V62 복구는 V63이 먼저 적용된 이력에서 V62와 최신 마이그레이션을 적용하고 일반 검증을 통과한다") {
         PostgreSQLContainer("postgres:17-alpine").use { recoveryDb ->
             recoveryDb.start()
             val source = Path.of(checkNotNull(javaClass.getResource("/db/migration")).toURI())
@@ -84,6 +84,9 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
                 executeFlywayOperation(recovery, FlywayOperation.MIGRATE)
                 executeFlywayOperation(standard, FlywayOperation.CHECK)
                 verifyDevV62State(standard, afterRecovery = true)
+                val recoveredVersion = checkNotNull(standard.info().current()?.version)
+                recoveredVersion shouldBe standard.info().all().mapNotNull { it.version }.maxOrNull()
+                check(recoveredVersion >= MigrationVersion.fromVersion("65"))
                 shouldThrow<IllegalStateException> { verifyDevV62State(standard, afterRecovery = false) }
             } finally {
                 migrations.toFile().deleteRecursively()

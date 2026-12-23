@@ -2,6 +2,7 @@ package backend.yappplus.migration
 
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.MigrationState
+import org.flywaydb.core.api.MigrationVersion
 import java.sql.Connection
 
 private const val DEV_CASCADE_SCRIPT = "R__dev_test_user_personal_cascade.devsql"
@@ -87,7 +88,7 @@ internal fun verifyDevV62State(flyway: Flyway, afterRecovery: Boolean) {
     val info = flyway.info()
     val states = info.all().filter { it.version?.version in setOf("62", "63", "64") }
         .associate { it.version.version to it.state }
-    val schemaVersion = info.current()?.version?.version
+    val schemaVersion = info.current()?.version
     flyway.configuration.dataSource.connection.use { connection ->
         connection.isReadOnly = true
         connection.createStatement().use { statement ->
@@ -104,11 +105,12 @@ internal fun verifyDevV62State(flyway: Flyway, afterRecovery: Boolean) {
                     "target table existence (V62, V64)=$tables.")
                 if (afterRecovery) {
                     check(states["62"] == MigrationState.OUT_OF_ORDER && states["63"] == MigrationState.SUCCESS &&
-                        states["64"] == MigrationState.SUCCESS && schemaVersion == "64" && tables.all { it }
+                        states["64"] == MigrationState.SUCCESS && schemaVersion != null &&
+                        schemaVersion >= MigrationVersion.fromVersion("64") && tables.all { it }
                     ) { "V62/V64 recovery did not produce the expected development schema." }
                 } else {
                     check(states["62"] == MigrationState.IGNORED && states["63"] == MigrationState.SUCCESS &&
-                        states["64"] == MigrationState.PENDING && schemaVersion == "63" && tables.none { it } &&
+                        states["64"] == MigrationState.PENDING && schemaVersion == MigrationVersion.fromVersion("63") && tables.none { it } &&
                         info.all().filter { it.version != null && it.state == MigrationState.IGNORED }
                             .all { it.version.version == "62" }
                     ) { "Development schema differs from the expected V63 state with only V62 missing out of order." }
