@@ -24,10 +24,23 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
-@WebMvcTest(controllers = [AdminGatheringListController::class])
+@WebMvcTest(controllers = [AdminGatheringListController::class, AdminGatheringMemberController::class])
 @Import(AdminGatheringListControllerTestConfiguration::class)
 @ApplyExtension(SpringExtension::class)
 internal class AdminGatheringListControllerTest @Autowired constructor(mvc: MockMvc) : FunSpec({
+    test("Staff만 소모임 명단의 사용자 ID를 조회할 수 있다") {
+        val path = "/api/admin/gatherings/{gatheringId}/members"
+        mvc.perform(get(path, 1)).andExpect(status().isUnauthorized)
+        fun members(id: String) = mvc.perform(get(path, id).header(HttpHeaders.AUTHORIZATION, "Bearer test-staff"))
+        members("1").andExpect(status().isOk)
+            .andExpect(jsonPath("$.gatheringId").value(1))
+            .andExpect(jsonPath("$.members[0].userId").value(1))
+            .andExpect(jsonPath("$.members[0].role").value("LEADER"))
+        members("2").andExpect(status().isNotFound)
+        members("0").andExpect(status().isBadRequest)
+        members("invalid").andExpect(status().isBadRequest)
+    }
+
     test("Staff 목록은 기본 20건을 반환하고 같은 기수와 검색어에서 다음 페이지를 연다") {
         fun request(generationId: String, cursor: String? = null) = get("/api/admin/gatherings")
             .header(HttpHeaders.AUTHORIZATION, "Bearer test-staff")
@@ -68,6 +81,9 @@ internal class AdminGatheringListControllerTest @Autowired constructor(mvc: Mock
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class AdminGatheringListControllerTestConfiguration {
+    @Bean
+    fun adminMemberQueries() = GatheringListControllerTestConfiguration().run { queries(approval()) }
+
     @Bean
     fun staffTokenFilter() = StaffAuthenticationFilter(
         StaffAccessTokenAuthenticationPort { token -> StaffId(1).takeIf { token == "test-staff" } },

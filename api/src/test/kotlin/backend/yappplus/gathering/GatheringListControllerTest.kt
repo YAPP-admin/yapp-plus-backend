@@ -174,7 +174,7 @@ internal class GatheringListControllerTestConfiguration {
         override fun findParticipants(id: Long): GatheringParticipants? =
             if (id == 1L) GatheringParticipants(
                 "책 모임", "매주 한 권", "gathering/cover", 5,
-                listOf(GatheringParticipant("모임장", GatheringParticipantRole.LEADER, null, null)),
+                listOf(GatheringParticipant("모임장", GatheringParticipantRole.LEADER, null, null, 1L, null, null)),
             ) else null
 
         override fun find(id: Long): GatheringSummary? = error("Unexpected detail query")

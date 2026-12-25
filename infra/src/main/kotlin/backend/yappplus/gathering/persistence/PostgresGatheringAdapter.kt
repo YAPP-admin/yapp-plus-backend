@@ -490,6 +490,8 @@ class PostgresGatheringAdapter(
                         add(GatheringParticipant(
                             name, role, rows.getObject("generation_number", Int::class.javaObjectType),
                             rows.getString("position")?.let(Position::valueOf),
+                            rows.getLong("user_id"), rows.getObject("generation_id", Long::class.javaObjectType),
+                            rows.getString("status")?.let(backend.yappplus.user.MembershipStatus::valueOf),
                         ))
                     } while (rows.next())
                 }
@@ -822,7 +824,8 @@ class PostgresGatheringAdapter(
 
         val PARTICIPANTS_SQL = """
             SELECT g.title, g.subtitle, g.thumbnail_reference, g.capacity,
-                   participant.name, participant.is_leader, representative.generation_number, representative.position
+                   participant.id AS user_id, participant.name, participant.is_leader,
+                   representative.generation_id, representative.generation_number, representative.position, representative.status
             FROM gatherings g
             LEFT JOIN LATERAL (
                 SELECT u.id, u.name, roster.joined_at, roster.is_leader
@@ -836,7 +839,7 @@ class PostgresGatheringAdapter(
                    OR EXISTS (SELECT 1 FROM memberships active WHERE active.user_id = u.id AND active.status <> 'WITHDRAWN')
             ) participant ON true
             LEFT JOIN LATERAL (
-                SELECT gen.number AS generation_number, ms.position
+                SELECT gen.id AS generation_id, gen.number AS generation_number, ms.position, ms.status
                 FROM memberships ms
                 JOIN generations gen ON gen.id = ms.generation_id
                 WHERE ms.user_id = participant.id AND ms.status <> 'WITHDRAWN'

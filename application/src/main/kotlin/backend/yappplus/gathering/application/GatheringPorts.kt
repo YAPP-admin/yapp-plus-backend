@@ -5,6 +5,7 @@ import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.user.UserId
 import backend.yappplus.user.Position
+import backend.yappplus.user.MembershipStatus
 import java.time.Instant
 
 data class GatheringSummary(
@@ -22,6 +23,9 @@ data class GatheringParticipant(
     val role: GatheringParticipantRole,
     val generationNumber: Int?,
     val position: Position?,
+    val userId: Long,
+    val generationId: Long?,
+    val membershipStatus: MembershipStatus?,
 )
 
 data class GatheringParticipants(
