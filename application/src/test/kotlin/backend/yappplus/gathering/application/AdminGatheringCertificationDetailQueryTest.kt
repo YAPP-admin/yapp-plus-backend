@@ -22,11 +22,11 @@ internal class AdminGatheringCertificationDetailQueryTest : BehaviorSpec({
         1L, "작성자", closesAt, null, listOf("first", "second"), 1, 0, emptyList(),
     )
     val details = object : AdminGatheringCertificationDetailPort {
-        override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetailSnapshot? {
+        override fun read(gatheringId: Long, week: GatheringWeek, now: Instant, after: GatheringPostAnchor?, limit: Int): AdminGatheringCertificationDetailSnapshot? {
             if (gatheringId != gathering.id) return null
             return AdminGatheringCertificationDetailSnapshot(
                 GatheringSummary(gathering, 2, gathering.stateAt(now, hasMemberAtClose = true)),
-                if (week.number == 1) representative else null,
+                if (week.number == 1) listOf(representative) else emptyList(),
             )
         }
     }
@@ -60,6 +60,28 @@ internal class AdminGatheringCertificationDetailQueryTest : BehaviorSpec({
                 query.read(gathering.id, GatheringWeek(1), closesAt.minusNanos(1))
             }
             issued shouldBe emptyList()
+        }
+    }
+
+    given("같은 시각의 인증 글이 21개인 주차를 조회할 때") {
+        then("20번째 글을 커서로 사용하고 다음 페이지에 마지막 글만 반환한다") {
+            val week = GatheringWeek(1)
+            val summary = GatheringSummary(gathering, 2, gathering.stateAt(weekTwoStart, hasMemberAtClose = true))
+            val port = object : AdminGatheringCertificationDetailPort {
+                override fun read(
+                    gatheringId: Long, week: GatheringWeek, now: Instant, after: GatheringPostAnchor?, limit: Int,
+                ): AdminGatheringCertificationDetailSnapshot {
+                    val rows = (1L..21L).filter { it > (after?.id ?: 0L) }.take(limit)
+                    return AdminGatheringCertificationDetailSnapshot(summary, rows.map { representative.copy(id = it) })
+                }
+            }
+            val pages = AdminGatheringCertificationDetailQuery(port, photos)
+            val first = pages.posts(gathering.id, week, weekTwoStart, null)
+            first.items.size shouldBe 20
+            first.nextAnchor shouldBe GatheringPostAnchor(week, closesAt, 20L)
+            val second = pages.posts(gathering.id, week, weekTwoStart, first.nextAnchor)
+            second.items.single().post.id shouldBe 21L
+            second.nextAnchor shouldBe null
         }
     }
 

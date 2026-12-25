@@ -27,6 +27,15 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Clock
 import java.time.Instant
+import org.springframework.web.bind.annotation.RequestParam
+import backend.yappplus.gathering.application.AdminGatheringCertificationPostView
+import java.util.Base64
+
+internal data class AdminGatheringWeekPostsResponse(
+    val items: List<AdminGatheringCertificationRepresentativePostResponse>,
+    @field:Schema(nullable = true)
+    val nextCursor: String?,
+)
 
 internal data class AdminGatheringCertificationDetailResponse(
     val gatheringId: Long,
@@ -85,7 +94,38 @@ internal class AdminGatheringCertificationDetailController(
         return ResponseEntity.ok(query.read(gatheringId, GatheringWeek(weekNumber), clock.instant()).response())
     }
 
-    @ExceptionHandler(MethodArgumentTypeMismatchException::class)
+    @GetMapping("/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts")
+    @Operation(
+        summary = "어드민 주차별 인증 글 목록",
+        description = "작성 시각·ID 오름차순으로 20건씩 조회한다. 같은 모임과 주차의 nextCursor를 사용한다.",
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "주차별 인증 글 목록", content = [Content(schema = Schema(implementation = AdminGatheringWeekPostsResponse::class))]),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST (잘못된 ID, 주차 또는 미래 주차)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_NOT_ACTIVE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE 또는 GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun posts(
+        @PathVariable gatheringId: Long,
+        @PathVariable weekNumber: Int,
+        @RequestParam(required = false) cursor: String?,
+    ): ResponseEntity<*> {
+        if (gatheringId <= 0 || weekNumber !in 1..GatheringWeek.COUNT) return invalidPath()
+        val scope = "admin-week-v1|$gatheringId|"
+        val after = cursor?.let { decodeActivityCursor(it, scope) }
+        if (after != null && after.week.number != weekNumber) return invalidPath()
+        val page = query.posts(gatheringId, GatheringWeek(weekNumber), clock.instant(), after)
+        val next = page.nextAnchor?.let {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(
+                "$scope$weekNumber|${it.createdAt}|${it.id}".toByteArray(Charsets.UTF_8),
+            )
+        }
+        return ResponseEntity.ok(AdminGatheringWeekPostsResponse(page.items.map { it.response() }, next))
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException::class, InvalidActivityRequestException::class)
     fun invalidPath() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_GATHERING_REQUEST, "Invalid gathering ID or week.")
 
     @ExceptionHandler(AdminGatheringCertificationFutureWeekException::class)
@@ -114,10 +154,10 @@ internal class AdminGatheringCertificationDetailController(
 
 private fun AdminGatheringCertificationDetail.response() = AdminGatheringCertificationDetailResponse(
     gatheringId, title, weekNumber, startsAt, endsAt, status,
-    representativePost?.let { (post, photoUrls) ->
-        AdminGatheringCertificationRepresentativePostResponse(
-            post.id, post.authorName, post.createdAt, post.body, photoUrls, post.likeCount, post.commentCount,
-            post.comments.map { AdminGatheringCertificationCommentResponse(it.id, it.authorName, it.body) },
-        )
-    },
+    representativePost?.response(),
+)
+
+private fun AdminGatheringCertificationPostView.response() = AdminGatheringCertificationRepresentativePostResponse(
+    post.id, post.authorName, post.createdAt, post.body, photoUrls, post.likeCount, post.commentCount,
+    post.comments.map { AdminGatheringCertificationCommentResponse(it.id, it.authorName, it.body) },
 )
