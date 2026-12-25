@@ -98,6 +98,13 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
 
             val active = create(generationIds = listOf(target, other), createdMinutesAgo = 120, closeMinutesFromNow = 0)
             addBeforeClose(active)
+            jdbc.update("INSERT INTO gathering_target_member_categories VALUES (?, 'PLAYER')", active)
+            jdbc.update(
+                """
+                INSERT INTO gathering_activity_posts (gathering_id, author_user_id, activity_week, created_at, body, photo_references)
+                VALUES (?, ?, 1, ?, '인증', ARRAY['cover'])
+                """.trimIndent(), active, leader.id, now,
+            )
             val recruiting = List(21) { create() }
             val rejected = create(closeMinutesFromNow = 0)
             val ended = create(createdMinutesAgo = 100, closeMinutesFromNow = -5, endsNow = true)
@@ -117,13 +124,19 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
                 it.path("leaderName").asText() shouldBe "책 모임장"
                 it.path("participantCount").asInt() shouldBe 2
                 it.path("capacity").asInt() shouldBe 4
+                it.path("currentWeekStatus").asText() shouldBe "COMPLETED"
+                it.path("participationTarget").path("generations").map { gen -> gen.path("generationId").asLong() } shouldBe listOf(other, target)
+                it.path("participationTarget").path("memberCategories").first().asText() shouldBe "PLAYER"
             }
+            first.path("items")[1].path("participationTarget").isNull shouldBe true
+            first.path("items")[2].path("currentWeekStatus").isNull shouldBe true
             val cursor = first.path("nextCursor").asText()
             val second = request(cursor = cursor)
             second.path("items").map { it.path("id").asLong() } shouldBe recruiting.take(3).asReversed()
             second.path("nextCursor").isNull shouldBe true
             second.path("operatingCount").asLong() shouldBe 23L
             val completed = request(tab = "ENDED")
+            completed.path("items").all { it.path("currentWeekStatus").isNull } shouldBe true
             completed.path("items").map { it.path("id").asLong() to it.path("status").asText() } shouldBe
                 listOf(unrestrictedEnded to "REJECTED", rejected to "REJECTED", ended to "ENDED")
             request(generationId = other).path("operatingCount").asLong() shouldBe 3L

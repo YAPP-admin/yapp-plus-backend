@@ -2,6 +2,10 @@ package backend.yappplus.gathering.persistence
 
 import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringState
+import backend.yappplus.gathering.application.GatheringParticipationTarget
+import backend.yappplus.gathering.application.GatheringTargetGeneration
+import backend.yappplus.gathering.application.GatheringMemberCategory
+import backend.yappplus.gathering.application.GatheringCertificationStatus
 import backend.yappplus.gathering.application.AdminGatheringListCriteria
 import backend.yappplus.gathering.application.AdminGatheringListEntry
 import backend.yappplus.gathering.application.AdminGatheringListPort
@@ -82,7 +86,23 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                     ORDER BY active DESC, created_at DESC, id DESC
                     LIMIT :limit
                 )
-                SELECT page.*, counts.operating_count, counts.ended_count
+                SELECT page.*, counts.operating_count, counts.ended_count,
+                       ARRAY(SELECT gen.id FROM gathering_target_generations target
+                             JOIN generations gen ON gen.id = target.generation_id
+                             WHERE target.gathering_id = page.id ORDER BY gen.number DESC) AS target_ids,
+                       ARRAY(SELECT gen.number FROM gathering_target_generations target
+                             JOIN generations gen ON gen.id = target.generation_id
+                             WHERE target.gathering_id = page.id ORDER BY gen.number DESC) AS target_numbers,
+                       ARRAY(SELECT member_category FROM gathering_target_member_categories
+                             WHERE gathering_id = page.id) AS categories,
+                       CASE WHEN page.active THEN EXISTS (
+                           SELECT 1 FROM gathering_activity_posts p
+                           WHERE p.gathering_id = page.id AND p.deleted_at IS NULL AND p.created_at <= :asOf
+                             AND p.activity_week = 1 + (
+                                 date_trunc('week', CAST(:asOf AS timestamptz) AT TIME ZONE 'Asia/Seoul')::date -
+                                 date_trunc('week', page.recruitment_closes_at AT TIME ZONE 'Asia/Seoul')::date
+                             ) / 7
+                       ) END AS certified
                 FROM counts LEFT JOIN page ON true
                 ORDER BY page.active DESC, page.created_at DESC, page.id DESC
                 """.trimIndent(),
@@ -114,5 +134,26 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
         state = GatheringState.valueOf(getString("state")),
         createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
         recruitmentClosesAt = getObject("recruitment_closes_at", OffsetDateTime::class.java).toInstant(),
+        participationTarget = target(),
+        currentWeekStatus = getObject("certified", Boolean::class.javaObjectType)?.let {
+            if (it) GatheringCertificationStatus.COMPLETED else GatheringCertificationStatus.IN_PROGRESS
+        },
     )
+
+    private fun ResultSet.target(): GatheringParticipationTarget? {
+        val ids = arrayValues("target_ids")
+        val numbers = arrayValues("target_numbers")
+        val generations = ids.zip(numbers) { id, number -> GatheringTargetGeneration(id as Long, number as Int) }
+        val categories = arrayValues("categories").map { GatheringMemberCategory.valueOf(it as String) }.sorted()
+        return if (generations.isEmpty() && categories.isEmpty()) null else GatheringParticipationTarget(generations, categories)
+    }
+
+    private fun ResultSet.arrayValues(column: String): Array<*> {
+        val values = getArray(column)
+        return try {
+            values.array as Array<*>
+        } finally {
+            values.free()
+        }
+    }
 }

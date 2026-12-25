@@ -144,10 +144,11 @@ private fun AdminGatheringCertification.toResponse() = AdminGatheringCertificati
             week.post?.let { AdminGatheringCertificationPostResponse(it.id, it.authorName, it.createdAt) },
         )
     },
-    participationTarget?.let { target ->
-        AdminGatheringParticipationTargetResponse(
-            target.generations.map { AdminGatheringTargetGenerationResponse(it.generationId, it.generationNumber) },
-            target.memberCategories.map { AdminGatheringMemberCategory.valueOf(it.name) },
-        )
-    },
+    participationTarget?.toResponse(),
 )
+
+internal fun backend.yappplus.gathering.application.GatheringParticipationTarget.toResponse() =
+    AdminGatheringParticipationTargetResponse(
+        generations.map { AdminGatheringTargetGenerationResponse(it.generationId, it.generationNumber) },
+        memberCategories.map { AdminGatheringMemberCategory.valueOf(it.name) },
+    )
