@@ -274,6 +274,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/auth/sessions` | 독립 어드민 계정 로그인 및 어드민 액세스 토큰 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 어드민 계정 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts` | 어드민 주차별 인증 글 목록 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}` | 어드민 소모임 지정 주차 인증 상세 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션, 출석 UI 상태와 출결 판정 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
@@ -1963,6 +1964,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
 ## 어드민 소모임 지정 주차 인증 상세
+
+어드민 주차별 인증 글 목록은 `GET /api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts`로 조회한다. 아래 상세 API와 같은 Staff 인증·주차 범위·오류 조건을 적용한다. 삭제되지 않은 인증 글을 작성 시각·ID 오름차순 20건씩 반환한다. 응답은 `{ items, nextCursor }`이며 각 항목은 아래 `representativePost`와 같은 형식이다. 마지막 페이지의 `nextCursor`는 null이다. 다음 조회는 같은 모임과 주차의 `nextCursor`를 쿼리 `cursor`에 전달한다. 잘못된 커서는 `400 INVALID_GATHERING_REQUEST`다.
 
 `GET /api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}`는 진행 중이거나 종료된 소모임 한 곳의 활동 주차 상세를 반환한다. `Authorization: Bearer <staffAccessToken>`이 필요하며 모든 백오피스 Staff가 사이드바의 선택 기수와 관계없이 조회할 수 있다. `gatheringId`는 양의 long, `weekNumber`는 `1`~`14` 정수다. 추가 요청 헤더, 본문, 쿼리, 쿠키 또는 추가 정상 응답 헤더·쿠키는 없다. [YAP-209 기획 결정](https://linear.app/yappplus/issue/YAP-209#comment-a342b042-4e29-4b90-952a-c075337863d3) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 

@@ -1,6 +1,8 @@
 package backend.yappplus.gathering.persistence
 
 import backend.yappplus.gathering.GatheringWeek
+import backend.yappplus.gathering.application.GatheringPostAnchor
+import java.time.ZoneOffset
 import backend.yappplus.gathering.application.AdminGatheringCertificationComment
 import backend.yappplus.gathering.application.AdminGatheringCertificationDetailPort
 import backend.yappplus.gathering.application.AdminGatheringCertificationPost
@@ -27,11 +29,12 @@ class PostgresAdminGatheringCertificationDetailAdapter(
         isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
     }
 
-    override fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetailSnapshot? = try {
+    override fun read(gatheringId: Long, week: GatheringWeek, now: Instant, after: GatheringPostAnchor?, limit: Int): AdminGatheringCertificationDetailSnapshot? = try {
         reads.execute {
             val summary = gatherings.findAt(gatheringId, now) ?: return@execute null
-            val post = representativePost(gatheringId, week)
-            AdminGatheringCertificationDetailSnapshot(summary, post?.copy(comments = comments(post.id)))
+            val posts = posts(gatheringId, week, after, limit)
+            val comments = comments(posts.map { it.id })
+            AdminGatheringCertificationDetailSnapshot(summary, posts.map { it.copy(comments = comments[it.id].orEmpty()) })
         }
     } catch (failure: DataAccessException) {
         throw GatheringPersistenceException(failure)
@@ -39,7 +42,7 @@ class PostgresAdminGatheringCertificationDetailAdapter(
         throw GatheringPersistenceException(failure)
     }
 
-    private fun representativePost(gatheringId: Long, week: GatheringWeek): AdminGatheringCertificationPost? =
+    private fun posts(gatheringId: Long, week: GatheringWeek, after: GatheringPostAnchor?, limit: Int): List<AdminGatheringCertificationPost> =
         jdbc.query(
             """
             SELECT p.id, p.created_at, p.body, p.photo_references, $AUTHOR_NAME AS author_name,
@@ -50,10 +53,12 @@ class PostgresAdminGatheringCertificationDetailAdapter(
                 SELECT id, author_user_id, created_at, body, photo_references
                 FROM gathering_activity_posts
                 WHERE gathering_id = ? AND activity_week = ? AND deleted_at IS NULL
+                AND (?::timestamptz IS NULL OR (created_at, id) > (?::timestamptz, ?::bigint))
                 ORDER BY created_at ASC, id ASC
-                LIMIT 1
+                LIMIT ?
             ) p
             JOIN users author ON author.id = p.author_user_id
+            ORDER BY p.created_at, p.id
             """.trimIndent(),
             { rs, _ ->
                 val photos = rs.getArray("photo_references")
@@ -73,21 +78,32 @@ class PostgresAdminGatheringCertificationDetailAdapter(
                     comments = emptyList(),
                 )
             },
-            gatheringId, week.number,
-        ).singleOrNull()
+            gatheringId, week.number, after?.createdAt?.atOffset(ZoneOffset.UTC),
+            after?.createdAt?.atOffset(ZoneOffset.UTC), after?.id, limit,
+        )
 
-    private fun comments(postId: Long): List<AdminGatheringCertificationComment> = jdbc.query(
-        """
-        SELECT c.id, c.body, $AUTHOR_NAME AS author_name
-        FROM gathering_activity_post_comments c
-        JOIN users author ON author.id = c.author_user_id
-        WHERE c.post_id = ? AND c.deleted_at IS NULL
-        ORDER BY c.created_at DESC, c.id DESC
-        LIMIT ?
-        """.trimIndent(),
-        { rs, _ -> AdminGatheringCertificationComment(rs.getLong("id"), rs.getString("author_name"), rs.getString("body")) },
-        postId, AdminGatheringCertificationPost.COMMENT_LIMIT,
-    )
+    private fun comments(postIds: List<Long>): Map<Long, List<AdminGatheringCertificationComment>> {
+        if (postIds.isEmpty()) return emptyMap()
+        val placeholders = postIds.joinToString(",") { "?" }
+        return jdbc.query(
+            """
+            SELECT c.post_id, c.id, c.body, $AUTHOR_NAME AS author_name
+            FROM (
+                SELECT post_id, id, body, author_user_id,
+                       row_number() OVER (PARTITION BY post_id ORDER BY created_at DESC, id DESC) AS rank
+                FROM gathering_activity_post_comments
+                WHERE post_id IN ($placeholders) AND deleted_at IS NULL
+            ) c
+            JOIN users author ON author.id = c.author_user_id
+            WHERE c.rank <= ?
+            ORDER BY c.post_id, c.rank
+            """.trimIndent(),
+            { rs, _ -> rs.getLong("post_id") to AdminGatheringCertificationComment(
+                rs.getLong("id"), rs.getString("author_name"), rs.getString("body"),
+            ) },
+            *postIds.toTypedArray(), AdminGatheringCertificationPost.COMMENT_LIMIT,
+        ).groupBy({ it.first }, { it.second })
+    }
 
     private companion object {
         val AUTHOR_NAME = """
