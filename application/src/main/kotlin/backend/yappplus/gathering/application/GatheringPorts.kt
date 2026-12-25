@@ -67,7 +67,11 @@ interface GatheringCommandPort {
     fun addMember(gatheringId: Long, userId: UserId)
     fun removeMember(gatheringId: Long, userId: UserId)
     fun update(gatheringId: Long, definition: GatheringDefinition, members: Set<UserId>)
+    fun end(gatheringId: Long)
+    fun delete(gatheringId: Long)
 }
+
+class GatheringDeletionConflictException : RuntimeException("Gathering has certification history.")
 
 class GatheringNotFoundException : RuntimeException("Gathering not found.")
 class GatheringMembershipClosedException : RuntimeException("Gathering membership is closed.")

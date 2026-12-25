@@ -46,6 +46,9 @@ class AdminGatheringCommands(private val port: GatheringCommandPort) {
     }
 
     fun removeMember(gatheringId: Long, userId: UserId) = port.removeMember(gatheringId, userId)
+    fun end(gatheringId: Long) = port.end(gatheringId)
+
+    fun delete(gatheringId: Long) = port.delete(gatheringId)
 
     fun addMember(gatheringId: Long, userId: UserId) {
         port.addMember(gatheringId, userId)

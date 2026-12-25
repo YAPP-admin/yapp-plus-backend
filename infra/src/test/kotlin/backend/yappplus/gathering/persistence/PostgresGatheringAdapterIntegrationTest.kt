@@ -111,6 +111,34 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
         }
     }
 
+    given("소모임 종료 및 삭제 요청") {
+        then("삭제된 인증 글도 이력에 포함하고 조기 종료 시각은 다시 요청해도 유지한다") {
+            val leader = user(jdbc)
+            val member = user(jdbc)
+            val active = commands.create(definition(leader))
+            val empty = commands.create(definition(leader))
+            commands.addMember(active.id, member)
+            commands.delete(empty.id)
+            reads.find(empty.id) shouldBe null
+            clock.now = CLOSES_AT.plusSeconds(60)
+            val now = clock.now.atOffset(java.time.ZoneOffset.UTC)
+            jdbc.update(
+                """
+                INSERT INTO gathering_activity_posts (gathering_id, author_user_id, activity_week, created_at, photo_references, deleted_at)
+                VALUES (?, ?, 1, ?, ARRAY['cover'], ?)
+                """.trimIndent(), active.id, leader.value, now, now,
+            )
+            shouldThrow<backend.yappplus.gathering.application.GatheringDeletionConflictException> {
+                commands.delete(active.id)
+            }
+            commands.end(active.id)
+            clock.now = clock.now.plusSeconds(60)
+            commands.end(active.id)
+            reads.find(active.id)?.state shouldBe GatheringState.ENDED
+            reads.find(active.id)?.gathering?.activityEndedAt shouldBe now.toInstant()
+        }
+    }
+
     given("모집 마감과 활동 종료 경계에서") {
         then("모임장만 있는 소모임은 마감 시 반려되고 모집 중 멤버가 합류한 모임은 활동을 시작한다") {
             val leader = user(jdbc)
