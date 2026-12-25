@@ -31,7 +31,7 @@ class PostgresAdminGatheringCertificationAdapter(
     override fun readCertification(gatheringId: Long, now: Instant): AdminGatheringCertificationSnapshot? = try {
         reads.execute {
             val summary = gatherings.findAt(gatheringId, now) ?: return@execute null
-            if (summary.state != GatheringState.ACTIVE) {
+            if (summary.state != GatheringState.ACTIVE && summary.state != GatheringState.ENDED) {
                 return@execute AdminGatheringCertificationSnapshot(summary, null, emptyMap())
             }
 

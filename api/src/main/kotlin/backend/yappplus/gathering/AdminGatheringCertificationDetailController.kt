@@ -64,8 +64,8 @@ internal class AdminGatheringCertificationDetailController(
 ) {
     @GetMapping("/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}")
     @Operation(
-        summary = "진행 중인 소모임의 지정 주차 인증 상세 조회",
-        description = "모든 백오피스 Staff가 선택 기수와 관계없이 이번 주부터 1주차까지 조회한다.",
+        summary = "진행 중이거나 종료된 소모임의 지정 주차 인증 상세 조회",
+        description = "모든 백오피스 Staff가 선택 기수와 관계없이 이번 주 또는 종료된 모임의 마지막 활동 주까지 조회한다.",
     )
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "주차 상태와 대표 인증 글", content = [Content(schema = Schema(implementation = AdminGatheringCertificationDetailResponse::class))]),

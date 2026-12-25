@@ -53,15 +53,30 @@ internal class AdminGatheringCertificationDetailQueryTest : BehaviorSpec({
         }
     }
 
-    given("삭제된 소모임과 활동을 시작하지 않았거나 종료한 소모임을 조회할 때") {
+    given("삭제된 소모임과 활동을 시작하지 않은 소모임을 조회할 때") {
         then("오류를 구분하고 대표 글이 있어도 사진 읽기 URL을 발급하지 않는다") {
             shouldThrow<GatheringNotFoundException> { query.read(2L, GatheringWeek(1), weekTwoStart) }
-            for (time in listOf(closesAt.minusNanos(1), gathering.activityEndsAt)) {
-                shouldThrow<AdminGatheringCertificationNotActiveException> {
-                    query.read(gathering.id, GatheringWeek(1), time)
-                }
+            shouldThrow<AdminGatheringCertificationNotActiveException> {
+                query.read(gathering.id, GatheringWeek(1), closesAt.minusNanos(1))
             }
             issued shouldBe emptyList()
+        }
+    }
+
+    given("종료된 모임의 마지막 주를 조회할 때") {
+        then("미인증 주는 진행 중으로 표시하지 않고 조기 종료 시각까지 집계한다") {
+            val endedAt = weekTwoStart.plusSeconds(3600)
+            val ended = Gathering(gathering.id, gathering.definition, closesAt.minusSeconds(3600), endedAt)
+            val summary = GatheringSummary(ended, 2, ended.stateAt(endedAt, hasMemberAtClose = true))
+            val result = AdminGatheringCertificationQuery { _, _ ->
+                AdminGatheringCertificationSnapshot(summary, "모임장", emptyMap())
+            }.read(ended.id, endedAt.plusSeconds(86400))
+            result.activityEndsAt shouldBe endedAt
+            result.weeks.first().endsAt shouldBe endedAt
+            result.currentWeekStatus shouldBe GatheringCertificationStatus.NOT_CERTIFIED
+            result.countedWeekCount shouldBe 2
+            query.read(gathering.id, GatheringWeek(14), gathering.activityEndsAt).status shouldBe
+                AdminGatheringCertificationDetailStatus.NOT_CERTIFIED
         }
     }
 })

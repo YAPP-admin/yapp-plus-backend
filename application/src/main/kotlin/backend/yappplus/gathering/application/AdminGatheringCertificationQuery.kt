@@ -17,7 +17,7 @@ data class AdminGatheringCertificationSnapshot(
     val participationTarget: GatheringParticipationTarget? = null,
 )
 
-interface AdminGatheringCertificationPort {
+fun interface AdminGatheringCertificationPort {
     fun readCertification(gatheringId: Long, now: Instant): AdminGatheringCertificationSnapshot?
 }
 
@@ -49,7 +49,7 @@ class AdminGatheringCertificationQuery(private val port: AdminGatheringCertifica
     fun read(gatheringId: Long, now: Instant): AdminGatheringCertification {
         val snapshot = port.readCertification(gatheringId, now) ?: throw GatheringNotFoundException()
         val (gathering, participantCount, state) = snapshot.summary
-        if (state != GatheringState.ACTIVE) throw GatheringNotActiveException()
+        if (state != GatheringState.ACTIVE && state != GatheringState.ENDED) throw GatheringNotActiveException()
 
         val currentWeek = gathering.lastActivityWeekAt(now).number
         val weeks = (currentWeek downTo 1).map { number ->
@@ -57,11 +57,12 @@ class AdminGatheringCertificationQuery(private val port: AdminGatheringCertifica
             val post = snapshot.firstPostsByWeek[week]
             val status = when {
                 post != null -> GatheringCertificationStatus.COMPLETED
-                number == currentWeek -> GatheringCertificationStatus.IN_PROGRESS
+                number == currentWeek && state == GatheringState.ACTIVE -> GatheringCertificationStatus.IN_PROGRESS
                 else -> GatheringCertificationStatus.NOT_CERTIFIED
             }
-            val endsAt = if (number < GatheringWeek.COUNT) gathering.activityWeekStartsAt(GatheringWeek(number + 1))
+            val nextWeekStart = if (number < GatheringWeek.COUNT) gathering.activityWeekStartsAt(GatheringWeek(number + 1))
             else gathering.activityEndsAt
+            val endsAt = gathering.activityEndedAt?.let { minOf(it, nextWeekStart) } ?: nextWeekStart
             AdminGatheringCertificationWeek(number, gathering.activityWeekStartsAt(week), endsAt, status, post)
         }
         val currentStatus = weeks.first().status
@@ -69,7 +70,7 @@ class AdminGatheringCertificationQuery(private val port: AdminGatheringCertifica
             gatheringId = gathering.id,
             title = gathering.definition.title,
             activityStartedAt = gathering.definition.recruitmentClosesAt,
-            activityEndsAt = gathering.activityEndsAt,
+            activityEndsAt = gathering.activityEndedAt?.let { minOf(it, gathering.activityEndsAt) } ?: gathering.activityEndsAt,
             leaderName = snapshot.leaderName,
             participantCount = participantCount,
             completedWeekCount = weeks.count { it.status == GatheringCertificationStatus.COMPLETED },

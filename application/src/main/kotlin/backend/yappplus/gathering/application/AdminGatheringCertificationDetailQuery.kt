@@ -53,7 +53,7 @@ class AdminGatheringCertificationDetailQuery(
 ) {
     fun read(gatheringId: Long, week: GatheringWeek, now: Instant): AdminGatheringCertificationDetail {
         val (summary, post) = details.read(gatheringId, week, now) ?: throw GatheringNotFoundException()
-        if (summary.state != GatheringState.ACTIVE) throw AdminGatheringCertificationNotActiveException()
+        if (summary.state != GatheringState.ACTIVE && summary.state != GatheringState.ENDED) throw AdminGatheringCertificationNotActiveException()
 
         val gathering = summary.gathering
         val currentWeek = gathering.lastActivityWeekAt(now)
@@ -73,7 +73,7 @@ class AdminGatheringCertificationDetailQuery(
             endsAt = endsAt,
             status = when {
                 post != null -> AdminGatheringCertificationDetailStatus.COMPLETED
-                week == currentWeek -> AdminGatheringCertificationDetailStatus.IN_PROGRESS
+                week == currentWeek && summary.state == GatheringState.ACTIVE -> AdminGatheringCertificationDetailStatus.IN_PROGRESS
                 else -> AdminGatheringCertificationDetailStatus.NOT_CERTIFIED
             },
             representativePost = post?.let { AdminGatheringCertificationPostView(it, it.photoReferences.map(photos::issueReadUrl)) },
