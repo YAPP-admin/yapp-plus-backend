@@ -206,7 +206,12 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.weeks.length()").value(14))
             clock.now = CERTIFICATION_MONDAY
 
-            for (id in listOf(recruiting, rejected, ended, naturallyEnded)) {
+            mvc.perform(request(ended)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.weeks.length()").value(1))
+                .andExpect(jsonPath("$.currentWeekStatus").value("NOT_CERTIFIED"))
+            mvc.perform(request(naturallyEnded)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.countedWeekCount").value(14))
+            for (id in listOf(recruiting, rejected)) {
                 mvc.perform(request(id)).andExpect(status().isConflict)
                     .andExpect(jsonPath("$.code").value("GATHERING_NOT_ACTIVE"))
             }

@@ -41,7 +41,7 @@ internal data class AdminGatheringCertificationResponse(
     val gatheringId: Long,
     val title: String,
     val activityStartedAt: Instant,
-    @field:Schema(description = "활동 종료 예정 시각. 종료 시각 자체는 활동 기간에서 제외한다.")
+    @field:Schema(description = "실제 종료 시각 또는 활동 종료 예정 시각. 종료 시각 자체는 활동 기간에서 제외한다.")
     val activityEndsAt: Instant,
     @field:Schema(description = "모임장 이름. 계정의 이름이 삭제된 경우 null", nullable = true, requiredMode = Schema.RequiredMode.REQUIRED)
     val leaderName: String?,
@@ -95,15 +95,15 @@ internal class AdminGatheringCertificationController(
 ) {
     @GetMapping("/api/admin/gatherings/{gatheringId}/certification-status")
     @Operation(
-        summary = "진행 중인 소모임의 주차별 인증 현황 조회",
-        description = "COM-03·MEM-05·ADM-01. 모든 백오피스 Staff가 선택 기수와 관계없이 활동 중인 소모임 한 곳을 조회한다.",
+        summary = "진행 중이거나 종료된 소모임의 주차별 인증 현황 조회",
+        description = "COM-03·MEM-05·ADM-01. 모든 백오피스 Staff가 선택 기수와 관계없이 활동 중이거나 종료된 소모임 한 곳을 조회한다.",
     )
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = AdminGatheringCertificationResponse::class))]),
         ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-        ApiResponse(responseCode = "409", description = "GATHERING_NOT_ACTIVE (모집 중, 반려 또는 종료)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_NOT_ACTIVE (모집 중 또는 반려)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
     fun read(
