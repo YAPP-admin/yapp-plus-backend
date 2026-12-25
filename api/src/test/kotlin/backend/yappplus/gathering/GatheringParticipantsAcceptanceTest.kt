@@ -7,6 +7,9 @@ import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.user.OidcProvider
+import backend.yappplus.staff.application.StaffAuthenticationService
+import backend.yappplus.staff.application.StaffLoginCommand
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import com.fasterxml.jackson.databind.json.JsonMapper
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -36,7 +39,7 @@ import java.time.ZoneOffset
 @ApplyExtension(SpringExtension::class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 internal class GatheringParticipantsAcceptanceTest @Autowired constructor(
-    mvc: MockMvc, jdbc: JdbcTemplate, users: UserPort, sessions: SessionPort, clock: Clock,
+    mvc: MockMvc, jdbc: JdbcTemplate, users: UserPort, sessions: SessionPort, clock: Clock, staff: StaffAuthenticationService,
 ) : BehaviorSpec({
     given("COM-03·MEM-05 소모임에 다양한 기수의 참여자가 있을 때") {
         then("모임장과 유효한 멤버만 정렬하여 본인과 비멤버에게 같은 명단을 제공한다") {
@@ -132,6 +135,30 @@ internal class GatheringParticipantsAcceptanceTest @Autowired constructor(
             participants[2].path("position").asText() shouldBe "IOS"
             participants[3].path("generationNumber").isNull shouldBe true
             participants[3].path("position").isNull shouldBe true
+
+            val login = "admin-gathering-members"
+            jdbc.update("INSERT INTO staff (login_id, password_hash) VALUES (?, ?)", login, STAFF_TEST_PASSWORD_HASH)
+            val token = staff.login(StaffLoginCommand(login, "test-password")).accessToken
+            val path = "/api/admin/gatherings/{gatheringId}/members"
+            fun adminRequest(id: Long) = mvc.perform(get(path, id).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+            adminRequest(visible).andExpect(status().isOk)
+                .andExpect(jsonPath("$.gatheringId").value(visible))
+                .andExpect(jsonPath("$.members.length()").value(4))
+                .andExpect(jsonPath("$.members[0].userId").value(leader))
+                .andExpect(jsonPath("$.members[0].role").value("LEADER"))
+                .andExpect(jsonPath("$.members[2].userId").value(first))
+                .andExpect(jsonPath("$.members[2].generationId").value(latest))
+                .andExpect(jsonPath("$.members[2].membershipStatus").value("PLAYER"))
+                .andExpect(jsonPath("$.members[3].generationId").value(null as Any?))
+            participants[0].has("userId") shouldBe false
+            adminRequest(deleted).andExpect(status().isNotFound)
+            adminRequest(0).andExpect(status().isBadRequest)
+            mvc.perform(get(path, visible)).andExpect(status().isUnauthorized)
+            mvc.perform(get(path, visible).header(HttpHeaders.AUTHORIZATION, "Bearer ${sessions.issue(leader, clock.instant()).accessToken}"))
+                .andExpect(status().isUnauthorized)
+            val spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response
+            val operation = mapper.readTree(spec.contentAsString).path("paths").path(path).path("get")
+            operation.path("security").any { it.has("staffBearerAuth") } shouldBe true
 
             request(visible, pending).andExpect(status().isForbidden)
                 .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))

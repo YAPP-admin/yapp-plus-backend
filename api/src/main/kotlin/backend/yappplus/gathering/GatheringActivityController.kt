@@ -234,9 +234,9 @@ private fun GatheringActivityPostPreview.toResponse() = GatheringActivityPostRes
     post.photoPreviewReferences, photoPreviewUrls, post.photoCount, post.likeCount, post.commentCount, post.likedByMe,
 )
 
-private class InvalidActivityRequestException(message: String = "Invalid gathering ID or cursor.") : RuntimeException(message)
+internal class InvalidActivityRequestException(message: String = "Invalid gathering ID or cursor.") : RuntimeException(message)
 
-private fun decodeActivityCursor(raw: String, scope: String): GatheringPostAnchor {
+internal fun decodeActivityCursor(raw: String, scope: String): GatheringPostAnchor {
     try {
         require(raw.length in 1..512)
         val decoded = String(Base64.getUrlDecoder().decode(raw), Charsets.UTF_8)
