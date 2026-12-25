@@ -60,6 +60,12 @@ internal data class AdminGatheringRowResponse(
     val participationTarget: AdminGatheringParticipationTargetResponse?,
     @field:Schema(nullable = true, requiredMode = Schema.RequiredMode.REQUIRED, description = "활동 중인 모임의 이번 주 인증 상태")
     val currentWeekStatus: backend.yappplus.gathering.application.GatheringCertificationStatus?,
+    val openingGenerationId: Long?,
+    val startDate: java.time.LocalDate?,
+    val endDate: java.time.LocalDate?,
+    val description: String?,
+    val openChatUrl: String?,
+    val thumbnailReference: String?,
 )
 
 @RestController
@@ -123,6 +129,7 @@ internal class AdminGatheringListController(private val gatherings: AdminGatheri
 private fun AdminGatheringListEntry.toResponse() = AdminGatheringRowResponse(
     id, title, leaderName, participantCount, capacity, state, createdAt, recruitmentClosesAt,
     participationTarget?.toResponse(), currentWeekStatus,
+    openingGenerationId, startDate, endDate, description, openChatUrl, thumbnailReference,
 )
 
 private class InvalidAdminGatheringListRequest : RuntimeException()

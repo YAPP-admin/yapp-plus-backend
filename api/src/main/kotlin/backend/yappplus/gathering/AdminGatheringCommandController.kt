@@ -169,7 +169,7 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
 
     @PutMapping("/api/admin/gatherings/{gatheringId}/members/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "어드민 소모임 멤버 추가", description = "COM-03·MEM-05. 모집 중 또는 활동 중에 대상 회원을 추가한다.")
+    @Operation(summary = "어드민 소모임 멤버 추가", description = "COM-03·MEM-05. 시작 전 또는 활동 중에 대상 회원을 추가한다.")
     @ApiResponses(
         ApiResponse(responseCode = "204", description = "추가 성공 또는 이미 참여 중"),
         ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),

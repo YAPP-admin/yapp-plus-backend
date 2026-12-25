@@ -1920,6 +1920,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 각 행은 `id`, `title`, nullable `leaderName`, `participantCount`, `capacity`, `status`, UTC `createdAt`, UTC `recruitmentClosesAt`를 반환한다. 현재 인원과 정원에는 모임장을 포함한다. 페이지는 최대 20건이며 상태 판정 기준 시각은 첫 페이지에서 정한다.
 
+각 행에 `openingGenerationId`, `startDate`, `endDate`, `description`, `openChatUrl`, `thumbnailReference`를 추가한다. 개설 기수 미상은 null이다.
+
 각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 시작 전·기존 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
 
 `OPERATING`에는 `ACTIVE`와 `SCHEDULED`를 반환한다. 기존 모집형 모임은 `RECRUITING`으로 표시한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 기존 모집형 모임은 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
@@ -1978,7 +1980,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
 | 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
 | 404 | `GATHERING_NOT_FOUND` | 없거나 삭제된 소모임 |
-| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 활동 시작 전 또는 기존 시작 전·기존 모집 중·반려 상태인 소모임 |
+| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 시작 전·기존 모집 중·반려 상태인 소모임 |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 | 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 읽기 URL 발급 실패 |

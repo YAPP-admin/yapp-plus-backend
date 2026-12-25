@@ -45,7 +45,8 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                 """
                 WITH filtered AS (
                     SELECT g.id, g.title, leader.name AS leader_name, g.capacity,
-                           g.created_at, g.recruitment_closes_at,
+                           g.created_at, g.recruitment_closes_at, g.opening_generation_id,
+                           g.activity_start_date, g.activity_end_date, g.subtitle, g.open_chat_url, g.thumbnail_reference,
                            members.participant_count,
                            CASE
                                WHEN g.capacity IS NULL AND g.recruitment_closes_at > :asOf THEN 'SCHEDULED'
@@ -133,6 +134,12 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
         state = GatheringState.valueOf(getString("state")),
         createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
         recruitmentClosesAt = getObject("recruitment_closes_at", OffsetDateTime::class.java).toInstant(),
+        openingGenerationId = getObject("opening_generation_id", Long::class.javaObjectType),
+        startDate = getObject("activity_start_date", java.time.LocalDate::class.java),
+        endDate = getObject("activity_end_date", java.time.LocalDate::class.java),
+        description = getString("subtitle"),
+        openChatUrl = getString("open_chat_url"),
+        thumbnailReference = getString("thumbnail_reference"),
         participationTarget = target(),
         currentWeekStatus = getObject("certified", Boolean::class.javaObjectType)?.let {
             if (it) GatheringCertificationStatus.COMPLETED else GatheringCertificationStatus.IN_PROGRESS
