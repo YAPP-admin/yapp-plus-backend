@@ -557,7 +557,14 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             val naturallyEnded = fixture.gathering(leader, member, closesAt = now.minusWeeks(15))
             val recruiting = fixture.gathering(leader, closesAt = now.plusHours(1))
             val rejected = fixture.gathering(leader)
-            for (inactive in listOf(ended, naturallyEnded, recruiting, rejected)) {
+            for (closed in listOf(ended, naturallyEnded)) {
+                val closedPost = fixture.post(closed, leader, week = 1)
+                mvc.perform(put(LIKE_PATH, closed, closedPost).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+                mvc.perform(delete(LIKE_PATH, closed, closedPost).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+            }
+            for (inactive in listOf(recruiting, rejected)) {
                 val inactivePost = fixture.post(inactive, leader, week = 1)
                 mvc.perform(put(LIKE_PATH, inactive, inactivePost).header(HttpHeaders.AUTHORIZATION, auth))
                     .andExpect(status().isConflict)
@@ -641,8 +648,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             val endingPost = fixture.post(ending, leader, week = 1)
             val endingComment = fixture.comment(endingPost, author)
             mvc.perform(delete(COMMENT_DELETE_PATH, ending, endingPost, endingComment).header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(status().isConflict)
-                .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_DELETE_CLOSED"))
+                .andExpect(status().isNoContent)
             jdbc.update("UPDATE gathering_activity_posts SET deleted_at = ? WHERE id = ?", now, post)
             mvc.perform(delete(COMMENT_DELETE_PATH, gathering, post, comment).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNotFound)

@@ -161,15 +161,16 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", timestamp.plusNanos(1_000), group)
             mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isCreated)
             jdbc.update("UPDATE gatherings SET activity_ended_at=? WHERE id=?", timestamp, group)
-            mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isConflict)
-                .andExpect(jsonPath("$.code").value("GATHERING_COMMENT_CREATE_CLOSED"))
+            mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.comment.canEdit").value(false))
+                .andExpect(jsonPath("$.comment.canDelete").value(true))
             jdbc.update("UPDATE gathering_activity_posts SET deleted_at=? WHERE id=?", timestamp, entry)
             mvc.perform(createRequest(group, entry, token, valid)).andExpect(status().isNotFound)
                 .andExpect(jsonPath("$.code").value("GATHERING_POST_NOT_FOUND"))
             jdbc.queryForObject(
                 "SELECT count(*) FROM gathering_activity_post_comments WHERE post_id IN (?, ?)",
                 Long::class.java, entry, future,
-            ) shouldBe 1L
+            ) shouldBe 2L
         }
     }
 
@@ -264,7 +265,7 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             val comments = mapper.readTree(mvc.perform(request(group, entry, viewer)).andExpect(status().isOk)
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].canEdit").value(false))
-                .andExpect(jsonPath("$.items[0].canDelete").value(false))
+                .andExpect(jsonPath("$.items[0].canDelete").value(true))
                 .andReturn().response.contentAsString)
             detail.path("commentCount").asInt() shouldBe comments.path("items").size()
         }
@@ -296,7 +297,7 @@ internal class GatheringCommentAcceptanceTest @Autowired constructor(
             operation.path("security").any { it.has("userBearerAuth") } shouldBe true
             operation.path("requestBody").path("required").asBoolean() shouldBe true
             operation.path("responses").fieldNames().asSequence().toSet() shouldBe
-                setOf("201", "400", "401", "403", "404", "409", "415", "503")
+                setOf("201", "400", "401", "403", "404", "415", "503")
             document.at("/components/schemas/GatheringCommentCreateRequest/required").map { it.asText() } shouldBe listOf("body")
             document.at("/components/schemas/GatheringCommentCreateResponse/required").map { it.asText() }.toSet() shouldBe
                 setOf("comment", "commentCount")

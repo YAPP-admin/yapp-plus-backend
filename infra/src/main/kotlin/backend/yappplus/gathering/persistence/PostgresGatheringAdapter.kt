@@ -16,7 +16,6 @@ import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringComment
 import backend.yappplus.gathering.application.GatheringCommentAnchor
-import backend.yappplus.gathering.application.GatheringCommentCreateClosedException
 import backend.yappplus.gathering.application.GatheringCommentCreatePort
 import backend.yappplus.gathering.application.GatheringCommentQueryPort
 import backend.yappplus.gathering.application.GatheringCommentSnapshot
@@ -527,7 +526,6 @@ class PostgresGatheringAdapter(
             if (summary.state !in setOf(GatheringState.ACTIVE, GatheringState.ENDED) ||
                 week > summary.gathering.lastActivityWeekAt(now).number
             ) throw GatheringActivityPostNotFoundException()
-            if (summary.state == GatheringState.ENDED) throw GatheringCommentCreateClosedException()
 
             val id = checkNotNull(jdbc.queryForObject(
                 """
@@ -542,6 +540,7 @@ class PostgresGatheringAdapter(
             CreatedGatheringComment(
                 GatheringComment(GatheringCommentAnchor(now, id), requester, author.name, false, body.value, null),
                 count,
+                canEdit = summary.state == GatheringState.ACTIVE,
             )
         })
     }

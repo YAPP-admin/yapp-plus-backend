@@ -63,9 +63,6 @@ internal class PostgresGatheringCommentDeleteAdapter(
                     throw GatheringCommentDeleteTargetNotFoundException()
                 }
                 if (authorId != requester.value) throw GatheringCommentDeleteForbiddenException()
-                if (summary.gathering.stateAt(now, hasMemberAtClose = true) != GatheringState.ACTIVE) {
-                    throw GatheringCommentDeleteClosedException()
-                }
 
                 jdbc.update(
                     """
