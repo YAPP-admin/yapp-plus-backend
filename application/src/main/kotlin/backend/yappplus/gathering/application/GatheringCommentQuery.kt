@@ -51,8 +51,8 @@ class GatheringCommentQuery(
         val snapshot = comments.readComments(gatheringId, postId, now, after, PAGE_SIZE + 1)
             ?: throw GatheringActivityPostNotFoundException()
         val items = snapshot.comments.take(PAGE_SIZE).map { comment ->
-            val canManage = snapshot.activityOpen && comment.authorId == requester && !comment.authorWithdrawn
-            GatheringCommentItem(comment, canEdit = canManage, canDelete = canManage)
+            val isAuthor = comment.authorId == requester && !comment.authorWithdrawn
+            GatheringCommentItem(comment, canEdit = snapshot.activityOpen && isAuthor, canDelete = isAuthor)
         }
         val nextAnchor = if (snapshot.comments.size > PAGE_SIZE) items.last().comment.anchor else null
         return GatheringCommentPage(items, nextAnchor)

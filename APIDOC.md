@@ -2092,11 +2092,11 @@ COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다
 
 ## 소모임 활동 인증 글에 댓글 작성
 
-`POST /api/gatherings/{gatheringId}/posts/{postId}/comments`는 활동 중인 소모임의 열람 가능한 글에 댓글을 등록한다. 앱 사용자 Bearer 인증이 필요하다. 작성자는 인증 주체로 설정하며, 승인·미탈퇴 사용자라면 소모임 비멤버도 작성할 수 있다. 같은 사용자가 동일한 본문을 여러 번 보내면 각각 댓글로 등록한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md#mem-05-기능별-권한대상-원문-1-5)
+`POST /api/gatherings/{gatheringId}/posts/{postId}/comments`는 활동 중이거나 종료된 소모임의 열람 가능한 글에 댓글을 등록한다. 앱 사용자 Bearer 인증이 필요하다. 작성자는 인증 주체로 설정하며, 승인·미탈퇴 사용자라면 소모임 비멤버도 작성할 수 있다. 같은 사용자가 동일한 본문을 여러 번 보내면 각각 댓글로 등록한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md#mem-05-기능별-권한대상-원문-1-5)
 
 경로의 `gatheringId`와 `postId`는 양의 정수다. `Content-Type: application/json` 요청의 필수 `body`는 공백뿐인 값과 NUL을 제외한 일반 텍스트다. 화면에 보이는 글자(Unicode 확장 자소 클러스터) 기준 최대 200자이며 입력한 본문을 그대로 저장한다.
 
-성공하면 `201 Created`로 `comment`와 `commentCount`를 반환한다. `comment`는 댓글 목록의 항목과 같은 구조다. 새 댓글의 `edited`는 `false`, `editedAt`은 `null`이며 `canEdit`과 `canDelete`는 `true`다. `commentCount`는 해당 글의 삭제되지 않은 댓글 수로, 새 댓글을 포함한다.
+성공하면 `201 Created`로 `comment`와 `commentCount`를 반환한다. `comment`는 댓글 목록의 항목과 같은 구조다. 새 댓글의 `edited`는 `false`, `editedAt`은 `null`이며 `canDelete`는 `true`이며 `canEdit`은 활동 중에만 `true`다. `commentCount`는 해당 글의 삭제되지 않은 댓글 수로, 새 댓글을 포함한다.
 
 | 상태 | 오류 코드 | 조건 |
 | --- | --- | --- |
@@ -2104,7 +2104,6 @@ COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다
 | 401 | `AUTHENTICATION_FAILED` | 유효한 앱 사용자 인증 없음 |
 | 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
 | 404 | `GATHERING_POST_NOT_FOUND` | 대상 없음, 경로 소속 불일치, 삭제된 모임·글 또는 열람할 수 없는 글 |
-| 409 | `GATHERING_COMMENT_CREATE_CLOSED` | 열람 가능한 글의 소모임이 이미 종료됨. 종료 시각부터 적용 |
 | 415 | — | 요청 Content-Type이 `application/json`이 아님 |
 | 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 댓글 저장 또는 회원 승인 확인 실패 |
 
@@ -2208,7 +2207,7 @@ COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다
 | `items[].authorId`, `items[].authorName`, `items[].authorProfileImageUrl` | 작성자 ID (int64 또는 `null`), 표시 이름 (string), 프로필 URL (string 또는 `null`). URL이 `null`이면 앱 기본 이미지. 탈퇴 작성자는 이름을 `탈퇴 사용자`로 표시하고 ID와 URL은 `null` |
 | `items[].body`, `items[].createdAt` | 본문 (string)과 최초 작성 시각 (ISO 8601 UTC). 탈퇴 작성자의 본문도 보존 |
 | `items[].edited`, `items[].editedAt` | 수정 여부 (boolean) 및 마지막 수정 시각 (UTC date-time). 미수정 댓글은 각각 `false`, `null`. 정렬과 커서는 최초 `createdAt`과 ID를 사용한다. [YAP-203](https://linear.app/yappplus/issue/YAP-203) |
-| `items[].canEdit`, `items[].canDelete` | 각각 수정·삭제 가능 여부 (boolean). 활동 중인 소모임의 본인 댓글에만 `true`. 종료 시 둘 다 `false` |
+| `items[].canEdit`, `items[].canDelete` | 각각 수정·삭제 가능 여부 (boolean). 본인 댓글의 삭제는 종료 후에도 `true`이며 수정은 활동 중에만 `true` |
 | `nextCursor` | 다음 페이지가 있으면 string, 마지막 페이지나 빈 목록이면 `null` |
 
 응답 필드는 항상 포함한다. 글 상세 및 활동 목록의 댓글 수는 같은 글의 삭제되지 않은 댓글 수이며, 탈퇴 작성자의 댓글도 포함한다.
@@ -2336,7 +2335,7 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 
 ### 소모임 활동 인증 글의 본인 댓글 삭제
 
-`DELETE /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 활동 중인 소모임에서 승인·미탈퇴 작성자가 본인 댓글을 삭제한다. 승인·미탈퇴한 비멤버도 본인이 작성한 댓글을 삭제할 수 있다. 앱 사용자 Bearer 인증과 양의 정수 ID 세 개가 필요하다. 요청 본문과 쿼리 파라미터는 없다. [YAP-206](https://linear.app/yappplus/issue/YAP-206) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md#com-03-소모임-미반영-원문-9-3)
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 활동 중이거나 종료된 소모임에서 승인·미탈퇴 작성자가 본인 댓글을 삭제한다. 승인·미탈퇴한 비멤버도 본인이 작성한 댓글을 삭제할 수 있다. 앱 사용자 Bearer 인증과 양의 정수 ID 세 개가 필요하다. 요청 본문과 쿼리 파라미터는 없다. [YAP-206](https://linear.app/yappplus/issue/YAP-206) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md#com-03-소모임-미반영-원문-9-3)
 
 성공 응답은 본문이 없는 `204 No Content`다. 같은 권한과 활동 상태에서 재시도해도 `204`를 반환하고 최초 삭제 시각을 유지한다. 삭제된 댓글은 이후 댓글 목록과 활동 인증 글의 유효 댓글 수에서 제외된다. 인증 글, 사진, 좋아요와 주차 인증 상태는 유지된다.
 
@@ -2346,12 +2345,12 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 | `401` | `AUTHENTICATION_FAILED` (인증 실패) |
 | `403` | `MEMBER_APPROVAL_REQUIRED` (승인·미탈퇴 조건 미충족), `GATHERING_COMMENT_AUTHOR_REQUIRED` (댓글 작성자가 아님) |
 | `404` | `GATHERING_COMMENT_NOT_FOUND` (경로 소속 불일치, 대상 없음, 상위 모임·글이 삭제됐거나 글이 열람 범위 밖임) |
-| `409` | `GATHERING_COMMENT_DELETE_CLOSED` (소모임이 활동 중이 아님. 종료 시각부터 적용) |
+| `409` | `GATHERING_COMMENT_DELETE_CLOSED` (활동 시작 전 또는 반려 상태) |
 | `503` | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` (모임 저장소 또는 회원 승인 조회 실패) |
 
 ### 소모임 인증 글 좋아요 추가·취소
 
-`PUT /api/gatherings/{gatheringId}/posts/{postId}/likes/me`는 본인 좋아요를 추가하고 `DELETE`는 취소한다. 앱 사용자 Bearer 인증이 필요하다. 승인·미탈퇴 사용자는 활동 중인 소모임의 열람 가능한 글에 좋아요를 누르거나 취소할 수 있다. 비멤버도 같은 권한을 갖는다. [YAP-200](https://linear.app/yappplus/issue/YAP-200) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+`PUT /api/gatherings/{gatheringId}/posts/{postId}/likes/me`는 본인 좋아요를 추가하고 `DELETE`는 취소한다. 앱 사용자 Bearer 인증이 필요하다. 승인·미탈퇴 사용자는 활동 중이거나 종료된 소모임의 열람 가능한 글에 좋아요를 누르거나 취소할 수 있다. 비멤버도 같은 권한을 갖는다. [YAP-200](https://linear.app/yappplus/issue/YAP-200) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 
 두 경로 변수는 양의 정수 ID다. 요청 본문과 쿼리 파라미터는 없다. 성공 응답은 `200 OK`이며 `likedByMe`(boolean)와 `likeCount`(int64)를 반환한다. 같은 요청을 반복해도 좋아요 행은 한 건만 추가되거나 삭제된다. 응답 집계는 이번 요청을 적용한 시점의 값이며 이후 요청으로 달라질 수 있다.
 
@@ -2361,5 +2360,5 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 | 401 | `AUTHENTICATION_FAILED` | 인증 정보가 없거나 유효하지 않음 |
 | 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 유효 계정이 필요함 |
 | 404 | `GATHERING_NOT_FOUND` | 모임이나 글이 없거나 삭제됨, 글이 다른 모임 소속이거나 열람 가능한 주차 밖에 있음 |
-| 409 | `GATHERING_POST_LIKES_CLOSED` | 모집 중, 반려 또는 종료 상태라 변경할 수 없음 |
+| 409 | `GATHERING_POST_LIKES_CLOSED` | 모집 중 또는 반려 상태라 변경할 수 없음 |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_UNAVAILABLE` | 승인 조회 또는 저장소 사용 실패 |

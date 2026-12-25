@@ -6,7 +6,6 @@ import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.CreateGatheringComment
 import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringCommentAnchor
-import backend.yappplus.gathering.application.GatheringCommentCreateClosedException
 import backend.yappplus.gathering.application.GatheringCommentItem
 import backend.yappplus.gathering.application.GatheringCommentQuery
 import backend.yappplus.gathering.application.GatheringPersistenceException
@@ -75,7 +74,7 @@ internal data class GatheringCommentResponse(
     val editedAt: Instant?,
     @field:Schema(description = "활동 중인 소모임에서 본인 댓글을 수정할 수 있으면 true", requiredMode = Schema.RequiredMode.REQUIRED)
     val canEdit: Boolean,
-    @field:Schema(description = "활동 중인 소모임에서 본인 댓글을 삭제할 수 있으면 true", requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Schema(description = "활동 중이거나 종료된 소모임에서 본인 댓글을 삭제할 수 있으면 true", requiredMode = Schema.RequiredMode.REQUIRED)
     val canDelete: Boolean,
 )
 
@@ -91,7 +90,7 @@ internal class GatheringCommentController(
     @Operation(
         summary = "소모임 활동 인증 글의 댓글 목록 조회",
         description = "COM-03·MEM-04·MEM-05. 승인·미탈퇴 사용자는 소모임 소속 여부와 관계없이 열람할 수 있다. " +
-            "삭제된 댓글은 제외하고 종료된 소모임은 읽기 전용이다.",
+            "삭제된 댓글은 제외하고 종료 후에도 작성 및 본인 댓글 삭제를 허용한다.",
     )
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = GatheringCommentPageResponse::class))]),
@@ -130,7 +129,7 @@ internal class GatheringCommentController(
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(
         summary = "소모임 활동 인증 글에 댓글 작성",
-        description = "COM-03·MEM-05. 승인·미탈퇴 사용자는 소모임 소속 여부와 관계없이 활동 중인 소모임의 열람 가능한 글에 댓글을 쓸 수 있다. " +
+        description = "COM-03·MEM-05. 승인·미탈퇴 사용자는 소모임 소속 여부와 관계없이 활동 중이거나 종료된 소모임의 열람 가능한 글에 댓글을 쓸 수 있다. " +
             "같은 작성자가 같은 본문으로 여러 댓글을 쓸 수 있다.",
     )
     @ApiResponses(
@@ -139,7 +138,6 @@ internal class GatheringCommentController(
         ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_POST_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-        ApiResponse(responseCode = "409", description = "GATHERING_COMMENT_CREATE_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "415", description = "application/json 이외의 요청 Content-Type", content = [Content()]),
         ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
@@ -154,7 +152,7 @@ internal class GatheringCommentController(
         if (gatheringId <= 0 || postId <= 0) throw InvalidCommentRequestException()
         val result = createComment.create(UserId(userId), gatheringId, postId, request.body)
         return GatheringCommentCreateResponse(
-            GatheringCommentItem(result.comment, canEdit = true, canDelete = true).toResponse(), result.commentCount,
+            GatheringCommentItem(result.comment, canEdit = result.canEdit, canDelete = true).toResponse(), result.commentCount,
         )
     }
 
@@ -163,10 +161,6 @@ internal class GatheringCommentController(
 
     @ExceptionHandler(InvalidGatheringCommentBodyException::class, HttpMessageNotReadableException::class)
     fun invalidBody() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_GATHERING_REQUEST, InvalidGatheringCommentBodyException().message)
-
-    @ExceptionHandler(GatheringCommentCreateClosedException::class)
-    fun closed(exception: GatheringCommentCreateClosedException) =
-        error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_COMMENT_CREATE_CLOSED, exception.message)
 
     @ExceptionHandler(MemberApprovalRequiredException::class)
     fun approvalRequired(exception: MemberApprovalRequiredException) =

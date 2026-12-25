@@ -37,7 +37,7 @@ internal class GatheringCommentDeleteController(private val deleteComment: Delet
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(
         summary = "소모임 활동 인증 글의 본인 댓글 삭제",
-        description = "COM-03·MEM-05. 활동 중인 소모임에서 승인·미탈퇴한 작성자가 본인 댓글을 삭제한다. " +
+        description = "COM-03·MEM-05. 활동 중이거나 종료된 소모임에서 승인·미탈퇴한 작성자가 본인 댓글을 삭제한다. " +
             "같은 권한과 상태에서 이미 삭제한 댓글을 다시 요청해도 204를 반환한다.",
     )
     @ApiResponses(

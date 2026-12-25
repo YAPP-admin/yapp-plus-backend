@@ -50,7 +50,7 @@ internal class PostgresGatheringPostLikeAdapter(
             if (summary.state == GatheringState.ACTIVE || summary.state == GatheringState.ENDED) {
                 if (postWeek > summary.gathering.lastActivityWeekAt(clock.instant()).number) throw GatheringNotFoundException()
             }
-            if (summary.state != GatheringState.ACTIVE) throw GatheringPostLikesClosedException()
+            if (summary.state != GatheringState.ACTIVE && summary.state != GatheringState.ENDED) throw GatheringPostLikesClosedException()
 
             if (liked) {
                 jdbc.update(
