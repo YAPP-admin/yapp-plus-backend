@@ -152,7 +152,7 @@ internal class AdminGatheringCertificationDetailAcceptanceTest @Autowired constr
     }
 
     given("MEM-05와 YAP-207의 Staff 주차 상세 조회 조건") {
-        then("이번 주 미인증을 진행 중으로 표시하고 일반 사용자, 미래 주차, 잘못된 ID와 종료 모임을 거절한다") {
+        then("이번 주 미인증을 진행 중으로 표시하고 일반 사용자, 미래 주차, 잘못된 ID는 거절하고 종료 모임의 마지막 주를 조회한다") {
             val leader = user(3)
             val member = user(4)
             val active = gathering(leader, member)
@@ -176,10 +176,10 @@ internal class AdminGatheringCertificationDetailAcceptanceTest @Autowired constr
             }
             mvc.perform(get(WEEK_DETAIL_PATH, active, "invalid").header(HttpHeaders.AUTHORIZATION, staffBearer))
                 .andExpect(status().isBadRequest)
-            for (inactive in listOf(ended, recruiting)) {
-                mvc.perform(request(inactive, 1)).andExpect(status().isConflict)
-                    .andExpect(jsonPath("$.code").value("GATHERING_NOT_ACTIVE"))
-            }
+            mvc.perform(request(ended, 1)).andExpect(status().isOk)
+                .andExpect(jsonPath("$.status").value("NOT_CERTIFIED"))
+            mvc.perform(request(recruiting, 1)).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("GATHERING_NOT_ACTIVE"))
             mvc.perform(request(deleted, 1)).andExpect(status().isNotFound)
                 .andExpect(jsonPath("$.code").value("GATHERING_NOT_FOUND"))
             photos.issued.get() shouldBe issued
