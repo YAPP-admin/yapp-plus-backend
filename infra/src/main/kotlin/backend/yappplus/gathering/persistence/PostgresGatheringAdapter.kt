@@ -14,6 +14,8 @@ import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringActivitySnapshot
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
+import backend.yappplus.gathering.application.GatheringDeletionConflictException
+import backend.yappplus.gathering.application.GatheringNotActiveException
 import backend.yappplus.gathering.application.GatheringComment
 import backend.yappplus.gathering.application.GatheringCommentAnchor
 import backend.yappplus.gathering.application.GatheringCommentCreateClosedException
@@ -672,6 +674,35 @@ class PostgresGatheringAdapter(
             { rs, _ -> rs.summaryAt(asOf) },
             *parameters.toTypedArray(),
         )
+    }
+
+    override fun end(gatheringId: Long) {
+        persistence {
+            writes.executeWithoutResult {
+                lockPostGathering(gatheringId) ?: throw GatheringNotFoundException()
+                val now = now()
+                val summary = findAt(gatheringId, now) ?: throw GatheringNotFoundException()
+                if (summary.state == GatheringState.ENDED) return@executeWithoutResult
+                if (summary.state != GatheringState.ACTIVE || now <= summary.gathering.definition.recruitmentClosesAt) {
+                    throw GatheringNotActiveException()
+                }
+                jdbc.update("UPDATE gatherings SET activity_ended_at = ? WHERE id = ?", now.atOffset(ZoneOffset.UTC), gatheringId)
+            }
+        }
+    }
+
+    override fun delete(gatheringId: Long) {
+        persistence {
+            writes.executeWithoutResult {
+                lockPostGathering(gatheringId) ?: throw GatheringNotFoundException()
+                val hasHistory = jdbc.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM gathering_activity_posts WHERE gathering_id = ?)",
+                    Boolean::class.java, gatheringId,
+                )
+                if (hasHistory == true) throw GatheringDeletionConflictException()
+                jdbc.update("UPDATE gatherings SET deleted_at = ? WHERE id = ?", now().atOffset(ZoneOffset.UTC), gatheringId)
+            }
+        }
     }
 
     override fun addMember(gatheringId: Long, userId: UserId) {
