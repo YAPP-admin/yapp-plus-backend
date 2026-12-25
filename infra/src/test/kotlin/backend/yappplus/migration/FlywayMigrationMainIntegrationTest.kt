@@ -60,6 +60,38 @@ internal class FlywayMigrationMainIntegrationTest : FunSpec({
         }
     }
 
+    test("소모임 기간 이관은 개설 기수와 참여 대상을 구분하고 기존 주차를 보존한다") {
+        PostgreSQLContainer("postgres:17-alpine").use { db ->
+            db.start()
+            val config = Flyway.configure().dataSource(db.jdbcUrl, db.username, db.password)
+                .locations("classpath:db/migration")
+            config.target(MigrationVersion.fromVersion("65")).load().migrate()
+            val jdbc = JdbcTemplate(DriverManagerDataSource(db.jdbcUrl, db.username, db.password))
+            jdbc.update("INSERT INTO users (id, name, phone_number, oidc_provider, oidc_subject) VALUES (1, '회원', '+821011110000', 'APPLE', 'legacy')")
+            jdbc.update("""
+                INSERT INTO generations (id, number, name, activity_started_at, activity_ended_at)
+                VALUES (1, 28, '28기', '2025-01-01', '2025-12-31'), (2, 29, '29기', '2026-01-01', '2026-12-31')
+            """.trimIndent())
+            jdbc.update("""
+                INSERT INTO gatherings (id, leader_user_id, title, subtitle, thumbnail_reference, capacity, created_at, recruitment_closes_at)
+                VALUES (1, 1, '모임', '소개', 'cover', 2, '2025-12-31 15:00:00+00', '2026-12-19 06:00:00+00'),
+                       (2, 1, '기수 미상', '소개', 'cover', 2, '2024-01-01 00:00:00+00', '2025-01-06 00:00:00+00')
+            """.trimIndent())
+            jdbc.update("INSERT INTO gathering_target_generations (gathering_id, generation_id) VALUES (1, 1)")
+            jdbc.update("""
+                INSERT INTO gathering_activity_posts (gathering_id, author_user_id, activity_week, created_at, photo_references)
+                VALUES (1, 1, 1, '2026-12-19 07:00:00+00', ARRAY['cover'])
+            """.trimIndent())
+            config.target(MigrationVersion.LATEST).load().migrate()
+            val row = jdbc.queryForMap("SELECT * FROM gatherings WHERE id=1")
+            row["opening_generation_id"] shouldBe 2L
+            row["activity_start_date"].toString() shouldBe "2026-12-19"
+            row["activity_end_date"].toString() shouldBe "2027-03-21"
+            jdbc.queryForMap("SELECT opening_generation_id FROM gatherings WHERE id=2")["opening_generation_id"] shouldBe null
+            jdbc.queryForObject("SELECT activity_week FROM gathering_activity_posts WHERE gathering_id=1", Int::class.java) shouldBe 1
+        }
+    }
+
     test("개발 V62 복구는 V63이 먼저 적용된 이력에서 V62와 최신 마이그레이션을 적용하고 일반 검증을 통과한다") {
         PostgreSQLContainer("postgres:17-alpine").use { recoveryDb ->
             recoveryDb.start()
