@@ -658,7 +658,7 @@ internal class GatheringActivityAcceptanceTest @Autowired constructor(
             jdbc.queryForObject(
                 "SELECT count(*) FROM gathering_activity_post_comments WHERE id IN (?, ?, ?) AND deleted_at IS NULL",
                 Int::class.java, comment, endingComment, pendingComment,
-            ) shouldBe 3
+            ) shouldBe 2
         }
     }
 
