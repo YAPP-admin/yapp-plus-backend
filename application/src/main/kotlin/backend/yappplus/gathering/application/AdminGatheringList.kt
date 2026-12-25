@@ -14,6 +14,8 @@ data class AdminGatheringListEntry(
     val state: GatheringState,
     val createdAt: Instant,
     val recruitmentClosesAt: Instant,
+    val participationTarget: GatheringParticipationTarget? = null,
+    val currentWeekStatus: GatheringCertificationStatus? = null,
 ) {
     fun anchor() = AdminGatheringAnchor(state == GatheringState.ACTIVE, createdAt, id)
 }

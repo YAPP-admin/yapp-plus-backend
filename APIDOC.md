@@ -1911,6 +1911,8 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 각 행은 `id`, `title`, nullable `leaderName`, `participantCount`, `capacity`, `status`, UTC `createdAt`, UTC `recruitmentClosesAt`를 반환한다. 현재 인원과 정원에는 모임장을 포함한다. 페이지는 최대 20건이며 상태 판정 기준 시각은 첫 페이지에서 정한다.
 
+각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
+
 `OPERATING`에는 `ACTIVE`, `RECRUITING`을 이 순서로 반환한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
 
 - `400 INVALID_GATHERING_REQUEST`는 기수 ID 누락·형식 오류, 알 수 없는 탭, 길이를 초과한 검색어 또는 잘못된 커서에 반환한다.
