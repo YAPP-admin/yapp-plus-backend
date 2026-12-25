@@ -3,7 +3,6 @@ package backend.yappplus.gathering
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.AdminGatheringCommands
-import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
@@ -28,13 +27,15 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import tools.jackson.databind.JsonNode
-import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Configuration(proxyBeanMethods = false)
 internal class AdminGatheringCommandConfiguration {
@@ -62,17 +63,32 @@ internal data class AdminGatheringTargetRequest(
     val memberCategories: List<AdminGatheringMemberCategory?>,
 )
 
+internal data class AdminGatheringUpdateRequest(
+    @field:Schema(minimum = "1", description = "가입 승인·미탈퇴 모임장 사용자 ID")
+    val leaderUserId: Long,
+    @field:Schema(maxLength = 30)
+    val title: String,
+    val description: String? = null,
+    val openChatUrl: String? = null,
+    val thumbnailReference: String,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    @field:Schema(description = "모임장을 제외한 최초 멤버 ID. 한 명 이상")
+    val memberUserIds: List<Long?>,
+)
+
 internal data class AdminGatheringCreateRequest(
     @field:Schema(minimum = "1", description = "가입 승인·미탈퇴 모임장 사용자 ID")
     val leaderUserId: Long,
     @field:Schema(maxLength = 30)
     val title: String,
-    val subtitle: String,
+    val description: String? = null,
+    val openChatUrl: String? = null,
     val thumbnailReference: String,
-    @field:Schema(minimum = "2", description = "모임장을 포함한 정원")
-    val capacity: Int,
-    @field:Schema(description = "생성 시각 이후의 모집 마감 시각")
-    val recruitmentClosesAt: Instant,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    @field:Schema(description = "모임장을 제외한 최초 멤버 ID. 한 명 이상")
+    val memberUserIds: List<Long?>,
     val participationTarget: AdminGatheringTargetRequest,
 )
 
@@ -92,7 +108,7 @@ internal data class AdminGatheringCreatedResponse(
 internal class AdminGatheringCommandController(private val commands: AdminGatheringCommands) {
     @PostMapping("/api/admin/gatherings")
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "어드민 소모임 생성", description = "COM-03·MEM-05. 모임장 한 명으로 모집을 시작한다.")
+    @Operation(summary = "어드민 소모임 생성", description = "COM-03·MEM-05. 모임장과 최초 멤버를 함께 등록한다. 현재 기수가 참여 대상이면 종료일은 기수 종료일 이하여야 한다.")
     @ApiResponses(
         ApiResponse(responseCode = "201", description = "소모임과 참여 대상 저장 성공"),
         ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
@@ -105,11 +121,50 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
         val generations = target.generationIds.map { it ?: throw InvalidGatheringTargetException() }
         val categories = target.memberCategories.map { it ?: throw InvalidGatheringTargetException() }
         val definition = GatheringDefinition(
-            positiveUserId(request.leaderUserId), request.title, request.subtitle, request.thumbnailReference,
-            request.capacity, request.recruitmentClosesAt,
+            positiveUserId(request.leaderUserId), request.title, request.description.orEmpty(), request.thumbnailReference,
+            null, request.startDate.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), request.endDate, request.openChatUrl,
         )
-        val gathering = commands.create(definition, generations, categories.map { GatheringMemberCategory.valueOf(it.name) })
+        val members = request.memberUserIds.map { positiveUserId(it ?: throw InvalidGatheringTargetException()) }
+        val gathering = commands.create(definition, generations, categories.map { GatheringMemberCategory.valueOf(it.name) }, members)
         return AdminGatheringCreatedResponse(gathering.id, AdminGatheringCreatedTarget(generations.sorted(), categories.sorted()))
+    }
+
+    @DeleteMapping("/api/admin/gatherings/{gatheringId}/members/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "어드민 소모임 멤버 제외", description = "COM-03·MEM-05. 모임장 포함 최소 2명을 유지하며 멤버를 제외한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "204", description = "추가 성공 또는 이미 참여 중"),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_MEMBERSHIP_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun removeMember(@PathVariable gatheringId: Long, @PathVariable userId: Long) {
+        if (gatheringId <= 0) throw InvalidGatheringTargetException()
+        commands.removeMember(gatheringId, positiveUserId(userId))
+    }
+
+    @PutMapping("/api/admin/gatherings/{gatheringId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "어드민 소모임 수정", description = "COM-03·MEM-05. 기본 정보와 명단 전체를 교체한다. 활동 시작 후 시작일은 고정한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "204", description = "추가 성공 또는 이미 참여 중"),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_MEMBERSHIP_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "422", description = "GATHERING_PARTICIPANT_INELIGIBLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun update(@PathVariable gatheringId: Long, @RequestBody request: AdminGatheringUpdateRequest) {
+        if (gatheringId <= 0) throw InvalidGatheringTargetException()
+        val definition = GatheringDefinition(
+            positiveUserId(request.leaderUserId), request.title, request.description.orEmpty(), request.thumbnailReference,
+            null, request.startDate.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), request.endDate, request.openChatUrl,
+        )
+        val members = request.memberUserIds.map { positiveUserId(it ?: throw InvalidGatheringTargetException()) }
+        commands.update(gatheringId, definition, members)
     }
 
     @PutMapping("/api/admin/gatherings/{gatheringId}/members/{userId}")
@@ -120,7 +175,7 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
         ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-        ApiResponse(responseCode = "409", description = "GATHERING_MEMBERSHIP_CLOSED / GATHERING_CAPACITY_REACHED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_MEMBERSHIP_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "422", description = "GATHERING_PARTICIPANT_INELIGIBLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
         ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     )
@@ -144,9 +199,6 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
 
     @ExceptionHandler(GatheringMembershipClosedException::class)
     fun closed(ex: GatheringMembershipClosedException) = error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_MEMBERSHIP_CLOSED, ex.message)
-
-    @ExceptionHandler(GatheringCapacityReachedException::class)
-    fun full(ex: GatheringCapacityReachedException) = error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_CAPACITY_REACHED, ex.message)
 
     @ExceptionHandler(GatheringPersistenceException::class)
     fun unavailable() = error(HttpStatus.SERVICE_UNAVAILABLE, ApiErrorCode.GATHERING_UNAVAILABLE, "Gathering persistence failed.")

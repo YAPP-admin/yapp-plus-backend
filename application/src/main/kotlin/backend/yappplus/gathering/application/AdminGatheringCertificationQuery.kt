@@ -60,7 +60,7 @@ class AdminGatheringCertificationQuery(private val port: AdminGatheringCertifica
                 number == currentWeek && state == GatheringState.ACTIVE -> GatheringCertificationStatus.IN_PROGRESS
                 else -> GatheringCertificationStatus.NOT_CERTIFIED
             }
-            val nextWeekStart = if (number < GatheringWeek.COUNT) gathering.activityWeekStartsAt(GatheringWeek(number + 1))
+            val nextWeekStart = if (number < gathering.weekCount) gathering.activityWeekStartsAt(GatheringWeek(number + 1))
             else gathering.activityEndsAt
             val endsAt = gathering.activityEndedAt?.let { minOf(it, nextWeekStart) } ?: nextWeekStart
             AdminGatheringCertificationWeek(number, gathering.activityWeekStartsAt(week), endsAt, status, post)

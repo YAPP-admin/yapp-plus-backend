@@ -2,6 +2,7 @@ package backend.yappplus.gathering
 
 import backend.yappplus.user.UserId
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 data class GatheringDefinition(
@@ -9,12 +10,15 @@ data class GatheringDefinition(
     val title: String,
     val subtitle: String,
     val thumbnailReference: String,
-    val capacity: Int,
+    val capacity: Int?,
     val recruitmentClosesAt: Instant,
+    val endDate: LocalDate? = null,
+    val openChatUrl: String? = null,
 ) {
     init {
         if (title.isBlank() || title.codePointCount(0, title.length) > 30 ||
-            subtitle.isBlank() || thumbnailReference.isBlank() || capacity < 2
+            thumbnailReference.isBlank() || (capacity != null && (capacity < 2 || subtitle.isBlank())) ||
+            (endDate != null && endDate < recruitmentClosesAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate())
         ) {
             throw InvalidGatheringDefinitionException()
         }
@@ -25,7 +29,7 @@ data class GatheringDefinition(
     }
 }
 
-enum class GatheringState { RECRUITING, REJECTED, ACTIVE, ENDED }
+enum class GatheringState { SCHEDULED, RECRUITING, REJECTED, ACTIVE, ENDED }
 
 data class Gathering(
     val id: Long,
@@ -33,7 +37,9 @@ data class Gathering(
     val createdAt: Instant,
     val activityEndedAt: Instant? = null,
 ) {
-    private val activityPeriod = GatheringActivityPeriod(definition.recruitmentClosesAt.atZone(KOREA).toLocalDate())
+    private val activityPeriod = GatheringActivityPeriod(definition.recruitmentClosesAt.atZone(KOREA).toLocalDate(), definition.endDate)
+
+    val weekCount get() = activityPeriod.weekCount
 
     val activityEndsAt: Instant
         get() = activityPeriod.endsOn.plusDays(1).atStartOfDay(KOREA).toInstant()
@@ -44,8 +50,8 @@ data class Gathering(
 
     fun stateAt(now: Instant, hasMemberAtClose: Boolean): GatheringState {
         val closesAt = definition.recruitmentClosesAt
-        if (now < closesAt) return GatheringState.RECRUITING
-        if (!hasMemberAtClose) return GatheringState.REJECTED
+        if (now < closesAt) return if (definition.capacity == null) GatheringState.SCHEDULED else GatheringState.RECRUITING
+        if (definition.capacity != null && !hasMemberAtClose) return GatheringState.REJECTED
 
         val endsAt = activityEndedAt?.let { minOf(it, activityEndsAt) } ?: activityEndsAt
         return if (now < endsAt) GatheringState.ACTIVE else GatheringState.ENDED

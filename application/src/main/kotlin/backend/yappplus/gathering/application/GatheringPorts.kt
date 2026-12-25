@@ -32,8 +32,9 @@ data class GatheringParticipants(
     val title: String,
     val subtitle: String,
     val thumbnailReference: String,
-    val capacity: Int,
+    val capacity: Int?,
     val participants: List<GatheringParticipant>,
+    val openChatUrl: String? = null,
 )
 
 interface GatheringQueryPort {
@@ -59,10 +60,13 @@ interface GatheringCommandPort {
         definition: GatheringDefinition,
         targetGenerationIds: Set<Long> = emptySet(),
         targetMemberCategories: Set<GatheringMemberCategory> = emptySet(),
+        initialMembers: Set<UserId> = emptySet(),
     ): Gathering
 
     /** An existing member's addition is idempotent. The leader already participates. */
     fun addMember(gatheringId: Long, userId: UserId)
+    fun removeMember(gatheringId: Long, userId: UserId)
+    fun update(gatheringId: Long, definition: GatheringDefinition, members: Set<UserId>)
 }
 
 class GatheringNotFoundException : RuntimeException("Gathering not found.")

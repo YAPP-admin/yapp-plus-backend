@@ -21,6 +21,7 @@ class AdminGatheringCommands(private val port: GatheringCommandPort) {
         definition: GatheringDefinition,
         generationIds: List<Long>,
         memberCategories: List<GatheringMemberCategory>,
+        initialMembers: List<UserId>,
     ): Gathering {
         val generations = generationIds.toSet()
         val categories = memberCategories.toSet()
@@ -29,8 +30,22 @@ class AdminGatheringCommands(private val port: GatheringCommandPort) {
         ) {
             throw InvalidGatheringTargetException()
         }
-        return port.create(definition, generations, categories)
+        validateRoster(definition, initialMembers)
+        return port.create(definition, generations, categories, initialMembers.toSet())
     }
+
+    private fun validateRoster(definition: GatheringDefinition, initialMembers: List<UserId>) {
+        if (initialMembers.isEmpty() || initialMembers.distinct().size != initialMembers.size ||
+            definition.leaderId in initialMembers
+        ) throw InvalidGatheringTargetException()
+    }
+
+    fun update(gatheringId: Long, definition: GatheringDefinition, members: List<UserId>) {
+        validateRoster(definition, members)
+        port.update(gatheringId, definition, members.toSet())
+    }
+
+    fun removeMember(gatheringId: Long, userId: UserId) = port.removeMember(gatheringId, userId)
 
     fun addMember(gatheringId: Long, userId: UserId) {
         port.addMember(gatheringId, userId)

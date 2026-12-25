@@ -73,6 +73,7 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
                 generationIds.forEach { generationId ->
                     jdbc.update("INSERT INTO gathering_target_generations VALUES (?, ?)", id, generationId)
                 }
+                jdbc.update("UPDATE gatherings SET opening_generation_id = ? WHERE id = ?", generationIds.firstOrNull(), id)
                 return id
             }
 
@@ -139,7 +140,7 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             completed.path("items").all { it.path("currentWeekStatus").isNull } shouldBe true
             completed.path("items").map { it.path("id").asLong() to it.path("status").asText() } shouldBe
                 listOf(unrestrictedEnded to "REJECTED", rejected to "REJECTED", ended to "ENDED")
-            request(generationId = other).path("operatingCount").asLong() shouldBe 3L
+            request(generationId = other).path("operatingCount").asLong() shouldBe 2L
             request(generationId = other).path("endedCount").asLong() shouldBe 1L
             val empty = request(query = "%")
             empty.path("items").size() shouldBe 0

@@ -53,7 +53,7 @@ internal data class GatheringActivityResponse(
 )
 
 internal data class GatheringActivityWeekResponse(
-    @field:Schema(minimum = "1", maximum = "14")
+    @field:Schema(minimum = "1")
     val week: Int,
     @field:Schema(description = "삭제되지 않은 인증 글이 하나 이상이면 true")
     val completed: Boolean,
@@ -62,7 +62,7 @@ internal data class GatheringActivityWeekResponse(
 @JsonInclude(JsonInclude.Include.ALWAYS)
 internal data class GatheringActivityPostResponse(
     val id: Long,
-    @field:Schema(description = "작성자가 선택한 인증 주차", minimum = "1", maximum = "14")
+    @field:Schema(description = "작성자가 선택한 인증 주차", minimum = "1")
     val week: Int,
     @field:Schema(description = "실제 작성 시각(UTC)", type = "string", format = "date-time")
     val createdAt: Instant,
@@ -97,7 +97,7 @@ internal data class GatheringActivityPostResponse(
 @JsonInclude(JsonInclude.Include.ALWAYS)
 internal data class GatheringActivityPostDetailResponse(
     val id: Long,
-    @field:Schema(minimum = "1", maximum = "14")
+    @field:Schema(minimum = "1")
     val week: Int,
     @field:Schema(type = "string", format = "date-time")
     val createdAt: Instant,

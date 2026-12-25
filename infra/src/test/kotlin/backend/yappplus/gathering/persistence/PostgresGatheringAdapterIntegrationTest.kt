@@ -3,7 +3,6 @@ package backend.yappplus.gathering.persistence
 import backend.yappplus.gathering.GatheringDefinition
 import backend.yappplus.gathering.GatheringState
 import backend.yappplus.gathering.InvalidGatheringDefinitionException
-import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringParticipantIneligibleException
@@ -58,7 +57,7 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
     beforeEach { clock.now = CREATED_AT }
 
     given("소모임과 참여 관계를 저장할 때") {
-        then("모임장을 한 번만 집계하고 동시 추가에도 정원을 넘지 않는다") {
+        then("모임장을 한 번만 집계하고 정원 제한 없이 동시 추가를 처리한다") {
             val leader = user(jdbc)
             val first = user(jdbc)
             val second = user(jdbc)
@@ -71,21 +70,17 @@ class PostgresGatheringAdapterIntegrationTest @Autowired constructor(
                 val additions = listOf(first, second).map { member ->
                     executor.submit<Boolean> {
                         start.await()
-                        try {
-                            commands.addMember(gathering.id, member)
-                            commands.addMember(gathering.id, member)
-                            true
-                        } catch (_: GatheringCapacityReachedException) {
-                            false
-                        }
+                        commands.addMember(gathering.id, member)
+                        commands.addMember(gathering.id, member)
+                        true
                     }
                 }
                 start.countDown()
-                additions.count { it.get(10, TimeUnit.SECONDS) } shouldBe 1
+                additions.count { it.get(10, TimeUnit.SECONDS) } shouldBe 2
             }
             val summary = checkNotNull(reads.find(gathering.id))
             summary.gathering shouldBe gathering
-            summary.participantCount shouldBe 2
+            summary.participantCount shouldBe 3
         }
 
         then("마감 시각과 참조 무결성, 참여자 중복을 PostgreSQL이 강제한다") {

@@ -282,6 +282,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
+| `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
+| `DELETE` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 제외 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/members` | 어드민 소모임 멤버 목록 조회 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 추가 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
@@ -1838,7 +1840,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 쿼리 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 첫 페이지의 기준 시각에 모집 중·진행 중인 소모임만 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
+| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
 | `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
 
 `200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
@@ -1848,30 +1850,38 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
 | `title`, `subtitle` | 필수 문자열. |
 | `thumbnailReference` | 대표 이미지의 절대 HTTPS URL 또는 기본 이미지 표시용 빈 문자열. 필수 문자열. |
+| `status`, `startDate`, `endDate`, `openChatUrl` | 새 모임은 시작 전 `SCHEDULED`, 진행 중 `ACTIVE`, 종료 `ENDED`로 표시한다. 한국 시간 활동 날짜와 선택 링크를 제공한다. |
 | `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
 | `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
-| `participantCount`, `capacity` | 필수 정수. 둘 다 모임장을 포함한다. |
+| `participantCount`, `capacity` | 현재 인원은 모임장을 포함한다. 새 모임의 정원은 null이다. |
 
 목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
-## 어드민 소모임 생성과 멤버 추가
+## 어드민 소모임 생성·수정과 멤버 관리
 
 두 API는 `Authorization: Bearer <staffAccessToken>`을 요구한다. 쿼리 파라미터, 쿠키와 별도 성공 헤더는 없다. [YAP-217](https://linear.app/yappplus/issue/YAP-217) · [COM-03·MEM-01·MEM-04·MEM-05·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 
-`POST /api/admin/gatherings`의 `Content-Type`은 `application/json`이다. 다음 필드는 모두 필수다.
+`POST /api/admin/gatherings`의 `Content-Type`은 `application/json`이다. 소개와 오픈채팅 URL은 선택이다.
 
 | 필드 | 타입 | 의미 |
 | --- | --- | --- |
 | `leaderUserId` | 양의 int64 | 가입 승인·미탈퇴 모임장. 대상 기수와 회원 분류는 면제된다. |
-| `title`, `subtitle`, `thumbnailReference` | string | 공백만 있는 값을 허용하지 않는다. 제목은 코드 포인트 기준 최대 30자다. |
-| `capacity` | int32 | 모임장 포함 정원. 최소 2명이다. |
-| `recruitmentClosesAt` | date-time | 생성 시각 이후의 모집 마감 시각. |
+| `title`, `thumbnailReference` | string | 필수. 제목은 최대 30자, 대표 이미지 한 장 필수 |
+| `description`, `openChatUrl` | string 또는 null | 선택. 기존 부제는 소개로 사용 |
+| `startDate`, `endDate` | date | 한국 시간 기준 시작일과 종료일. 현재 기수가 참여 대상이면 종료일은 기수 종료일 이하여야 한다. |
+| `memberUserIds` | int64[] | 모임장을 제외한 최초 멤버 ID 한 명 이상. 중복 불가. |
 | `participationTarget.generationIds` | int64[] | 등록된 양의 기수 ID. 중복 없이 하나 이상 지정한다. |
 | `participationTarget.memberCategories` | string[] | `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` 중 중복 없이 하나 이상 지정한다. |
 
-`201 Created`는 `gatheringId`와 저장한 `participationTarget`을 반환한다. 생성 시 모임장 한 명으로 모집을 시작한다.
+`201 Created`는 `gatheringId`와 저장한 `participationTarget`을 반환한다. 모임장과 최초 명단을 함께 저장한다. 개설 기수는 등록일의 활동 기수다. 참여 대상 기수는 멤버 자격에 적용한다.
+
+### 소모임 수정과 멤버 제외
+
+`PUT /api/admin/gatherings/{gatheringId}`는 생성 요청에서 `participationTarget`을 제외한 기본 정보와 명단을 교체한다. 기존 참여 대상에 따라 새 멤버의 자격을 검사한다. 활동 시작 후 시작일 변경은 거절한다. 모임장 교체는 명단과 함께 처리한다.
+
+`DELETE /api/admin/gatherings/{gatheringId}/members/{userId}`는 모임장을 제외한 멤버를 제외한다. 모임장 포함 2명 미만이 되거나 종료 후 변경하면 `409 GATHERING_MEMBERSHIP_CLOSED`다. 기존 인증 글과 주차별 결과는 유지한다. 두 요청 모두 성공 시 204다.
 
 ### 어드민 소모임 멤버 목록
 
@@ -1883,22 +1893,21 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 ### 어드민 소모임 멤버 추가
 
-`PUT /api/admin/gatherings/{gatheringId}/members/{userId}`의 경로 ID는 양의 int64이고 요청 본문은 없다. 모집 중 또는 활동 중인 소모임에 가입 승인·미탈퇴 회원을 추가한다. 지정된 기수와 분류가 한 기수 소속에서 모두 일치해야 한다. 활동 운영진은 한국 시간 기준 활동 중인 기수의 `STAFF`다. 이전 운영진은 활동이 끝난 기수의 `STAFF` 중 활동 중인 기수에 `STAFF` 소속이 없는 회원이다. 미설정 소모임에는 모든 정상 회원을 추가할 수 있다. 모임장이나 기존 모임멤버에게 같은 요청을 보내도 참여 관계를 유지한다. 성공 시 본문 없이 `204 No Content`를 반환한다.
+`PUT /api/admin/gatherings/{gatheringId}/members/{userId}`의 경로 ID는 양의 int64이고 요청 본문은 없다. 시작 전 또는 활동 중인 소모임에 정원 제한 없이 가입 승인·미탈퇴 회원을 추가한다. 지정된 기수와 분류가 한 기수 소속에서 모두 일치해야 한다. 활동 운영진은 한국 시간 기준 활동 중인 기수의 `STAFF`다. 이전 운영진은 활동이 끝난 기수의 `STAFF` 중 활동 중인 기수에 `STAFF` 소속이 없는 회원이다. 미설정 소모임에는 모든 정상 회원을 추가할 수 있다. 모임장이나 기존 모임멤버에게 같은 요청을 보내도 참여 관계를 유지한다. 성공 시 본문 없이 `204 No Content`를 반환한다.
 
 | HTTP | 코드 | 조건 |
 | --- | --- | --- |
-| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 본문, 경로 ID, 기수, 분류 또는 모집 마감 시각 |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 본문, 경로 ID, 기수, 분류, 활동 날짜 또는 최초 명단 |
 | 401 | `STAFF_AUTHENTICATION_FAILED` | Staff 인증 실패 |
 | 404 | `GATHERING_NOT_FOUND` | 멤버 추가 대상 소모임이 없거나 삭제됨 |
 | 409 | `GATHERING_MEMBERSHIP_CLOSED` | 반려·종료 상태에서 새 멤버 추가 |
-| 409 | `GATHERING_CAPACITY_REACHED` | 정원 초과 |
 | 422 | `GATHERING_PARTICIPANT_INELIGIBLE` | 모임장 또는 새 멤버가 승인·미탈퇴 조건을 충족하지 않거나 새 멤버가 참여 대상 밖에 있음 |
 | 503 | `GATHERING_UNAVAILABLE` | 저장 또는 조회 실패 |
 
 
 ## 어드민 소모임 목록 조회
 
-`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 소모임의 참여 대상 기수와 비교한다. 참여 대상 기수가 없는 소모임은 모든 기수의 목록과 탭별 집계에 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
+`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 개설 기수와 비교한다. 개설 기수를 확정할 수 없는 기존 모임은 모든 기수의 목록과 탭별 집계에 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
 
 | Query | 타입 | 의미 |
 | --- | --- | --- |
@@ -1911,9 +1920,9 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 각 행은 `id`, `title`, nullable `leaderName`, `participantCount`, `capacity`, `status`, UTC `createdAt`, UTC `recruitmentClosesAt`를 반환한다. 현재 인원과 정원에는 모임장을 포함한다. 페이지는 최대 20건이며 상태 판정 기준 시각은 첫 페이지에서 정한다.
 
-각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
+각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 시작 전·기존 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
 
-`OPERATING`에는 `ACTIVE`, `RECRUITING`을 이 순서로 반환한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
+`OPERATING`에는 `ACTIVE`와 `SCHEDULED`를 반환한다. 기존 모집형 모임은 `RECRUITING`으로 표시한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 기존 모집형 모임은 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
 
 - `400 INVALID_GATHERING_REQUEST`는 기수 ID 누락·형식 오류, 알 수 없는 탭, 길이를 초과한 검색어 또는 잘못된 커서에 반환한다.
 - `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증이 없거나 유효하지 않을 때 반환한다. 앱 토큰도 이 오류에 해당한다.
@@ -1937,7 +1946,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `items` | 인증 글 배열. 선택한 인증 주차·실제 작성 시각·글 ID 내림차순으로 최대 20건을 제공한다. 글이 없으면 빈 배열이다. |
 | `nextCursor` | nullable string. 이어 읽을 글이 없으면 `null`이다. |
 
-글 항목에는 `id`, `authorId`(int64), `week`(1–14 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoPreviewUrls`(같은 순서의 5분 유효 서명 읽기 URL 배열), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+글 항목에는 `id`, `authorId`(int64), `week`(양의 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoPreviewUrls`(같은 순서의 5분 유효 서명 읽기 URL 배열), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
 
 사진 URL은 목록을 요청할 때마다 발급한다. 각 URL은 같은 인덱스의 사진 참조에 대응하며, 미리보기로 제공할 사진이 없으면 빈 배열이다.
 
@@ -1969,7 +1978,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
 | 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
 | 404 | `GATHERING_NOT_FOUND` | 없거나 삭제된 소모임 |
-| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 모집 중이거나 반려된 소모임 |
+| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 활동 시작 전 또는 기존 시작 전·기존 모집 중·반려 상태인 소모임 |
 | 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 | 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 읽기 URL 발급 실패 |
@@ -1993,14 +2002,14 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `400` | `INVALID_GATHERING_REQUEST` | 경로 형식 또는 범위 오류, 미래 주차 |
 | `401` | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff Bearer 토큰 없음 |
 | `404` | `GATHERING_NOT_FOUND` | 존재하지 않거나 삭제된 소모임 |
-| `409` | `GATHERING_NOT_ACTIVE` | 모집 중·반려 상태 |
+| `409` | `GATHERING_NOT_ACTIVE` | 시작 전·기존 모집 중·반려 상태 |
 | `503` | `GATHERING_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` | 조회 저장소 또는 사진 URL 발급 장애 |
 
 ## 앱 소모임 활동 인증 글 상세
 
 `GET /api/gatherings/{gatheringId}/posts/{postId}`는 활동 중이거나 종료된 모임의 인증 글 한 건을 반환한다. 앱 사용자 Bearer 인증이 필요하며 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. 두 경로 ID는 양의 정수다. 추가 요청 헤더, 쿼리, 본문 또는 쿠키와 추가 정상 응답 헤더 또는 쿠키는 없다. [YAP-199](https://linear.app/yappplus/issue/YAP-199) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4)
 
-`200` JSON 응답은 `id`, `week`(1~14), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. `photoReferences`는 같은 순서의 전체 사진 참조다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
+`200` JSON 응답은 `id`, `week`(1 이상), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. `photoReferences`는 같은 순서의 전체 사진 참조다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
 
 | 상태 | 오류 코드와 조건 |
 | --- | --- |
@@ -2018,7 +2027,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 1. `POST /api/gatherings/{gatheringId}/post-photo-uploads`로 사진 한 장을 예약한다. 예를 들어 PNG 파일이라면 `{"contentType":"image/png","sizeBytes":2048,"checksumSha256":"<파일 SHA-256 다이제스트의 Base64>"}`를 보낸다. JPEG·PNG만 허용하며 크기는 1~10,485,760바이트다. `201` JSON은 `reference`, `uploadUrl`, `uploadHeaders`(문자열 맵), `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 별도 정상 응답 헤더는 없다.
 2. 발급 후 5분 이내에 `uploadUrl`로 지정된 `uploadHeaders`와 원본 파일을 PUT한다. 각 사진에 대해 이 과정을 반복한다. 예약은 1시간 유효하다.
-3. `POST /api/gatherings/{gatheringId}/posts`로 `{"weekNumber":1,"body":"이번 주 활동 기록","photoReferences":["<예약 응답의 reference>"]}`를 보낸다. `weekNumber`(int32, 필수)는 1~14의 현재 또는 지난 활동 주차다. `body`(string, 선택)는 확장 자소 클러스터 기준 최대 500자로, 생략하거나 null이면 본문 없이 저장한다. `photoReferences`(string[], 필수)는 해당 소모임에서 요청자가 작성용으로 예약하고 업로드한 미사용 참조 1~10개다. 중복 참조는 거절하고 배열 순서대로 저장한다. 첫 사진을 대표로 사용한다.
+3. `POST /api/gatherings/{gatheringId}/posts`로 `{"weekNumber":1,"body":"이번 주 활동 기록","photoReferences":["<예약 응답의 reference>"]}`를 보낸다. `weekNumber`(int32, 필수)는 1 이상의 현재 또는 지난 활동 주차다. `body`(string, 선택)는 확장 자소 클러스터 기준 최대 500자로, 생략하거나 null이면 본문 없이 저장한다. `photoReferences`(string[], 필수)는 해당 소모임에서 요청자가 작성용으로 예약하고 업로드한 미사용 참조 1~10개다. 중복 참조는 거절하고 배열 순서대로 저장한다. 첫 사진을 대표로 사용한다.
 
 작성 성공은 `201 Created`이며 `Location: /api/gatherings/{gatheringId}/posts/{postId}`와 상세 조회와 같은 JSON(`id`, `week`, `createdAt`, `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`)을 반환한다. 초기 집계는 `0`, `0`, `false`다. 작성자는 인증 주체이며 이미 완료된 주차에도 새 글을 작성할 수 있다. 작성 응답을 받지 못하면 활동 목록을 새로고침해 게시 여부를 확인한다. 글 저장이 완료된 예약은 다시 사용할 수 없다.
 
@@ -2061,7 +2070,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `weekNumber` | int32 | 예 | 1–14. 수정 시점 기준 현재 또는 지난 활동 주차 |
+| `weekNumber` | int32 | 예 | 양의 정수. 수정 시점 기준 현재 또는 지난 활동 주차 |
 | `body` | string | 아니요 | 확장 자소 클러스터 기준 최대 500자. 생략하거나 null이면 본문을 지운다. |
 | `photoReferences` | string[] | 예 | 1–10개. 이 글의 기존 참조와 이 글에 예약한 본인 소유의 완료된 신규 업로드를 최종 순서로 보낸다. 첫 사진을 대표로 사용한다. |
 
@@ -2148,12 +2157,12 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 응답 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `gatheringId`, `title` | int64, string | 소모임 ID와 이름 |
-| `activityStartedAt`, `activityEndsAt` | date-time | 모집 마감부터 실제 조기 종료 시각 또는 14주차 다음 월요일 한국 시간 0시까지 |
+| `activityStartedAt`, `activityEndsAt` | date-time | 시작일 0시부터 종료일 다음 날 0시 직전까지. 조기 종료 시 실제 종료 시각을 사용한다. |
 | `leaderName`, `participantCount` | string 또는 null, int32 | 모임장 이름과 모임장을 포함한 멤버 수 |
 | `completedWeekCount`, `countedWeekCount` | int32 | 완료한 주차 수와 집계 대상 주차 수. 지난 주차는 모두 분모에 포함하고 이번 주는 인증을 마친 경우 두 값에 포함한다. 첫 주에 인증이 없으면 각각 0이다. 종료된 모임은 마지막 주도 집계에 포함한다. |
 | `currentWeekStatus` | enum | `COMPLETED` 또는 `IN_PROGRESS`. 종료된 모임은 마지막 활동 주의 `COMPLETED` 또는 `NOT_CERTIFIED` |
 | `weeks[]` | 배열 | 진행 중이면 이번 주부터, 종료된 경우 마지막 활동 주부터 1주차까지 내림차순 |
-| `weeks[].week`, `weeks[].startsAt`, `weeks[].endsAt` | int32, date-time, date-time | 주차 번호(1~14)와 실제 기간. 1주차는 모집 마감 시각에 시작한다. 이후 주차는 한국 시간 월요일 0시에 전환한다. |
+| `weeks[].week`, `weeks[].startsAt`, `weeks[].endsAt` | int32, date-time, date-time | 주차 번호(1 이상)와 실제 기간. 1주차는 시작일 0시에 시작한다. 기존 모임은 모집 마감 시각을 유지한다. 이후 주차는 한국 시간 월요일 0시에 전환한다. |
 | `weeks[].status` | enum | 유효한 인증 글이 있으면 `COMPLETED`, 글이 없는 이번 주는 `IN_PROGRESS`, 글이 없는 지난 주차는 `NOT_CERTIFIED` |
 | `weeks[].post` | 객체 또는 null | 삭제되지 않은 글 중 작성 시각과 ID 순으로 가장 먼저 등록된 글의 `id`(int64), `authorName`(string 또는 null), `createdAt`(date-time). 해당 주차에 글이 없으면 null이다. |
 
@@ -2162,7 +2171,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | 400 | `INVALID_GATHERING_REQUEST` | ID가 양의 int64가 아님 |
 | 401 | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff 인증이 없음 |
 | 404 | `GATHERING_NOT_FOUND` | 소모임이 없거나 삭제됨 |
-| 409 | `GATHERING_NOT_ACTIVE` | 모집 중 또는 반려 |
+| 409 | `GATHERING_NOT_ACTIVE` | 시작 전·기존 모집 중·반려 |
 | 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
 
 ## 앱 소모임 참여자 조회

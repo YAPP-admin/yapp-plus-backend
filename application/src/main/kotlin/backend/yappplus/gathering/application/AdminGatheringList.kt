@@ -10,7 +10,7 @@ data class AdminGatheringListEntry(
     val title: String,
     val leaderName: String?,
     val participantCount: Int,
-    val capacity: Int,
+    val capacity: Int?,
     val state: GatheringState,
     val createdAt: Instant,
     val recruitmentClosesAt: Instant,

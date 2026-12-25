@@ -70,7 +70,11 @@ internal data class GatheringCardResponse(
     @field:Schema(description = "모임장을 포함한 현재 인원")
     val participantCount: Int,
     @field:Schema(description = "모임장을 포함한 정원")
-    val capacity: Int,
+    val capacity: Int?,
+    val status: GatheringState,
+    val startDate: java.time.LocalDate,
+    val endDate: java.time.LocalDate,
+    val openChatUrl: String?,
 )
 
 @RestController
@@ -85,7 +89,7 @@ internal class GatheringListController(
     @Operation(
         summary = "앱 모임 목록 조회",
         description = "비멤버를 포함한 승인·미탈퇴 사용자가 조회한다. 첫 출시에는 소모임을 최대 20건 반환한다. " +
-            "소모임(GATHERING) 필터에는 모집 중·진행 중만 포함하며 진행 중은 CLOSED(마감)로 표시한다. " +
+            "소모임(GATHERING) 필터에도 시작 전·진행 중·종료된 신규 소모임을 모두 포함한다. " +
             "모집 중 우선, 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 상태 필터와 모집 표시는 첫 페이지의 기준 시각을 사용한다.",
     )
     @ApiResponses(
@@ -97,7 +101,7 @@ internal class GatheringListController(
     )
     fun list(
         @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
-        @Parameter(description = "전체(ALL, 기본값) 또는 모집 중·진행 중 소모임(GATHERING)")
+        @Parameter(description = "전체(ALL, 기본값) 또는 소모임(GATHERING)")
         @RequestParam(defaultValue = "ALL") filter: GatheringListFilter,
         @Parameter(description = "같은 사용자·필터의 이전 응답 nextCursor", schema = Schema(maxLength = 512))
         @RequestParam(required = false) cursor: String?,
@@ -142,6 +146,8 @@ private fun GatheringSummary.toCard(thumbnails: GatheringThumbnailUrls): Gatheri
         thumbnails.resolve(definition.thumbnailReference),
         if (state == GatheringState.RECRUITING) GatheringRecruitmentStatus.RECRUITING else GatheringRecruitmentStatus.CLOSED,
         definition.recruitmentClosesAt, participantCount, definition.capacity,
+        state, definition.recruitmentClosesAt.atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate(),
+        gathering.activityEndsAt.atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate().minusDays(1), definition.openChatUrl,
     )
 }
 

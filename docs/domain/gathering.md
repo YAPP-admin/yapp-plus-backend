@@ -1,5 +1,10 @@
 # 소모임 도메인 설계
 
+## 활동 기간 직접 입력 계약
+
+[정책 PR #10](https://github.com/YAPP-admin/yapp-plus-policy/pull/10) COM-03·MEM-05·ADM-01 기준이다. 신규 소모임은 등록 당시 기수에 개설하며 참여 대상과 구분한다. 모임장과 1명 이상의 멤버를 함께 저장하고 상한을 두지 않는다. 처음과 마지막 주는 직접 입력한 기간으로 제한하며, 주차는 한국 시간 기준 월요일에 변경한다. 시작 전에는 인증을 막는다. 기존 모집형 데이터의 날짜와 주차는 유지한다. 아래 기존 동작 중 모집 단계와 14주 상한은 기존 데이터에만 해당한다.
+
+
 [YAP-193](https://linear.app/yappplus/issue/YAP-193/backend-소모임-도메인-설계) · [제품 정책 기준 SHA](https://github.com/YAPP-admin/yapp-plus-policy/tree/7a19e14a06407b4d0b7dfb937d0286f2f7a38874) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/7a19e14a06407b4d0b7dfb937d0286f2f7a38874/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/7a19e14a06407b4d0b7dfb937d0286f2f7a38874/members.md)
 
 ## 현재 구현
