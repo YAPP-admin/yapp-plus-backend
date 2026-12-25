@@ -83,7 +83,7 @@ class GatheringActivityQuery(
         val activity = activities.readActivity(gatheringId, requester, now, after, PAGE_SIZE + 1)
             ?: throw GatheringNotFoundException()
         val (gathering, _, state) = activity.summary
-        if (state == GatheringState.RECRUITING || state == GatheringState.REJECTED) {
+        if (state == GatheringState.SCHEDULED || state == GatheringState.RECRUITING || state == GatheringState.REJECTED) {
             throw GatheringActivityNotStartedException()
         }
         val weeks = (1..gathering.lastActivityWeekAt(now).number).map { number ->

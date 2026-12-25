@@ -42,8 +42,9 @@ internal data class GatheringParticipantsResponse(
     @field:Schema(description = "목록에 표시되는 현재 인원")
     val participantCount: Int,
     @field:Schema(description = "모임장을 포함한 정원")
-    val capacity: Int,
+    val capacity: Int?,
     val participants: List<GatheringParticipantResponse>,
+    val openChatUrl: String?,
 )
 
 internal data class GatheringParticipantResponse(
@@ -86,6 +87,7 @@ internal class GatheringParticipantsController(
             gatheringId, result.title, result.subtitle, thumbnails.resolve(result.thumbnailReference),
             result.participants.size, result.capacity,
             result.participants.map { GatheringParticipantResponse(it.name, it.role, it.generationNumber, it.position) },
+            result.openChatUrl,
         )
     }
 

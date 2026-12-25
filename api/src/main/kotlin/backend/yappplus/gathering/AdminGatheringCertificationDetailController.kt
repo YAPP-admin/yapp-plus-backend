@@ -87,10 +87,10 @@ internal class AdminGatheringCertificationDetailController(
     fun detail(
         @Parameter(description = "소모임 ID", schema = Schema(minimum = "1"))
         @PathVariable gatheringId: Long,
-        @Parameter(description = "해당 소모임의 활동 주차", schema = Schema(minimum = "1", maximum = "14"))
+        @Parameter(description = "해당 소모임의 활동 주차", schema = Schema(minimum = "1"))
         @PathVariable weekNumber: Int,
     ): ResponseEntity<*> {
-        if (gatheringId <= 0 || weekNumber !in 1..GatheringWeek.COUNT) return invalidPath()
+        if (gatheringId <= 0 || weekNumber <= 0) return invalidPath()
         return ResponseEntity.ok(query.read(gatheringId, GatheringWeek(weekNumber), clock.instant()).response())
     }
 
@@ -112,7 +112,7 @@ internal class AdminGatheringCertificationDetailController(
         @PathVariable weekNumber: Int,
         @RequestParam(required = false) cursor: String?,
     ): ResponseEntity<*> {
-        if (gatheringId <= 0 || weekNumber !in 1..GatheringWeek.COUNT) return invalidPath()
+        if (gatheringId <= 0 || weekNumber <= 0) return invalidPath()
         val scope = "admin-week-v1|$gatheringId|"
         val after = cursor?.let { decodeActivityCursor(it, scope) }
         if (after != null && after.week.number != weekNumber) return invalidPath()

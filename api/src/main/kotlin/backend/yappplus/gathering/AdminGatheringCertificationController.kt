@@ -67,7 +67,7 @@ internal data class AdminGatheringParticipationTargetResponse(
 
 @JsonInclude(JsonInclude.Include.ALWAYS)
 internal data class AdminGatheringCertificationWeekResponse(
-    @field:Schema(minimum = "1", maximum = "14")
+    @field:Schema(minimum = "1")
     val week: Int,
     @field:Schema(description = "1주차는 모집 마감 시각, 이후는 한국 시간 월요일 0시")
     val startsAt: Instant,

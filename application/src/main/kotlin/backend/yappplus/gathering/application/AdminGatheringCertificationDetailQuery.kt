@@ -60,7 +60,7 @@ class AdminGatheringCertificationDetailQuery(
         val gathering = summary.gathering
         val currentWeek = gathering.lastActivityWeekAt(now)
 
-        val nextWeekStart = if (week.number == GatheringWeek.COUNT) {
+        val nextWeekStart = if (week.number == gathering.weekCount) {
             gathering.activityEndsAt
         } else {
             gathering.activityWeekStartsAt(GatheringWeek(week.number + 1))

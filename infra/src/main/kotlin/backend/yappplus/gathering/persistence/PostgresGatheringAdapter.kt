@@ -12,7 +12,6 @@ import backend.yappplus.gathering.application.GatheringActivityPostDetail
 import backend.yappplus.gathering.application.GatheringActivityPostNotFoundException
 import backend.yappplus.gathering.application.GatheringActivityQueryPort
 import backend.yappplus.gathering.application.GatheringActivitySnapshot
-import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
 import backend.yappplus.gathering.application.GatheringDeletionConflictException
 import backend.yappplus.gathering.application.GatheringNotActiveException
@@ -84,11 +83,23 @@ class PostgresGatheringAdapter(
         definition: GatheringDefinition,
         targetGenerationIds: Set<Long>,
         targetMemberCategories: Set<GatheringMemberCategory>,
+        initialMembers: Set<UserId>,
     ): Gathering = persistence {
         checkNotNull(writes.execute {
             val createdAt = now()
             val stored = definition.copy(recruitmentClosesAt = definition.recruitmentClosesAt.truncatedTo(ChronoUnit.MICROS))
-            stored.requireClosingAfterCreation(createdAt)
+            if (stored.capacity != null) stored.requireClosingAfterCreation(createdAt)
+            val openingGeneration = if (stored.capacity == null) {
+                val today = createdAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate()
+                val current = jdbc.query(
+                    "SELECT id, activity_ended_at FROM generations WHERE ? BETWEEN activity_started_at AND activity_ended_at FOR SHARE",
+                    { rs, _ -> rs.getLong(1) to rs.getObject(2, java.time.LocalDate::class.java) }, today,
+                ).singleOrNull() ?: throw InvalidGatheringTargetException()
+                if (current.first in targetGenerationIds && checkNotNull(stored.endDate) > current.second) {
+                    throw InvalidGatheringTargetException()
+                }
+                current.first
+            } else null
             requireApprovedParticipant(stored.leaderId)
             if (targetGenerationIds.isNotEmpty()) {
                 val existingIds = jdbc.query(
@@ -100,12 +111,15 @@ class PostgresGatheringAdapter(
             val id = checkNotNull(jdbc.queryForObject(
                 """
                 INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
-                                        created_at, recruitment_closes_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                                        created_at, recruitment_closes_at, opening_generation_id,
+                                        activity_start_date, activity_end_date, open_chat_url)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """.trimIndent(),
-                Long::class.java, stored.leaderId.value, stored.title, stored.subtitle,
+                Long::class.java, stored.leaderId.value, stored.title, stored.subtitle.takeIf { it.isNotBlank() },
                 stored.thumbnailReference, stored.capacity, createdAt.atOffset(ZoneOffset.UTC),
-                stored.recruitmentClosesAt.atOffset(ZoneOffset.UTC),
+                stored.recruitmentClosesAt.atOffset(ZoneOffset.UTC), openingGeneration,
+                stored.endDate?.let { stored.recruitmentClosesAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate() },
+                stored.endDate, stored.openChatUrl,
             ))
             if (targetGenerationIds.isNotEmpty()) {
                 jdbc.batchUpdate(
@@ -117,6 +131,14 @@ class PostgresGatheringAdapter(
                 jdbc.batchUpdate(
                     "INSERT INTO gathering_target_member_categories (gathering_id, member_category) VALUES (?, ?)",
                     targetMemberCategories.sorted().map { category -> arrayOf<Any>(id, category.name) },
+                )
+            }
+            for (member in initialMembers.sortedBy { it.value }) {
+                requireApprovedParticipant(member)
+                if (!matchesParticipationTarget(id, member, createdAt)) throw GatheringParticipantIneligibleException()
+                jdbc.update(
+                    "INSERT INTO gathering_members (gathering_id, leader_user_id, user_id, joined_at) VALUES (?, ?, ?, ?)",
+                    id, stored.leaderId.value, member.value, createdAt.atOffset(ZoneOffset.UTC),
                 )
             }
             Gathering(id, stored, createdAt)
@@ -361,7 +383,7 @@ class PostgresGatheringAdapter(
     ): GatheringActivitySnapshot? = persistence {
         activityReads.execute {
             val summary = findAt(gatheringId, now) ?: return@execute null
-            if (summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
+            if (summary.state == GatheringState.SCHEDULED || summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
                 return@execute GatheringActivitySnapshot(summary, false, emptySet(), emptyList())
             }
 
@@ -390,7 +412,7 @@ class PostgresGatheringAdapter(
     ): GatheringActivityPostDetail? = persistence {
         activityReads.execute {
             val summary = findAt(gatheringId, now) ?: return@execute null
-            if (summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
+            if (summary.state == GatheringState.SCHEDULED || summary.state == GatheringState.RECRUITING || summary.state == GatheringState.REJECTED) {
                 return@execute null
             }
             jdbc.query(
@@ -481,9 +503,10 @@ class PostgresGatheringAdapter(
                 null
             } else {
                 val title = rows.getString("title")
-                val subtitle = rows.getString("subtitle")
+                val subtitle = rows.getString("subtitle").orEmpty()
                 val thumbnailReference = rows.getString("thumbnail_reference")
-                val capacity = rows.getInt("capacity")
+                val capacity = rows.getObject("capacity", Int::class.javaObjectType)
+                val openChatUrl = rows.getString("open_chat_url")
                 val participants = buildList {
                     do {
                         val name = rows.getString("name") ?: continue
@@ -496,7 +519,7 @@ class PostgresGatheringAdapter(
                         ))
                     } while (rows.next())
                 }
-                GatheringParticipants(title, subtitle, thumbnailReference, capacity, participants)
+                GatheringParticipants(title, subtitle, thumbnailReference, capacity, participants, openChatUrl)
             }
         }, id)
     }
@@ -638,7 +661,7 @@ class PostgresGatheringAdapter(
         require(limit > 0) { "Gathering query limit must be positive." }
         val cutoff = asOf.atOffset(ZoneOffset.UTC)
         val visibilityCondition = if (onlyRecruitingOrActive) {
-            """AND (g.recruitment_closes_at > ? OR
+            """AND (g.capacity IS NULL OR g.recruitment_closes_at > ? OR
                     (participants.has_member_at_close AND g.recruitment_closes_at >= ?
                      AND (g.activity_ended_at IS NULL OR g.activity_ended_at > ?)))"""
         } else ""
@@ -673,6 +696,79 @@ class PostgresGatheringAdapter(
             { rs, _ -> rs.summaryAt(asOf) },
             *parameters.toTypedArray(),
         )
+    }
+
+    override fun removeMember(gatheringId: Long, userId: UserId) {
+        persistence {
+            writes.executeWithoutResult {
+                val leader = lockPostGathering(gatheringId) ?: throw GatheringNotFoundException()
+                val summary = findAt(gatheringId, now()) ?: throw GatheringNotFoundException()
+                if (summary.state !in setOf(GatheringState.SCHEDULED, GatheringState.ACTIVE) || leader == userId.value) {
+                    throw GatheringMembershipClosedException()
+                }
+                if (!memberExists(gatheringId, userId)) return@executeWithoutResult
+                if (summary.participantCount <= 2) throw GatheringMembershipClosedException()
+                jdbc.update("DELETE FROM gathering_members WHERE gathering_id = ? AND user_id = ?", gatheringId, userId.value)
+            }
+        }
+    }
+
+    override fun update(gatheringId: Long, definition: GatheringDefinition, members: Set<UserId>) {
+        persistence {
+            writes.executeWithoutResult {
+                (members + definition.leaderId).sortedBy { it.value }.forEach(::requireApprovedParticipant)
+                val previousLeader = lockPostGathering(gatheringId) ?: throw GatheringNotFoundException()
+                val now = now()
+                val summary = findAt(gatheringId, now) ?: throw GatheringNotFoundException()
+                if (summary.state !in setOf(GatheringState.SCHEDULED, GatheringState.ACTIVE)) {
+                    throw GatheringMembershipClosedException()
+                }
+                val end = checkNotNull(definition.endDate)
+                val today = now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate()
+                if (end < today || (summary.state == GatheringState.ACTIVE &&
+                        definition.recruitmentClosesAt != summary.gathering.definition.recruitmentClosesAt)
+                ) throw InvalidGatheringTargetException()
+                val target = findParticipationTarget(gatheringId)
+                val currentEnd = jdbc.query(
+                    """
+                    SELECT g.activity_ended_at FROM generations g
+                    JOIN gathering_target_generations t ON t.generation_id = g.id
+                    WHERE t.gathering_id = ? AND ? BETWEEN g.activity_started_at AND g.activity_ended_at FOR SHARE OF g
+                    """.trimIndent(),
+                    { rs, _ -> rs.getObject(1, java.time.LocalDate::class.java) }, gatheringId, today,
+                ).singleOrNull()
+                if (currentEnd != null && end > currentEnd) throw InvalidGatheringTargetException()
+                val joined = jdbc.query(
+                    "SELECT user_id, joined_at FROM gathering_members WHERE gathering_id = ?",
+                    { rs, _ -> rs.getLong(1) to rs.getObject(2, OffsetDateTime::class.java) }, gatheringId,
+                ).toMap()
+                members.forEach { member ->
+                    if (member.value !in joined && member.value != previousLeader && target != null &&
+                        !matchesParticipationTarget(gatheringId, member, now)
+                    ) throw GatheringParticipantIneligibleException()
+                }
+                jdbc.update("DELETE FROM gathering_members WHERE gathering_id = ?", gatheringId)
+                jdbc.update(
+                    """
+                    UPDATE gatherings SET leader_user_id = ?, title = ?, subtitle = ?, thumbnail_reference = ?,
+                        open_chat_url = ?, recruitment_closes_at = ?, activity_start_date = ?, activity_end_date = ?
+                    WHERE id = ?
+                    """.trimIndent(),
+                    definition.leaderId.value, definition.title, definition.subtitle.takeIf { it.isNotBlank() },
+                    definition.thumbnailReference, definition.openChatUrl, definition.recruitmentClosesAt.atOffset(ZoneOffset.UTC),
+                    definition.recruitmentClosesAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate(), end, gatheringId,
+                )
+                jdbc.batchUpdate(
+                    "INSERT INTO gathering_members (gathering_id, leader_user_id, user_id, joined_at) VALUES (?, ?, ?, ?)",
+                    members.map { member ->
+                        val joinedAt = joined[member.value] ?: if (member.value == previousLeader) {
+                            summary.gathering.createdAt.atOffset(ZoneOffset.UTC)
+                        } else now.atOffset(ZoneOffset.UTC)
+                        arrayOf<Any>(gatheringId, definition.leaderId.value, member.value, joinedAt)
+                    },
+                )
+            }
+        }
     }
 
     override fun end(gatheringId: Long) {
@@ -718,11 +814,8 @@ class PostgresGatheringAdapter(
 
                 val now = now()
                 val summary = findAt(gatheringId, now) ?: throw GatheringNotFoundException()
-                if (summary.state != GatheringState.RECRUITING && summary.state != GatheringState.ACTIVE) {
+                if (summary.state != GatheringState.SCHEDULED && summary.state != GatheringState.RECRUITING && summary.state != GatheringState.ACTIVE) {
                     throw GatheringMembershipClosedException()
-                }
-                if (summary.participantCount >= summary.gathering.definition.capacity) {
-                    throw GatheringCapacityReachedException()
                 }
                 if (!approved || !matchesParticipationTarget(gatheringId, userId, now)) {
                     throw GatheringParticipantIneligibleException()
@@ -798,10 +891,12 @@ class PostgresGatheringAdapter(
         val definition = GatheringDefinition(
             leaderId = UserId(getLong("leader_user_id")),
             title = getString("title"),
-            subtitle = getString("subtitle"),
+            subtitle = getString("subtitle").orEmpty(),
             thumbnailReference = getString("thumbnail_reference"),
-            capacity = getInt("capacity"),
+            capacity = getObject("capacity", Int::class.javaObjectType),
             recruitmentClosesAt = getObject("recruitment_closes_at", OffsetDateTime::class.java).toInstant(),
+            endDate = getObject("activity_end_date", java.time.LocalDate::class.java),
+            openChatUrl = getString("open_chat_url"),
         )
         val gathering = Gathering(
             id = getLong("id"),
@@ -853,7 +948,7 @@ class PostgresGatheringAdapter(
         """.trimIndent()
 
         val PARTICIPANTS_SQL = """
-            SELECT g.title, g.subtitle, g.thumbnail_reference, g.capacity,
+            SELECT g.title, g.subtitle, g.thumbnail_reference, g.capacity, g.open_chat_url,
                    participant.id AS user_id, participant.name, participant.is_leader,
                    representative.generation_id, representative.generation_number, representative.position, representative.status
             FROM gatherings g

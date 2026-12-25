@@ -51,9 +51,13 @@ class GatheringActivityPeriodTest : BehaviorSpec({
 
     given("14주 동안 운영하는 소모임") {
         `when`("활동 주차를 만들면") {
-            then("0주차와 15주차는 허용되지 않는다") {
+            then("0주차는 거절하고 14주를 넘는 기간도 계산한다") {
                 shouldThrow<IllegalArgumentException> { GatheringWeek(0) }
-                shouldThrow<IllegalArgumentException> { GatheringWeek(15) }
+                val monday = LocalDate.of(2026, 12, 14)
+                val extended = GatheringActivityPeriod(monday, monday.plusWeeks(18))
+                extended.weekOn(monday.plusWeeks(14)) shouldBe GatheringWeek(15)
+                extended.weekOn(extended.endsOn) shouldBe GatheringWeek(19)
+                extended.weekOn(extended.endsOn.plusDays(1)) shouldBe null
             }
         }
     }

@@ -45,12 +45,16 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                 """
                 WITH filtered AS (
                     SELECT g.id, g.title, leader.name AS leader_name, g.capacity,
-                           g.created_at, g.recruitment_closes_at,
+                           g.created_at, g.recruitment_closes_at, g.opening_generation_id,
+                           g.activity_start_date, g.activity_end_date, g.subtitle, g.open_chat_url, g.thumbnail_reference,
                            members.participant_count,
                            CASE
+                               WHEN g.capacity IS NULL AND g.recruitment_closes_at > :asOf THEN 'SCHEDULED'
                                WHEN g.recruitment_closes_at > :asOf THEN 'RECRUITING'
-                               WHEN NOT members.had_member_at_close THEN 'REJECTED'
-                               WHEN g.recruitment_closes_at < :activeSince OR g.activity_ended_at <= :asOf THEN 'ENDED'
+                               WHEN g.capacity IS NOT NULL AND NOT members.had_member_at_close THEN 'REJECTED'
+                               WHEN (g.activity_end_date IS NULL AND g.recruitment_closes_at < :activeSince)
+                                 OR g.activity_end_date < (CAST(:asOf AS timestamptz) AT TIME ZONE 'Asia/Seoul')::date
+                                 OR g.activity_ended_at <= :asOf THEN 'ENDED'
                                ELSE 'ACTIVE'
                            END AS state
                     FROM gatherings g
@@ -62,16 +66,12 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                         WHERE m.gathering_id = g.id AND m.joined_at <= :asOf
                     ) members
                     WHERE EXISTS (SELECT 1 FROM generations WHERE id = :generationId)
-                      AND (
-                          EXISTS (SELECT 1 FROM gathering_target_generations target
-                                  WHERE target.gathering_id = g.id AND target.generation_id = :generationId)
-                          OR NOT EXISTS (SELECT 1 FROM gathering_target_generations target WHERE target.gathering_id = g.id)
-                      )
+                      AND (g.opening_generation_id = :generationId OR g.opening_generation_id IS NULL)
                       AND g.deleted_at IS NULL AND g.created_at <= :asOf
                       AND strpos(lower(g.title), lower(:query)) > 0
                 ),
                 classified AS (
-                    SELECT *, state = 'ACTIVE' AS active, state IN ('ACTIVE', 'RECRUITING') AS operating
+                    SELECT *, state = 'ACTIVE' AS active, state IN ('ACTIVE', 'RECRUITING', 'SCHEDULED') AS operating
                     FROM filtered
                 ),
                 counts AS (
@@ -130,10 +130,16 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
         title = getString("title"),
         leaderName = getString("leader_name"),
         participantCount = getInt("participant_count"),
-        capacity = getInt("capacity"),
+        capacity = getObject("capacity", Int::class.javaObjectType),
         state = GatheringState.valueOf(getString("state")),
         createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
         recruitmentClosesAt = getObject("recruitment_closes_at", OffsetDateTime::class.java).toInstant(),
+        openingGenerationId = getObject("opening_generation_id", Long::class.javaObjectType),
+        startDate = getObject("activity_start_date", java.time.LocalDate::class.java),
+        endDate = getObject("activity_end_date", java.time.LocalDate::class.java),
+        description = getString("subtitle"),
+        openChatUrl = getString("open_chat_url"),
+        thumbnailReference = getString("thumbnail_reference"),
         participationTarget = target(),
         currentWeekStatus = getObject("certified", Boolean::class.javaObjectType)?.let {
             if (it) GatheringCertificationStatus.COMPLETED else GatheringCertificationStatus.IN_PROGRESS

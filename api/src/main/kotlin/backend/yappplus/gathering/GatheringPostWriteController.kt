@@ -51,7 +51,7 @@ import java.time.Instant
 
 @Schema(name = "GatheringPostEditRequest")
 internal data class GatheringPostWriteRequest(
-    @field:Schema(minimum = "1", maximum = "14", description = "현재 또는 지난 활동 주차", requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Schema(minimum = "1", description = "현재 또는 지난 활동 주차", requiredMode = Schema.RequiredMode.REQUIRED)
     val weekNumber: Int,
     @field:Schema(description = "확장 자소 클러스터 기준 500자 이하. null 또는 생략하면 본문 없이 저장한다.", nullable = true)
     val body: String?,

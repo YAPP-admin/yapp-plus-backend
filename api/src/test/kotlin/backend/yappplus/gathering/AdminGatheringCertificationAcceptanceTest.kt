@@ -135,12 +135,16 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
                     .header(HttpHeaders.AUTHORIZATION, authorization),
             )
             val body = """
-                {"leaderUserId":$leader,"title":"대상 지정 소모임","subtitle":"참여 자격",
-                "thumbnailReference":"gathering/thumbnail","capacity":5,"recruitmentClosesAt":"${CERTIFICATION_CLOSE.toInstant()}",
+                {"leaderUserId":$leader,"title":"대상 지정 소모임","description":"참여 자격",
+                "thumbnailReference":"gathering/thumbnail","memberUserIds":[$matching],"startDate":"2026-12-19","endDate":"2027-02-28",
                 "participationTarget":{"generationIds":[$current,$past],"memberCategories":["PLAYER","ACTIVE_STAFF","FORMER_STAFF"]}}
             """.trimIndent()
 
             create(body, "Bearer ${sessions.issue(leader, clock.now).accessToken}").andExpect(status().isUnauthorized)
+            create(body.replace("2027-02-28", "2027-03-02")).andExpect(status().isBadRequest)
+            create(body.replace("[$matching]", "[]")).andExpect(status().isBadRequest)
+            create(body.replace("[$matching]", "[$leader]")).andExpect(status().isBadRequest)
+            create(body.replace("[$matching]", "[$matching,$mismatched]")).andExpect(status().isUnprocessableContent)
             create(body.replace("[$current,$past]", "[]")).andExpect(status().isBadRequest)
             create(body.replace("[$current,$past]", "[$current,$current]")).andExpect(status().isBadRequest)
             create(body.replace("$past]", "${Long.MAX_VALUE}]")).andExpect(status().isBadRequest)
@@ -160,6 +164,15 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
             for (user in listOf(matching, matching, activeStaff, formerStaff)) {
                 add(gathering, user).andExpect(status().isNoContent)
             }
+            val memberPath = "/api/admin/gatherings/{gatheringId}/members/{userId}"
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(memberPath, gathering, activeStaff)
+                .header(HttpHeaders.AUTHORIZATION, authorization)).andExpect(status().isNoContent)
+            val updated = body.substringBefore(""" "participationTarget" """.trim()).trimEnd().removeSuffix(",") + "}"
+            mvc.perform(put("/api/admin/gatherings/{gatheringId}", gathering)
+                .header(HttpHeaders.AUTHORIZATION, authorization).contentType(MediaType.APPLICATION_JSON)
+                .content(updated.replace(":$leader,", ":$activeStaff,").replace("[$matching]", "[$matching,$formerStaff,$leader]")))
+                .andExpect(status().isNoContent)
+            jdbc.queryForObject("SELECT leader_user_id FROM gatherings WHERE id=?", Long::class.java, gathering) shouldBe activeStaff
             val unrestricted = fixture.gathering(leader, closesAt = CERTIFICATION_CLOSE)
             add(unrestricted, mismatched).andExpect(status().isNoContent)
             add(unrestricted, withdrawn).andExpect(status().isUnprocessableContent)

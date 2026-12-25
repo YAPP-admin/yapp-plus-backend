@@ -1677,9 +1677,11 @@ Staff 참석 응답 정정 감사 기록.
 | `activity_start_date`, `activity_end_date` | `date` | — | 한국 시간 기준 시작일과 예정 종료일. 기존 모임은 모집 마감일과 14주차 일요일을 보존한다. 구버전 저장 경로는 두 값이 모두 null일 수 있다. |
 | `open_chat_url` | `text` | — | 선택 입력인 오픈채팅 URL |
 
+[V67](infra/src/main/resources/db/migration/V67__allow_explicit_gathering_periods.sql)부터 새 모임의 `capacity`와 `subtitle`은 null을 허용한다. 새 모임의 `recruitment_closes_at`은 시작일 KST 0시를 저장하는 기존 시각 컬럼으로 사용한다. `activity_week`은 양의 정수이며 활동 기간에 맞춰 검증한다. 기존 개설 시각과 활동 기간은 보존한다.
+
 ### `gathering_target_generations`
 
-[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록과 탭 집계는 선택한 기수에 연결된 소모임과 기수 제한이 없는 소모임을 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록과 탭 집계는 개설 기수와 미상인 기존 모임을 기준으로 조회한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
 
 ### `gathering_target_member_categories`
 
@@ -1702,7 +1704,7 @@ Staff 참석 응답 정정 감사 기록.
 
 | 테이블 | 필드와 제약 |
 | --- | --- |
-| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(smallint, 1–14), `body`(nullable text, 도메인에서 확장 자소 클러스터 500자 검증), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(integer, 1 이상), `body`(nullable text, 도메인에서 확장 자소 클러스터 500자 검증), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
 | `gathering_activity_post_likes` | `post_id`·`user_id`(bigint FK), 두 필드의 복합 PK. 좋아요 변경은 모임 행과 글 행을 순서대로 잠그고 현재 상태를 확인한 뒤 반영한다. 같은 사용자의 추가 재시도는 충돌 시 기존 행을 유지한다. [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) |
 | `gathering_activity_post_comments` | `id`(bigint PK), `post_id`·`author_user_id`(bigint FK), `body`(비어 있지 않은 text), `created_at`·`edited_at`·`deleted_at`(timestamptz, 수정·삭제 시각 nullable). [V61](infra/src/main/resources/db/migration/V61__add_gathering_comment_edited_at.sql)은 기존 댓글의 수정 시각을 null로 두고, 값이 있으면 최초 작성 시각 이상이도록 제한한다. [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [YAP-203](https://linear.app/yappplus/issue/YAP-203) |
 
