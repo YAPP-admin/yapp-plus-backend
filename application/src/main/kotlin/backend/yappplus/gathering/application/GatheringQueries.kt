@@ -12,8 +12,11 @@ class GatheringQueries(
 ) {
     fun appParticipants(requester: UserId, id: Long): GatheringParticipants {
         approval.requireApproved(requester)
-        return gatherings.findParticipants(id) ?: throw GatheringNotFoundException()
+        return adminParticipants(id)
     }
+
+    fun adminParticipants(id: Long): GatheringParticipants =
+        gatherings.findParticipants(id) ?: throw GatheringNotFoundException()
 
     fun appFind(requester: UserId, id: Long): GatheringSummary? {
         approval.requireApproved(requester)

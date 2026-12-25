@@ -34,6 +34,9 @@ COM-03의 종료 후 읽기 전용 규칙과 작성자 확인은 후속 변경 �
 
 YAP-196 참여자 탭은 소모임 헤더와 표시 가능한 참여자를 한 SQL 문으로 읽고 목록 크기를 현재 인원으로 사용한다. 앱 탈퇴 계정이나 저장된 기수 소속이 모두 `WITHDRAWN`인 계정은 표시에서 제외한다. 최신 유효 기수와 직군을 같은 소속에서 읽으며, 모임장의 승계 처리는 아래 정책 결정에 따른다. [COM-03·MEM-05 정책 PR #5](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-196](https://linear.app/yappplus/issue/YAP-196)
 
+어드민 멤버 조회는 같은 명단에서 사용자 ID와 최신 유효 기수의 ID·회원 상태를 함께 읽는다. 어드민 인증을 통과한 요청에만 사용자 ID를 제공하며 앱 참여자 DTO는 기존 필드를 유지한다. [COM-03·MEM-05 기준 정책](https://github.com/YAPP-admin/yapp-plus-policy/tree/747e4ab583f959e44024b14b4d3726f110f3c6b4) · [YAP-220](https://linear.app/yappplus/issue/YAP-220)
+
+
 ## 결정이 필요한 항목
 
 | 결정 | 현재 근거와 영향 |
