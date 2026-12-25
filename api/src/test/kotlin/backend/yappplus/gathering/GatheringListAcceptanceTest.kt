@@ -40,7 +40,7 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
             val list = doc.at("/paths/~1api~1gatherings/get")
             list.path("security").any { it.has("userBearerAuth") } shouldBe true
             val filter = list.path("parameters").single { it.path("name").asText() == "filter" }
-            filter.path("description").asText().contains("모집 중·진행 중") shouldBe true
+            filter.path("description").asText().contains("소모임(GATHERING)") shouldBe true
             filter.path("schema").path("default").asText() shouldBe "ALL"
             filter.path("schema").path("enum").map { it.asText() } shouldBe listOf("ALL", "GATHERING")
             list.path("parameters").any { it.path("name").asText() == "cursor" } shouldBe true
