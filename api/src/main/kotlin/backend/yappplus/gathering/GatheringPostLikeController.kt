@@ -46,12 +46,12 @@ internal data class GatheringPostLikeResponse(
     ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND (열람 가능한 모임 또는 해당 모임의 글이 없음)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
-    ApiResponse(responseCode = "409", description = "GATHERING_POST_LIKES_CLOSED (소모임이 활동 중이 아님)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ApiResponse(responseCode = "409", description = "GATHERING_POST_LIKES_CLOSED (활동 시작 전 또는 반려 상태)", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
     ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
 )
 internal class GatheringPostLikeController(private val likes: GatheringPostLikes) {
     @PutMapping
-    @Operation(summary = "소모임 인증 글 좋아요", description = "COM-03·MEM-05. 활동 중인 소모임에서 승인·미탈퇴 사용자의 좋아요를 추가한다. 이미 추가된 상태에서도 현재 집계를 반환한다.")
+    @Operation(summary = "소모임 인증 글 좋아요", description = "COM-03·MEM-05. 활동 중이거나 종료된 소모임에서 승인·미탈퇴 사용자의 좋아요를 추가한다. 이미 추가된 상태에서도 현재 집계를 반환한다.")
     fun like(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @Parameter(description = "소모임 ID", schema = Schema(minimum = "1")) @PathVariable gatheringId: Long,
@@ -59,7 +59,7 @@ internal class GatheringPostLikeController(private val likes: GatheringPostLikes
     ): GatheringPostLikeResponse = setLike(userId, gatheringId, postId, liked = true)
 
     @DeleteMapping
-    @Operation(summary = "소모임 인증 글 좋아요 취소", description = "COM-03·MEM-05. 활동 중인 소모임에서 본인 좋아요를 취소한다. 이미 취소된 상태에서도 현재 집계를 반환한다.")
+    @Operation(summary = "소모임 인증 글 좋아요 취소", description = "COM-03·MEM-05. 활동 중이거나 종료된 소모임에서 본인 좋아요를 취소한다. 이미 취소된 상태에서도 현재 집계를 반환한다.")
     fun unlike(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @Parameter(description = "소모임 ID", schema = Schema(minimum = "1")) @PathVariable gatheringId: Long,
