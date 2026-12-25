@@ -59,7 +59,11 @@ interface GatheringCommandPort {
 
     /** An existing member's addition is idempotent. The leader already participates. */
     fun addMember(gatheringId: Long, userId: UserId)
+    fun end(gatheringId: Long)
+    fun delete(gatheringId: Long)
 }
+
+class GatheringDeletionConflictException : RuntimeException("Gathering has certification history.")
 
 class GatheringNotFoundException : RuntimeException("Gathering not found.")
 class GatheringMembershipClosedException : RuntimeException("Gathering membership is closed.")

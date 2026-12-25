@@ -5,6 +5,9 @@ import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.AdminGatheringCommands
 import backend.yappplus.gathering.application.GatheringCapacityReachedException
 import backend.yappplus.gathering.application.GatheringCommandPort
+import backend.yappplus.gathering.application.GatheringDeletionConflictException
+import backend.yappplus.gathering.application.GatheringNotActiveException
+import org.springframework.web.bind.annotation.DeleteMapping
 import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
@@ -112,6 +115,38 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
         return AdminGatheringCreatedResponse(gathering.id, AdminGatheringCreatedTarget(generations.sorted(), categories.sorted()))
     }
 
+    @PostMapping("/api/admin/gatherings/{gatheringId}/end")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "어드민 소모임 종료", description = "COM-03·ADM-01. 활동 중인 소모임을 종료한다. 이미 종료되었으면 그대로 성공한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "204", description = "추가 성공 또는 이미 참여 중"),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_NOT_ACTIVE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun end(@PathVariable gatheringId: Long) {
+        if (gatheringId <= 0) throw InvalidGatheringTargetException()
+        commands.end(gatheringId)
+    }
+
+    @DeleteMapping("/api/admin/gatherings/{gatheringId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "어드민 소모임 삭제", description = "COM-03·ADM-01. 인증 글 작성 이력이 없는 소모임만 삭제한다. 삭제한 인증 글도 작성 이력에 포함한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "204", description = "추가 성공 또는 이미 참여 중"),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "GATHERING_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "GATHERING_DELETE_CONFLICT", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun delete(@PathVariable gatheringId: Long) {
+        if (gatheringId <= 0) throw InvalidGatheringTargetException()
+        commands.delete(gatheringId)
+    }
+
     @PutMapping("/api/admin/gatherings/{gatheringId}/members/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "어드민 소모임 멤버 추가", description = "COM-03·MEM-05. 모집 중 또는 활동 중에 대상 회원을 추가한다.")
@@ -141,6 +176,13 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
 
     @ExceptionHandler(GatheringNotFoundException::class)
     fun missing(ex: GatheringNotFoundException) = error(HttpStatus.NOT_FOUND, ApiErrorCode.GATHERING_NOT_FOUND, ex.message)
+
+    @ExceptionHandler(GatheringNotActiveException::class)
+    fun inactive(ex: GatheringNotActiveException) = error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_NOT_ACTIVE, ex.message)
+
+    @ExceptionHandler(GatheringDeletionConflictException::class)
+    fun deletionConflict(ex: GatheringDeletionConflictException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_DELETE_CONFLICT, ex.message)
 
     @ExceptionHandler(GatheringMembershipClosedException::class)
     fun closed(ex: GatheringMembershipClosedException) = error(HttpStatus.CONFLICT, ApiErrorCode.GATHERING_MEMBERSHIP_CLOSED, ex.message)

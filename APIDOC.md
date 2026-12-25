@@ -281,6 +281,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
+| `POST` | `/api/admin/gatherings/{gatheringId}/end` | 어드민 소모임 조기 종료 |
+| `DELETE` | `/api/admin/gatherings/{gatheringId}` | 어드민 소모임 삭제 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 추가 |
 | `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
 | `GET` | `/api/gatherings/{gatheringId}/activity` | 주차별 인증 현황과 인증 글 조회 |
@@ -1870,6 +1872,12 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 | `participationTarget.memberCategories` | string[] | `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` 중 중복 없이 하나 이상 지정한다. |
 
 `201 Created`는 `gatheringId`와 저장한 `participationTarget`을 반환한다. 생성 시 모임장 한 명으로 모집을 시작한다.
+
+### 어드민 소모임 종료와 삭제
+
+COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다. `POST /api/admin/gatherings/{gatheringId}/end`는 활동 중인 모임을 즉시 종료하며 이미 종료된 경우에도 204다. 모집 중·반려 또는 활동 시작 시각과 동일한 시각에는 `409 GATHERING_NOT_ACTIVE`다. `DELETE /api/admin/gatherings/{gatheringId}`는 인증 글 작성 이력이 없을 때만 삭제 표시하고 204를 반환한다. 삭제한 인증 글도 작성 이력에 포함하며 이력이 있으면 `409 GATHERING_DELETE_CONFLICT`다. 두 API 모두 본문 없이 호출한다. ID 오류는 400, 인증 오류는 401, 삭제되었거나 없는 모임은 404, 저장소 장애는 503이다.
+
+### 어드민 소모임 멤버 추가
 
 `PUT /api/admin/gatherings/{gatheringId}/members/{userId}`의 경로 ID는 양의 int64이고 요청 본문은 없다. 모집 중 또는 활동 중인 소모임에 가입 승인·미탈퇴 회원을 추가한다. 지정된 기수와 분류가 한 기수 소속에서 모두 일치해야 한다. 활동 운영진은 한국 시간 기준 활동 중인 기수의 `STAFF`다. 이전 운영진은 활동이 끝난 기수의 `STAFF` 중 활동 중인 기수에 `STAFF` 소속이 없는 회원이다. 미설정 소모임에는 모든 정상 회원을 추가할 수 있다. 모임장이나 기존 모임멤버에게 같은 요청을 보내도 참여 관계를 유지한다. 성공 시 본문 없이 `204 No Content`를 반환한다.
 
