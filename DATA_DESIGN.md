@@ -1669,6 +1669,14 @@ Staff 참석 응답 정정 감사 기록.
 | `activity_ended_at` | `timestamp with time zone` | — | 모집 마감 후 조기 종료 시각. null이면 한국 시간 기준 14주차 종료를 계산한다. |
 | `deleted_at` | `timestamp with time zone` | — | 공통 목록·단건 조회에서 제외하는 삭제 표지 |
 
+[V66](infra/src/main/resources/db/migration/V66__prepare_gathering_activity_period.sql)는 새 계약 전환에 필요한 필드를 추가한다. 기존 모집 마감 시각과 조기 종료 시각, 인증 글의 주차는 유지한다. 기존 부제는 소개로 재사용한다.
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `opening_generation_id` | `bigint` | — | 등록일에 활동한 기수의 ID. 기존 모임에 해당 기수가 없으면 null로 두고 전 기수 조회 대상으로 처리한다. |
+| `activity_start_date`, `activity_end_date` | `date` | — | 한국 시간 기준 시작일과 예정 종료일. 기존 모임은 모집 마감일과 14주차 일요일을 보존한다. 구버전 저장 경로는 두 값이 모두 null일 수 있다. |
+| `open_chat_url` | `text` | — | 선택 입력인 오픈채팅 URL |
+
 ### `gathering_target_generations`
 
 [V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록과 탭 집계는 선택한 기수에 연결된 소모임과 기수 제한이 없는 소모임을 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
