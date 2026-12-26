@@ -1,6 +1,24 @@
 # 데이터 설계
 
-Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미와 함께 정리한다. [도메인 용어](DOMAIN_GLOSSARY.md), [도메인 규칙](DOMAIN_RULES.md), [공개 API](APIDOC.md), [DB 배포 흐름](SYSTEM_DESIGN.md)을 함께 참고한다.
+Flyway 최종 PostgreSQL 스키마의 테이블·필드·키와 백엔드의 저장 동작을 정리한다. [공식 용어집](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/glossary.md)과 [제품 정책 색인](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#읽을-파일)을 따른다. [공개 API](APIDOC.md)와 [DB 배포 흐름](SYSTEM_DESIGN.md)을 함께 참고한다.
+
+## 제품 용어와 저장 식별자
+
+| 제품 용어·정책 | 현재 코드·PostgreSQL 식별자와 의미 |
+| --- | --- |
+| 회원과 기수 소속 · [`MEM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-01-회원-구분-원문-1-1)·[`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-03-가입과-승인-원문-1-3-3장) | 로그인 주체는 `User` → [`users`](#users), 전역 가입 심사는 `Member` → [`members.review_status`](#members), 기수별 참여 이력은 `Membership` → [`memberships`](#memberships)다. 구형 기수 가입 신청은 [`membership_applications`](#membership_applications)에 보존한다. |
+| 활동회원·정회원 (OB)·수료회원·유예회원·활동 운영진·이전 운영진 · [`MEM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-01-회원-구분-원문-1-1)·[`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) | 각각 `memberships.status`의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, 현재 기수의 `STAFF`에 대응한다. 이전 운영진 전용 enum 값은 없다. 과거 기수의 상태는 각 `memberships` 행에 저장한다. `joined_as`는 최초 참여 구분이다. 어드민 인증은 독립 [`staff`](#staff)·[`staff_sessions`](#staff_sessions)를 사용한다. |
+| 직군·사전 명단·팀 · [`MEM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-02-직군-원문-1-2)·[`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-03-가입과-승인-원문-1-3-3장) · [`ADM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-04-회원과-팀-원문-10-6) | `Position`은 `memberships.position`에 저장한다. 대상 선택의 `ALL`은 선택 조건이다. 사전 명단은 [`generation_roster_entries`](#generation_roster_entries), 팀은 [`teams`](#teams)와 `memberships.team_id`로 연결한다. |
+| 앱 탈퇴·동아리 탈퇴·제적 · [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) | 앱 탈퇴는 `users.deleted_at`을 설정하고 저장된 기수 소속을 `WITHDRAWN`으로 변경한다. 해당 상태는 앱의 소속 이력에 사용한다. 제적과 재가입 차단은 현행 저장 흐름에 구현되지 않았다. [앱 탈퇴 계약](APIDOC.md#12-앱-탈퇴) |
+| 정규 세션·팀 세션 · [`ATT-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-01-출석-가능-시간-원문-2-1-2-2)·[`SCH-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#sch-01-일정-원문-6장) | `GenerationSession` → [`sessions`](#sessions), `session_type`은 `REGULAR`·`TEAM`이다. 출석 코드는 [`session_attendance_code_states`](#session_attendance_code_states)에 저장한다. |
+| 사전 보고·팀 인증 사진 · [`ATT-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-04-사전-보고-원문-2-5-2-6-4-4)·[`HOME-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#home-03-팀-세션-사진-출석-원문-4-3) | 사전 보고는 [`attendance_report_submissions`](#attendance_report_submissions)와 [최신 보고 뷰](#뷰와-마이그레이션-이력), 인증 사진과 제출 당시 참여자 선택은 [`team_attendance_photos`](#team_attendance_photos)·[`team_attendance_photo_members`](#team_attendance_photo_members)에 대응한다. 사진 제출 시각 `submitted_at`과 어드민 심사 시각 `decision_at`을 각각 보존한다. |
+| 도착 시각·현장 체크·명찰 전달 · [`ATT-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-02-출결-판정-원문-2-1-2-3-2-10) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 현재 [`attendance_records.checked_in_at`](#attendance_records)은 인증 시각이며 승인 사진의 선택 회원은 사진 제출 시각을 사용한다. `badge_verified_at`은 명찰 전달 시각이다. 별도 도착 확인 기록과 이를 합친 판정은 미반영이다. |
+| 운영진 지정·감점 면제·출석 마감 · [`ATT-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-05-운영진-지정감점-면제제적-심의수료-원문-2-7)·[`ATT-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-06-출석-마감-원문-2-8) | 운영진 지정은 `staff_selected_statuses` 등 출결 기록과 감사 이력에 저장한다. 점수는 `score_delta`, 마감은 `sessions.attendance_closed_at`으로 판단한다. 레거시 `EXCUSED_ABSENCE`는 출결 상태다. 별도 감점 면제는 미반영이다. |
+| 공지·과제 공지·읽음 처리·회원 글 · [`BOARD-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-01-공지-원문-4-6-7-1--7-3)·[`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-02-회원-글-미반영-원문-7-4) | 공지는 [`posts`](#posts), 과제 공지는 `category_code = ASSIGNMENT`와 [`assignment_post_details`](#assignment_post_details), 읽음은 [`post_acknowledgements`](#post_acknowledgements)다. 회원 글은 미반영이다. |
+| 알림함·운영진 알림·푸시 · [`NOTI-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-01-알림-공통-원문-5장)·[`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) | 알림함은 [`notification_recipients`](#notification_recipients), 발송 작업은 [`notification_jobs`](#notification_jobs) 또는 공지용 [`post_push_jobs`](#post_push_jobs)다. 기기별 배달은 [`notification_deliveries`](#notification_deliveries)와 [`post_push_deliveries`](#post_push_deliveries)에 별도 기록한다. |
+| 뒤풀이·정산자·정산 대상·송금 완료 · [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1)·[`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 뒤풀이는 [`afterparties`](#afterparties)와 초대·응답 [`afterparty_recipients`](#afterparty_recipients)다. 정산자는 [`afterparty_settlements.creator_user_id`](#afterparty_settlements), 정산 대상은 [`afterparty_settlement_recipients`](#afterparty_settlement_recipients), 본인의 송금 표시는 `payment_status`의 `PAID`·`UNPAID`다. 정산 대상의 뒤풀이 초대 행 참조 `afterparty_recipient_id`는 nullable이다. |
+| 소모임 · [`COM-03`](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) | 모임장은 [`gatherings.leader_user_id`](#gatherings), 추가 참여자는 [`gathering_members.user_id`](#gathering_members)에 저장한다. |
+| 강제 업데이트 · [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | [`app_version_policies.minimum_build_version`](#app_version_policies)은 플랫폼별 최소 지원 빌드다. 저장 가능한 0은 강제 업데이트 비활성 값이다. |
 
 ## 테이블 찾아보기
 
@@ -11,13 +29,14 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미
 | [세션·출결](#세션출결) | 세션, 코드, 출결·점수 이력, 사전 보고, 팀 사진 |
 | [공지](#공지) · [알림](#알림) | 공지와 수신 범위·읽음, 이미지, 사용자 알림·푸시 배달 |
 | [뒤풀이·정산](#뒤풀이정산) | 초대·투표, 정산·납부, 첨부 |
+| [소모임](#소모임) | 모임장, 정원, 모집 마감, 모임멤버 |
 | [앱 버전](#앱-버전) | 플랫폼별 최소 빌드 |
 | [뷰와 마이그레이션 이력](#뷰와-마이그레이션-이력) | 현재 뷰, 과거 식별자와 제거된 구조 |
 | [개발 전용 FK와 운영 이력](#개발-전용-fk와-운영-이력) | 기본 스키마와 개발의 삭제 규칙 차이 |
 
 ## 기준과 주요 관계
 
-- 기준은 [Flyway V1~V58](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
+- 기준은 [Flyway V1~V59](infra/src/main/resources/db/migration)을 순서대로 적용한 격리 PostgreSQL 17 스키마
 - 필드 표의 `필수`는 PostgreSQL `NOT NULL`을 뜻함
 - 일반 조회 인덱스와 SQL 기본값은 마이그레이션 참고
 
@@ -38,7 +57,11 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키를 도메인 의미
 | 알림 | 출처에 맞는 작업·공지·세션 등 참조 |
 | 앱 최소 빌드 | 0 이상 |
 
-- 상태 enum과 상호 조건은 도메인 코드와 적용 SQL의 CHECK를 함께 확인
+- 상태 enum과 상호 조건은 도메인 코드와 적용 SQL의 CHECK를 함께 확인한다. 기수의 양 끝 활동 날짜를 포함한 중복 방지와 세션의 같은 토요일 유일성은 [V20](infra/src/main/resources/db/migration/V20__rename_regular_session_and_current_generation_constraints.sql)을 참고한다.
+- 전역 회원 심사와 기수 소속의 변경 경로는 각각 [가입·심사 유스케이스](application/src/main/kotlin/backend/yappplus/member)와 [소속 상태 모델](domain/src/main/kotlin/backend/yappplus/user/Membership.kt)을 참고한다. 일반 상태 전이와 어드민 정정은 별도 경로다. 일반 전이에서 `PLAYER` → `OB`·`COMPLETED_MEMBER`·`DEFERRED`·`WITHDRAWN`, `DEFERRED` → `PLAYER`·`OB`·`COMPLETED_MEMBER`·`WITHDRAWN`, `COMPLETED_MEMBER` → `OB`·`WITHDRAWN`, `OB`·`STAFF` → `WITHDRAWN`을 허용하며 `WITHDRAWN`은 최종 상태다. 어드민 정정은 최초 참여 구분을 보존하며 `WITHDRAWN`으로 변경하거나 그 상태를 복원할 수 없다. [소속 상태 테스트](domain/src/test/kotlin/backend/yappplus/user/MembershipTest.kt)
+- 출결 기록의 상세 저장 상태는 `AttendancePresenceStatus`, 화면 판정은 `AttendanceDisplayStatus`를 사용한다. 출석 인증·감점·운영진 지정은 [출결 모델](domain/src/main/kotlin/backend/yappplus/attendance)과 [HTTP 경계 검증](api/src/test/kotlin/backend/yappplus/attendance)을 참고한다.
+- 사전 보고 제출·전체 교체는 관련 행을 잠근 뒤 PostgreSQL `clock_timestamp()`로 접수 가능 여부를 판정한다. 같은 내용의 재전송은 기존 접수 시각을 보존하고 변경된 제출은 새 revision을 남긴다. [제출 어댑터](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAttendanceReportCommandAdapter.kt) · [교체 어댑터](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAttendanceReportEditAdapter.kt) · [보고 전환 절차](docs/runbooks/attendance-report-bundle-rollout.md)
+- 발행 시 확정하는 공지 대상, 사용자별 알림 기록과 기기 배달의 저장 경계는 [공지 유스케이스](application/src/main/kotlin/backend/yappplus/post)와 [알림 유스케이스](application/src/main/kotlin/backend/yappplus/notification)를 참고한다. 정산 대상·편집·송금 상태 이력과 탈퇴 시 저장 동작은 [정산 어댑터](infra/src/main/kotlin/backend/yappplus/afterparty/persistence/PostgresSettlementAdapter.kt)를 참고한다.
 
 ## 계정·인증·가입
 
@@ -609,15 +632,15 @@ Staff 소속 필드 정정 감사 기록.
 | `verification_method` | `character varying(20)` | — | 출석 인증 방식 |
 | `created_at` | `timestamp with time zone` | 예 | 생성 시각 |
 | `updated_at` | `timestamp with time zone` | 예 | 수정 시각 |
-| `excused_absence_reason` | `text` | — | 공결 사유 |
-| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
-| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `excused_absence_reason` | `text` | — | 레거시 `EXCUSED_ABSENCE` 기록 사유 |
+| `excused_by_staff_id` | `bigint` | — | 레거시 `EXCUSED_ABSENCE` 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 레거시 `EXCUSED_ABSENCE` 처리 시각 |
 | `staff_override_status` | `character varying(30)` | — | Staff 수동 지정 출결 상태 |
 | `staff_override_reason` | `character varying(500)` | — | Staff 수동 지정 사유 |
 | `staff_override_by_staff_id` | `bigint` | — | 수동 정정자의 어드민 Staff 식별자 |
 | `staff_override_at` | `timestamp with time zone` | — | Staff 수동 지정 시각 |
-| `badge_verified_by_staff_id` | `bigint` | — | 명찰 확인자의 어드민 Staff 식별자 |
-| `badge_verified_at` | `timestamp with time zone` | — | 명찰 확인 시각 |
+| `badge_verified_by_staff_id` | `bigint` | — | 명찰 전달 처리자의 어드민 Staff 식별자 |
+| `badge_verified_at` | `timestamp with time zone` | — | 명찰 전달 시각 |
 | `score_delta` | `integer` | — | 출결 적용 점수 |
 | `score_calculated_at` | `timestamp with time zone` | — | 출결 점수 확정 시각 |
 | `close_generated_at` | `timestamp with time zone` | — | 마감으로 출결 행을 생성한 시각 |
@@ -665,9 +688,9 @@ Staff 소속 필드 정정 감사 기록.
 | `change_reason` | `character varying(500)` | 예 | 상태 변경 사유 |
 | `changed_by_staff_id` | `bigint` | 예 | 변경자의 어드민 Staff 식별자 |
 | `changed_at` | `timestamp with time zone` | 예 | 변경 시각 |
-| `excused_absence_reason` | `text` | — | 공결 사유 |
-| `excused_by_staff_id` | `bigint` | — | 공결 처리자의 어드민 Staff 식별자 |
-| `excused_at` | `timestamp with time zone` | — | 공결 처리 시각 |
+| `excused_absence_reason` | `text` | — | 레거시 `EXCUSED_ABSENCE` 기록 사유 |
+| `excused_by_staff_id` | `bigint` | — | 레거시 `EXCUSED_ABSENCE` 처리자의 어드민 Staff 식별자 |
+| `excused_at` | `timestamp with time zone` | — | 레거시 `EXCUSED_ABSENCE` 처리 시각 |
 | `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
 | `score_delta` | `integer` | — | 출결 적용 점수 |
 | `staff_override_policy_version` | `smallint` | 예 | Staff 수동 출결 점수 정책 버전 |
@@ -827,7 +850,7 @@ Staff 소속 필드 정정 감사 기록.
 | `next_status` | `character varying(30)` | — | 변경 후 상태 |
 | `checked_in_at` | `timestamp with time zone` | — | 출석 인증 시각 |
 | `early_leave_at` | `timestamp with time zone` | — | 조퇴 시각 |
-| `badge_distributed` | `boolean` | — | 명찰 배부 여부 |
+| `badge_distributed` | `boolean` | — | 명찰 전달 여부 |
 | `photo_decision` | `character varying(20)` | — | 팀 사진 심사 판단 |
 | `photo_selected` | `boolean` | — | 사진 참석자 선택 여부 |
 | `applied` | `boolean` | — | 출결에 반영했는지 여부 |
@@ -1624,6 +1647,79 @@ Staff 참석 응답 정정 감사 기록.
 | `completed_at` | `timestamp with time zone` | — | 최종 완료 시각 |
 | `attempts` | `integer` | 예 | 작업 시도 횟수 |
 
+## 소모임
+
+[V59](infra/src/main/resources/db/migration/V59__create_gatherings.sql) · [V60](infra/src/main/resources/db/migration/V60__create_gathering_activity.sql) · [공통 조회와 모집 상태](docs/domain/gathering.md)
+
+### `gatherings`
+
+- `PK (id)`, `UNIQUE (id, leader_user_id)`, `FK (leader_user_id) → users(id)`
+- `capacity >= 2`, `created_at < recruitment_closes_at`, `deleted_at >= created_at`
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `id` | `bigint` | 예 | 소모임 식별자 |
+| `leader_user_id` | `bigint` | 예 | 정원에 포함되는 모임장 |
+| `title` | `character varying(30)` | 예 | 비어 있지 않은 제목 |
+| `subtitle` | `text` | 예 | 비어 있지 않은 부제 |
+| `thumbnail_reference` | `text` | 예 | 대표 이미지 한 장의 참조 |
+| `capacity` | `integer` | 예 | 모임장 포함 정원 |
+| `created_at` | `timestamp with time zone` | 예 | 생성 및 모집 시작 시각 |
+| `recruitment_closes_at` | `timestamp with time zone` | 예 | 생성 시 입력하는 모집 마감 시각 |
+| `activity_ended_at` | `timestamp with time zone` | — | 모집 마감 후 조기 종료 시각. null이면 한국 시간 기준 14주차 종료를 계산한다. |
+| `deleted_at` | `timestamp with time zone` | — | 공통 목록·단건 조회에서 제외하는 삭제 표지 |
+
+[V66](infra/src/main/resources/db/migration/V66__prepare_gathering_activity_period.sql)는 새 계약 전환에 필요한 필드를 추가한다. 기존 모집 마감 시각과 조기 종료 시각, 인증 글의 주차는 유지한다. 기존 부제는 소개로 재사용한다.
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `opening_generation_id` | `bigint` | — | 등록일에 활동한 기수의 ID. 기존 모임에 해당 기수가 없으면 null로 두고 전 기수 조회 대상으로 처리한다. |
+| `activity_start_date`, `activity_end_date` | `date` | — | 한국 시간 기준 시작일과 예정 종료일. 기존 모임은 모집 마감일과 14주차 일요일을 보존한다. 구버전 저장 경로는 두 값이 모두 null일 수 있다. |
+| `open_chat_url` | `text` | — | 선택 입력인 오픈채팅 URL |
+
+[V67](infra/src/main/resources/db/migration/V67__allow_explicit_gathering_periods.sql)부터 새 모임의 `capacity`와 `subtitle`은 null을 허용한다. 새 모임의 `recruitment_closes_at`은 시작일 KST 0시를 저장하는 기존 시각 컬럼으로 사용한다. `activity_week`은 양의 정수이며 활동 기간에 맞춰 검증한다. 기존 개설 시각과 활동 기간은 보존한다.
+
+### `gathering_target_generations`
+
+[V62](infra/src/main/resources/db/migration/V62__create_gathering_target_generations.sql)는 소모임별 참여 대상 기수를 연결한다. 복합 기본 키는 `(generation_id, gathering_id)`이고 각각 `generations.id`, `gatherings.id`를 참조한다. 소모임 생성과 기수 연결은 같은 트랜잭션에 저장한다. 기존 행에는 기수 연결을 자동 생성하지 않는다. Staff 목록과 탭 집계는 개설 기수와 미상인 기존 모임을 기준으로 조회한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+### `gathering_target_member_categories`
+
+[V64](infra/src/main/resources/db/migration/V64__create_gathering_target_member_categories.sql)는 소모임별 선택 분류를 저장한다. 기본 키는 `(gathering_id, member_category)`이며 소모임 FK와 `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` CHECK 제약을 둔다. 소모임, 대상 기수, 회원 분류는 같은 트랜잭션에서 저장한다. 대상이 비어 있는 기존 소모임은 해당 축 전체를 허용한다. 기존 행에 대상 연결을 일괄 생성하는 마이그레이션은 없다. [YAP-217](https://linear.app/yappplus/issue/YAP-217)
+
+### `gathering_members`
+
+- `PK (gathering_id, user_id)`
+- `FK (gathering_id, leader_user_id) → gatherings(id, leader_user_id)`, `FK (user_id) → users(id)`
+- `user_id <> leader_user_id`로 모임장의 중복 등록을 방지한다.
+
+| 필드 | PostgreSQL 타입 | 필수 | 의미 |
+| --- | --- | --- | --- |
+| `gathering_id` | `bigint` | 예 | 소속 소모임 |
+| `leader_user_id` | `bigint` | 예 | 복합 외래 키와 모임장 중복 검사에 쓰이는 소모임의 모임장 |
+| `user_id` | `bigint` | 예 | 추가 참여자 |
+| `joined_at` | `timestamp with time zone` | 예 | 추가 참여 시각. 모집 마감 당시 인원 판정에 사용 |
+
+### 활동 인증 글과 반응
+
+| 테이블 | 필드와 제약 |
+| --- | --- |
+| `gathering_activity_posts` | `id`(bigint PK), `gathering_id`·`author_user_id`(bigint FK), `activity_week`(integer, 1 이상), `body`(nullable text, 도메인에서 확장 자소 클러스터 500자 검증), `photo_references`(text[], 등록 순서대로 1–10개), `created_at`·`deleted_at`(timestamptz, 삭제만 nullable). |
+| `gathering_activity_post_likes` | `post_id`·`user_id`(bigint FK), 두 필드의 복합 PK. 좋아요 변경은 모임 행과 글 행을 순서대로 잠그고 현재 상태를 확인한 뒤 반영한다. 같은 사용자의 추가 재시도는 충돌 시 기존 행을 유지한다. [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) |
+| `gathering_activity_post_comments` | `id`(bigint PK), `post_id`·`author_user_id`(bigint FK), `body`(비어 있지 않은 text), `created_at`·`edited_at`·`deleted_at`(timestamptz, 수정·삭제 시각 nullable). [V61](infra/src/main/resources/db/migration/V61__add_gathering_comment_edited_at.sql)은 기존 댓글의 수정 시각을 null로 두고, 값이 있으면 최초 작성 시각 이상이도록 제한한다. [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [YAP-203](https://linear.app/yappplus/issue/YAP-203) |
+
+[V63](infra/src/main/resources/db/migration/V63__support_gathering_post_edits.sql)은 인증 글 본문을 text로 바꾸고 사진 업로드 예약을 저장한다. `gathering_post_photo_uploads`는 사진 객체 키 `reference`를 PK로 사용한다. `post_id`와 `uploader_user_id`는 글·업로더 FK다. `content_type`, `size_bytes`, `checksum_sha256`, `expires_at`은 예약 검증에 사용한다. `attached_at`은 글 반영 트랜잭션에서 최초 한 번 기록한다. 삭제된 글과 이미 사용한 예약으로는 신규 첨부할 수 없다.
+
+[V65](infra/src/main/resources/db/migration/V65__support_gathering_post_creation.sql)는 사진 예약에 nullable `gathering_id` FK를 추가하고 `post_id`를 nullable로 바꾼다. 작성용 예약은 `gathering_id`와 업로더로 범위를 지정하고 `post_id` 없이 생성한다. 글 저장과 같은 트랜잭션에서 `post_id`와 `attached_at`을 기록한다. 수정용 예약은 생성 시점부터 `post_id`를 갖고 `gathering_id`는 null이다. 기존 수정용 예약은 그대로 유효하다. [YAP-258](https://linear.app/yappplus/issue/YAP-258)
+
+글과 댓글의 삭제 시각은 작성 시각과 같거나 늦어야 한다. 삭제되지 않은 글에 한해 소모임·인증 주차·작성 시각·ID에 페이지 조회용 부분 인덱스를 사용한다. 삭제되지 않은 댓글은 글 ID 부분 인덱스로 조회·집계한다. 댓글 페이지는 같은 글의 최초 작성 시각과 댓글 ID를 내림차순으로 탐색한다. 주차 완료 상태는 해당 주차의 조회 가능한 글 존재 여부에서 계산한다.
+
+댓글 작성은 작성자 계정, 모임, 인증 글 순으로 잠근 뒤 현재 열람 가능 여부와 활동 상태를 확인한다. 댓글 추가와 삭제되지 않은 댓글의 집계를 같은 트랜잭션에서 처리한다. 동일 본문은 매번 별도 ID로 저장되며 200자 제한은 서버에서 검사한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md)
+
+본인 댓글 삭제는 살아 있는 요청자 계정과 모임→글→댓글 순으로 행을 잠근 뒤, 활동 중에 해당 댓글의 `deleted_at`만 갱신한다. 재시도는 기존 삭제 시각을 보존한다. [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+인증 글 삭제는 트랜잭션에서 탈퇴 여부를 확인한 사용자 행, 소모임 행, 해당 인증 글 행 순서로 잠근다. 현재 참여 중인 작성자와 활동 가능 시각을 확인한 후 글의 `deleted_at`만 기록한다. 사진 참조·댓글·좋아요 행은 글에 연결된 상태로 보존한다. 앱과 어드민의 글 및 주차 인증 집계는 `deleted_at IS NULL`인 글을 기준으로 한다. [YAP-205](https://linear.app/yappplus/issue/YAP-205) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
 ## 앱 버전
 
 ### `app_version_policies`
@@ -1665,13 +1761,13 @@ Staff 참석 응답 정정 감사 기록.
 
 | 분류 | 반복 마이그레이션 처리 | 확인 범위 |
 | --- | --- | --- |
-| 기본 스키마 | Flyway가 `.sql`만 실행 | 격리 PostgreSQL 17에서 V58까지 적용 |
+| 기본 스키마 | Flyway가 `.sql`만 실행 | V59까지 적용하는 PostgreSQL 17 테스트 구성 |
 | 논리 개발 | `ENVIRONMENT=dev`와 개발 전용 플래그가 활성일 때 [개발용 반복 마이그레이션](infra/src/main/resources/db/migration/R__dev_test_user_personal_cascade.devsql) 인식 | 격리 개발 스키마에서 기본 스키마와 비교. 테이블·필드는 동일하며 아래 36개 FK를 `ON DELETE CASCADE`로 변경 |
 | 운영자 전환 경로 | 전환 전에 성공한 반복 마이그레이션 이력과 체크섬 확인 | 실제 운영 DB의 FK 상태는 별도 확인 대상 |
 
 - 팀 사진·공유 정산 등 보호 관계는 물리 삭제를 막을 수 있음
 - Apple 자격 FK의 `SET NULL`과 Apple 연결 상태 불변식 적용
-- 계정 탈퇴 정책은 [도메인 규칙](DOMAIN_RULES.md), 실행 조건은 [Flyway 코드](infra/src/main/kotlin/backend/yappplus/migration/FlywayMigrationMain.kt)와 [배포 절차](SYSTEM_DESIGN.md) 참고
+- 앱 탈퇴는 [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4)와 [현행 API 계약](APIDOC.md#12-앱-탈퇴)을 참고한다. 개발 전용 FK 전환의 실행 조건은 [Flyway 코드](infra/src/main/kotlin/backend/yappplus/migration/FlywayMigrationMain.kt)와 [배포 절차](SYSTEM_DESIGN.md) 참고
 
 | 테이블 | 삭제 동작을 전환한 FK |
 | --- | --- |

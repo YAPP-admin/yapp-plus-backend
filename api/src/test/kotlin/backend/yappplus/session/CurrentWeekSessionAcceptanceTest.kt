@@ -2,6 +2,8 @@ package backend.yappplus.session
 
 import backend.yappplus.ApiTestContainerConfiguration
 import backend.yappplus.YappplusApplication
+import backend.yappplus.attendance.application.AttendanceHistoryQueryPort
+import backend.yappplus.attendance.application.AttendanceHistoryService
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -86,6 +88,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .andExpect(jsonPath("$.session.latitude").value(37.1234568))
                     .andExpect(jsonPath("$.session.detailAddress").value("2층"))
                     .andExpect(jsonPath("$.session.attendanceStatus").value("NOT_ELIGIBLE"))
+                    .andExpect(jsonPath("$.session.attendanceDisplayStatus").value(null as String?))
             }
         }
 
@@ -112,6 +115,11 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
 
     given("현재 Generation PLAYER와 시작 10분 전 세션") {
         val userId = insertUser(jdbcTemplate, "current-player", "+821022220002")
+        jdbcTemplate.update(
+            """INSERT INTO members(user_id, review_status, review_source, role, reviewed_at)
+               VALUES (?, 'APPROVED', 'AUTOMATIC', 'PLAYER', ?)""",
+            userId, Timestamp.from(FIXED_NOW.minusSeconds(3600)),
+        )
         insertMembership(jdbcTemplate, userId, currentGenerationId, "PLAYER", "PLAYER")
         insertAuthSession(jdbcTemplate, userId, "player-access-token", FIXED_NOW.plusSeconds(3600))
 
@@ -122,6 +130,7 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             )
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.session.attendanceStatus").value("AVAILABLE"))
+                .andExpect(jsonPath("$.session.attendanceDisplayStatus").value("UNDECIDED"))
         }
     }
 
@@ -162,8 +171,50 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             }
         }
 
+        fun expectDisplayStatus(uiStatus: String, displayStatus: String, vararg historyDetails: String) {
+            val auth = "Bearer player-access-token"
+            mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.session.sessionId").value(currentSessionId))
+                .andExpect(jsonPath("$.session.attendanceStatus").value(uiStatus))
+                .andExpect(jsonPath("$.session.attendanceDisplayStatus").value(displayStatus))
+                .andExpect(jsonPath("$.session.canSubmitTeamPhoto").value(false))
+            val history = mockMvc.perform(get("/api/attendance-history").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items[0].sessionId").value(currentSessionId))
+                .andExpect(jsonPath("$.items[0].attendanceDetails.length()").value(historyDetails.size))
+            historyDetails.forEachIndexed { index, detail ->
+                history.andExpect(jsonPath("$.items[0].attendanceDetails[$index]").value(detail))
+            }
+        }
+
+        then("정규 세션의 실제 도착·퇴장 판정과 레거시 공결이 출석 이력과 일치한다") {
+            rollback {
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ?, ends_at = ? WHERE id = ?",
+                    Timestamp.from(FIXED_NOW.minusSeconds(7200)), Timestamp.from(FIXED_NOW), currentSessionId)
+                val member = membership()
+                jdbcTemplate.update(
+                    """INSERT INTO attendance_records(generation_id, session_id, membership_id, presence_status,
+                       checked_in_at, early_leave_at, verification_method)
+                       VALUES (?, ?, ?, 'LATE_ONE_HOUR', ?, ?, 'CODE')""",
+                    currentGenerationId, currentSessionId, member,
+                    Timestamp.from(FIXED_NOW.minusSeconds(5400)), Timestamp.from(FIXED_NOW.minusSeconds(900)),
+                )
+                expectDisplayStatus("CHECKED_IN", "LATE_AND_EARLY_LEAVE", "UNEXCUSED_LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_ONE_HOUR")
+
+                jdbcTemplate.update(
+                    """UPDATE attendance_records SET staff_override_status = 'EXCUSED_ABSENCE'
+                       WHERE session_id = ? AND membership_id = ?""",
+                    currentSessionId, member,
+                )
+                expectDisplayStatus("NOT_OPEN", "EXCUSED_ABSENCE", "EXCUSED_ABSENCE")
+            }
+        }
+
         then("운영진의 현재 출석 정정과 결석 정정을 즉시 반영한다") {
             rollback {
+                jdbcTemplate.update("UPDATE sessions SET starts_at = ? WHERE id = ?",
+                    Timestamp.from(FIXED_NOW.minusSeconds(600)), currentSessionId)
                 val staffId = jdbcTemplate.queryForObject(
                     "INSERT INTO staff(login_id, password_hash) VALUES ('checked-in-staff', crypt('test-only', gen_salt('bf', 12))) RETURNING id", Long::class.java,
                 )!!
@@ -174,14 +225,17 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("""{"statuses":["PRESENT"],"reason":"현장 정정"}"""))
                     .andExpect(status().isOk)
-                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("CHECKED_IN"))
+                expectDisplayStatus("CHECKED_IN", "PRESENT", "PRESENT")
+                mockMvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, "Bearer checked-in-staff-token")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("""{"statuses":["UNEXCUSED_LATE_ONE_HOUR","UNEXCUSED_EARLY_LEAVE_ONE_HOUR"],"reason":"복합 정정"}"""))
+                    .andExpect(status().isOk)
+                expectDisplayStatus("CHECKED_IN", "LATE_AND_EARLY_LEAVE", "UNEXCUSED_LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_ONE_HOUR")
                 mockMvc.perform(patch(path).header(HttpHeaders.AUTHORIZATION, "Bearer checked-in-staff-token")
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("""{"statuses":["ABSENT"],"reason":"현장 재정정"}"""))
                     .andExpect(status().isOk)
-                mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer player-access-token"))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value("NOT_OPEN"))
+                expectDisplayStatus("NOT_OPEN", "ABSENT", "ABSENT")
             }
         }
     }
@@ -220,10 +274,16 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
             jdbcTemplate.update("INSERT INTO staff_sessions(session_id, staff_id, access_token_hash, created_at) VALUES (?, ?, ?, ?)",
                 UUID.randomUUID(), actor, sha256ForTest("pending-staff-token"), Timestamp.from(FIXED_NOW))
         }
-        fun expectState(expected: String, token: String = "player-access-token", canSubmit: Boolean? = null) {
+        fun expectState(
+            expected: String,
+            token: String = "player-access-token",
+            canSubmit: Boolean? = null,
+            displayStatus: String? = null,
+        ) {
             mockMvc.perform(get("/api/sessions/current-week").header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.session.attendanceStatus").value(expected))
                 .also { if (canSubmit != null) it.andExpect(jsonPath("$.session.canSubmitTeamPhoto").value(canSubmit)) }
+                .also { if (displayStatus != null) it.andExpect(jsonPath("$.session.attendanceDisplayStatus").value(displayStatus)) }
         }
         fun decide(photo: Long, decision: String) {
             mockMvc.perform(post("/api/admin/generations/$currentGenerationId/sessions/$currentSessionId/team-attendance-photos/$photo/decision")
@@ -264,8 +324,8 @@ internal class CurrentWeekSessionAcceptanceTest @Autowired constructor(
                 staff()
                 expectState("PENDING_APPROVAL")
                 decide(photo, "APPROVED")
-                expectState("CHECKED_IN")
-                expectState("ABSENT", "pending-other-token", canSubmit = false)
+                expectState("CHECKED_IN", canSubmit = false, displayStatus = "PRESENT")
+                expectState("ABSENT", "pending-other-token", canSubmit = false, displayStatus = "ABSENT")
             }
         }
 
@@ -419,6 +479,11 @@ internal class CurrentWeekSessionFixedClockConfiguration {
     @Bean
     @Primary
     fun fixedClock(): Clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC)
+
+    @Bean
+    @Primary
+    fun fixedClockAttendanceHistory(port: AttendanceHistoryQueryPort, clock: Clock): AttendanceHistoryService =
+        AttendanceHistoryService(port, clock)
 }
 
 private val FIXED_NOW: Instant = Instant.parse("2026-10-24T04:50:00Z")

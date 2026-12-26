@@ -1,5 +1,6 @@
 package backend.yappplus.session
 
+import backend.yappplus.attendance.AttendanceDisplayStatus
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.session.application.ActiveGenerationConflictException
@@ -56,6 +57,12 @@ data class CurrentWeekSessionDetailResponse(
         allowableValues = ["NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL", "ABSENT", "REJECTED"],
     )
     val attendanceStatus: CurrentWeekAttendanceStatusResponse,
+    @field:Schema(
+        description = "본인 출석 이력과 같은 기준으로 계산한 최신 출결 판정. 현재 기수 PLAYER가 아니면 null, 판정 전이면 UNDECIDED, 레거시 공결은 EXCUSED_ABSENCE.",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+        nullable = true,
+    )
+    val attendanceDisplayStatus: AttendanceDisplayStatus?,
     @field:Schema(description = "지금 팀 사진 제출 또는 재제출 가능 여부. REGULAR에서는 false", requiredMode = Schema.RequiredMode.REQUIRED)
     val canSubmitTeamPhoto: Boolean,
     @field:Schema(description = "도로명주소. legacy/TEAM이면 null", requiredMode = Schema.RequiredMode.REQUIRED, nullable = true)
@@ -151,5 +158,6 @@ private fun CurrentWeekSessionDetailView.toResponse(): CurrentWeekSessionDetailR
         longitude = longitude,
         detailAddress = detailAddress,
         attendanceStatus = CurrentWeekAttendanceStatusResponse.valueOf(attendanceStatus.name),
+        attendanceDisplayStatus = attendanceDisplayStatus,
         canSubmitTeamPhoto = canSubmitTeamPhoto,
     )

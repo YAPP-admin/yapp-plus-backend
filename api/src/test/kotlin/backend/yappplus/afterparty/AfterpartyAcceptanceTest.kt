@@ -128,6 +128,32 @@ class AfterpartyAcceptanceTest @Autowired constructor(
             mvc.perform(get("/api/afterparties").param("filter","CLOSED").header(HttpHeaders.AUTHORIZATION,"Bearer $token"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.items[0].state").value("ENDED"))
         }
+        then("COM-01 진행 중 목록은 상세와 동일한 본인 응답을 최초 저장과 수정 직후 반환한다") {
+            val f = fixture()
+            val id = create(f)["afterpartyId"].asLong()
+            val token = f.people[0].second
+
+            fun assertOwnResponse(accessToken: String, expected: String, respondedCount: Int) {
+                mvc.perform(get("/api/afterparties").param("filter", "OPEN")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].afterpartyId").value(id))
+                    .andExpect(jsonPath("$.items[0].response").value(expected))
+                    .andExpect(jsonPath("$.items[0].respondedCount").value(respondedCount))
+                mvc.perform(get("/api/afterparties/$id").header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken"))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.response").value(expected))
+            }
+
+            assertOwnResponse(token, "UNANSWERED", 0)
+            for (response in listOf("ATTENDING", "NOT_ATTENDING")) {
+                mvc.perform(put("/api/afterparties/$id/response").header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"response":"$response"}"""))
+                    .andExpect(status().isOk)
+                assertOwnResponse(token, response, 1)
+                assertOwnResponse(f.people[1].second, "UNANSWERED", 1)
+            }
+        }
         then("운영진 응답도 마감 전 사용자가 덮어쓸 수 있고 승인 후 새 회원은 자동 초대하지 않는다") {
             val f = fixture()
             val id = create(f)["afterpartyId"].asLong()

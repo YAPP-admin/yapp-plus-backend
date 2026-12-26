@@ -4,21 +4,26 @@
 
 ## 1. 지침 우선순위와 하네스
 
-현재 사용자의 직접 지시, 저장소의 적용 범위별 `AGENTS.md`, 저장소 내 작업 문서 순으로 따른다. Linear 이슈는 해당 작업의 목표와 수용 기준을 정한다. 작업 지침과 정책은 체크아웃한 저장소에서 확인한다.
+현재 사용자의 직접 지시, 저장소의 적용 범위별 `AGENTS.md`, 저장소 내 작업 문서 순으로 따른다. Linear 이슈는 해당 작업의 목표와 수용 기준을 정한다. 작업 지침은 이 저장소에서 확인한다. 제품 정책과 표준 용어는 [YAPP+ 제품 정책 저장소](https://github.com/YAPP-admin/yapp-plus-policy)를 기준으로 한다.
 
 | 작업 | 참고 문서 |
 | --- | --- |
 | 이슈 접수, 기획 확인, Codex 위임, PR 및 작업 상태 | [Linear와 GitHub 작업 흐름](docs/engineering/linear-workflow.md) |
-| 도메인 용어·식별자 선택 | [도메인 용어](DOMAIN_GLOSSARY.md) |
-| 제품 정책, 권한, 상태 전이 | [도메인 규칙](DOMAIN_RULES.md), [정책 근거와 해석 절차](docs/domain/policy-guide.md) |
+| 제품 용어와 현재 저장 식별자 | [공식 용어집](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/glossary.md), [용어와 저장 식별자](DATA_DESIGN.md#제품-용어와-저장-식별자) |
+| 제품 정책, 권한, 상태 전이 | [정책 색인](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#읽을-파일), [백엔드 적용 절차](docs/domain/policy-guide.md) |
 | HTTP API 추가·수정·삭제 | [공개 계약](APIDOC.md) |
 | 모듈·런타임·외부 연동·배포 구성 | [시스템 설계](SYSTEM_DESIGN.md) |
 | DB 스키마·관계·마이그레이션 | [데이터 설계](DATA_DESIGN.md) |
 | 운영 승격, 버전·패치노트 | [API 및 릴리스 정책](docs/engineering/api-release-policy.md) |
 
+- 회원·권한·출석·점수·알림·공지·커뮤니티 등 제품 정책이나 용어가 필요한 작업은 현재 Git worktree 루트에서 정책을 준비한 뒤 시작한다. Linear Workbench의 **Build → Local Codex**가 만든 새 worktree에도 같은 절차를 적용한다. `.policy/`가 없으면 `git clone https://github.com/YAPP-admin/yapp-plus-policy.git .policy`를 실행하고, 이미 정책 저장소가 있으면 `git -C .policy pull --ff-only`로 갱신한다.
+- 최신 제품 정책·제품 용어·권한·기능 규칙은 갱신한 공식 `.policy/`에서 확인한다. `.policy/README.md`의 색인으로 관련 원문을 골라 본문·반영 상태·정책 ID를 읽고, 어드민은 `admin.md`와 해당 기능 정책을 함께 확인한다. `git -C .policy rev-parse HEAD`로 읽은 SHA는 이번 작업의 참조 이력으로 기록한다. 다음 작업에서는 공식 원문을 다시 갱신한다. 복제·갱신에 실패하거나 원본을 확인할 수 없으면 사용자에게 원인을 알리고 정책에 의존하는 판단을 보류한다. [정책 확인 절차](docs/domain/policy-guide.md#정책-확인)
+- 제품 동작은 공식 정책을 기준으로 한다. 현행 서버 구현과 차이가 있으면 관련 정책 ID와 실제 동작·근거를 남긴다. 제품 정책의 미정 결정과 변경안은 Linear에서 확인한 뒤 확정된 내용을 정책 저장소 PR에 반영한다. 백엔드 문서에는 정책 ID와 원문 링크를 연결한다. 공통 정책의 사본, 변경안 초안, 승인 전 제품 결정은 백엔드 문서의 작업 기준이나 보관 자료로 삼지 않는다. 명세·테스트·PR에는 관련 정책 ID를 적는다.
+- 구현 기록은 기존 소유 문서인 `APIDOC.md`, `DATA_DESIGN.md`, `SYSTEM_DESIGN.md`를 먼저 활용한다. 해당 기능의 후속 API·DB 작업에서 재사용할 백엔드 구현 결정과 코드·테스트 근거가 있을 때만 `docs/domain/`의 기능별 설계 문서를 유지하고, 관련 작업에서 필요한 부분을 읽는다. 기능별 설계 문서의 역할은 구현 근거 전달로 한정한다. [기능별 설계 문서의 범위](docs/domain/policy-guide.md#기능별-설계-문서)
+
 구현 전 계약, 권한, DB 또는 배포를 바꾸는 작업은 영향 범위와 확인 방법을 Linear에 남긴다. 완료 전 이 파일의 테스트·안전 규칙과 해당 문서의 완료 조건을 확인한다.
 
-코드·설정·마이그레이션이 바뀌면 위 문서에 미치는 영향을 확인하고 관련 문서를 같은 작업에서 갱신한다. 완료 전에 도메인 코드와 테스트, Controller·HTTP DTO·생성 OpenAPI, Gradle·배포 구성, Flyway 최종 스키마를 해당 문서와 대조한다. 용어는 도메인 용어 문서, 구현된 동작은 도메인 규칙과 그 코드 근거, 공개 계약은 Controller·HTTP DTO·Swagger와 APIDOC, 물리 스키마는 Flyway와 데이터 설계를 기준으로 찾는다. 정책 해석·이슈 진행·릴리스 절차는 위의 기존 가이드를 따른다.
+코드·설정·마이그레이션이 바뀌면 위 문서에 미치는 영향을 확인하고 관련 문서를 같은 작업에서 갱신한다. 완료 전에 도메인 코드와 테스트, Controller·HTTP DTO·생성 OpenAPI, Gradle·배포 구성, Flyway 최종 스키마를 해당 문서와 대조한다. 표준 용어는 정책 저장소의 용어집, 현재 동작은 도메인 코드·유스케이스·저장 제약·테스트, 공개 계약은 Controller·HTTP DTO·Swagger와 APIDOC, 물리 스키마는 Flyway와 데이터 설계를 기준으로 찾는다. 정책 해석·이슈 진행·릴리스 절차는 위의 기존 가이드를 따른다.
 
 ## 2. 모듈 책임
 

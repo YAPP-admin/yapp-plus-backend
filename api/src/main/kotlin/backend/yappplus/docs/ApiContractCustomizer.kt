@@ -124,6 +124,7 @@ class ApiContractCustomizer {
             "backend.yappplus.post",
             "backend.yappplus.notification",
             "backend.yappplus.attendance",
+            "backend.yappplus.gathering",
             "backend.yappplus.member.application",
             "backend.yappplus.attendance.application",
             "backend.yappplus.user.application",
@@ -200,6 +201,10 @@ class ApiContractCustomizer {
             "POST /api/sessions/{sessionId}/team-attendance-photos/presign" to mapOf("400" to "TEAM_PHOTO_INVALID", "403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
             "POST /api/sessions/{sessionId}/team-attendance-photos" to mapOf("400" to "TEAM_PHOTO_INVALID", "403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
             "GET /api/sessions/{sessionId}/team-members" to mapOf("403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
+            "GET /api/sessions/current-week/team-attendance-photos" to mapOf(
+                "403" to "TEAM_PHOTO_PROGRESS_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND",
+                "409" to "ACTIVE_GENERATION_CONFLICT", "503" to "ATTENDANCE_UNAVAILABLE",
+            ),
             "GET /api/sessions/{sessionId}/team-attendance-photos" to mapOf("403" to "TEAM_PHOTO_NOT_ELIGIBLE", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "TEAM_PHOTO_STORAGE_FAILED"),
             "GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos" to mapOf("404" to "TEAM_PHOTO_NOT_FOUND", "503" to "ATTENDANCE_UNAVAILABLE, TEAM_PHOTO_STORAGE_FAILED"),
             "POST /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision" to mapOf("400" to "TEAM_PHOTO_INVALID", "404" to "TEAM_PHOTO_NOT_FOUND", "409" to "TEAM_PHOTO_UNAVAILABLE", "503" to "ATTENDANCE_UNAVAILABLE"),

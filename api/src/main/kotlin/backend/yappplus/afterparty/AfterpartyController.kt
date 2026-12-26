@@ -39,8 +39,15 @@ class AfterpartyController(private val service: AfterpartyService) {
             AfterpartyAppScope.SETTLEMENT -> "app-list:$userId:$filter:$scope"
         }
         val page = service.appList(userId, filter, AfterpartyCursor.list(cursor, cursorScope), scope)
-        return AppAfterpartyPageResponse(page.items.map { AppAfterpartyListItemResponse(it.afterpartyId, it.definition.title,
-            it.definition.startsAt, display(it.definition.startsAt), it.definition.deadline, display(it.definition.deadline), it.counts.respondedCount, it.state) },
+        val items = page.items.map { item ->
+            val summary = item.summary
+            val definition = summary.definition
+            AppAfterpartyListItemResponse(
+                summary.afterpartyId, definition.title, definition.startsAt, display(definition.startsAt),
+                definition.deadline, display(definition.deadline), summary.counts.respondedCount, summary.state, item.response,
+            )
+        }
+        return AppAfterpartyPageResponse(items,
             AfterpartyCursor.list(page.nextAnchor, cursorScope))
     }
 

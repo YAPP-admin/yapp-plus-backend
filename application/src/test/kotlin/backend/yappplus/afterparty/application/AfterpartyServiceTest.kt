@@ -14,7 +14,8 @@ class AfterpartyServiceTest : BehaviorSpec({
             calls += method.name to args.orEmpty().toList()
             when (method.name) {
                 "preview" -> 3
-                "appList", "adminList" -> AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>(emptyList(), null)
+                "appList" -> AfterpartyPage<AfterpartyAppListItem, AfterpartyListAnchor>(emptyList(), null)
+                "adminList" -> AfterpartyPage<AfterpartySummary, AfterpartyListAnchor>(emptyList(), null)
                 "respond", "adminRespond" -> AfterpartySavedResponse(2, AfterpartyResponse.ATTENDING, null)
                 "update" -> (args.orEmpty()[0] as UpdateAfterpartyCommand).let {
                     AfterpartySummary(it.afterpartyId, 1, 1, AfterpartyDefinition(it.title, it.content, it.startsAt, it.deadline,

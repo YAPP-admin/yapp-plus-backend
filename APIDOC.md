@@ -1,10 +1,30 @@
 # YAPP Plus API 문서
 
-변경 절차는 [AGENTS.md](AGENTS.md)와 [API 및 릴리스 정책](docs/engineering/api-release-policy.md)을 따른다. 용어와 도메인 정책은 [DOMAIN_GLOSSARY.md](DOMAIN_GLOSSARY.md), [DOMAIN_RULES.md](DOMAIN_RULES.md)를 참고한다.
+변경 절차는 [AGENTS.md](AGENTS.md)와 [API 및 릴리스 정책](docs/engineering/api-release-policy.md)을 따른다. 제품 용어와 정책은 [공식 용어집](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/glossary.md)과 [제품 정책 색인](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/README.md#읽을-파일)을 따른다. 아래 요청·응답과 권한 조건은 현행 서버 계약을 설명한다. 정책 확인과 갱신은 [백엔드 적용 절차](docs/domain/policy-guide.md)를 참고한다.
+
+## 제품 정책과 현행 API의 차이
+
+최신 제품 기준과 플랫폼별 반영 상태는 각 정책 원문을 확인한다. 이 표는 현행 서버의 동작과 확인 근거를 기록한다.
+
+| 공식 정책 | 현행 서버의 반영 상태 |
+| --- | --- |
+| [`MEM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-02-직군-원문-1-2) | 어드민 입력 계약은 여전히 `ANDROID`·`IOS`를 허용한다. 29기 저장 제한은 미반영이다. [명단 등록 계약](#백오피스-기수-명단-일괄-등록) |
+| [`MEM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-03-가입과-승인-원문-1-3-3장) | 일부 조회는 공통 승인 검사 예외이며 공지에는 개별 열람 조건도 적용한다. 반려 후 재신청은 미반영이다. [현행 승인 조건](#앱-공통-승인-권한과-로그인-응답) · [승인 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserApprovalGateAcceptanceTest.kt) |
+| [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) | 앱 탈퇴의 소속 상태 변경, 세션 폐기와 보존 이력은 [앱 탈퇴 계약](#12-앱-탈퇴)을 따른다. 제적과 재가입 금지는 미반영이다. |
+| [`ATT-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-01-출석-가능-시간-원문-2-1-2-2)·[`ATT-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-02-출결-판정-원문-2-1-2-3-2-10) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 서버는 정규 세션에서 발급 코드와 앱 인증 시각을 사용하며, 세션 종료 전 시작 3시간 초과 인증을 결석으로 저장할 수 있다. 명찰 전달 기록은 별도로 저장한다. 코드 없는 위치 인증과 현장 체크를 반영한 자동 판정은 미반영이다. [인증 유스케이스](application/src/main/kotlin/backend/yappplus/attendance/application/AttendanceCommandService.kt) · [어드민 출석 운영 계약](#어드민-출석-운영-계약) |
+| [`ATT-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-04-사전-보고-원문-2-5-2-6-4-4) | 현재 인정 기준은 세션 시작 48시간 전까지다. 지각 감점에는 인증보다 먼저 접수한 지각 보고를 적용한다. [사전 보고·점수 계약](#출결-보고점수team-사진-계약) · [점수 계산](domain/src/main/kotlin/backend/yappplus/attendance/AttendanceScore.kt) |
+| [`ATT-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-05-운영진-지정감점-면제제적-심의수료-원문-2-7)·[`ATT-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#att-06-출석-마감-원문-2-8) · [`ADM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-02-세션과-출석-처리-원문-10-2--10-4) | 운영진 지정·해제를 지원하지만 사유가 선택 입력이며 기수 종료 제한은 미반영이다. 레거시 `EXCUSED_ABSENCE`는 저장 판정이며 별도 감점 면제는 미반영이다. 종료된 팀 세션은 마지막 사진 심사 뒤 예약 작업의 다음 주기에 마감된다. [마감·정정 구현](infra/src/main/kotlin/backend/yappplus/attendance/persistence/PostgresAdminAttendanceAdapter.kt) |
+| [`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [`BOARD-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-01-공지-원문-4-6-7-1--7-3) | 공지 `ALL_USERS`는 기수에 관계없이 현재 열람 자격을 평가하며 공지 이미지 API는 최대 20개를 받는다. 공지·운영진 알림의 정책상 다중 대상과 알림의 팀·회원 지정은 미반영이다. [공지 작성](#공지-작성) · [운영진 알림](#운영진-알림과-기기-등록) |
+| [`BOARD-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/board.md#board-02-회원-글-미반영-원문-7-4) · [`COM-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3)·[`COM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-04-번개-미반영-원문-9-4) | 현행 공지 및 뒤풀이·정산 API는 이 기능들을 제공하지 않는다. |
+| [`COM-01`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-01-뒤풀이-원문-9-1) | 현행 생성 경로는 한 기수에 초대를 확정한다. 뒤풀이 삭제와 초대·취소 푸시는 미반영이다. [뒤풀이 계약](#뒤풀이--기수-초대-및-참석-조사) |
+| [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 투표 마감부터 승인된 초대 회원의 응답과 무관하게 신규 정산을 허용한다. 목록은 본인 관여 정산만 제공한다. [현행 정산 계약](#사용자-정산) · [정산 인수 테스트](api/src/test/kotlin/backend/yappplus/afterparty/SettlementAcceptanceTest.kt) |
+| [`NOTI-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/notifications.md#noti-02-알림-종류와-이동-원문-5-1) · [`COM-02`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-02-정산-원문-9-2) | 서버는 미송금 상태에서 24시간마다 보내며 `UNPAID` 복귀 24시간 뒤부터 다시 예약한다. [알림 예약 구현](infra/src/main/kotlin/backend/yappplus/notification/persistence/SettlementNotificationPlanner.kt) |
+| [`HOME-03`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#home-03-팀-세션-사진-출석-원문-4-3) · [`MEM-05`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) | [기수별 팀 세션 사진 모아보기](#기수별-팀-세션-사진-모아보기)는 YAP-253의 결정에 따라 운영진 최종 승인 사진만 반환하며 승인 전 팀의 자리표시는 제공하지 않는다. |
+| [`MEM-06`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-06-강제-업데이트-원문-3장) | 아래 [최소 빌드 조회](#앱-최소-지원-빌드)를 제공한다. 백엔드의 다른 앱 API에 요청 빌드를 기준으로 한 공통 차단은 없다. |
 
 ## 앱 공통 승인 권한과 로그인 응답
 
-User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외 **모든 앱 업무 API는 매 요청 시 Member.reviewStatus=APPROVED**를 요구한다. 기존 세션으로 요청해도 최신 DB 상태가 적용된다. PENDING·REJECTED·Member 기록 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 상태 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 업무 처리는 실행되지 않는다. 토큰 없음·무효·만료·탈퇴는 기존 `401 AUTHENTICATION_FAILED`다. 승인 후에도 PLAYER·소속 기수·팀·공지 수신자·본인 소유 등 각 API의 기존 조건은 계속 적용한다.
+사용자 Bearer 인증 성공과 회원 가입 승인은 별개다. 아래 예외 외 **모든 앱 업무 API는 매 요청 시 `Member.reviewStatus=APPROVED`**를 요구한다. 기존 세션으로 요청해도 최신 DB 상태가 적용된다. PENDING·REJECTED·회원 심사 기록 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 상태 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 업무 처리는 실행되지 않는다. 토큰 없음·무효·만료·탈퇴는 기존 `401 AUTHENTICATION_FAILED`다. 승인 후에도 PLAYER·소속 기수·팀·공지 수신자·본인 소유 등 각 API의 기존 조건은 계속 적용한다.
 
 다음 메서드·경로에는 각 항목에 명시한 인증 및 승인 조건이 적용된다.
 
@@ -12,9 +32,9 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 - `DELETE /api/users/me`: 승인 대기·반려도 기존 탈퇴 허용.
 - `/api/users/me/notification-devices/{installationId}`의 `PUT`과 `DELETE`는 승인 회원과 심사 대기 회원에게 허용한다.
 - 기존 회원가입·OIDC 인증·세션 갱신·로그아웃: 기존 토큰·cookie 검증 유지.
-- 공개 최소 빌드 조회 `GET /api/app-versions/minimum`은 인증 없이 접근할 수 있다. 독립 Staff의 `/api/admin/**`, Apple 서버 간 통지, 문서 노출과 OPTIONS는 각 경로의 경계를 적용한다.
+- 공개 최소 빌드 조회 `GET /api/app-versions/minimum`은 인증 없이 접근할 수 있다. 독립 어드민의 `/api/admin/**`, Apple 서버 간 통지, 문서 노출과 OPTIONS는 각 경로의 경계를 적용한다.
 
-알림 조회, 출결 보고/인증/이력/점수, 팀원·사진 조회/제출, 공지 읽음 처리, Afterparty 조회/투표/정산/송금 상태 등은 승인 필수다. 추가 요청 body/header/query/cookie 또는 정상 응답 header는 없다. 신규 앱 업무 경로도 기본 승인 필수로 처리한다.
+알림 조회, 출결 보고/인증/이력/점수, 팀원·사진 조회/제출, 공지 읽음 처리, 뒤풀이 조회·투표·정산·송금 상태 등은 승인 필수다. 추가 요청 body/header/query/cookie 또는 정상 응답 header는 없다. 신규 앱 업무 경로도 기본 승인 필수로 처리한다.
 
 다음 최종 JSON 응답의 공통 `user`에는 `reviewStatus` 키가 항상 포함된다.
 
@@ -28,7 +48,7 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 { "result": "SIGNED_IN", "user": { "id": 1, "name": "홍길동", "phoneNumber": "+821012345678", "reviewStatus": "APPROVED" }, "session": { "accessToken": "<access-token>", "refreshToken": "<refresh-token>", "expiresIn": 3600 }, "registrationToken": null, "expiresIn": null }
 ```
 
-`reviewStatus`는 `PENDING`(심사 대기), `APPROVED`(승인), `REJECTED`(반려)의 필수·nullable enum이다. 과거 수동 생성 등 Member가 없는 기존 계정만 null이며 승인으로 간주하지 않는다. 정상 새 가입은 현재 기수 명단 매칭 승인 시 APPROVED, 그 외 PENDING이다. 가입 토큰 소비·User/Member 생성·심사 처리·세션 발급과 같은 트랜잭션에서 상태를 확정한다. 기존 로그인은 응답 생성에 사용되는 현재 심사 상태를 조회하며 그 조회가 실패하면 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 세션을 발급하지 않는다. signup의 저장 실패는 기존 `500 USER_REGISTRATION_FAILED` 및 토큰 롤백 정책을 유지한다.
+`reviewStatus`는 `PENDING`(심사 대기), `APPROVED`(승인), `REJECTED`(반려)의 필수·nullable enum이다. 과거 수동 생성 등 가입 심사 기록이 없는 기존 계정만 null이며 승인으로 간주하지 않는다. 정상 새 가입은 현재 기수 명단 매칭 승인 시 APPROVED, 그 외 PENDING이다. 가입 토큰 소비·사용자 계정과 가입 심사 기록 생성·심사 처리·세션 발급과 같은 트랜잭션에서 상태를 확정한다. 기존 로그인은 응답 생성에 사용되는 현재 심사 상태를 조회하며 그 조회가 실패하면 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이고 세션을 발급하지 않는다. signup의 저장 실패는 기존 `500 USER_REGISTRATION_FAILED` 및 토큰 롤백 정책을 유지한다.
 
 클라이언트는 SIGNED_IN 후 `user.reviewStatus`로 승인 대기/반려 화면과 업무 진입을 구분한다. 서버가 최종 권한을 매 요청 재검사한다. `SIGNUP_REQUIRED`와 세션 갱신의 `user=null`, Web OAuth callback의 기존 302·cookie 흐름은 유지한다. Web redirect URL에 심사 상태를 넣지 않는다. Web Kakao/Google GET callback 및 Apple POST callback에서도 기존 사용자 승인 상태 조회가 실패하면 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이며, 성공 시 기존 302를 유지한다. `GET /api/users/me` 프로필 필드는 변경하지 않는다. 기존 Apple `503 APPLE_REVOKE_PENDING`의 `Retry-After`와 다른 인증 오류도 유지한다.
 
@@ -37,26 +57,26 @@ User Bearer 인증 성공과 동아리원 승인은 별개다. 아래 예외 외
 
 | Method | Path | 인증 | 정상 응답 |
 | --- | --- | --- | --- |
-| `POST` | `/api/admin/notifications` | Staff Bearer | `202` `{ "id": 1, "status": "QUEUED|SCHEDULED", "scheduledAt": null }` |
-| `GET` | `/api/admin/notifications` | Staff Bearer | `200` `{ "items": [...], "nextCursor": null }` |
-| `POST` | `/api/admin/notifications/{notificationId}/cancel` | Staff Bearer | `204` 본문 없음 |
-| `PUT` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
-| `DELETE` | `/api/users/me/notification-devices/{installationId}` | User Bearer | `204` 본문 없음 |
-| `GET` | `/api/users/me/notifications` | User Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02", "type": "GENERAL", "postId": null, "sessionId": null, "reminderKind": null, "navigationTarget": null }], "nextCursor": null }` |
+| `POST` | `/api/admin/notifications` | 어드민 Bearer | `202` `{ "id": 1, "status": "QUEUED|SCHEDULED", "scheduledAt": null }` |
+| `GET` | `/api/admin/notifications` | 어드민 Bearer | `200` `{ "items": [...], "nextCursor": null }` |
+| `POST` | `/api/admin/notifications/{notificationId}/cancel` | 어드민 Bearer | `204` 본문 없음 |
+| `PUT` | `/api/users/me/notification-devices/{installationId}` | 사용자 Bearer | `204` 본문 없음 |
+| `DELETE` | `/api/users/me/notification-devices/{installationId}` | 사용자 Bearer | `204` 본문 없음 |
+| `GET` | `/api/users/me/notifications` | 사용자 Bearer | `200` `{ "items": [{ "id": 1, "content": "내용", "sentDate": "2026-11-02", "type": "GENERAL", "postId": null, "sessionId": null, "reminderKind": null, "navigationTarget": null }], "nextCursor": null }` |
 
-본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이다. 팀 사진 승인 알림도 `type=GENERAL`로 표시하며, `content`는 서울 시간의 세션 날짜에 따른 `M월 d일(E) 팀 세션`, `sessionId`는 해당 세션 ID, `reminderKind=null`, `navigationTarget=HOME`이다. 일반 운영진 알림과 팀 사진 승인 알림은 같은 타입을 사용하므로 이동은 `navigationTarget`을 확인한다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 일반·공지·세션 자동 알림을 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 Staff token, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
+본인 알림 목록은 `cursor` query를 생략하면 첫 20건을 반환한다. `nextCursor`는 추가 항목이 있을 때만 제공하는 불투명 문자열이며 다음 요청의 `cursor`로 그대로 전달한다. 항목의 `id`는 출처와 관계없이 사용자별 수신 기록 ID다. `type=GENERAL`은 운영진 일반 알림으로 기존 `content`와 날짜를 유지하고 `postId=null`이다. 팀 사진 승인 알림도 `type=GENERAL`로 표시하며, `content`는 서울 시간의 세션 날짜에 따른 `M월 d일(E) 팀 세션`, `sessionId`는 해당 세션 ID, `reminderKind=null`, `navigationTarget=HOME`이다. 일반 운영진 알림과 팀 사진 승인 알림은 같은 타입을 사용하므로 이동은 `navigationTarget`을 확인한다. `type=POST`는 새 공지 최초 발행 때 기록되며 `content`가 정확히 `새 공지가 올라왔어요. 게시판을 확인해 주세요.`이고 `postId`로 `GET /api/posts/{postId}` 상세에 이동한다. 삭제 또는 현재 권한 상실로 상세에 접근할 수 없으면 기존 `404 POST_NOT_FOUND`를 처리한다. 삭제한 공지의 알림 목록 항목은 유지한다. 기존 공지는 소급 등록하지 않으며 발행 당시 수신자로 확정된 사용자에게만 기록한다. `sentDate`는 수신 기록 생성 시각을 `Asia/Seoul` 날짜로 변환한 `YYYY-MM-DD`다. 수신 기록 생성 시각과 ID의 역순으로 일반·공지·세션 자동 알림을 합쳐 정렬하며 푸시 성공·실패·기기 등록 여부와 관계없이 생성된 수신 기록을 표시한다. 현재 역할·직군으로 과거 기록을 다시 거르지 않는다. 예약 대기·발송 전 취소는 수신 기록이 없어 표시되지 않는다. 기존 v1 cursor는 그대로 사용할 수 있다. 목록 조회 중 새 알림이 생겼다면 `cursor` 없이 첫 페이지부터 다시 조회한다. 추가 request body/header/cookie 또는 정상 응답 header/cookie는 없다. 누락·무효 사용자 또는 어드민 토큰, 탈퇴 계정은 `401 AUTHENTICATION_FAILED`; 잘못되거나 다른 사용자에게 발급된 cursor는 `400 INVALID_USER_NOTIFICATION_CURSOR`; 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다.
 
-알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 **필수·non-null 문자열 enum**이며 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `ALL`은 모든 targetRole에서 직군 필터를 제거하며 내부 target_position은 NULL로 저장한다. position 누락/null/미지원 문자열(소문자·공백 포함)/숫자 ordinal/boolean/object/array는 `400 INVALID_NOTIFICATION_REQUEST`이고 작업을 생성하지 않는다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 Staff와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 User, 직군 지정 시 유효한 과거·현재 Membership 중 하나라도 일치하는 User다. 다른 역할과 직군의 조합은 동일 Membership에서 일치해야 한다. User당 알림 수신 기록은 한 건이다.
+알림 생성은 `Idempotency-Key` 헤더(1–100자)가 필수이며, JSON 본문은 `{ "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "scheduledAt": null }`이다. `content`는 공백만으로 구성할 수 없고 Unicode 코드포인트 120개 이하이며 제목·이미지는 없다. `targetRole`은 `ALL_USERS`, `PLAYER`, `OB_AND_PLAYER`, `COMPLETED_MEMBER` 중 하나다. `position`은 **필수·non-null 문자열 enum**이며 `ALL`, `PM`, `DESIGN`, `ANDROID`, `IOS`, `MOBILE`, `WEB`, `SERVER`, `AI_NATIVE` 중 하나다. `ALL`은 모든 targetRole에서 직군 필터를 제거하며 내부 target_position은 NULL로 저장한다. position 누락/null/미지원 문자열(소문자·공백 포함)/숫자 ordinal/boolean/object/array는 `400 INVALID_NOTIFICATION_REQUEST`이고 작업을 생성하지 않는다. `scheduledAt`은 생략 또는 `null`이면 즉시 대기열에 넣고, 값이 있으면 미래의 시간대 포함 ISO-8601 시각이어야 한다. 같은 어드민 계정와 같은 키의 동일 요청은 기존 결과를 반환하며, 내용이 다르면 `409 NOTIFICATION_CONFLICT`다. 예약 대상자는 예약 시점이 아닌 발송 시점에 결정한다. `ALL_USERS`는 승인되고 탈퇴하지 않은 전체 사용자, 직군 지정 시 유효한 과거·현재 기수 소속 중 하나라도 일치하는 사용자다. 다른 역할과 직군의 조합은 동일 기수 소속에서 일치해야 한다. 사용자당 알림 수신 기록은 한 건이다.
 
-취소의 `notificationId`는 양의 정수이며 `SCHEDULED` 상태만 취소할 수 있다. 이미 취소된 예약에 같은 요청을 다시 보내면 `204`다. 그 외 상태는 `409 NOTIFICATION_CONFLICT`, 없는 ID는 `404 NOTIFICATION_NOT_FOUND`다. 알림 기능이 비활성화된 환경에서 생성은 `503 NOTIFICATION_UNAVAILABLE`이다. 생성 요청 형식 오류는 `400 INVALID_NOTIFICATION_REQUEST`이며 Staff 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다. 정상 응답에 추가 header/cookie는 없다.
+취소의 `notificationId`는 양의 정수이며 `SCHEDULED` 상태만 취소할 수 있다. 이미 취소된 예약에 같은 요청을 다시 보내면 `204`다. 그 외 상태는 `409 NOTIFICATION_CONFLICT`, 없는 ID는 `404 NOTIFICATION_NOT_FOUND`다. 알림 기능이 비활성화된 환경에서 생성은 `503 NOTIFICATION_UNAVAILABLE`이다. 생성 요청 형식 오류는 `400 INVALID_NOTIFICATION_REQUEST`이며 어드민 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다. 정상 응답에 추가 header/cookie는 없다.
 
 발송 이력 `GET`은 query `cursor`만 선택적으로 받으며 크기는 20건 고정이다. 응답은 `{ "items": [{ "id": 1, "content": "내용", "targetRole": "ALL_USERS", "position": "ALL", "status": "SCHEDULED", "referenceAt": "2026-11-02T12:00:00Z" }], "nextCursor": null }` 형식이다. `position`은 요청과 동일한 필수·non-null 9개 문자열 enum이다. 기존 DB target_position이 NULL이면 `ALL`, 개별 직군은 해당 8개 문자열을 그대로 반환한다. `position=ALL`은 요청 당시 전체 직군 선택을 뜻한다. `status`는 `SCHEDULED`(예약), `IN_PROGRESS`(발송 중), `COMPLETED`(완료), `PARTIALLY_FAILED`(부분 실패), `FAILED`(실패), `NO_RECIPIENTS`(대상 없음), `NO_DEVICES`(기기 없음), `CANCELED`(취소) 중 하나다. 내부 `QUEUED`·`SENDING`·`RETRY_PENDING`은 모두 `IN_PROGRESS`로 표시한다.
 
 `referenceAt`은 정렬 기준 시각이며 ISO-8601 UTC다. 예약은 예정 시각, 발송 중은 마지막 처리 결과 기록 시각(없으면 예약 예정 시각 또는 즉시 발송 생성 시각), 완료·부분 실패·실패는 마지막 처리 결과 기록 시각, 처리 결과가 없는 실패와 대상·기기 없음 및 취소는 최종 판정 시각을 사용한다. 취소의 최종 판정 시각은 취소 시각이다. 처리 결과에는 FCM 응답 외 복호화 실패·안전 차단도 포함되므로 실제 FCM 호출·수락·단말 전달 시각을 뜻하지 않는다. `(referenceAt, id)` 내림차순으로 조회하므로 먼 미래 예약이 완료 건보다 앞설 수 있다.
 
-각 페이지는 요청 시점의 현재 원본을 읽는다. 상태와 정렬 시각이 페이지 사이에 바뀌면 중복·일시적 누락이 가능하다. 클라이언트는 ID로 중복을 제거할 수 있으나 누락 방지는 보장되지 않는다. 새로고침은 최신 첫 페이지를 다시 조회한다. 빈 목록은 `items=[]`, 마지막 페이지는 `nextCursor=null`이다. 잘못된 cursor는 `400 INVALID_NOTIFICATION_HISTORY_CURSOR`, Staff 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다. 별도 request body/header/cookie와 추가 response header/cookie는 없다. 발송 비활성화 설정과 관계없이 조회할 수 있다. 목록에 예약으로 보인 건도 취소 시점의 현재 상태에 따라 취소 API가 `409`를 반환할 수 있다.
+각 페이지는 요청 시점의 현재 원본을 읽는다. 상태와 정렬 시각이 페이지 사이에 바뀌면 중복·일시적 누락이 가능하다. 클라이언트는 ID로 중복을 제거할 수 있으나 누락 방지는 보장되지 않는다. 새로고침은 최신 첫 페이지를 다시 조회한다. 빈 목록은 `items=[]`, 마지막 페이지는 `nextCursor=null`이다. 잘못된 cursor는 `400 INVALID_NOTIFICATION_HISTORY_CURSOR`, 어드민 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 저장소 장애는 `503 NOTIFICATION_UNAVAILABLE`이다. 별도 request body/header/cookie와 추가 response header/cookie는 없다. 발송 비활성화 설정과 관계없이 조회할 수 있다. 목록에 예약으로 보인 건도 취소 시점의 현재 상태에 따라 취소 API가 `409`를 반환할 수 있다.
 
-기기 등록의 `installationId`는 FID 형식의 영숫자·`_`·`-` 1–128자다. 등록 본문은 `{ "platform": "ANDROID|IOS", "registrationToken": "<fcm-registration-token>" }`이며 registration token은 공백·제어 문자가 없는 UTF-8 1–4096바이트 문자열이다. FID는 설치 식별 키이고 실제 FCM 전송 주소는 registration token이다. 기기 등록은 현재 User access token의 세션에 연결된다. 삭제는 현재 세션의 해당 FID만 제거하며, 없는 FID에도 `204`를 반환한다. 두 API에 별도 query/header/cookie 또는 응답 body/header는 없다. 형식 오류는 `400 INVALID_NOTIFICATION_DEVICE_REQUEST`, 만료·무효 세션은 `401 AUTHENTICATION_FAILED`, 등록 충돌은 `409 NOTIFICATION_DEVICE_CONFLICT`, 암호화 설정 부재 등은 `503 NOTIFICATION_UNAVAILABLE`이다.
+기기 등록의 `installationId`는 FID 형식의 영숫자·`_`·`-` 1–128자다. 등록 본문은 `{ "platform": "ANDROID|IOS", "registrationToken": "<fcm-registration-token>" }`이며 registration token은 공백·제어 문자가 없는 UTF-8 1–4096바이트 문자열이다. FID는 설치 식별 키이고 실제 FCM 전송 주소는 registration token이다. 기기 등록은 현재 사용자 액세스 토큰의 세션에 연결된다. 삭제는 현재 세션의 해당 FID만 제거하며, 없는 FID에도 `204`를 반환한다. 두 API에 별도 query/header/cookie 또는 응답 body/header는 없다. 형식 오류는 `400 INVALID_NOTIFICATION_DEVICE_REQUEST`, 만료·무효 세션은 `401 AUTHENTICATION_FAILED`, 등록 충돌은 `409 NOTIFICATION_DEVICE_CONFLICT`, 암호화 설정 부재 등은 `503 NOTIFICATION_UNAVAILABLE`이다.
 
 유효한 refresh token으로 로그아웃하면 해당 세션 기기 등록을 삭제하고, 토큰 없는 로그아웃은 기존 `204` 무동작 계약에 따라 기기를 해제하지 않는다. refresh 시 세션 연결을 새 세션으로 옮기고, 탈퇴 시 모든 기기 등록을 제거한다. 발송 결과는 수신자 없음, 기기 없음, 일부 실패를 별도 상태로 저장한다. FCM payload의 `notificationId`를 클라이언트 중복 표시 억제 키로 사용한다. FCM 수락은 단말 표시 확인을 뜻하지 않으며 응답 유실 뒤 재시도 시 같은 알림이 다시 도착할 수 있다. dev 발송은 최초 수신자 확정 때와 각 기기 전송 직전에 Firebase 서비스 계정의 프로젝트 ID가 기대값과 일치해야 한다. 기본 정책은 승인된 테스트 사용자 allowlist도 요구한다. dev에서 `NOTIFICATION_DEV_ALLOW_ALL_RECIPIENTS=true`를 명시한 경우에만 사용자 ID 목록 검사를 생략하며 프로젝트 일치 검사는 유지한다. 하나라도 일치하지 않으면 FCM 호출 전에 작업을 차단하고 안전 경보를 발생시킨다. FCM과 비밀 키가 준비되지 않은 환경은 기본적으로 발송을 비활성화한다.
 
@@ -117,7 +137,9 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 인증 결과는 `result`로 구분한다.
 
-#### 기존 User 로그인 또는 가입 완료
+<a id="기존-user-로그인-또는-가입-완료"></a>
+
+#### 기존 사용자 로그인 또는 가입 완료
 
 ```json
 {
@@ -140,7 +162,9 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 - Native 응답은 `session.refreshToken`을 body에 포함한다.
 - Web cookie 흐름은 refresh token을 HttpOnly cookie로 전달하며 `session.refreshToken`을 `null`로 응답한다.
 
-#### 신규 User로 가입 필요
+<a id="신규-user로-가입-필요"></a>
+
+#### 신규 사용자 가입 필요
 
 ```json
 {
@@ -186,17 +210,17 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `400 Bad Request` | `INVALID_REQUEST` | JSON, parameter, enum 또는 전화번호 형식 등 요청 값이 올바르지 않음 |
 | `401 Unauthorized` | `AUTHENTICATION_FAILED` | Provider credential, nonce 또는 필수 인증 토큰 검증 실패 |
 | `401 Unauthorized` | `AUTHENTICATION_STATE_INVALID` | state, handoff, registration token 또는 refresh token이 만료·폐기·소비됨 |
-| `401 Unauthorized` | `STAFF_AUTHENTICATION_FAILED` | Staff 로그인 정보 또는 Staff access token 검증 실패 |
-| `409 Conflict` | `USER_ALREADY_EXISTS` | 동일 OIDC identity 또는 전화번호를 가진 User가 이미 존재함 |
+| `401 Unauthorized` | `STAFF_AUTHENTICATION_FAILED` | 어드민 로그인 정보 또는 어드민 액세스 토큰 검증 실패 |
+| `409 Conflict` | `USER_ALREADY_EXISTS` | 동일 OIDC identity 또는 전화번호를 가진 사용자가 이미 존재함 |
 | `500 Internal Server Error` | `USER_REGISTRATION_FAILED` | 가입 저장 중 분류할 수 없는 영속성 오류 |
 
 ## 인증 경계
 
-- 일반 User는 Kakao/Apple/Google OIDC로 인증하고 OpenAPI의 `userBearerAuth` access token을 일반 사용자 API에서 사용한다.
-- Staff는 DBA가 발급한 독립 계정으로 인증하고 `staffBearerAuth` access token을 `/api/admin/**`에서만 사용한다.
-- User와 Staff는 서로 연결되지 않으며 어느 한쪽의 access token을 다른 경계에서 사용할 수 없다.
-- `POST /api/admin/auth/sessions`만 인증 없이 호출할 수 있다. 그 밖의 `/api/admin/**` 요청은 유효한 Staff access token이 없으면 `401 STAFF_AUTHENTICATION_FAILED`로 거부된다.
-- 인증된 Staff는 기수 구분 없이 모든 어드민 기능에 접근한다. Staff 계정 생성·비밀번호 재설정·삭제 API는 제공하지 않는다.
+- 일반 사용자는 Kakao/Apple/Google OIDC로 인증하고 OpenAPI의 `userBearerAuth` access token을 일반 사용자 API에서 사용한다.
+- 어드민 계정은 DBA가 발급한 독립 계정으로 인증하고 `staffBearerAuth` access token을 `/api/admin/**`에서만 사용한다.
+- 사용자와 어드민 계정은 서로 연결되지 않으며 어느 한쪽의 access token을 다른 경계에서 사용할 수 없다.
+- `POST /api/admin/auth/sessions`만 인증 없이 호출할 수 있다. 그 밖의 `/api/admin/**` 요청은 유효한 어드민 액세스 토큰이 없으면 `401 STAFF_AUTHENTICATION_FAILED`로 거부된다.
+- 인증된 어드민 계정은 기수 구분 없이 모든 어드민 기능에 접근한다. 어드민 계정 생성·비밀번호 재설정·삭제 API는 제공하지 않는다.
 
 ## Cookie 계약
 
@@ -221,11 +245,11 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 ### 어드민 세션 출석 목록
 
-`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance`는 Staff Bearer 인증을 요구한다. 선택 query `size`는 양수이며 기본 20이다. 선택 query `cursor`는 이전 응답의 `nextCursor`를 사용하며 해당 membershipId보다 큰 회원부터 조회한다. body와 cookie는 없다.
+`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance`는 어드민 Bearer 인증을 요구한다. 선택 query `size`는 양수이며 기본 20이다. 선택 query `cursor`는 이전 응답의 `nextCursor`를 사용하며 해당 membershipId보다 큰 회원부터 조회한다. body와 cookie는 없다.
 
 `200` 응답은 `{ "items": [...], "nextCursor": null|number }`다. `items`의 각 항목은 `membershipId`, `userName`, nullable `position`, nullable `latestReportType`, nullable `latestReportReason`, nullable `checkedInAt`, nullable `earlyLeaveAt`, `status`, nullable `scoreDelta`, `badgeVerified`, nullable `badgeVerifiedAt`을 포함한다. 시각은 ISO-8601 UTC다. 지정 기수의 현재 PLAYER를 membershipId 오름차순으로 반환하며 출석 행이 없으면 실제 membershipId와 `UNDECIDED`, null 점수를 반환한다. 보고는 최신 제출 시각과 ID 순으로 선택하고 레거시 지각 종류는 `LATE`로 표시한다. 마감 전에는 예상 점수, 마감 후에는 저장된 확정 점수를 반환한다. `attendanceRegistered`는 출결 행 존재 여부다. `false`이면 출결 미등록으로 표시할 수 있으며 누적 점수에는 포함되지 않는다. 세션 상태·회원 목록·계산용 사전 보고는 같은 읽기 스냅샷에서 조회한다.
 
-추가 페이지가 있으면 `nextCursor`는 마지막 반환 항목의 membershipId이며, 마지막 페이지와 빈 페이지에서는 null이다. 정상 응답에 추가 header는 없다. 잘못된 형식의 query/path 또는 양수가 아닌 size는 `400`, 유효하지 않은 Staff 인증은 `401 STAFF_AUTHENTICATION_FAILED`, 기수에 속한 유효한 세션이 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`, 저장소 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`로 응답한다. size 검증 오류의 코드는 `INVALID_ATTENDANCE_REQUEST`다.
+추가 페이지가 있으면 `nextCursor`는 마지막 반환 항목의 membershipId이며, 마지막 페이지와 빈 페이지에서는 null이다. 정상 응답에 추가 header는 없다. 잘못된 형식의 query/path 또는 양수가 아닌 size는 `400`, 유효하지 않은 어드민 인증은 `401 STAFF_AUTHENTICATION_FAILED`, 기수에 속한 유효한 세션이 없으면 `404 ATTENDANCE_SESSION_NOT_FOUND`, 저장소 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`로 응답한다. size 검증 오류의 코드는 `INVALID_ATTENDANCE_REQUEST`다.
 
 ## API 목록
 
@@ -242,36 +266,62 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/auth/oidc/apple/callback` | Apple Web/Android form_post callback |
 | `POST` | `/api/auth/oidc/apple/notifications` | Apple 계정 변경 JWS 수신 (기본 비활성) |
 | `POST` | `/api/auth/oidc/mobile-handoffs` | Android handoff code 소비 |
-| `POST` | `/api/users` | OIDC 가입 완료 및 User 생성 |
+| `POST` | `/api/users` | OIDC 가입 완료 및 사용자 생성 |
 | `POST` | `/api/auth/session-renewals` | 세션 갱신과 refresh token 회전 |
 | `DELETE` | `/api/auth/sessions/current` | 현재 세션 로그아웃 |
 | `GET` | `/api/users/me` | 사용자 본인 프로필 조회 |
-| `DELETE` | `/api/users/me` | 계정·동아리 통합 탈퇴 |
-| `POST` | `/api/admin/auth/sessions` | 독립 Staff 계정 로그인 및 Staff access token 발급 |
-| `DELETE` | `/api/admin/auth/sessions/current` | 현재 Staff 세션 로그아웃 |
+| `DELETE` | `/api/users/me` | 앱 탈퇴 |
+| `POST` | `/api/admin/auth/sessions` | 독립 어드민 계정 로그인 및 어드민 액세스 토큰 발급 |
+| `DELETE` | `/api/admin/auth/sessions/current` | 현재 어드민 계정 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
-| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션과 출석 UI 상태 조회 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts` | 어드민 주차별 인증 글 목록 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}` | 어드민 소모임 지정 주차 인증 상세 조회 |
+| `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션, 출석 UI 상태와 출결 판정 조회 |
 | `GET` | `/api/generations` | 승인된 앱 사용자의 전체 기수 선택 목록 조회 |
+| `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
+| `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
+| `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
+| `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
+| `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
+| `DELETE` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 제외 |
+| `POST` | `/api/admin/gatherings/{gatheringId}/end` | 어드민 소모임 조기 종료 |
+| `DELETE` | `/api/admin/gatherings/{gatheringId}` | 어드민 소모임 삭제 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/members` | 어드민 소모임 멤버 목록 조회 |
+| `PUT` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 추가 |
+| `GET` | `/api/gatherings/{gatheringId}/participants` | 앱 소모임 참여자와 현재 인원·정원 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/activity` | 주차별 인증 현황과 인증 글 조회 |
+| `GET` | `/api/gatherings/{gatheringId}/posts/{postId}` | 인증 글 상세 조회 |
+| `POST` | `/api/gatherings/{gatheringId}/posts` | 소모임 활동 인증 글 작성 |
+| `POST` | `/api/gatherings/{gatheringId}/post-photo-uploads` | 인증 글 작성 사진 업로드 예약 |
+| `PUT` | `/api/gatherings/{gatheringId}/posts/{postId}` | 소모임 활동 인증 글 수정 |
+| `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/photo-uploads` | 인증 글 수정 사진 업로드 예약 |
+| `GET` | `/api/admin/gatherings/{gatheringId}/certification-status` | 어드민 진행 중·종료 소모임 주차별 인증 현황 조회 |
+| `DELETE` | `/api/gatherings/{gatheringId}/posts/{postId}` | 앱 소모임 본인 활동 인증 글 삭제 |
+| `GET` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글의 댓글 목록 조회 |
+| `POST` | `/api/gatherings/{gatheringId}/posts/{postId}/comments` | 앱 소모임 활동 인증 글에 댓글 작성 |
 | `GET` | `/api/app-versions/minimum` | 플랫폼별 최소 지원 앱 빌드 공개 조회 |
 | `GET` | `/api/generations/current/sessions` | 현재 활동 기수의 전체 세션 일정 조회 |
 | `GET` | `/api/attendance-history` | 현재 기수 PLAYER의 본인 출석 이력과 세션 진행 요약 조회 |
-| `GET` | `/api/attendance-reports/current-week` | 홈 선택 세션의 본인 최신 사전 출결 보고 조회 |
-| `PUT` | `/api/attendance-reports/{reportId}` | 본인 활성 사전 출결 보고 전체 교체 |
-| `POST` | `/api/attendance-reports` | 사용자 앱 사전 출결 보고 제출 |
+| `GET` | `/api/attendance-reports/current-week` | 홈 선택 세션의 본인 최신 사전 보고 조회 |
+| `PUT` | `/api/attendance-reports/{reportId}` | 본인 활성 사전 보고 전체 교체 |
+| `POST` | `/api/attendance-reports` | 사용자 앱 사전 보고 제출 |
 | `POST` | `/api/attendance-verifications` | 사용자 앱 4자리 출석 코드 인증 |
 | `GET` | `/api/attendance-scores/me` | 현재 기수 본인의 마감 출결 점수와 횟수 조회 |
 | `GET` | `/api/admin/generations/{generationId}/attendance-statistics` | 기수별 승인 회원의 확정 출석 통계 조회 |
 | `GET` | `/api/admin/generations/{generationId}/memberships/{membershipId}/attendance-statistics` | 회원별 마감 감점 사건 조회 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos/presign` | TEAM 출석 사진 업로드 URL 발급 |
 | `POST` | `/api/sessions/{sessionId}/team-attendance-photos` | TEAM 출석 사진 최종 제출 |
+| `GET` | `/api/sessions/{sessionId}/team-attendance-photos/feed` | 해당 기수의 세션별 승인 사진 상세 피드 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance` | 어드민 세션 출석 현황 조회 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 회원별 출결 상세·사건 이력 조회 |
 | `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}` | 어드민 출결 상태 강제 변경 |
-| `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 확인 토글 |
+| `PATCH` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}/badge` | 어드민 명찰 전달 기록 토글 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close` | 세션 출석 마감 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel` | 세션 출석 마감 취소 |
 | `GET` | `/api/sessions/{sessionId}/team-members` | TEAM 사진 참석자 선택용 현재 본인 팀원 조회 |
+| `GET` | `/api/sessions/current-week/team-attendance-photos` | 이번 주에 시작한 TEAM 세션의 팀별 인증 현황 조회 |
 | `GET` | `/api/sessions/{sessionId}/team-attendance-photos` | 사용자 본인 팀의 최신 제출 사진·업로드 정보 조회 |
+| `GET` | `/api/generations/{generationId}/team-attendance-photos` | 앱 기수별 팀 세션 승인 사진 모아보기 |
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos` | 운영진 TEAM 사진·팀원 보고 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision` | 운영진 TEAM 사진 승인·거절 |
 | `POST` | `/api/admin/generations/{generationId}/roster-registrations` | 기수 사전 명단 1~1,000행 일괄 등록·정정 |
@@ -280,23 +330,23 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/membership-approvals/{memberId}` | 가입 대기 회원 상세 조회 |
 | `GET` | `/api/admin/users/{userId}/retained-history` | 탈퇴 사용자 보존 사유 이력 조회 |
 | `GET` | `/api/admin/membership-approvals/{memberId}/roster-candidates` | 기수 명단 매칭 후보 조회 |
-| `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 Membership 생성 |
+| `POST` | `/api/admin/membership-approvals/{memberId}/approve` | 회원 승인 및 기수 소속 생성 |
 | `POST` | `/api/admin/membership-approvals/{memberId}/reject` | 회원 거절 및 사유 기록 |
 | `GET` | `/api/admin/generations/{generationId}/members` | 승인 회원 목록·필터·커서 조회 |
 | `GET` | `/api/admin/generations/{generationId}/members/{memberId}` | 승인 회원 상세·정정 이력 |
-| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상태·Position 정정 |
-| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 필터용 활성 Team·PLAYER 수 |
+| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상태·직군 정정 |
+| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 필터용 활성 팀·활동회원 수 |
 | `POST` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 한 건 등록 |
 | `PUT` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 기수 세션 정보 전체 수정 |
 | `GET` | `/api/admin/generations/{generationId}/sessions` | 기수 세션 목록 및 출결 요약 조회 |
 | `DELETE` | `/api/admin/generations/{generationId}/sessions/{sessionId}` | 미시작 세션 soft delete |
-| `POST` | `/api/admin/generations/{generationId}/teams` | Team 생성 및 최초 팀원 배정 |
-| `GET` | `/api/admin/generations/{generationId}/teams` | 활성 Team 목록과 팀원 조회 |
-| `GET` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 상세 조회 |
-| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team 이름·서비스명 수정 |
-| `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | Team soft delete 및 탈퇴자 외 팀원 미배정(version 없음) |
+| `POST` | `/api/admin/generations/{generationId}/teams` | 팀 생성 및 최초 팀원 배정 |
+| `GET` | `/api/admin/generations/{generationId}/teams` | 활성 팀 목록과 팀원 조회 |
+| `GET` | `/api/admin/generations/{generationId}/teams/{teamId}` | 팀 상세 조회 |
+| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}` | 팀 이름·서비스명 수정 |
+| `DELETE` | `/api/admin/generations/{generationId}/teams/{teamId}` | 팀 삭제 표지와 미탈퇴 팀원의 배정 해제(버전 입력 없음) |
 | `GET` | `/api/admin/generations/{generationId}/team-member-candidates` | 해당 기수 탈퇴하지 않은 팀원 후보 조회 |
-| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | Team 팀원 전체 교체 및 원자적 이동 |
+| `PUT` | `/api/admin/generations/{generationId}/teams/{teamId}/members` | 팀원 전체 교체 및 원자적 이동 |
 | `POST` | `/api/admin/generations/{generationId}/post-images/presign` | 공지 이미지 S3 업로드 URL 발급 |
 | `GET` | `/api/posts` | 사용자 열람 가능 공지 목록 조회 |
 | `GET` | `/api/posts/{postId}` | 사용자 공지 상세 조회 |
@@ -311,13 +361,17 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code` | 세션 현재 출석 코드 조회 |
 | `POST` | `/api/admin/generations/{generationId}/sessions/{sessionId}/attendance-code/reissue` | 세션 출석 코드 재발급 |
 
+### 어드민 출석 운영 계약
+
 어드민 출석 조회와 네 변경 API의 `generationId`와 `sessionId`는 모두 필수 path parameter다. 세션이 해당 기수에 속하지 않거나 삭제됐다면 `404 ATTENDANCE_SESSION_NOT_FOUND`를 반환하며, 다른 기수의 출석 데이터는 조회·변경하지 않는다. 이 API는 `staffBearerAuth`가 필요하고 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
 
-`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}`는 독립 Staff의 `Authorization: Bearer <staff-access-token>`과 양의 정수 path ID 세 개를 요구한다. 선택 query `cursor`(최대 512자)는 이전 응답의 `nextCursor`이며 body·cookie는 없다. 앱 회원의 `STAFF` 소속도 조회 대상에 포함되지만 앱 토큰은 이 운영진 API의 인증 수단이 아니다. 같은 기수의 비삭제 세션과 현재 `PLAYER|OB|COMPLETED_MEMBER|DEFERRED|STAFF` 소속만 조회한다. `WITHDRAWN`·soft delete 계정은 이 일반 조회에서 제외한다. `200`은 `{ "summary": { "membershipId", "name", "position": null, "latestReport": null, "rawAttendanceStatus": null, "badgeDistributed": false, "badgeDistributedAt": null }, "items": [], "nextCursor": null }` 형태다. `position`은 직군 또는 null이고, `latestReport`가 있으면 `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": null|string, "submittedAt": "ISO-8601 UTC" }`이다. 출결 행이 없으면 `rawAttendanceStatus`는 null이며 저장된 `UNDECIDED`만 그 값으로 표시한다. 한 응답의 요약과 이력은 같은 DB 읽기 스냅샷이다.
+정규 세션의 첫 출석 코드는 앱 출석 가능 시간과 독립적으로 발급하며 해당 기수 활동회원 중 출결 행이 없는 대상만 추가한다. 재발급은 기존 코드가 있고 미마감이며 종료 전일 때 가능하다. 앱 인증 가능 시간은 세션 일정과 현재 코드로 판단한다. [코드 발급·인증 구현](application/src/main/kotlin/backend/yappplus/attendance/application/AttendanceCommandService.kt) · [인증 시간 검증](domain/src/test/kotlin/backend/yappplus/attendance/AttendanceVerificationWindowTest.kt)
 
-이력은 최근 발생 시각·eventId 역순, 고정 20건이다. 각 `items[]`에는 필수 `eventId`, `type`, `occurredAt`, `legacy`와 종류별 nullable 필드 `reportType`, `reason`, `checkedInAt`, `earlyLeaveAt`, `previousStatus`, `nextStatus`, `badgeDistributed`, `photoId`, `photoDecision`, `photoSelected`, `applied`, `actorStaffId`가 있다. `type`은 `REPORT_SUBMITTED|APP_CHECK_IN|CODE_CHECK_IN|BADGE_DISTRIBUTED|BADGE_CANCELLED|STAFF_CORRECTION|TEAM_PHOTO_DECISION`. 기존 CODE 출석의 앱 주체를 증명할 수 없으면 `CODE_CHECK_IN`, `legacy=true`이며 알 수 없는 상태·TEAM 적용 여부는 null이다. TEAM 미선택자도 판단 사건이 남고 운영진 선행 정정으로 출결에 반영되지 않았다면 `applied=false`다. 보고 사유는 원본 자료에서 가져오며 사진 URL·다른 팀원 이름은 제공하지 않는다. 다음 페이지가 있으면 `nextCursor`를 그대로 전달한다. 페이지 사이 새 사건에 대한 전체 시점 고정은 없다. 같은 값의 명찰 PATCH 재시도는 기존 배부 시각을 보존하며 이력 사건을 추가하지 않는다.
+`GET /api/admin/generations/{generationId}/sessions/{sessionId}/attendance/{membershipId}`는 독립 어드민의 `Authorization: Bearer <staff-access-token>`과 양의 정수 path ID 세 개를 요구한다. 선택 query `cursor`(최대 512자)는 이전 응답의 `nextCursor`이며 body·cookie는 없다. 앱 회원의 `STAFF` 소속도 조회 대상에 포함되지만 앱 토큰은 이 운영진 API의 인증 수단이 아니다. 같은 기수의 비삭제 세션과 현재 `PLAYER|OB|COMPLETED_MEMBER|DEFERRED|STAFF` 소속만 조회한다. `WITHDRAWN`·soft delete 계정은 이 일반 조회에서 제외한다. `200`은 `{ "summary": { "membershipId", "name", "position": null, "latestReport": null, "rawAttendanceStatus": null, "badgeDistributed": false, "badgeDistributedAt": null }, "items": [], "nextCursor": null }` 형태다. `position`은 직군 또는 null이고, `latestReport`가 있으면 `{ "type": "LATE|EARLY_LEAVE|ABSENT", "reason": null|string, "submittedAt": "ISO-8601 UTC" }`이다. 출결 행이 없으면 `rawAttendanceStatus`는 null이며 저장된 `UNDECIDED`만 그 값으로 표시한다. 한 응답의 요약과 이력은 같은 DB 읽기 스냅샷이다.
 
-이 상세 GET의 오류는 미인증·앱 토큰·무효 Staff 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
+이력은 최근 발생 시각·eventId 역순, 고정 20건이다. 각 `items[]`에는 필수 `eventId`, `type`, `occurredAt`, `legacy`와 종류별 nullable 필드 `reportType`, `reason`, `checkedInAt`, `earlyLeaveAt`, `previousStatus`, `nextStatus`, `badgeDistributed`, `photoId`, `photoDecision`, `photoSelected`, `applied`, `actorStaffId`가 있다. `type`은 `REPORT_SUBMITTED|APP_CHECK_IN|CODE_CHECK_IN|BADGE_DISTRIBUTED|BADGE_CANCELLED|STAFF_CORRECTION|TEAM_PHOTO_DECISION`. 기존 CODE 출석의 앱 주체를 증명할 수 없으면 `CODE_CHECK_IN`, `legacy=true`이며 알 수 없는 상태·TEAM 적용 여부는 null이다. TEAM 미선택자도 판단 사건이 남고 운영진 선행 정정으로 출결에 반영되지 않았다면 `applied=false`다. 보고 사유는 원본 자료에서 가져오며 사진 URL·다른 팀원 이름은 제공하지 않는다. 다음 페이지가 있으면 `nextCursor`를 그대로 전달한다. 페이지 사이 새 사건에 대한 전체 시점 고정은 없다. 같은 값의 명찰 PATCH 재시도는 기존 명찰 전달 시각을 보존하며 이력 사건을 추가하지 않는다.
+
+이 상세 GET의 오류는 미인증·앱 토큰·무효 어드민 토큰 `401 STAFF_AUTHENTICATION_FAILED`, 범위 불일치/없는 세션·소속/탈퇴 `404 ATTENDANCE_DETAIL_NOT_FOUND`, 잘못되거나 다른 범위의 커서 `400 INVALID_ATTENDANCE_DETAIL_CURSOR`, 숫자가 아닌 path ID `400 INVALID_ATTENDANCE_REQUEST`, 저장소 장애 `503 ATTENDANCE_UNAVAILABLE`이다. 오류 JSON은 공통 `ErrorResponse`다.
 
 사건 기록과 출결 변경은 같은 트랜잭션에 저장한다. 운영진 출결 정정 `PATCH .../attendance/{membershipId}` 요청 예시는 `{ "statuses": ["LATE_ONE_HOUR", "UNEXCUSED_EARLY_LEAVE_THREE_HOUR"], "reason": "선택 사유" }`다. `statuses`는 필수이고 전체 선택을 교체한다. 출석·일반 결석·무단 결석은 각각 단독 선택한다. 지각과 조퇴는 각 종류를 한 개씩 조합할 수 있다. 빈 배열은 운영진 정정을 제거하고 자동 판정 및 원본 인증 기록을 복원한다. 기존 단일 `status` 입력이나 시간 지정, 지원하지 않는 값, 중복, 다른 복수 조합은 `400 INVALID_ATTENDANCE_REQUEST`다. 성공은 `200` 빈 본문이며, 마감된 세션도 정정 가능하다. 확정 출결이 없고 소급 등록 대상이 아니거나 소급 등록에 빈 선택을 보내면 `409 ATTENDANCE_CORRECTION_CLOSED`다.
 
@@ -327,7 +381,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 
 운영진 `POST .../attendance/close`와 세션 종료 후 예약 마감은 같은 트랜잭션에서 출결 및 점수 스냅샷을 확정한다. TEAM은 종료 전 수동 마감에 `409 TEAM_ATTENDANCE_CLOSE_TOO_EARLY`를, 종료 후 PENDING 사진이 남으면 `409 TEAM_ATTENDANCE_PENDING`을 반환한다. 예약 작업은 미심사 사진이 남은 세션을 건너뛰며 마지막 사진을 승인 또는 반려하면 다음 주기에 마감한다. 운영진은 세션 종료 후에도 마감 전까지 심사할 수 있다. 마감 중 저장 실패 시 모두 롤백하여 다시 시도할 수 있다. 이미 마감된 세션 재요청은 기존 결과를 유지한다. 예약 작업은 1분 간격이며 도입 시점 이전에 이미 종료된 세션은 자동으로 소급 마감하지 않는다. 운영진은 그 세션을 수동 마감할 수 있다. 어드민 상세의 TEAM 사진 이력에서 `automaticPhotoDecision=true`는 과거 시스템 판정 기록이며 운영진 ID는 null이다.
 
-홈 `GET /api/sessions/current-week`는 PLAYER 자격을 먼저 검사하고 STAFF가 출석·지각·조퇴로 확정하면 실제 인증 시각 없이도 CHECKED_IN을 반환한다. STAFF가 결석·공결로 확정하면 보존된 실제 시각과 무관하게 NOT_OPEN으로 추가 인증을 억제한다. UNDECIDED와 STAFF 정정 없음의 기존 체크인·팀 심사 대기·인증 시간창 순서는 유지한다.
+홈 `GET /api/sessions/current-week`는 활동회원 자격을 먼저 검사하고 어드민 운영진이 출석·지각·조퇴로 확정하면 실제 인증 시각 없이도 CHECKED_IN을 반환한다. 어드민 운영진이 결석 또는 레거시 `EXCUSED_ABSENCE`로 확정하면 보존된 실제 시각과 무관하게 NOT_OPEN으로 추가 인증을 억제한다. 미정(`UNDECIDED`)이며 운영진 지정이 없을 때의 기존 체크인·팀 심사 대기·인증 시간창 순서는 유지한다.
 
 ### 출결 보고·점수·TEAM 사진 계약
 
@@ -352,17 +406,17 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 사유 생략·null·빈값·공백만·1자/31자 이상·비문자열, type 누락/비문자열/지원하지 않는 값, malformed JSON은 `400 INVALID_ATTENDANCE_REPORT`와 고정 `message: "출결 보고 요청이 올바르지 않습니다."`를 반환하며 요청 원문을 응답하지 않는다. 숫자·boolean을 문자열로 자동 변환하지 않는다. OpenAPI의 reason은 required/nonnullable이며 minLength=2, maxLength=30이다. 기존 401/403/404/409 및 접수·감점 정책은 유지된다.
 
 
-마감 후 가입한 소속은 마감 세션에 출결 행이 존재하더라도 개인 총점과 운영진 총점·통계에서 제외한다. 마감 후 가입한 소속의 정정은 거절하며 마감 후 정정으로 새 출결 행을 만들지 않는다. 중복 마감은 기존 확정 점수를 유지한다.
+마감 후 가입한 현재 활동회원의 출결 행이 없거나 미정·미채점이면 어드민이 비어 있지 않은 운영진 지정으로 소급 등록할 수 있다. 소급 등록한 기록은 확정 통계에 반영되며 빈 선택으로 지울 수 없다. 소급 등록 전에는 해당 마감 세션을 그 회원의 확정 통계에 포함하지 않는다. 중복 마감은 기존 확정 점수를 유지한다. [소급 등록 인수 테스트](api/src/test/kotlin/backend/yappplus/attendance/AdminAttendanceOverrideAcceptanceTest.kt)
 
 출석 지각은 시작 60초 후부터 발생한다. 지각·조퇴가 1분 이상 1시간 이하면 사전 보고 시 `-4`, 아니면 `-10`; 1시간 초과 3시간 이하면 각각 `-8`, `-14`다. 두 사건은 합산한다. 자동 판정에서 어느 하나라도 3시간을 초과하면 결석 감점 한 번만 적용한다. 결석은 시작 48시간 전까지 보고했으면 `-12`, 아니면 `-20`이다. 새 지각·조퇴 보고는 세션 시작 전까지만 접수하며, 감점 인정에는 기존처럼 실제 도착·퇴장보다 앞선 같은 종류의 보고가 필요하다. 결석 보고도 시작 전까지 접수할 수 있지만 48시간 기한 이후 제출은 일반 결석 감점으로 인정하지 않는다. 기존 보고와 확정 점수를 소급 변경하지 않는다. 사건이 없으면 제출한 보고만으로 감점하지 않는다. 미판단 상태의 예상 점수는 `null`이며 마감 시 확정 점수 `scoreDelta`를 저장한다. 운영진이 PRESENT로 정정하면 과거 실제 시각은 감사용으로 보존하고 감점 0점·출석 1회만 반영한다. 운영진이 LATE 또는 EARLY_LEAVE로 정정한 실제 사건이 3시간을 초과하면 저장 상태를 유지하고 3시간 구간 `-8`/`-14`를 적용한다. 운영진 LATE와 보존된 조퇴 사건은 각각 감점·횟수에 반영한다. `LATE_ONE_HOUR`로 정정한 상태도 실제 도착이 3시간을 초과하면 상태는 유지하고 3시간 구간 점수를 쓴다.
 
-`GET /api/attendance-scores/me`는 사용자 `Authorization: Bearer <access-token>`으로 현재 활동 기수의 PLAYER 본인만 조회한다. 요청 body·query·cookie는 없다. 성공 응답은 `200 application/json`이며 예시는 `{ "generationId": 12, "totalScore": 86, "attendanceCount": 3, "lateCount": 1, "absentCount": 0, "earlyLeaveCount": 1 }`이다. 총점은 100점에 삭제되지 않은 마감 세션의 확정 `scoreDelta`를 합산해 0점 하한을 적용한다. 공결은 출석 1회, 최종 결석은 결석 1회만 센다. 지각과 조퇴가 함께 확정되면 출석·지각·조퇴를 각각 1회 센다. 현재 기수가 없으면 `404 CURRENT_GENERATION_NOT_FOUND`, 활동 기수가 중복되면 `409 ACTIVE_GENERATION_CONFLICT`, 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_SCORE_NOT_ELIGIBLE`, 확정 기록·점수 또는 당시 자격의 무결성을 입증할 수 없으면 `500 ATTENDANCE_SCORE_INCONSISTENT`다. 인증 실패는 `401 AUTHENTICATION_FAILED`다. 내부 식별자와 DB 값은 오류 응답에 포함하지 않는다.
+`GET /api/attendance-scores/me`는 사용자 `Authorization: Bearer <access-token>`으로 현재 기수의 활동회원(`PLAYER`) 본인만 조회한다. 요청 body·query·cookie는 없다. 성공 응답은 `200 application/json`이며 예시는 `{ "generationId": 12, "totalScore": 86, "attendanceCount": 3, "lateCount": 1, "absentCount": 0, "earlyLeaveCount": 1 }`이다. 총점은 100점에 삭제되지 않은 마감 세션의 확정 `scoreDelta`를 합산해 0점 하한을 적용한다. 레거시 `EXCUSED_ABSENCE`는 출석 1회, 최종 결석은 결석 1회만 센다. 지각과 조퇴가 함께 확정되면 출석·지각·조퇴를 각각 1회 센다. 현재 기수가 없으면 `404 CURRENT_GENERATION_NOT_FOUND`, 활동 기수가 중복되면 `409 ACTIVE_GENERATION_CONFLICT`, 현재 기수 PLAYER가 아니면 `403 ATTENDANCE_SCORE_NOT_ELIGIBLE`, 확정 기록·점수 또는 당시 자격의 무결성을 입증할 수 없으면 `500 ATTENDANCE_SCORE_INCONSISTENT`다. 인증 실패는 `401 AUTHENTICATION_FAILED`다. 내부 식별자와 DB 값은 오류 응답에 포함하지 않는다.
 
 TEAM 사진 URL 발급과 최종 제출은 모두 **세션 시작 정각 이상, 종료 시각 미만**에 허용하며 출석 마감 후에는 거절된다. 시간창 밖은 `409 TEAM_PHOTO_UNAVAILABLE`이다. 업로드 URL을 시간창 안에 발급받았어도 최종 제출은 필수 잠금 이후의 DB 시각으로 다시 판정한다. 잠금 대기 중 종료 시각을 넘겼다면 사진·예약·출결 변경 없이 거절된다. 출결 사전 보고 접수 기한과 TEAM 참석자 명단·사진 조회에는 이 시간창을 적용하지 않는다.
 
 TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출석 코드를 발급하거나 코드로 인증하지 않는다. 로그인한 해당 기수 TEAM PLAYER만 업로드할 수 있다. 사진은 JPEG/PNG, 1바이트 이상 10MB 이하, SHA-256 체크섬이 필요하다. `POST .../presign` 요청은 `{ "filename": "team.png", "contentType": "image/png", "sizeBytes": 1234, "checksumSha256": "base64-encoded-32-byte-digest" }`이며 성공 `200` 응답은 `{ "imageKey", "uploadUrl", "signedHeaders", "expiresAt" }`이다. 반환된 PUT URL에는 `signedHeaders`를 그대로 넣어 업로드한다. 이 단계는 출석 처리하지 않는다. 새 PUT URL은 5분 동안 유효하다. 탈퇴 후 이미 발급된 URL로 S3 업로드에 성공해도 최종 제출은 거절된다. `POST .../team-attendance-photos`는 `{ "imageKey", "selectedMembershipIds": [1,2] }`를 받아 S3 객체의 형식·크기·체크섬·실제 바이트를 확인한 뒤 `201`과 `{ "photoId", "submittedAt", "status": "PENDING" }`를 반환한다. 선택에는 제출자 본인이 포함되어야 하며 같은 팀의 현재 PLAYER만 선택할 수 있다. 제출 시각은 최종 제출 DB 트랜잭션 시각이고, 선택된 팀원의 도착 시각으로 사용된다. 제출 당시 팀 전체 명단과 선택 여부를 보존한다.
 
-팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 인증된 모든 Staff가 `staffBearerAuth`로 접근한다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl` (탈퇴자의 이름은 `null`)과 `members[]`의 회원 ID·이름 (탈퇴자는 `null`)·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. 사진은 제출 시각·사진 ID 내림차순이고 팀원은 `membershipId` 오름차순이며, 교체·거절된 사진도 기존처럼 포함한다. 사진이 없으면 `200 { "items": [] }`다. 보고는 회원별·정규화한 종류별 최신 제출 시각·ID 기준이며 기존 지각 종류는 LATE로 합친다. 보고의 사유가 null이어도 기록이 있으면 `reported=true`다. 6개월이 지난 사진은 `readUrl=null`이다. 미인증·사용자 토큰은 `401 STAFF_AUTHENTICATION_FAILED`, 세션 없음·기수 불일치는 `404 TEAM_PHOTO_NOT_FOUND`, DB 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`, URL 발급 실패는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 조회는 세션→사진→팀원·출결→최신 보고를 순차 배치로 처리하고 DB 연결을 반환한 뒤 기존 S3 URL을 발급한다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 제출 시간창을 지켜 접수한 사진을 승인하면 사진 제출 시각을 보존하면서 선택된 팀원을 지각 없이 정상 출석(0점)으로 처리한다. 미선택 회원은 사진에 의한 정상 출석 대상이 아니며 운영진의 개인별 정정이 우선한다. REGULAR 출결 규칙과 기존에 확정된 점수는 유지한다. 판단 대기(`PENDING`) 사진은 운영진이 승인·반려해야 한다. 사진 파일 보관 기간이 지나도 판단 대기 기록은 마감을 막는다. 미심사 건수는 사진 목록의 `PENDING` 항목 수로 확인할 수 있다.
+팀·세션당 판단 대기 또는 승인 사진은 한 건이다. 판단 대기 사진은 새 사진으로 교체할 수 있고 거절 후 세션 진행 중 재제출할 수 있다. `GET /api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos`는 인증된 모든 어드민 계정이 `staffBearerAuth`로 접근할 수 있다. `200` 응답의 `items[]`에는 사진 ID·팀·제출자·제출 시각·상태·`readUrl` (탈퇴자의 이름은 `null`)과 `members[]`의 회원 ID·이름 (탈퇴자는 `null`)·선택 여부·현재 또는 예상 출결 상태·LATE/EARLY_LEAVE/ABSENT별 보고 여부와 사유가 들어간다. 사진은 제출 시각·사진 ID 내림차순이고 팀원은 `membershipId` 오름차순이며, 교체·거절된 사진도 기존처럼 포함한다. 사진이 없으면 `200 { "items": [] }`다. 보고는 회원별·정규화한 종류별 최신 제출 시각·ID 기준이며 기존 지각 종류는 LATE로 합친다. 보고의 사유가 null이어도 기록이 있으면 `reported=true`다. 6개월이 지난 사진은 `readUrl=null`이다. 미인증·사용자 토큰은 `401 STAFF_AUTHENTICATION_FAILED`, 세션 없음·기수 불일치는 `404 TEAM_PHOTO_NOT_FOUND`, DB 조회 실패는 `503 ATTENDANCE_UNAVAILABLE`, URL 발급 실패는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 조회는 세션→사진→팀원·출결→최신 보고를 순차 배치로 처리하고 DB 연결을 반환한 뒤 기존 S3 URL을 발급한다. `POST .../{photoId}/decision`은 `{ "decision": "APPROVED|REJECTED", "reason": "선택" }`를 받아 `200`과 `{ "photoId", "status", "decidedAt" }`를 반환한다. 제출 시간창을 지켜 접수한 사진을 승인하면 사진 제출 시각을 보존하면서 선택된 팀원을 지각 없이 정상 출석(0점)으로 처리한다. 미선택 회원은 사진에 의한 정상 출석 대상이 아니며 운영진의 개인별 정정이 우선한다. REGULAR 출결 규칙과 기존에 확정된 점수는 유지한다. 판단 대기(`PENDING`) 사진은 운영진이 승인·반려해야 한다. 사진 파일 보관 기간이 지나도 판단 대기 기록은 마감을 막는다. 미심사 건수는 사진 목록의 `PENDING` 항목 수로 확인할 수 있다.
 
 팀 사진 승인 시 사진에 참석자로 선택됐으며 해당 기수의 승인된 현재 `PLAYER`이고 최종 출결이 출석·지각·조퇴로 인정된 사용자에게 알림을 한 번 생성한다. 앱 알림 목록에는 `type=GENERAL`, `navigationTarget=HOME`, 해당 `sessionId`와 날짜가 포함된 본문이 내려간다. FCM 제목은 ‘팀 세션 출석이 확인됐어요’이며 실제 전송은 등록된 기기와 발송 환경에 따른다. 기기 미등록 또는 푸시 실패 시에도 목록에 표시된다.
 
@@ -375,9 +429,17 @@ TEAM 사진 API의 `sessionId`는 필수 path parameter다. TEAM 세션은 출�
 
 `summary.totalSessionCount`는 현재 기수의 삭제되지 않은 REGULAR·TEAM 전체 세션 수이고 `startedSessionCount`는 그중 서버 조회 시각에 시작한 세션 수다. `items`에는 시작한 세션의 `{sessionId,sessionName,attendanceDetails,staffDecisionStatus}`를 담는다. `attendanceDetails`는 `PRESENT`, `ABSENT`, `UNEXCUSED_ABSENT`, `LATE_ONE_HOUR`, `LATE_THREE_HOUR`, `UNEXCUSED_LATE_ONE_HOUR`, `UNEXCUSED_LATE_THREE_HOUR`, `EARLY_LEAVE_ONE_HOUR`, `EARLY_LEAVE_THREE_HOUR`, `UNEXCUSED_EARLY_LEAVE_ONE_HOUR`, `UNEXCUSED_EARLY_LEAVE_THREE_HOUR`, `UNDECIDED`, `EXCUSED_ABSENCE` 중 하나 또는 지각·조퇴 조합을 배열로 반환한다. 운영진의 최종 수동 선택을 우선하고, 자동 판정은 출결 시각과 활성 사전 보고에 점수 정책을 적용한다. 기존 기록에 상세 판정 근거가 부족하면 `UNDECIDED`를 반환한다. REGULAR의 `staffDecisionStatus`는 `null`; TEAM은 최신 유효 사진에 따라 `NOT_SUBMITTED|NOT_SELECTED|PENDING|APPROVED|REJECTED`다. 사진, URL, 점수와 보고 사유는 반환하지 않는다.
 
-현재 활성 기수가 없거나 해당 기수의 요청자 Membership이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
+현재 활성 기수가 없거나 해당 기수의 요청자 기수 소속이 `PLAYER`가 아니면 `200`으로 `{ "summary": { "totalSessionCount": 0, "startedSessionCount": 0 }, "items": [], "nextCursor": null }`을 반환한다. 과거 기수 출석은 포함하지 않는다. 활성 기수가 둘 이상이면 `409 ACTIVE_GENERATION_CONFLICT`, 토큰이 없거나 무효면 `401 AUTHENTICATION_FAILED`다. 오류 본문은 공통 `ErrorResponse` JSON이다.
 
 TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 제출 당시 명단 권한자에게만 짧은 만료 URL을 제공하고, URL은 업로드 후 6개월 만료 시각을 넘지 않는다. 그 시각부터 새 열람 URL은 반환되지 않으며 정기 정리 작업이 S3의 모든 객체 버전과 삭제 표시를 제거한다. 업로드 예약 만료·교체·거절된 객체도 정리 대상이다. 잘못된 사진은 `400 TEAM_PHOTO_INVALID`, 팀 PLAYER가 아니면 `403 TEAM_PHOTO_NOT_ELIGIBLE`, 세션·사진이 없으면 `404 TEAM_PHOTO_NOT_FOUND`, 제출 시간·판단 상태 충돌은 `409 TEAM_PHOTO_UNAVAILABLE`, 저장소 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다. 사용자 인증 실패는 `401 AUTHENTICATION_FAILED`, 운영진 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
+
+## 기수별 팀 세션 사진 모아보기
+
+`GET /api/generations/{generationId}/team-attendance-photos`는 사용자 Bearer 토큰과 양의 정수 `generationId` path parameter를 요구한다. 기수 ID는 기수 목록의 ID다. 해당 기수는 한국 날짜 기준 활동 기간 내여야 하며, 가입 승인된 해당 기수의 `PLAYER`·`STAFF`만 접근할 수 있다. 요청 본문·query·cookie는 없다.
+
+`200` 응답은 `{ "sessions": [{ "sessionId", "title", "startsAt", "photos": [{ "photoId", "teamId", "teamName", "approvedAt", "imageUrl", "imageUrlExpiresAt" }] }] }`이고 `Cache-Control: no-store`를 적용한다. 시작 시각이 조회 시각 이하인 미삭제 TEAM 세션을 시작 시각·세션 ID 내림차순으로 반환한다. 시작한 세션이 없으면 `sessions: []`, 세션에 운영진 최종 승인 사진이 없으면 세션 제목과 `photos: []`를 반환한다. 사진은 승인 시각·사진 ID 내림차순이며 승인 시각이 없는 기존 승인 행은 마지막으로 정렬한다. 심사 대기·반려·교체·자동 승인 사진과 승인 전 팀 자리표시는 반환하지 않는다. 시각은 ISO 8601 형식이고 `approvedAt`은 저장된 승인 시각이 없으면 null이다. 버전 고정 이미지 URL은 최대 5분이며 업로드 후 6개월 보관 만료나 삭제 시 URL과 만료 시각 모두 null이다.
+
+잘못된 기수 ID 형식은 `400 INVALID_REQUEST`, 미인증은 `401 AUTHENTICATION_FAILED`, 가입 미승인은 `403 MEMBER_APPROVAL_REQUIRED`, 기수 소속·활동 기간 불충족 또는 없는 기수는 `403 TEAM_PHOTO_NOT_ELIGIBLE`이다. 승인 확인 오류는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 조회 또는 이미지 URL 발급 오류는 `503 TEAM_PHOTO_STORAGE_FAILED`다.
 
 ## 사용자 TEAM 사진 참석자 선택 명단
 
@@ -394,7 +456,7 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 }
 ```
 
-모든 필드는 필수이고 `position`만 nullable이다. 세션의 기수에 속한 현재 PLAYER이며 삭제되지 않은 팀에 소속된 사용자만 호출할 수 있다. 현재 같은 팀의 활성 PLAYER를 `membershipId ASC`로 반환한다. 다른 역할과 탈퇴·soft delete 팀원은 사진 선택 대상에서 제외하지만 기존 팀 소속 이력은 변경하지 않는다. `isMe`는 요청 사용자와 일치하는 본인 한 명만 true다. `membershipId`는 User ID가 아닌 기수 소속 ID이며, 사진 제출의 `selectedMembershipIds`에 사용하고 본인도 포함해야 한다.
+모든 필드는 필수이고 `position`만 nullable이다. 세션의 기수에 속한 현재 PLAYER이며 삭제되지 않은 팀에 소속된 사용자만 호출할 수 있다. 현재 같은 팀의 활성 PLAYER를 `membershipId ASC`로 반환한다. 다른 역할과 탈퇴·soft delete 팀원은 사진 선택 대상에서 제외하지만 기존 팀 소속 이력은 변경하지 않는다. `isMe`는 요청 사용자와 일치하는 본인 한 명만 true다. `membershipId`는 사용자 ID가 아닌 기수 소속 ID이며, 사진 제출의 `selectedMembershipIds`에 사용하고 본인도 포함해야 한다.
 
 명단 조회에는 사진 제출 시간 제한을 적용하지 않는다. 팀 이동 후에는 새 팀 명단을 반환하며, 과거 사진의 제출 당시 스냅샷 조회와 다르다. 최종 사진 제출 시 서버가 현재 팀 소속과 선택 가능 명단을 다시 확인하므로 조회 후 팀이 바뀌면 기존 명단으로 제출이 거절될 수 있다.
 
@@ -406,6 +468,18 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 - `503 TEAM_PHOTO_STORAGE_FAILED`: 조회 실패. 내부 DB 정보는 노출하지 않는다.
 
 ## 사용자 팀 출석 사진 조회
+
+### 이번 주 팀 세션 인증 현황
+
+`GET /api/sessions/current-week/team-attendance-photos`는 사용자 `Authorization: Bearer <access-token>`을 요구한다. 가입 승인된 대상 기수의 `PLAYER`와 `STAFF`만 조회할 수 있다. 요청 parameter/body는 없다.
+
+현재 활동 기수에서 KST 기준 이번 주 일요일 00:00 이후부터 요청 시각까지 시작한 삭제되지 않은 TEAM 세션을 대상으로 한다. 진행 중 세션(시작 ≤ 현재 < 종료)을 시작 시각·ID 내림차순으로 우선 선택하며, 없으면 종료 시각·시작 시각·ID 내림차순으로 종료 세션을 선택한다. 집계 대상 세션은 홈 카드와 다를 수 있다.
+
+`200` 응답은 `Cache-Control: no-store`와 함께 `sessionId`, `sessionName`, `approvedTeamCount`, `totalTeamCount`, `teams[]`를 반환한다. 해당 기수의 삭제되지 않은 전체 팀을 ID 오름차순으로 반환하며 각 팀은 `teamId`, `teamName`, `approved`, `uploaderPosition`을 포함한다. 승인 완료 팀만 집계하고, 제출자의 해당 기수 소속에서 직군을 읽는다. 미승인 또는 직군 미등록이면 `uploaderPosition: null`이다. 팀이 없으면 두 집계는 0이며 `teams: []`다.
+
+오류는 `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED` 또는 `TEAM_PHOTO_PROGRESS_NOT_ELIGIBLE`, `404 TEAM_PHOTO_NOT_FOUND`(활동 기수 또는 대상 TEAM 세션 없음), `409 ACTIVE_GENERATION_CONFLICT`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `ATTENDANCE_UNAVAILABLE`이다. (HOME-01, HOME-03, MEM-02, MEM-05)
+
+### 본인 팀 사진 상세
 
 `GET /api/sessions/{sessionId}/team-attendance-photos` — 사용자 Bearer 인증, `sessionId` 필수, 요청 본문 없음. 응답은 `Cache-Control: no-store`다.
 
@@ -440,11 +514,30 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 - `409 TEAM_PHOTO_UNAVAILABLE`: TEAM이 아닌 세션.
 - `503 TEAM_PHOTO_STORAGE_FAILED`: DB 조회 또는 URL 발급 실패. 내부 예외는 노출하지 않는다.
 
+## 팀 세션 주차별 인증 사진 상세 피드
+
+[HOME-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/attendance.md#home-03-팀-세션-사진-출석-원문-4-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+`GET /api/sessions/{sessionId}/team-attendance-photos/feed`는 사용자 Bearer 인증과 정수 `sessionId`를 요구한다. 요청 본문·쿼리·쿠키는 없다. 가입 승인된 현재 활동 기수의 PLAYER·STAFF가 해당 기수에서 이미 시작한 TEAM 세션을 조회한다. `200` 응답은 `Cache-Control: no-store`와 `{sessionId, sessionTitle, items}`를 반환한다.
+
+각 항목은 `photoId, teamId, teamName, uploader, uploadedAt, uploadedTime, attendedCount, teamMemberCount, imageUrl, imageUrlExpiresAt`을 제공한다. `uploader`는 `{userId, name, position}`이며 탈퇴한 업로더는 null이다. 이름·직군이 없으면 해당 필드는 null이다. `uploadedAt`은 ISO 8601 시각, `uploadedTime`은 Asia/Seoul 기준 `MM.dd HH:mm`이다. 업로드 시각과 사진 ID의 내림차순으로 어드민에서 최종 승인한 사진만 반환한다. 승인 사진이 없으면 `items: []`다. YAP-255에서 확정한 상세 피드에는 승인 전 팀의 자리표시가 없다.
+
+`teamMemberCount`는 사진 제출 당시 팀 명단 인원이다. `attendedCount`는 그 명단의 동일 세션 출결에 운영진 정정을 우선 적용해 출석·지각·조퇴를 센 값이다. 결석·출석 인정 결석·미정 및 출결 기록이 없는 팀원은 제외한다. 버전 고정 이미지 링크는 최대 5분이며 사진 업로드 후 6개월을 넘지 않는다. 보관 만료·삭제 시 메타데이터를 보존하고 `imageUrl`과 `imageUrlExpiresAt`은 null이다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `TEAM_PHOTO_INVALID` | 세션 ID 형식 오류 |
+| 401 | `AUTHENTICATION_FAILED` | 앱 사용자 인증 실패 |
+| 403 | `MEMBER_APPROVAL_REQUIRED`, `TEAM_PHOTO_NOT_ELIGIBLE` | 가입 미승인 또는 기수 소속·역할 불충족 |
+| 404 | `TEAM_PHOTO_NOT_FOUND` | 세션 없음·삭제·시작 전 또는 현재 활동 기수 범위 밖 |
+| 409 | `TEAM_PHOTO_UNAVAILABLE` | TEAM 세션이 아님 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `TEAM_PHOTO_STORAGE_FAILED` | 가입 승인 확인, DB 조회 또는 URL 발급 실패 |
+
 ## 사용자 앱 이번 주 세션
 
 `GET /api/sessions/current-week`
 
-`Authorization: Bearer <access-token>`이 필요하다. 서버는 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 Generation을 현재 활동 기수로 결정한다. 로그인 사용자가 과거 기수 OB이거나 현재 기수 Membership이 없더라도 현재 활동 기수의 세션 정보는 조회할 수 있다.
+`Authorization: Bearer <access-token>`이 필요하다. 서버는 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 기수를 현재 활동 기수로 결정한다. 로그인 사용자가 과거 기수 OB이거나 현재 기수 소속이 없더라도 현재 활동 기수의 세션 정보는 조회할 수 있다.
 
 요일과 무관하게 현재 활동 기수의 삭제되지 않은 REGULAR·TEAM 중 아래 순서로 한 세션을 선택한다. 모든 시간 비교는 요청당 한 번 읽은 서버 시각을 사용한다.
 
@@ -471,7 +564,9 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
     "latitude": 37.5823741,
     "longitude": 126.8864512,
     "detailAddress": "2층",
-    "attendanceStatus": "NOT_OPEN"
+    "attendanceStatus": "NOT_OPEN",
+    "attendanceDisplayStatus": "UNDECIDED",
+    "canSubmitTeamPhoto": false
   }
 }
 ```
@@ -492,24 +587,38 @@ TEAM 사진은 비공개 S3 객체다. 운영진 및 아래 사용자 조회의 
 }
 ```
 
-`attendanceStatus`는 현재 기수 자격 → 운영진의 최종 인정·결석·공결 상태 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 결과 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
+`attendanceStatus`는 현재 기수 자격 → 운영진의 최종 인정·결석·레거시 `EXCUSED_ABSENCE` 상태 → 해당 세션의 본인 현재 체크인 기록 → TEAM 사진 심사 결과 → 서버 시각 순서로 판정한다. `CHECKED_IN`은 출석 인증 완료를 뜻하며 정상 출석·지각·결석·점수 판정과는 다르다. 별도 `checkedInAt` 응답 필드는 추가하지 않는다.
 
 | 값 | 의미 |
 | --- | --- |
 | `NOT_ELIGIBLE` | 현재 활동 기수의 `PLAYER`가 아니므로 출석 자격이 없음 |
-| `NOT_OPEN` | 운영진이 결석·공결로 확정했거나, 미인증 상태에서 출석 시간이 아니거나 출석이 마감된 경우 |
+| `NOT_OPEN` | 운영진이 결석 또는 레거시 `EXCUSED_ABSENCE`로 확정했거나, 미인증 상태에서 출석 시간이 아니거나 출석이 마감된 경우 |
 | `AVAILABLE` | 현재 기수 `PLAYER`이며 미인증·미마감 상태이며 REGULAR는 시작 20분 전부터, TEAM은 시작 정각부터 종료 직전까지 |
-| `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·공결은 제외하고 종료 후에도 유지 |
+| `CHECKED_IN` | 현재 기수 `PLAYER`가 운영진의 출석·지각·조퇴 인정을 받았거나 현재 `checked_in_at`이 있음. 운영진 결석·레거시 `EXCUSED_ABSENCE`는 제외하고 종료 후에도 유지 |
 | `PENDING_APPROVAL` | TEAM의 유효한 최신 사진이 검토 중인 제출 당시 팀원. 참석 선택 여부와 관계없이 종료 후에도 유지 |
 | `ABSENT` | TEAM 승인 사진의 제출 당시 팀원이지만 참석 미선택. 운영진 문의 안내 |
 | `REJECTED` | TEAM 최신 반려 사진에서 참석 선택. 상세 조회로 반려 사유 확인 |
 
 TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원으로 포함된 가장 최근 사진으로 판단한다. 승인 사진 미선택으로 결석 처리된 팀원은 `ABSENT`이며 팀 이동 후 다른 사진으로 자동 정정되지 않는다, `REJECTED` 사진의 선택자는 `REJECTED`이며 종료 후에도 유지한다. 반려 사진의 미선택자는 기존 시간창에 따라 `AVAILABLE` 또는 `NOT_OPEN`을 받는다. 제출 후 새로 합류한 팀원에게 과거 사진의 개인 상태를 적용하지 않는다. 승인으로 체크인이 반영되면 `CHECKED_IN`이다. 개인 수동 정정과 현재 체크인이 사진 상태보다 우선한다. `session.canSubmitTeamPhoto`는 항상 boolean이며 TEAM의 현재 팀 소속 PLAYER가 진행 시간 내, 출석 미마감, 팀 승인 사진 없음 조건을 충족하면 true다. 승인 사진의 미선택자와 REGULAR는 false다.
 
+`session.attendanceDisplayStatus`는 세션이 있을 때 항상 포함한다. 현재 활동 기수의 PLAYER에게는 본인 출석 이력과 같은 판정 기준을 적용하며 운영진의 최신 정정을 우선한다. 출석 자격이 없으면 null이다. (HOME-01, ATT-02, ATT-05, ATT-06)
+
+| 값 | 의미 |
+| --- | --- |
+| `UNDECIDED` | 판정 전 |
+| `PRESENT` | 출석 |
+| `LATE` | 지각 |
+| `EARLY_LEAVE` | 조퇴 |
+| `LATE_AND_EARLY_LEAVE` | 지각과 조퇴 모두 해당 |
+| `ABSENT` | 결석 |
+| `EXCUSED_ABSENCE` | 레거시 공결 |
+
+홈의 출석 동작은 `attendanceStatus`와 `canSubmitTeamPhoto`로 제어하고, 달력 배지와 판정 안내 문구는 `attendanceDisplayStatus`를 사용한다.
+
 - `200 OK`: 세션 객체 또는 `session: null`
 - `401 AUTHENTICATION_FAILED`: access token 없음, 형식 오류, 만료, 폐기 또는 알 수 없는 token
-- `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 Generation이 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
-- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
+- `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기간에 해당하는 기수가 없음. 앱은 이를 장애가 아닌 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
+- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 기수가 둘 이상 존재함
 
 ## 사용자 앱 전체 기수 목록
 
@@ -523,7 +632,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 `GET /api/generations/current/sessions`
 
-`Authorization: Bearer <access-token>`이 필요하다. 사용자 Membership과 무관하게 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 현재 Generation의 모든 active 세션을 페이지네이션 없이 시작 시각·ID 오름차순으로 반환한다. `date`는 시작 날짜, `endDate`는 종료 날짜이며 둘 다 KST의 `yyyy-MM-dd`로 반환한다. 당일 일정이면 두 값이 같다.
+`Authorization: Bearer <access-token>`이 필요하다. 사용자의 기수 소속과 무관하게 `Asia/Seoul` 기준 오늘이 활동 기간에 포함되는 현재 기수의 삭제되지 않은 모든 세션을 페이지네이션 없이 시작 시각·ID 오름차순으로 반환한다. `date`는 시작 날짜, `endDate`는 종료 날짜이며 둘 다 KST의 `yyyy-MM-dd`로 반환한다. 당일 일정이면 두 값이 같다.
 
 ```json
 {
@@ -569,11 +678,13 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 - `200 OK`: 현재 기수와 전체 세션 목록. 세션이 없으면 `sessions: []`
 - `401 AUTHENTICATION_FAILED`: access token 없음 또는 무효
 - `404 CURRENT_GENERATION_NOT_FOUND`: 현재 활동 기수가 없음. 앱은 `현재 활동 기간이 아니에요.` 안내 상태로 표시한다.
-- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 Generation이 둘 이상 존재함
+- `409 ACTIVE_GENERATION_CONFLICT`: 활동 기간이 겹치는 기수가 둘 이상 존재함
 
-## 백오피스 공지 관리
+<a id="백오피스-공지-관리"></a>
 
-공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수의 선택된 직군에 속한 승인된 `PLAYER`와 직군에 관계없이 해당 기수의 승인된 앱 `STAFF`에게 노출된다. 기존에 발행된 미삭제 과제 공지에도 마이그레이션 당시의 해당 기수 승인 앱 `STAFF`를 수신자로 추가하며 과거 알림은 생성하지 않는다. 모든 공지 관리 API는 인증된 Staff가 호출할 수 있다.
+## 어드민 공지 관리
+
+공지 유형은 `SESSION`, `ASSIGNMENT`, `OPERATION`이며 작성 즉시 게시된다. 일반 공지는 `ALL_USERS`, `PLAYER`, `COMPLETED_MEMBER`, `OB` 중 한 그룹을 선택한다. 일반 공지의 `PLAYER` 그룹은 해당 공지 기수의 승인된 `PLAYER`와 앱 `STAFF`를 포함한다. 기존에 발행된 미삭제 `PLAYER` 공지는 마이그레이션 당시 같은 기수의 승인된 앱 `STAFF`를 수신자로 추가한다. 과거 알림은 생성하지 않는다. 과제 공지는 해당 기수의 선택된 직군에 속한 승인된 `PLAYER`와 직군에 관계없이 해당 기수의 승인된 앱 `STAFF`에게 노출된다. 기존에 발행된 미삭제 과제 공지에도 마이그레이션 당시의 해당 기수 승인 앱 `STAFF`를 수신자로 추가하며 과거 알림은 생성하지 않는다. 모든 공지 관리 API는 인증된 어드민 계정으로 호출할 수 있다.
 
 ### 이미지 업로드 URL
 
@@ -596,7 +707,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 `Authorization: Bearer {accessToken}`이 필수다. `type`은 선택 사항이며 기본값은 `ALL`이다. `cursor`도 선택 사항이다. body, cookie, 추가 header는 없다. 응답은 `200 OK`이며 `Content-Type: application/json` 이외의 전용 응답 header나 cookie는 없다. 전체 기수에서 현재 열람 가능한 공지를 `publishedAt DESC, postId DESC`로 최대 20개 반환한다. `totalPostCount`는 cursor 이전까지 포함한 현재 필터의 열람 가능 전체 건수다. `items` 각 항목은 `postId`, `type`, `title`, 한국 날짜의 `createdDate`, nullable `daysUntilDeadline`을 포함한다. 과제는 마감일 0, 지난 경우 음수이며 다른 유형은 `null`이다. `nextCursor`가 `null`이면 다음 페이지가 없다. 빈 페이지도 `items: []`와 전체 건수를 반환한다.
 
-`ALL_USERS`는 조회 당시 `APPROVED` Member에게 허용하되 모든 Membership이 `WITHDRAWN`이면 차단한다. Membership이 0건인 승인 Member는 허용한다. 다른 그룹·과제는 발행 당시 수신자 snapshot에 포함된 회원에게 허용하되 전역 탈퇴자는 차단한다. 같은 권한을 상세·읽음 처리에도 적용한다. 권한 변화 시 다음 요청부터 다시 평가되며 기존 cursor는 권한 집합 snapshot을 보장하지 않는다. 사용자 또는 필터를 바꾸면 첫 페이지부터 다시 조회한다.
+`ALL_USERS`는 조회 당시 `APPROVED` 회원에게 허용하되 모든 기수 소속이 `WITHDRAWN`이면 차단한다. 기수 소속이 0건인 승인 회원은 허용한다. 다른 그룹·과제는 발행 당시 수신자 snapshot에 포함된 회원에게 허용하되 전역 탈퇴자는 차단한다. 같은 권한을 상세·읽음 처리에도 적용한다. 권한 변화 시 다음 요청부터 다시 평가되며 기존 cursor는 권한 집합 snapshot을 보장하지 않는다. 사용자 또는 필터를 바꾸면 첫 페이지부터 다시 조회한다.
 
 오류: `400 INVALID_POST_REQUEST`(잘못된 type), `400 INVALID_POST_CURSOR`(cursor 형식·사용자·필터 불일치), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효). 오류 응답은 공통 `ErrorResponse` JSON이다.
 
@@ -608,7 +719,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 응답에는 `postId`, `type`(`SESSION`/`ASSIGNMENT`/`OPERATION`), `title`, 일반 TEXT 원문 `contentMarkdown`(기존 필드명 유지, Markdown/`post-image://` 해석 없음), 서울 날짜의 `createdDate`, `readCount`, 본인 읽음 여부 `read`, `assignment`, `images`를 포함한다. `ASSIGNMENT`의 `assignment`는 `deadlineDate`, 제출 대상 `positions`, 실제 `submissionUrl`, `submissionLinkText`를 모두 포함한다. 다른 유형은 `assignment: null`이다. `images`는 본문 최하단에 표시할 별도 첨부 이미지이며 본문을 파싱해서 배치하지 않는다. 첨부가 없으면 빈 배열이며 각 항목의 `imageKey`, `filename`, `contentType`, `sizeBytes`, `displayOrder`, `readUrl`, `readUrlExpiresAt`을 `displayOrder` 오름차순으로 반환한다. `readCount`는 현재 이 글을 열람할 수 있는 읽음 처리자만 센다. GET은 읽음 기록을 생성하거나 변경하지 않는다.
 
-권한 판정은 목록과 같다. 공지 내용·제출 링크·이미지 URL은 권한 확인 뒤에만 반환한다. DB 단일 조회 시작 시점의 권한과 읽음 상태를 사용한다. 모든 Membership의 탈퇴가 커밋된 뒤 시작한 새 조회는 차단되어 새 이미지 URL을 발급하지 않는다. 이미 발급된 presigned 이미지 URL은 탈퇴 직후에도 남은 만료 시간(발급 시점부터 최대 5분) 동안 사용될 수 있다. `readUrlExpiresAt`은 그 만료 시각이다.
+권한 판정은 목록과 같다. 공지 내용·제출 링크·이미지 URL은 권한 확인 뒤에만 반환한다. DB 단일 조회 시작 시점의 권한과 읽음 상태를 사용한다. 모든 기수 소속의 탈퇴가 커밋된 뒤 시작한 새 조회는 차단되어 새 이미지 URL을 발급하지 않는다. 이미 발급된 presigned 이미지 URL은 탈퇴 직후에도 남은 만료 시간(발급 시점부터 최대 5분) 동안 사용될 수 있다. `readUrlExpiresAt`은 그 만료 시각이다.
 
 오류: `400 INVALID_POST_REQUEST`(정수가 아닌 postId), `401 AUTHENTICATION_FAILED`(Bearer token 누락·만료·무효), `404 POST_NOT_FOUND`(글이 없거나 현재 열람 권한 없음), `503 POST_IMAGE_STORAGE_FAILED`(이미지 URL 발급 실패). 오류 응답은 공통 `ErrorResponse` JSON이며 404에는 글 존재 여부를 노출하지 않는다.
 
@@ -645,7 +756,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 같은 `Idempotency-Key`에 동일 TEXT 본문·동일 `imageKeys` 순서로 재요청하면 기존 공지 ID를 반환한다. 배열 순서만 바뀌어도 다른 요청이므로 `409 POST_IDEMPOTENCY_CONFLICT`다. 기존 서버는 본문 참조 첫 등장 순서를 fingerprint에 사용했으므로 과거 요청 배열과 본문 등장 순서가 달랐던 키의 재사용은 새 정책에서 409가 될 수 있다. 이 경우 새 의미의 요청에는 새 키를 사용한다. 기존 저장 fingerprint·본문·이미지 순서는 재작성하지 않는다. 이미지가 없거나 기존 배열과 본문 순서가 같았던 요청의 재생은 유지한다.
 
 
-`ALL_USERS`는 현재 승인(`APPROVED`) Member 중 모든 Membership이 `WITHDRAWN`인 경우를 제외한 일반 사용자를 포함한다. Membership이 없는 승인 Member도 대상이다. 독립 Staff 계정은 제외한다. 발행 시 수신자와 표시용 기수·Position snapshot을 감사 자료로 저장한다. 게시 후 승인된 회원은 과거 `ALL_USERS` 공지도 읽을 수 있다.
+`ALL_USERS`는 현재 승인(`APPROVED`) 회원 중 모든 기수 소속이 `WITHDRAWN`인 경우를 제외한 일반 사용자를 포함한다. 기수 소속이 없는 승인 회원도 대상이다. 독립 어드민 계정은 제외한다. 발행 시 수신자와 표시용 기수·직군 snapshot을 감사 자료로 저장한다. 게시 후 승인된 회원은 과거 `ALL_USERS` 공지도 읽을 수 있다.
 
 공지 최초 발행은 발행 당시 열람 가능한 사용자별 앱 푸시 작업과 사용자 알림 목록 기록도 같은 DB 트랜잭션에 저장한다. 목록 기록은 작성 `201` 직후 읽을 수 있으며 새 공지부터만 적용하고 과거 공지는 소급 등록하지 않는다. 푸시 제목은 발행 당시 공지 제목이고 FCM data의 `source=POST`, `postId`, `postPushDeliveryId`로 일반 알림과 구별한다. 앱에서 푸시를 선택하면 `GET /api/posts/{postId}` 상세로 이동한다. 작성의 `201`은 푸시 작업과 목록 기록 저장까지의 성공이며 FCM 수락·단말 표시를 보증하지 않는다. 발행 뒤 새로 승인된 `ALL_USERS` 열람자에게 과거 푸시·목록 알림을 소급 생성하지 않는다. 기기가 없거나 FCM이 실패해도 공지 작성 성공과 목록 기록은 유지된다. 공지 푸시는 운영진 일반 발송 이력에 포함되지 않는다. `NOTIFICATION_SEND_ENABLED=false`인 환경에서는 내구 작업과 목록 기록을 저장하되 발송하지 않으며, 활성화 후 미삭제 작업을 처리한다.
 
@@ -665,9 +776,9 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 `GET /api/admin/generations/{generationId}/posts/{postId}/recipients?cursor={cursor}`
 
-목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 수신 자격은 요청할 때마다 다시 평가하므로 승인·탈퇴가 발생하면 첫 페이지부터 재조회해야 하며 이전 cursor의 연속성은 보장하지 않는다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable Position·읽음 여부/시각, `nextCursor`를 포함한다.
+목록 크기는 20이다. 첫 요청의 `asOf`를 cursor에 고정하고 `readAt ASC NULLS LAST, userId ASC`로 정렬한다. `asOf` 이후 읽음은 같은 cursor 세션에서는 미읽음으로 유지한다. 수신 자격은 요청할 때마다 다시 평가하므로 승인·탈퇴가 발생하면 첫 페이지부터 재조회해야 하며 이전 cursor의 연속성은 보장하지 않는다. 응답은 `asOf`, 전체 `recipientCount`, 해당 시점 `readCount`, 수신자의 이름·기수·nullable 직군·읽음 여부/시각, `nextCursor`를 포함한다.
 
-`ALL_USERS`의 수신자 이름은 현재 `users.name`, 기수와 Position은 현재 가장 높은 기수 번호와 Membership ID 순으로 선택한 최신 Membership의 값이다. Membership이 없으면 기수와 Position은 `null`이다. 다른 그룹·과제는 발행 당시 snapshot 값을 사용하되 전역 탈퇴자는 현재 수신자 목록과 집계에서 제외한다. 과거 snapshot과 읽음 행은 감사 기록으로 보존한다.
+`ALL_USERS`의 수신자 이름은 현재 `users.name`, 기수와 직군은 현재 가장 높은 기수 번호와 기수 소속 ID 순으로 선택한 최신 기수 소속의 값이다. 기수 소속이 없으면 기수와 직군은 `null`이다. 다른 그룹·과제는 발행 당시 snapshot 값을 사용하되 전역 탈퇴자는 현재 수신자 목록과 집계에서 제외한다. 과거 snapshot과 읽음 행은 감사 기록으로 보존한다.
 
 각 수신자 항목의 `read`는 생략되지 않는 Boolean 필드다. 읽지 않았으면 `false`이며, 읽은 시각 `readAt`은 `null`일 수 있다.
 
@@ -693,7 +804,7 @@ TEAM 사진 상태는 팀별 최신 제출에서 본인이 제출 당시 팀원�
 
 `DELETE /api/admin/generations/{generationId}/posts/{postId}`
 
-Staff Bearer 인증이 필수다. `generationId`와 `postId`는 양의 정수 path parameter다. 요청 body, query parameter, cookie 및 추가 header는 없다. 게시 시점과 무관하게 삭제할 수 있다.
+어드민 Bearer 인증이 필수다. `generationId`와 `postId`는 양의 정수 path parameter다. 요청 body, query parameter, cookie 및 추가 header는 없다. 게시 시점과 무관하게 삭제할 수 있다.
 
 존재하는 공지와 이미 삭제된 공지를 삭제하면 모두 `204 No Content`이며 응답 body와 `Content-Type`은 없다. `204`는 DB 논리 삭제 완료를 뜻한다. 과제 상세·발행 수신자·읽음·생성 이력은 내부 감사 기록으로 남지만 일반 API에서는 보이지 않는다. 복구 API는 없다.
 
@@ -703,7 +814,7 @@ Staff Bearer 인증이 필수다. `generationId`와 `postId`는 양의 정수 pa
 
 첨부 이미지는 삭제 요청에서 S3 모든 버전 제거를 시도한다. S3 오류나 기존에 발급된 PUT URL의 늦은 완료로 남거나 재생성된 객체는 별도 정리 작업이 반복 확인한다. 따라서 `204`는 S3 물리 삭제 완료를 보증하지 않는다. 이미 발급된 GET URL은 S3 오류 중 최대 유효기간 동안 접근될 수 있다.
 
-오류: `400 INVALID_POST_REQUEST`(잘못된 path 값), `401 STAFF_AUTHENTICATION_FAILED`(Staff 인증 실패), `404 GENERATION_NOT_FOUND`(기수 없음) 또는 `POST_NOT_FOUND`(해당 기수의 공지 없음). 오류 응답은 공통 `ErrorResponse` JSON이다.
+오류: `400 INVALID_POST_REQUEST`(잘못된 path 값), `401 STAFF_AUTHENTICATION_FAILED`(어드민 인증 실패), `404 GENERATION_NOT_FOUND`(기수 없음) 또는 `POST_NOT_FOUND`(해당 기수의 공지 없음). 오류 응답은 공통 `ErrorResponse` JSON이다.
 
 ### 공지 오류
 
@@ -718,13 +829,17 @@ Staff Bearer 인증이 필수다. `generationId`와 `postId`는 양의 정수 pa
 | `409` | `POST_IMAGE_CONFLICT` | 이미지 key 소유권 또는 귀속 상태 충돌 |
 | `503` | `POST_IMAGE_STORAGE_FAILED` | AWS S3 저장·검증 실패 |
 
-## 백오피스 Team 관리
+<a id="백오피스-team-관리"></a>
 
-Team은 하나의 Generation에 속하며, 팀원은 해당 Generation의 탈퇴하지 않은 Membership이다. `Membership.position`을 팀원 직군으로 반환한다. 모든 Team 관리 API는 인증된 Staff가 호출할 수 있다. Team 조회는 탈퇴자의 이름을 `탈퇴 사용자`로 익명화한다.
+## 어드민 팀 관리
 
-Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로 반환한다. 후보 조회의 `assigned`는 생략 시 전체, `true` 시 현재 활성 Team 소속, `false` 시 미배정 Membership을 의미한다. 다른 Team 소속 Membership을 생성 또는 교체 요청에 포함하면 해당 Team에서 새 Team으로 원자적으로 이동한다.
+팀은 한 기수에 속한다. 해당 기수에서 탈퇴하지 않은 소속을 팀원으로 배정할 수 있다. `Membership.position`을 팀원 직군으로 반환한다. 모든 팀 관리 API는 인증된 어드민 계정으로 호출할 수 있다. 팀 조회는 탈퇴자의 이름을 `탈퇴 사용자`로 익명화한다.
 
-### Team 생성
+팀 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로 반환한다. 후보 조회의 `assigned`는 생략 시 전체, `true` 시 활성 팀에 배정된 소속, `false` 시 팀 미배정 소속을 뜻한다. 다른 팀에 배정된 회원을 생성 또는 교체 요청에 포함하면 기존 팀에서 새 팀으로 원자적으로 이동한다.
+
+<a id="team-생성"></a>
+
+### 팀 생성
 
 `POST /api/admin/generations/{generationId}/teams`
 
@@ -739,9 +854,11 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 }
 ```
 
-생성 시 팀원은 최소 한 명이어야 하며, 같은 Generation의 탈퇴하지 않은 Membership만 허용한다. 팀명은 활성 Team 기준 Generation 안에서 중복될 수 없다.
+생성 시 팀원은 최소 한 명이어야 하며, 같은 기수에서 탈퇴하지 않은 소속만 허용한다. 한 기수의 활성 팀끼리는 이름이 중복될 수 없다.
 
-### Team 목록·상세
+<a id="team-목록상세"></a>
+
+### 팀 목록·상세
 
 `GET /api/admin/generations/{generationId}/teams`
 
@@ -749,7 +866,9 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 
 응답에는 `teamId`, `name`, nullable `serviceName`, `totalMemberCount`, `version`, 팀원별 `membershipId`, `name`, nullable `position`을 포함한다.
 
-### Team 정보 수정
+<a id="team-정보-수정"></a>
+
+### 팀 정보 수정
 
 `PUT /api/admin/generations/{generationId}/teams/{teamId}`
 
@@ -757,7 +876,9 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 { "expectedVersion": 3, "name": "변경된 팀명", "serviceName": null }
 ```
 
-### Team 팀원 전체 교체
+<a id="team-팀원-전체-교체"></a>
+
+### 팀원 전체 교체
 
 `PUT /api/admin/generations/{generationId}/teams/{teamId}/members`
 
@@ -771,34 +892,42 @@ Team 목록과 팀원·후보는 페이지네이션 없이 ID 오름차순으로
 }
 ```
 
-`members`는 빈 배열을 허용한다. 요청에서 빠진 기존의 탈퇴하지 않은 팀원은 미배정 상태가 되며 Team 자체는 빈 상태로 유지된다. 탈퇴자의 기존 Team 연결은 이력으로 남고, 탈퇴자를 새 배정 목록에 포함하면 `409 TEAM_MEMBER_INELIGIBLE`이다. `expectedVersion` 또는 선택 Membership의 `expectedCurrentTeamId`가 현재 상태와 다르면 `409`로 전체 요청을 롤백한다.
+`members`는 빈 배열을 허용한다. 요청에서 빠진 기존의 탈퇴하지 않은 팀원은 미배정 상태가 되며 팀 자체는 빈 상태로 유지된다. 탈퇴자의 기존 팀 연결은 이력으로 남고, 탈퇴자를 새 배정 목록에 포함하면 `409 TEAM_MEMBER_INELIGIBLE`이다. `expectedVersion` 또는 선택 기수 소속의 `expectedCurrentTeamId`가 현재 상태와 다르면 `409`로 전체 요청을 롤백한다.
 
-### Team 삭제
+<a id="team-삭제"></a>
+
+### 팀 삭제
 
 `DELETE /api/admin/generations/{generationId}/teams/{teamId}`
 
-version을 요구하지 않는다. Team은 soft delete되고 탈퇴하지 않은 팀원은 미배정된다. 탈퇴자의 Team 연결은 이력으로 남는다. 삭제된 Team의 이름은 같은 Generation에서 재사용할 수 있다.
+version을 요구하지 않는다. 팀에는 삭제 표지를 남기고 탈퇴하지 않은 팀원은 미배정으로 바꾼다. 탈퇴자의 팀 연결은 이력으로 남는다. 삭제된 팀의 이름은 같은 기수에서 재사용할 수 있다.
 
-### Team member 후보
+<a id="team-member-후보"></a>
+
+### 팀원 후보
 
 `GET /api/admin/generations/{generationId}/team-member-candidates?assigned=false`
 
-후보 응답은 `membershipId`, 이름, nullable `position`, `assigned`, nullable `currentTeam`을 포함한다. 삭제된 Team은 현재 소속으로 노출하지 않는다.
+후보 응답은 `membershipId`, 이름, nullable `position`, `assigned`, nullable `currentTeam`을 포함한다. 삭제된 팀은 현재 소속으로 노출하지 않는다.
 
-### Team 오류
+<a id="team-오류"></a>
+
+### 팀 관리 오류
 
 | HTTP status | code | 의미 |
 | --- | --- | --- |
 | `400` | `INVALID_TEAM_REQUEST` | 빈 팀명, 생성 시 빈 팀원, 중복 ID 등 요청 오류 |
-| `404` | `TEAM_NOT_FOUND` | Generation, Team 또는 Membership 없음 |
-| `409` | `TEAM_NAME_CONFLICT` | 활성 Team 이름 중복 |
-| `409` | `TEAM_MEMBER_INELIGIBLE` | 다른 Generation, 탈퇴한 Membership 또는 삭제된 계정 |
-| `409` | `TEAM_VERSION_CONFLICT` | Team version stale |
-| `409` | `TEAM_ASSIGNMENT_STALE` | 후보 조회 후 Membership 소속 변경 |
+| `404` | `TEAM_NOT_FOUND` | 기수, 팀 또는 기수 소속 없음 |
+| `409` | `TEAM_NAME_CONFLICT` | 활성 팀 이름 중복 |
+| `409` | `TEAM_MEMBER_INELIGIBLE` | 다른 기수, 탈퇴한 기수 소속 또는 삭제된 계정 |
+| `409` | `TEAM_VERSION_CONFLICT` | 팀 버전 불일치 |
+| `409` | `TEAM_ASSIGNMENT_STALE` | 후보 조회 후 팀 배정 변경 |
 
-## 백오피스 기수 명단 일괄 등록
+<a id="백오피스-기수-명단-일괄-등록"></a>
 
-`POST /api/admin/generations/{generationId}/roster-registrations`는 Staff bearer token이 필요하며 명단 저장만 수행한다. 회원 가입 승인은 별도 API로 처리한다. 요청은 한 트랜잭션으로 처리하고 행 오류나 상태 충돌이 있으면 전체 요청을 반영하지 않는다.
+## 어드민 기수 명단 일괄 등록
+
+`POST /api/admin/generations/{generationId}/roster-registrations`는 어드민 Bearer 토큰이 필요하며 명단 저장만 수행한다. 회원 가입 승인은 별도 API로 처리한다. 요청은 한 트랜잭션으로 처리하고 행 오류나 상태 충돌이 있으면 전체 요청을 반영하지 않는다.
 
 ```json
 {
@@ -822,7 +951,9 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 오류: 잘못된 JSON 구조·path는 `400 INVALID_REQUEST`, 행별 필수값·형식·enum·중복·기수 불일치는 `422 ROSTER_VALIDATION_FAILED`다. 422 본문에는 `fieldErrors[]`의 `rowIndex`, `clientRowId`, `field`, `errorCode`가 포함된다. 없는 기수는 `404 GENERATION_NOT_FOUND`, 사용 불가 명단 또는 동시 삽입 충돌은 `409 ROSTER_CONFLICT`, 분류할 수 없는 저장 실패는 `500 ROSTER_PERSISTENCE_FAILED`다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`다.
 
-## 백오피스 사용 가능한 기수 사전 명단 조회
+<a id="백오피스-사용-가능한-기수-사전-명단-조회"></a>
+
+## 어드민 사용 가능한 기수 사전 명단 조회
 
 `GET /api/admin/generations/{generationId}/roster-entries?cursor={cursor}`는 `Authorization: Bearer <staff-access-token>`을 요구한다. 양의 정수 `generationId`는 필수 경로 값이고, `cursor`는 선택 query 값이다. 요청 body·cookie는 없다. 지정 기수의 `AVAILABLE` 항목만 반환하며 `MATCHED`·`CANCELLED` 항목이나 상태 필터는 제공하지 않는다. 승인 대기 회원 목록과 등록 배치 이력은 조회하지 않는다.
 
@@ -832,22 +963,24 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 오류는 잘못된 기수 ID·커서(공백, 형식·버전·시간·ID 오류, 200자 초과, 타 기수 커서)에 `400 INVALID_ROSTER_LIST_REQUEST`, 인증 실패에 `401 STAFF_AUTHENTICATION_FAILED`, 없는 기수에 `404 GENERATION_NOT_FOUND`, 조회 저장소 장애에 `500 ROSTER_QUERY_FAILED`를 반환한다. 오류 본문은 공통 `{ "code", "message" }` 형식이다.
 
-## 백오피스 회원 정보 조회·정정
+<a id="백오피스-회원-정보-조회정정"></a>
 
-모든 엔드포인트는 `Authorization: Bearer <staff-access-token>`을 요구한다. 토큰 누락·만료는 `401 STAFF_AUTHENTICATION_FAILED`이다. `generationId`는 필수 경로 범위이며 수정할 수 없다. 승인된 Member 중 해당 기수 Membership이 있고 계정과 Membership이 탈퇴하지 않은 회원만 조회한다.
+## 어드민 회원 정보 조회·정정
+
+모든 엔드포인트는 `Authorization: Bearer <staff-access-token>`을 요구한다. 토큰 누락·만료는 `401 STAFF_AUTHENTICATION_FAILED`이다. `generationId`는 필수 경로 범위이며 수정할 수 없다. 해당 기수에 소속된 승인 회원 중 계정과 소속이 모두 미탈퇴인 회원만 조회한다.
 
 | Method | Path | 기능 |
 | --- | --- | --- |
 | `GET` | `/api/admin/generations/{generationId}/members` | 회원 목록 및 필터 |
 | `GET` | `/api/admin/generations/{generationId}/members/{memberId}` | 회원 상세 및 정정 이력 |
-| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 활성 Team 선택지 |
-| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 현재 Position·상태 전체 대체 |
+| `GET` | `/api/admin/generations/{generationId}/member-team-options` | 활성 팀 선택지 |
+| `PUT` | `/api/admin/generations/{generationId}/members/{memberId}` | 현재 직군·상태 전체 대체 |
 
 ### 목록
 
 `GET /api/admin/generations/{generationId}/members?name=홍길동&position=SERVER&teamId=3&cursor=...`
 
-`name`은 완전 일치하며 `position`, `teamId`와 AND로 결합한다. Position과 Team 필터는 선택 기수의 현재 `PLAYER`만 반환한다. 세 필터와 `cursor`는 생략할 수 있다. 가입 시각 내림차순, 같은 시각이면 Member ID 내림차순으로 고정 20개를 반환하며 응답의 nullable `nextCursor`를 다음 요청에 사용한다. 필터나 기수가 바뀌면 기존 커서는 사용할 수 없다. 페이지 사이에 회원 상태나 Team이 변경되면 첫 페이지부터 새로 조회한다.
+`name`은 완전 일치하며 `position`, `teamId`와 AND로 결합한다. 직군과 팀 필터는 선택 기수의 현재 활동회원(`PLAYER`)만 반환한다. 세 필터와 `cursor`는 생략할 수 있다. 가입 시각 내림차순, 같은 시각이면 회원 ID 내림차순으로 고정 20개를 반환하며 응답의 nullable `nextCursor`를 다음 요청에 사용한다. 필터나 기수가 바뀌면 기존 커서는 사용할 수 없다. 페이지 사이에 회원 상태나 팀이 변경되면 첫 페이지부터 새로 조회한다.
 
 응답은 `{ "items": [ ... ], "nextCursor": null }`이다. 항목에는 `memberId`, `membershipId`, `name`, nullable `position`, `status`, `previousActivities` (`generationNumber`, `status`, nullable `position`), nullable `attendanceScore`, `signedUpDate` (`YYYY.MM.DD`), nullable `teamName`을 포함한다. `signedUpDate`는 계정 생성 시각을 서울 날짜로 변환한 값이다. 해당 기수에 PLAYER 이력이 있으면 확정된 출석 행의 점수를 기존 점수 정책으로 검증·합산하며, 이후 OB·수료·유예가 되어도 누적 점수를 유지한다. 행이 누락된 마감 회차는 상태 이력으로 당시 PLAYER 여부를 검증한다. 해당 기수에서 PLAYER였던 적이 없으면 `null`, PLAYER 이력은 있지만 확정 감점이 없으면 기본 100점이다. 취소된 회차는 합산하지 않는다.
 
@@ -857,11 +990,13 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 
 목록 항목의 모든 필드에 `phoneNumber`, `revision`, `changes`를 더한다. `changes`는 `changedAt`·ID 내림차순이며 각 항목은 `field` (`POSITION` 또는 `STATUS`), nullable `before`, nullable `after`, `changedByStaffId`, `changedAt`을 포함한다. 전화번호와 이름은 탈퇴자에게 제공하지 않는다.
 
-### Team 선택지
+<a id="team-선택지"></a>
+
+### 팀 선택지
 
 `GET /api/admin/generations/{generationId}/member-team-options`
 
-활성 Team을 ID 오름차순으로 반환한다. 각 항목은 `teamId`, `name`, `playerMemberCount`를 포함한다. `playerMemberCount`는 현재 PLAYER 수이며 0명 Team도 포함한다. Team 상세의 `totalMemberCount`는 탈퇴자의 보존된 연결을 포함할 수 있어 이 수와 다를 수 있다.
+활성 팀을 ID 오름차순으로 반환한다. 각 항목은 `teamId`, `name`, `playerMemberCount`를 포함한다. `playerMemberCount`는 현재 활동회원(`PLAYER`) 수다. 활동회원이 0명인 팀도 반환한다. 팀 상세의 `totalMemberCount`는 탈퇴자의 보존된 연결을 포함할 수 있어 이 수와 다를 수 있다.
 
 ### 현재 정보 정정·새 기수 활동 추가
 
@@ -871,7 +1006,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 { "position": null, "status": "OB", "expectedRevision": 0 }
 ```
 
-세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 Position enum, `status`는 요청 전용 `AdminMemberUpdateStatus`의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `STAFF`, `DEFERRED` 중 하나다. `WITHDRAWN` 정정·복원은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, Staff ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다. 상세 응답에는 대상 `generationId`가 항상 포함된다.
+세 필드를 모두 전송해야 한다. `position`은 명시적 `null` 또는 직군 enum, `status`는 요청 전용 `AdminMemberUpdateStatus`의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `STAFF`, `DEFERRED` 중 하나다. `WITHDRAWN` 정정·복원은 지원하지 않는다. 응답은 수정 후 상세 정보이며, 변경된 필드만 이전·이후 값, 어드민 계정 ID와 시각으로 감사 이력에 기록한다. 상태가 변경되면 기존 상태 이력도 추가한다. 값이 모두 같으면 감사 이력과 revision은 그대로다. 상세의 `revision`과 `expectedRevision`이 다르면 `409`이며 아무 변경도 적용되지 않는다. 최초 `joinedAs`는 유지한다. 상세 응답에는 대상 `generationId`가 항상 포함된다.
 
 이 PUT의 요청 상태와 표시 의미는 다음 다섯 값이다. 기존 기수 정정과 새 기수 소속 추가에 동일하게 적용한다.
 
@@ -883,7 +1018,7 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 | `STAFF` | 앱 운영진 |
 | `DEFERRED` | 유예회원 |
 
-`WITHDRAWN`과 잘못된 값·비문자열은 `400 INVALID_MEMBER_REQUEST`로 거절하며, 잘못된 상태 값의 메시지는 `status는 PLAYER, OB, COMPLETED_MEMBER, STAFF, DEFERRED 중 하나여야 합니다.`로 고정해 입력 원문·내부 enum 클래스명을 노출하지 않는다. 생략/null은 기존 필수 필드 오류 400이다. 검증 실패 시 이름·소속·감사·revision은 변경하지 않는다. 요청 스키마만 다섯 값으로 분리하며 기존 상세/공통 응답은 `WITHDRAWN`을 포함한 여섯 MembershipStatus와 기존 유예·탈퇴 이력을 보존한다. 명단 등록·가입 승인·내부 상태 정책은 바꾸지 않는다. 앱 소속 `STAFF`는 독립 관리자 Staff 계정의 로그인/권한과 연결하지 않는다.
+`WITHDRAWN`과 잘못된 값·비문자열은 `400 INVALID_MEMBER_REQUEST`로 거절하며, 잘못된 상태 값의 메시지는 `status는 PLAYER, OB, COMPLETED_MEMBER, STAFF, DEFERRED 중 하나여야 합니다.`로 고정해 입력 원문·내부 enum 클래스명을 노출하지 않는다. 생략/null은 기존 필수 필드 오류 400이다. 검증 실패 시 이름·소속·감사·revision은 변경하지 않는다. 요청 스키마만 다섯 값으로 분리하며 기존 상세/공통 응답은 `WITHDRAWN`을 포함한 여섯 MembershipStatus와 기존 유예·탈퇴 이력을 보존한다. 명단 등록·가입 승인·내부 상태 정책은 바꾸지 않는다. 앱 소속 `STAFF`는 독립 관리자 어드민 계정의 로그인/권한과 연결하지 않는다.
 
 선택 입력을 포함한 요청 예:
 
@@ -892,9 +1027,9 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 ```
 
 - `targetGenerationId`: 생략·null·경로와 같은 ID이면 기존 소속 정정이다. 다른 양의 Long 정수면 기존 소속을 이동하지 않고 새 기수 소속을 추가한다. 소수·문자열·boolean·범위 초과는 400이며 없는 기수는 404다. 과거·현재·미래 기수 모두 지정할 수 있다.
-- 순수 기수 추가는 원래 소속·팀·출결·점수·최초 승인·감사·revision을 바꾸지 않는다. 새 소속은 현재 시각에 등록되고 팀 미배정·revision 0이며 선택한 직군·상태를 갖는다. 이전 마감 세션을 소급 감점하지 않으며 새 PLAYER 점수는 100에서 시작한다. Member 최초 승인 역할도 바꾸지 않고 별도 대상 기수 승인 이력을 남긴다. AVAILABLE 명단을 자동 소비하지 않는다.
+- 순수 기수 추가는 원래 소속·팀·출결·점수·최초 승인·감사·revision을 바꾸지 않는다. 새 소속은 현재 시각에 등록되고 팀 미배정·revision 0이며 선택한 직군·상태를 갖는다. 이전 마감 세션을 소급 감점하지 않으며 새 PLAYER 점수는 100에서 시작한다. 회원 최초 승인 역할도 바꾸지 않고 별도 대상 기수 승인 이력을 남긴다. AVAILABLE 명단을 자동 소비하지 않는다.
 - 이미 대상 소속이 있으면 WITHDRAWN도 포함해 `409 MEMBER_UPDATE_CONFLICT`다. 동일 요청 재전송도 409이며 덮어쓰기·복원은 없다. 추가 이력은 `GENERATION_ADDED`(이전 값 null, 이후 값 대상 기수 ID)로 기록된다. 응답 `memberId`는 동일하지만 `generationId`와 `membershipId`는 새 대상이며 revision은 0이다.
-- `name`: 선택적 원문 문자열이다. 생략하면 유지하고 명시 null·비문자열·빈값·공백만·Kotlin length 100 초과는 `400 INVALID_MEMBER_REQUEST`다. 가입과 같은 UserName 검증을 사용하며 trim/별도 정규식을 추가하지 않는다. PostgreSQL UTF-8 text로 저장할 수 없는 NUL(U+0000)·단독 surrogate는 400이며 유효한 surrogate 쌍은 허용한다. User 공통 이름이므로 모든 기수 목록·상세와 앱 프로필에 반영한다. 과거 발행/사진의 이름 snapshot은 재작성하지 않는다.
+- `name`: 선택적 원문 문자열이다. 생략하면 유지하고 명시 null·비문자열·빈값·공백만·Kotlin length 100 초과는 `400 INVALID_MEMBER_REQUEST`다. 가입과 같은 UserName 검증을 사용하며 trim/별도 정규식을 추가하지 않는다. PostgreSQL UTF-8 text로 저장할 수 없는 NUL(U+0000)·단독 surrogate는 400이며 유효한 surrogate 쌍은 허용한다. 사용자 공통 이름이므로 모든 기수 목록·상세와 앱 프로필에 반영한다. 과거 발행/사진의 이름 snapshot은 재작성하지 않는다.
 - 이름이 실제로 바뀌면 사용자 공통 감사 `NAME`을 한 번 저장하고 모든 기존 소속 revision을 각 1회 올린다. 같은 요청에서 position/status도 정정해도 해당 소속 revision은 합계 1회만 증가한다. 이름과 새 기수 추가를 함께 요청하면 원래 소속의 구조·역할·이력은 보존하되 공통 이름과 기존 소속 revision은 갱신되며 새 소속 revision은 0이다. 같은 이름만 다시 보내면 감사·revision을 추가하지 않는다.
 - 다른 기수 화면에서 읽은 오래된 revision도 409로 거절한다. 이름/기수/승인/감사 변경은 한 트랜잭션이며 하나라도 실패하면 전체 롤백한다. 이름 감사는 모든 기수 상세의 `changes`에 함께 보이고, 실제 탈퇴 시 이전/이후 이름을 같은 트랜잭션에서 null로 비식별화하며 처리자·변경 시각 등 운영 메타데이터만 보존한다.
 
@@ -902,25 +1037,27 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 | --- | --- | --- |
 | `400` | `INVALID_MEMBER_REQUEST` | 잘못된 ID·필터·필수 수정 필드·값 |
 | `400` | `INVALID_MEMBER_CURSOR` | 형식이 틀리거나 다른 기수·필터의 커서 |
-| `401` | `STAFF_AUTHENTICATION_FAILED` | Staff 토큰 누락·무효 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | 어드민 토큰 누락·무효 |
 | `404` | `GENERATION_NOT_FOUND` | 기수 없음 |
 | `404` | `MEMBER_NOT_FOUND` | 선택 기수에 조회 가능한 회원 없음 |
 | `409` | `MEMBER_UPDATE_CONFLICT` | 오래된 revision 또는 대상 기수 소속 중복(WITHDRAWN 포함) |
-| `409` | `MEMBER_UPDATE_INELIGIBLE` | 탈퇴한 계정·Membership |
+| `409` | `MEMBER_UPDATE_INELIGIBLE` | 탈퇴한 계정·기수 소속 |
 | `500` | `ATTENDANCE_SCORE_INCONSISTENT` | 확정 출석 기록과 점수 불일치 |
 | `503` | `MEMBER_DATA_UNAVAILABLE` | 회원 또는 출석 저장소 일시 오류 |
 
-## 백오피스 멤버십 승인
+<a id="백오피스-멤버십-승인"></a>
 
-모든 승인 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 대상 기수와 무관하게 호출할 수 있으며, 토큰이 없거나 유효하지 않으면 `401 STAFF_AUTHENTICATION_FAILED`를 반환한다.
+## 어드민 회원 가입 심사
 
-가입 완료 직후 현재 활동 기수의 `AVAILABLE` 명단과 이름·정규화 전화번호가 모두 일치하면 `Member`가 자동 승인된다. 그 외에는 `PENDING`으로 생성된다. 아래 목록에는 아직 승인되지 않은 Member만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
+모든 승인 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 어드민 계정은 대상 기수와 무관하게 호출할 수 있으며, 토큰이 없거나 유효하지 않으면 `401 STAFF_AUTHENTICATION_FAILED`를 반환한다.
+
+가입 완료 직후 현재 활동 기수의 `AVAILABLE` 명단과 이름·정규화 전화번호가 모두 일치하면 `Member`가 자동 승인된다. 그 외에는 `PENDING`으로 생성된다. 아래 목록에는 아직 승인되지 않은 회원만 반환된다. 목록은 검색 없이 가입 신청일 오름차순으로 조회하며 `nextCursor`가 있으면 다음 페이지를 요청한다.
 
 ### 가입 심사 목록
 
 `GET /api/admin/membership-approvals?size=50&cursor={cursor}&reviewStatus=PENDING|REJECTED`
 
-`reviewStatus`를 생략하면 자동 승인되지 않은 `PENDING`과 운영진이 거절한 `REJECTED`를 함께 조회한다. 선택 시 해당 상태만 조회한다. `APPROVED`와 탈퇴 계정은 항상 제외한다. 기본 `size`는 50이며 1~100을 허용한다. 가입 시각과 Member ID 오름차순이다. 목록 항목의 상태는 `reviewStatus`로 구분하며 거절 사유는 기존 상세 API에서 확인한다.
+`reviewStatus`를 생략하면 자동 승인되지 않은 `PENDING`과 운영진이 거절한 `REJECTED`를 함께 조회한다. 선택 시 해당 상태만 조회한다. `APPROVED`와 탈퇴 계정은 항상 제외한다. 기본 `size`는 50이며 1~100을 허용한다. 가입 시각과 회원 ID 오름차순이다. 목록 항목의 상태는 `reviewStatus`로 구분하며 거절 사유는 기존 상세 API에서 확인한다.
 
 ```json
 {
@@ -938,13 +1075,13 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 }
 ```
 
-`nextCursor`는 그대로 다음 요청의 `cursor`에 전달한다. 기존 양의 정수 Member ID cursor도 받지만 해당 행이 실제 삭제되어 없으면 `400 INVALID_MEMBER_REQUEST`다. 새 cursor는 행이 삭제되어도 계속 사용할 수 있으며, 다른 `reviewStatus` 필터에 재사용하거나 형식이 잘못된 경우에도 `400 INVALID_MEMBER_REQUEST`다. 페이지별로 현재 상태를 조회하므로 그 사이 승인·탈퇴로 조회 자격을 잃은 행은 다음 페이지에서 제외된다. 새로운 전체 결과가 필요하면 첫 페이지부터 다시 조회한다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 목록 저장소 조회 실패는 `500 MEMBER_APPROVAL_UNAVAILABLE`다.
+`nextCursor`는 그대로 다음 요청의 `cursor`에 전달한다. 기존 양의 정수 회원 ID cursor도 받지만 해당 행이 실제 삭제되어 없으면 `400 INVALID_MEMBER_REQUEST`다. 새 cursor는 행이 삭제되어도 계속 사용할 수 있으며, 다른 `reviewStatus` 필터에 재사용하거나 형식이 잘못된 경우에도 `400 INVALID_MEMBER_REQUEST`다. 페이지별로 현재 상태를 조회하므로 그 사이 승인·탈퇴로 조회 자격을 잃은 행은 다음 페이지에서 제외된다. 새로운 전체 결과가 필요하면 첫 페이지부터 다시 조회한다. 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 목록 저장소 조회 실패는 `500 MEMBER_APPROVAL_UNAVAILABLE`다.
 
 ### 상세 및 명단 후보
 
 `GET /api/admin/membership-approvals/{memberId}`는 가입 신청 정보와 현재 심사 상태를 반환한다. `signedUpAt`은 가입 신청일이며 화면 표시는 `yyyy.MM.dd HH:mm`으로 처리한다.
 
-Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이다. 따라서 상세 응답은 단일 `position` 또는 `generationIds` 대신 기수별 Membership 목록을 반환한다.
+직군은 개별 기수 소속의 속성이다. 상세 응답은 단일 `position` 또는 `generationIds` 대신 기수별 소속 목록을 반환한다.
 
 ```json
 {
@@ -998,9 +1135,9 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-`role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 필수다. Staff는 User 승인 및 Membership 생성 대상이 아니다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. Position은 Membership 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `OB`를 제외한 세 값은 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
+`role`은 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 필수다. 독립 어드민 계정에는 앱 사용자 승인이나 기수 소속 생성을 적용하지 않는다. `position`은 선택이고 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE`를 사용한다. `AI_NATIVE`의 화면 표기는 “AI NATIVE”다. 직군은 기수 소속 속성이므로 `position`을 지정할 때는 `generationId`도 필수다. 수동 승인에서 `OB`를 제외한 세 값은 `generationId`가 필수이고 `OB`는 기수를 모르는 경우 `generationId`와 `position`을 모두 null로 둘 수 있다. `phoneNumber`가 null이면 가입 시 입력한 기존 전화번호를 유지한다.
 
-명단 승인 시 선택한 명단의 기수·직군(position)을 새 Membership에 반영하고 명단을 `MATCHED`로 기록한다. Staff의 네 값 선택은 명단의 원래 `role`과 독립적이다. `PLAYER`/`OB`는 같은 이름의 최종 Membership 상태가 되고, `COMPLETED_MEMBER`/`DEFERRED`는 PLAYER로 가입한 뒤 같은 트랜잭션에서 해당 최종 상태로 전이하며 상태 이력을 남긴다. `Member.role`과 `Membership.joinedAs`는 진입 역할인 PLAYER/OB를 유지한다. 감사 이력에는 명단 원래 역할과 Staff가 선택한 최종 상태를 별도 snapshot으로 남긴다. 전화번호 변경 요청이 있으면 User에 반영한다. 승인 완료 시 Member 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 Membership을 생성한다. 이미 같은 Member와 기수의 Membership이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 Position은 `member_review_histories`에 감사 snapshot으로도 남는다.
+명단 승인 시 선택한 명단의 기수·직군(position)을 새 기수 소속에 반영하고 명단을 `MATCHED`로 기록한다. 어드민의 네 값 선택은 명단의 원래 `role`과 독립적이다. `PLAYER`/`OB`는 같은 이름의 최종 기수 소속 상태가 되고, `COMPLETED_MEMBER`/`DEFERRED`는 PLAYER로 가입한 뒤 같은 트랜잭션에서 해당 최종 상태로 전이하며 상태 이력을 남긴다. `Member.role`과 `Membership.joinedAs`는 진입 역할인 PLAYER/OB를 유지한다. 감사 이력에는 명단 원래 역할과 어드민 계정이 선택한 최종 상태를 별도 snapshot으로 남긴다. 전화번호 변경 요청이 있으면 사용자 계정에 반영한다. 승인 완료 시 가입 심사 상태가 `APPROVED`가 되고, 기수가 있으면 해당 기수의 기수 소속을 생성한다. 이미 같은 회원와 기수의 기수 소속이 있으면 `409 MEMBER_CONFLICT`다. 승인 당시 직군은 `member_review_histories`에 감사 snapshot으로도 남는다.
 
 ### 거절
 
@@ -1012,7 +1149,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 `reason`은 필수 JSON 문자열이다. 숫자·boolean·배열·객체는 문자열로 자동 변환하지 않는다. CRLF/CR을 LF로 통일하고 앞뒤 Unicode 공백을 제거한 **정규화 결과가 1~2,000 Unicode 코드포인트**여야 한다. UTF-16 길이·UTF-8 바이트 수·화면상 문자군 수 기준이 아니다. 내부 LF/TAB·특수문자·이모지는 허용하고 그 외 NUL을 포함한 C0/C1 제어문자는 앞뒤에 있어도 금지한다. 잘못된 단독 surrogate 등 유효하지 않은 Unicode 형식도 거절한다. 정규화 전 원문은 공백·CRLF 때문에 2,000자를 넘을 수 있으므로 OpenAPI의 원문 `maxLength` 제한은 두지 않고 정규화 후 제한을 설명한다.
 
-성공 시 기존 `200 MemberDetailResponse`를 반환하며 `reviewStatus=REJECTED`, `rejectionReason`에는 정규화된 값이 들어간다. Member·감사 이력·상세 재조회에 같은 사유를 기록하고 처리자·처리 시각을 보존한다. 요청은 path `memberId`와 STAFF Bearer 인증 외 별도 query/cookie가 없으며, 추가 응답 header/cookie는 없다. 재심사(REOPEN)는 현재 범위에 포함하지 않는다.
+성공 시 기존 `200 MemberDetailResponse`를 반환하며 `reviewStatus=REJECTED`, `rejectionReason`에는 정규화된 값이 들어간다. 회원 심사 기록과 감사 이력에 같은 사유를 저장해 상세 재조회에서도 제공하고 처리자·처리 시각을 보존한다. 요청은 path `memberId`와 어드민 Bearer 인증 외 별도 query/cookie가 없으며, 추가 응답 header/cookie는 없다. 재심사(REOPEN)는 현재 범위에 포함하지 않는다.
 
 반려 사유 **입력 검증** 오류는 모두 `400 INVALID_MEMBER_REQUEST`이며 `message`는 다음과 같이 고정한다. 기존 비즈니스 오류와 상태·권한 분기는 유지한다.
 
@@ -1029,11 +1166,13 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 | HTTP status | code | 의미 |
 | --- | --- | --- |
 | `400` | `INVALID_MEMBER_REQUEST` | 승인 유형, 역할, 기수, 명단 후보 또는 거절 사유가 올바르지 않음 |
-| `401` | `STAFF_AUTHENTICATION_FAILED` | Staff access token이 없거나 유효하지 않음 |
-| `404` | `MEMBER_NOT_FOUND` | Member 또는 후보 명단을 찾을 수 없음 |
-| `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 Membership 중복 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | 어드민 액세스 토큰이 없거나 유효하지 않음 |
+| `404` | `MEMBER_NOT_FOUND` | 회원 또는 후보 명단을 찾을 수 없음 |
+| `409` | `MEMBER_CONFLICT` | 이미 처리됨, 전화번호 중복 또는 기수 소속 중복 |
 
-## Staff 인증
+<a id="staff-인증"></a>
+
+## 어드민 인증
 
 ### 로그인
 
@@ -1056,7 +1195,7 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 }
 ```
 
-로그인 아이디 존재 여부와 비밀번호 불일치는 모두 `401 STAFF_AUTHENTICATION_FAILED`로 동일하게 응답한다. 비밀번호는 비어 있을 수 없고 UTF-8 기준 72 bytes 이하여야 한다. Staff access token에는 별도 만료 정책을 두지 않으며 로그아웃 또는 DBA 비밀번호 재설정으로 폐기한다.
+로그인 아이디 존재 여부와 비밀번호 불일치는 모두 `401 STAFF_AUTHENTICATION_FAILED`로 동일하게 응답한다. 비밀번호는 비어 있을 수 없고 UTF-8 기준 72 bytes 이하여야 한다. 어드민 액세스 토큰에는 별도 만료 정책을 두지 않으며 로그아웃 또는 DBA 비밀번호 재설정으로 폐기한다.
 
 ### 로그아웃
 
@@ -1064,13 +1203,13 @@ Position은 Member의 전역 속성이 아니라 기수별 Membership 속성이�
 
 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 성공하면 현재 토큰만 폐기하고 `204 No Content`를 반환한다.
 
-Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하지 않으며 DBA가 [Staff 계정 DB 운영 절차](docs/runbooks/staff-account-management.md)에 따라 수행한다.
+어드민 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하지 않으며 DBA가 [어드민 계정 DB 운영 절차](docs/runbooks/staff-account-management.md)에 따라 수행한다.
 
 ## 어드민 전체 기수 선택 목록
 
 `GET /api/admin/generations`
 
-`Authorization: Bearer <staff-access-token>`이 필요하다. STAFF는 기수 소속 제한 없이 **과거·현재·미래 전체 기수**를 조회한다. 기수 번호(`generationNumber`)·ID 내림차순으로 정렬하며, 생성일이나 활동 기간으로 필터링하지 않는다. 요청 body·query·cookie와 페이지네이션은 없다. 클라이언트는 첫 항목을 기본 기수로 선택하고 `generationId`를 세션·회원 등 다른 어드민 API에 전달한다.
+`Authorization: Bearer <staff-access-token>`이 필요하다. 어드민 계정은 기수 소속 제한 없이 **과거·현재·미래 전체 기수**를 조회한다. 기수 번호(`generationNumber`)·ID 내림차순으로 정렬하며, 생성일이나 활동 기간으로 필터링하지 않는다. 요청 body·query·cookie와 페이지네이션은 없다. 클라이언트는 첫 항목을 기본 기수로 선택하고 `generationId`를 세션·회원 등 다른 어드민 API에 전달한다.
 
 ```json
 {
@@ -1084,12 +1223,12 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 `generations` 및 각 항목의 `generationId`·`generationNumber`·`generationName`은 모두 필수이며 null이 아니다. 등록된 기수가 없으면 `200`과 `{ "generations": [] }`를 반환한다. 별도 response header/cookie는 없다.
 
 - `200 OK`: 전체 기수 목록
-- `401 STAFF_AUTHENTICATION_FAILED`: STAFF 토큰 없음·무효 또는 일반 User 토큰 사용
+- `401 STAFF_AUTHENTICATION_FAILED`: 어드민 토큰 없음·무효 또는 일반 사용자 토큰 사용
 - `500 GENERATION_QUERY_FAILED`: 기수 목록 저장소 조회 실패. 내부 원인은 응답에 포함하지 않는다.
 
 ## 어드민 세션 관리
 
-세션 관리 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 Staff는 모든 기수의 조회·변경 API를 호출할 수 있다. 각 요청의 데이터 조회 범위는 path의 한 `generationId`로 제한된다.
+세션 관리 API는 `Authorization: Bearer <staff-access-token>` 헤더가 필요하다. 인증된 어드민 계정은 모든 기수의 조회·변경 API를 호출할 수 있다. 각 요청의 데이터 조회 범위는 path의 한 `generationId`로 제한된다.
 
 ### 세션 등록
 
@@ -1115,22 +1254,22 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 
 - `201 Created`: `{ "sessionId": 1 }`
 - `400 INVALID_SESSION_REQUEST`: 이름·장소명·도로명주소·좌표 누락/범위·TEAM 장소 입력·기간·enum·날짜·시간 오류
-- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
+- `401 STAFF_AUTHENTICATION_FAILED`: 어드민 액세스 토큰 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
-- `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
+- `409 SESSION_DATE_CONFLICT`: 같은 기수에 같은 토요일의 삭제되지 않은 세션이 이미 존재함
 
 ### 세션 수정
 
 `PUT /api/admin/generations/{generationId}/sessions/{sessionId}`
 
-세션 등록과 동일한 JSON 본문 (`name`, `location`, `roadAddress`, `latitude`, `longitude`, `detailAddress`, `startDate`, `endDate`, `startTime`, `endTime`, `type`)으로 전체 덮어쓴다. 기존 REGULAR 세션도 수정할 때 도로명주소·좌표가 필수이며 서버가 기존 값을 추정하지 않는다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소의 모든 속성은 출결 진행·마감 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·배지 확인·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
+세션 등록과 동일한 JSON 본문 (`name`, `location`, `roadAddress`, `latitude`, `longitude`, `detailAddress`, `startDate`, `endDate`, `startTime`, `endTime`, `type`)으로 전체 덮어쓴다. 기존 REGULAR 세션도 수정할 때 도로명주소·좌표가 필수이며 서버가 기존 값을 추정하지 않는다. 날짜·시간은 `Asia/Seoul` 기준이다. 이름과 장소의 모든 속성은 출결 진행·마감 후에도 수정할 수 있다. 날짜·시작·종료 시각 또는 유형이 실제로 바뀌는 경우에만 출결 연관 자료를 검사한다. 실제 인증·운영진 정정·명찰 전달·점수 확정·보고 제출·TEAM 사진 최종 제출·출석 마감이 있으면 시각과 유형을 변경할 수 없다. 출석 코드만 발급되고 실제 인증은 없다면 시각은 변경할 수 있지만 유형은 변경할 수 없다. TEAM 사진 업로드 URL 예약만 있다면 시각과 유형을 변경할 수 있으며, 최종 사진 제출 때는 현재 세션을 다시 검사한다. 입력값이 현재 값과 같으면 수정 제한에 걸리지 않는다.
 
 - `204 No Content`: 수정 성공. 응답 body 없음
 - `400 INVALID_SESSION_REQUEST`: 생성과 동일한 입력 오류
-- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
-- `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
+- `401 STAFF_AUTHENTICATION_FAILED`: 어드민 액세스 토큰 없음 또는 무효
+- `404 SESSION_NOT_FOUND`: 해당 기수의 삭제되지 않은 세션 없음
 - `409 SESSION_UPDATE_CONFLICT`: 출결 자료나 마감 상태로 인해 요청한 시각·유형 변경 불가
-- `409 SESSION_DATE_CONFLICT`: 같은 Generation의 같은 토요일에 active 세션이 이미 존재함
+- `409 SESSION_DATE_CONFLICT`: 같은 기수에 같은 토요일의 삭제되지 않은 세션이 이미 존재함
 
 ### 세션 목록
 
@@ -1173,7 +1312,7 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 }
 ```
 
-`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 active 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 인원 집계와 독립적으로 판정한다. `REGULAR`은 출석 코드가 발급되면 `STARTED`, 아니면 `NOT_STARTED`다. `TEAM`은 현재 `UNDECIDED`가 아닌 실제 출결 판정이 하나라도 있으면 `STARTED`이며, 미정 행만 있거나 사진만 심사 중이면 `NOT_STARTED`다. 모든 count는 `NOT_STARTED`여도 실제 집계값을 반환한다. `TEAM`의 장소 필드 다섯 개는 모두 null이다. 기존 REGULAR 세션은 `location`을 유지하고 미등록된 신규 네 필드는 null이다. 장소 관련 네 응답 필드는 항상 존재하지만 null일 수 있다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
+`totalCount`는 현재 type 필터 결과이며, `allCount`, `regularCount`, `teamCount`는 해당 기수의 삭제되지 않은 세션 유형별 개수다. `REGULAR`과 `TEAM` 모두 출석 대상이며 `attendanceSummary.status`는 인원 집계와 독립적으로 판정한다. `REGULAR`은 출석 코드가 발급되면 `STARTED`, 아니면 `NOT_STARTED`다. `TEAM`은 현재 `UNDECIDED`가 아닌 실제 출결 판정이 하나라도 있으면 `STARTED`이며, 미정 행만 있거나 사진만 심사 중이면 `NOT_STARTED`다. 모든 count는 `NOT_STARTED`여도 실제 집계값을 반환한다. `TEAM`의 장소 필드 다섯 개는 모두 null이다. 기존 REGULAR 세션은 `location`을 유지하고 미등록된 신규 네 필드는 null이다. 장소 관련 네 응답 필드는 항상 존재하지만 null일 수 있다. 출석 요약은 항상 null이 아니며 count는 0 이상이다.
 
 `attendanceSummary`의 모든 count는 필수 non-null 정수이며 빈 집계는 `0`이다.
 
@@ -1188,10 +1327,10 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 
 정규 세션 코드 발급은 기존 출결 행과 운영진 수동 판정·시각을 보존하고, 발급 당시 PLAYER 중 아직 출결 행이 없는 사람만 추가한다. 따라서 코드 발급 전 수동 판정이 있어도 코드 발급을 진행할 수 있다.
 
-`reportCount`는 출결 기록·출석 코드가 없어도 집계하며 결석 48시간 등 감점 인정기한을 검사하지 않는다. 감점 혜택이 없는 접수 이력도 포함한다. 보고 인원은 출결 상태와 중복될 수 있고 공결·조퇴는 별도 count가 없으므로 각 항목의 합이 `totalCount`와 같다고 가정하지 않는다. 지각 인원도 기존 상태별 집계와 마찬가지로 저장 상태를 세며, 시각에 따른 점수 사건 통계를 재계산하지 않는다.
+`reportCount`는 출결 기록·출석 코드가 없어도 집계하며 결석 48시간 등 감점 인정기한을 검사하지 않는다. 감점 혜택이 없는 접수 이력도 포함한다. 보고 인원은 출결 상태와 중복될 수 있고 레거시 `EXCUSED_ABSENCE`·조퇴는 별도 count가 없으므로 각 항목의 합이 `totalCount`와 같다고 가정하지 않는다. 지각 인원도 기존 상태별 집계와 마찬가지로 저장 상태를 세며, 시각에 따른 점수 사건 통계를 재계산하지 않는다.
 
 - `200 OK`: 목록 응답
-- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
+- `401 STAFF_AUTHENTICATION_FAILED`: 어드민 액세스 토큰 없음 또는 무효
 - `404 GENERATION_NOT_FOUND`: generation 없음
 - `400 INVALID_SESSION_REQUEST`: 지원하지 않는 `type` query 값
 
@@ -1206,8 +1345,8 @@ Staff 계정 생성·비밀번호 재설정·삭제는 공개 API로 제공하�
 출석 코드, 출석 레코드 또는 현행 사전보고(`attendance_report_submissions`)가 없는 세션만 soft delete할 수 있다. 출석 레코드 없이 현행 사전보고만 있어도 `409 SESSION_DELETE_CONFLICT`이며 보고와 세션을 보존한다. 삭제된 세션은 일반 목록과 신규 출결 동작에서 제외되며, 연결 데이터는 물리 삭제하지 않는다.
 
 - `204 No Content`: 삭제 성공
-- `401 STAFF_AUTHENTICATION_FAILED`: Staff access token 없음 또는 무효
-- `404 SESSION_NOT_FOUND`: 해당 기수의 active 세션 없음
+- `401 STAFF_AUTHENTICATION_FAILED`: 어드민 액세스 토큰 없음 또는 무효
+- `404 SESSION_NOT_FOUND`: 해당 기수의 삭제되지 않은 세션 없음
 - `409 SESSION_DELETE_CONFLICT`: 출결 또는 보고가 연결된 세션
 
 ## 1. Kakao Native OIDC 인증
@@ -1233,8 +1372,8 @@ Android/iOS 클라이언트가 Kakao에서 받은 ID Token과 Kakao OIDC 요청�
 ### Response
 
 - `200 OK`: `AuthenticationResponse`
-  - 기존 User: `SIGNED_IN`
-  - 신규 User: `SIGNUP_REQUIRED`
+  - 기존 사용자: `SIGNED_IN`
+  - 신규 사용자: `SIGNUP_REQUIRED`
 - `400 INVALID_REQUEST`: JSON 또는 요청 값 오류
 - `401 AUTHENTICATION_FAILED`: ID Token/nonce 검증 실패 또는 credential 재사용
 
@@ -1347,10 +1486,10 @@ Kakao가 호출하는 callback이다. 클라이언트가 직접 credential을 �
 ### Response
 
 - `302 Found`
-  - 기존 User `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN`
-  - 신규 User `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNUP_REQUIRED`
-  - 기존 User: `Set-Cookie`로 남아 있는 registration cookie 만료 및 refresh cookie 발급
-  - 신규 User: `Set-Cookie`로 registration cookie 발급
+  - 기존 사용자 `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNED_IN`
+  - 신규 사용자 `Location`: `{WEB_APP_ORIGIN}/auth/callback?result=SIGNUP_REQUIRED`
+  - 기존 사용자: `Set-Cookie`로 남아 있는 registration cookie 만료 및 refresh cookie 발급
+  - 신규 사용자: `Set-Cookie`로 registration cookie 발급
 - `400 INVALID_REQUEST`: callback parameter 또는 결과 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
 - `401 AUTHENTICATION_STATE_INVALID`: state 만료 또는 재사용
@@ -1381,7 +1520,7 @@ Content-Type은 Apple callback의 `application/x-www-form-urlencoded`다.
 ### Response
 
 - `302 Found`
-  - Web: Kakao callback과 같은 결과 URL 및 HttpOnly cookie. 기존 User `SIGNED_IN`이면 남아 있는 registration cookie를 만료하고 refresh cookie를 발급한다.
+  - Web: Kakao callback과 같은 결과 URL 및 HttpOnly cookie. 기존 사용자 `SIGNED_IN`이면 남아 있는 registration cookie를 만료하고 refresh cookie를 발급한다.
   - Android: `{ANDROID_AUTH_RETURN_URI}?handoffCode=<handoff-code>`
 - `400 INVALID_REQUEST`: callback parameter 또는 반환 URI 구성 오류
 - `401 AUTHENTICATION_FAILED`: Provider code/token 검증 실패
@@ -1414,15 +1553,17 @@ Android의 `handoffCode`는 Provider token이 아니며 `/api/auth/oidc/mobile-h
 - `401 AUTHENTICATION_STATE_INVALID`: handoff code 만료 또는 재사용
 - `401 AUTHENTICATION_FAILED`: 검증된 발급 시각이 없는 이전 형식 Apple 인계 코드. 새 Apple 인증이 필요하다.
 - `503 APPLE_REVOKE_PENDING`: 옛 Apple 토큰 철회 중. `Retry-After: 300`; 새 Apple browser authorization부터 다시 시작한다.
-- `503 APPLE_UNAVAILABLE`: Apple browser 로그인이 비활성화됐거나 계정 상태 확인·credential 저장이 일시적으로 불가하다. 이미 발급된 Apple handoff code도 신규 User·세션 판정 전에 차단되며 새 Apple browser authorization부터 다시 시작한다.
+- `503 APPLE_UNAVAILABLE`: Apple browser 로그인이 비활성화됐거나 계정 상태 확인·credential 저장이 일시적으로 불가하다. 이미 발급된 Apple handoff code도 신규 사용자·세션 판정 전에 차단되며 새 Apple browser authorization부터 다시 시작한다.
 
-## 8. User 가입 완료
+<a id="8-user-가입-완료"></a>
+
+## 8. 사용자 가입 완료
 
 `POST /api/users`
 
-OIDC 인증 후 발급된 registration token을 소비해 User와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. 서버의 Asia/Seoul 날짜에 활동 중인 기수가 정확히 하나이고, 그 기수의 `AVAILABLE` 명단에서 이름(trim 비교)과 정규화된 E.164 전화번호가 모두 일치하며 명단의 직군·역할이 유효하면 `Member`를 자동 승인한다. 명단의 기수·직군과 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 최종 Membership 상태를 반영하고 명단을 `MATCHED`로 소비한다. 자동 승인에는 Staff 처리자가 없으며 별도 심사 출처·감사 이벤트를 기록한다. 자동 승인 결과와 token 소비·User/Member·Membership·세션은 한 트랜잭션으로 확정된다.
+OIDC 인증 후 발급된 registration token을 소비해 사용자와 로그인 세션을 한 트랜잭션에서 생성한다. 이 endpoint가 성공하면 회원가입 자체는 완료된다. 서버의 Asia/Seoul 날짜에 활동 중인 기수가 정확히 하나이고, 그 기수의 `AVAILABLE` 명단에서 이름(trim 비교)과 정규화된 E.164 전화번호가 모두 일치하며 명단의 직군·역할이 유효하면 `Member`를 자동 승인한다. 명단의 기수·직군과 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 최종 기수 소속 상태를 반영하고 명단을 `MATCHED`로 소비한다. 자동 승인에는 어드민 처리자가 없으며 별도 심사 출처·감사 이벤트를 기록한다. 자동 승인 결과와 토큰 소비·사용자 계정 및 가입 심사 기록·기수 소속·세션은 한 트랜잭션으로 확정된다.
 
-현재 활동 기수가 없거나 둘 이상이면 기수를 추측하지 않고, 명단이 없거나 이름·전화번호가 불일치하거나 이미 `MATCHED`/`CANCELLED`이면 `PENDING`으로 가입한다. 명단 조회 후 새 명단이 등록된 기존 PENDING 계정은 소급 승인되지 않는다. 탈퇴 뒤 새 계정도 같은 명단 기준을 적용하며 과거 계정과 연결하지 않는다. 이후 Staff의 기존 명단·수동 승인/거절 API를 사용할 수 있다. 가입 요청에는 기수·직군·회원 상태 필드가 없다.
+현재 활동 기수가 없거나 둘 이상이면 기수를 추측하지 않고, 명단이 없거나 이름·전화번호가 불일치하거나 이미 `MATCHED`/`CANCELLED`이면 `PENDING`으로 가입한다. 명단 조회 후 새 명단이 등록된 기존 PENDING 계정은 소급 승인되지 않는다. 탈퇴 뒤 새 계정도 같은 명단 기준을 적용하며 과거 계정과 연결하지 않는다. 이후 어드민의 기존 명단·수동 승인/거절 API를 사용할 수 있다. 가입 요청에는 기수·직군·회원 상태 필드가 없다.
 
 ### Request — Native
 
@@ -1475,11 +1616,11 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 | 전화번호가 문자열이 아니거나 E.164 위반 | `phoneNumber` | `INVALID_FORMAT` |
 | 전화번호 중복 | `phoneNumber` | `ALREADY_EXISTS` |
 
-이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 입력 오류, DB 중복, 세션 저장 실패로 가입 트랜잭션이 롤백되면 만료 전 동일 token으로 수정 또는 재시도할 수 있다. 실패한 Web 응답은 registration cookie를 만료시키거나 refresh cookie를 발급하지 않는다. 성공한 token은 다시 사용할 수 없으며, Web 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다. DB 커밋은 성공했지만 HTTP 응답만 유실됐거나 커밋 결과를 확인할 수 없다면, 소비된 token의 멱등 재사용을 기대하지 않고 새 OIDC 로그인을 시작한다. 기존 User로 확인되면 Native/Web/Android handoff의 `SIGNED_IN` 경로에서 새 세션을 받으며 Web callback은 남아 있는 registration cookie를 만료한다.
+이름과 전화번호가 모두 잘못되면 두 항목을 함께 반환한다. JSON 문법 오류처럼 필드를 특정할 수 없는 경우에는 `fieldErrors`가 없다. Native의 body token은 Web registration cookie보다 우선한다. 입력 오류, DB 중복, 세션 저장 실패로 가입 트랜잭션이 롤백되면 만료 전 동일 token으로 수정 또는 재시도할 수 있다. 실패한 Web 응답은 registration cookie를 만료시키거나 refresh cookie를 발급하지 않는다. 성공한 token은 다시 사용할 수 없으며, Web 성공 시 registration cookie를 만료시키고 refresh cookie를 발급한다. DB 커밋은 성공했지만 HTTP 응답만 유실됐거나 커밋 결과를 확인할 수 없다면, 소비된 token의 멱등 재사용을 기대하지 않고 새 OIDC 로그인을 시작한다. 기존 사용자로 확인되면 Native/Web/Android handoff의 `SIGNED_IN` 경로에서 새 세션을 받으며 Web callback은 남아 있는 registration cookie를 만료한다.
 
 ## Apple 계정 변경 알림
 
-`POST /api/auth/oidc/apple/notifications`는 `APPLE_NOTIFICATION_ENABLED=true`에서만 등록되는 Apple 서버 간 알림 수신 경로다. 인증 header/cookie는 없으며 본문의 JWS 서명, Apple issuer, primary App ID audience, 발급 시각과 `jti`를 서버가 검증한다. `jti`와 계정 상태·세션 폐기는 한 DB 트랜잭션으로 기록한다. 탈퇴나 Membership 변경은 수행하지 않는다.
+`POST /api/auth/oidc/apple/notifications`는 `APPLE_NOTIFICATION_ENABLED=true`에서만 등록되는 Apple 서버 간 알림 수신 경로다. 인증 header/cookie는 없으며 본문의 JWS 서명, Apple issuer, primary App ID audience, 발급 시각과 `jti`를 서버가 검증한다. `jti`와 계정 상태·세션 폐기는 한 DB 트랜잭션으로 기록한다. 탈퇴나 기수 소속 변경은 수행하지 않는다.
 
 ```json
 { "payload": "<apple-signed-notification-jws>" }
@@ -1494,7 +1635,7 @@ Web은 HttpOnly registration cookie를 사용하므로 body의 `registrationToke
 - `503 APPLE_NOTIFICATION_UNAVAILABLE`: Apple 공개키를 일시 조회할 수 없다. 같은 payload로 재시도한다.
 - `500 APPLE_NOTIFICATION_FAILED`: 상태 저장에 실패했다. 같은 payload로 재시도한다.
 
-`consent-revoked`는 YAPP 세션을 폐기하고 Apple 신원을 재인증 전까지 막는다. 이전 토큰 철회 완료 시각보다 지난 알림은 새 User 기수에 적용하지 않는다. `account-deleted`는 같은 Apple 신원을 영구 차단한다. 알림은 User 또는 Membership을 삭제하지 않는다. Apple 응답 재전송 간격은 보장되지 않으므로 live 설정 전 실제 계정 순서 검증이 필요하다.
+`consent-revoked`는 YAPP 세션을 폐기하고 Apple 신원을 재인증 전까지 막는다. 이전 토큰 철회 완료 시각보다 지난 알림은 새 사용자 계정의 신원 연결에 적용하지 않는다. `account-deleted`는 같은 Apple 신원을 영구 차단한다. 알림은 사용자 또는 기수 소속을 삭제하지 않는다. Apple 응답 재전송 간격은 보장되지 않으므로 live 설정 전 실제 계정 순서 검증이 필요하다.
 
 ## 9. 세션 갱신
 
@@ -1565,32 +1706,36 @@ Web refresh cookie가 존재하면 만료된 `Set-Cookie` header를 함께 반�
 }
 ```
 
-`userId`는 User DB ID이고 `generationId`는 선택된 Generation DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 Staff 권한이나 Member 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
+`userId`는 사용자 DB ID이고 `generationId`는 선택된 기수 DB ID, `generationNumber`는 표시 번호다. `membershipStatus`는 선택 기수의 `PLAYER`, `OB`, `COMPLETED_MEMBER`, `DEFERRED`, `STAFF` 중 하나이며 어드민 권한이나 가입 심사 역할과 다르다. `position`은 `PM`, `DESIGN`, `WEB`, `MOBILE`, `ANDROID`, `IOS`, `SERVER`, `AI_NATIVE` 또는 `null`이다. 레거시 소속에서 직군이 기록되지 않았다면 추정하지 않고 `null`을 반환한다.
 
-유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. Member 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 Membership은 User 연결을 기준으로 표시한다. 가입 대기·거절 또는 소속이 전혀 없는 유효 User는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 및 `team`은 명시적인 `null`이다. `team`은 선택된 소속과 같은 기수의 비삭제 팀 정보이며 팀 미배정 시 `null`이다.
+유효한 기수 소속이 여러 개면 `Asia/Seoul` 현재 날짜가 활동 시작일과 종료일을 포함하는 소속을 우선한다. 해당 소속이 없으면 가장 높은 `generationNumber`의 소속을 선택하며 미래 기수도 후보에 포함한다. `WITHDRAWN` 소속은 선택하지 않는다. 가입 심사 기록이 있으면 승인된 소속만 표시하고, 심사 기록 없이 남아 있는 과거 기수 소속은 사용자 연결을 기준으로 표시한다. 승인 대기·반려 상태이거나 소속이 전혀 없는 유효 사용자는 `userId`, `name`을 받고 `membershipStatus`, `generationId`, `generationNumber`, `position` 및 `team`은 명시적인 `null`이다. `team`은 선택된 소속과 같은 기수의 비삭제 팀 정보이며 팀 미배정 시 `null`이다.
 
 - `401 AUTHENTICATION_FAILED`: Bearer token 누락·무효·만료·폐기, 삭제된 계정 또는 모든 기수 소속이 `WITHDRAWN`인 사용자
 - `409 ACTIVE_GENERATION_CONFLICT`: 한 사용자에게 현재 활동 기간의 유효 소속이 둘 이상인 데이터 충돌
 - `503 USER_PROFILE_UNAVAILABLE`: 프로필 조회 저장소 장애
 
-## 12. 계정·동아리 통합 탈퇴
+<a id="12-계정동아리-통합-탈퇴"></a>
+
+## 12. 앱 탈퇴
+
+아래 저장 처리는 앱에 저장된 기수 소속에 적용한다. [`MEM-04`](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4) · [탈퇴 저장 및 인수 테스트](api/src/test/kotlin/backend/yappplus/auth/UserWithdrawalAcceptanceTest.kt)
 
 `DELETE /api/users/me`
 
-`Authorization: Bearer <access-token>`이 필요하다. 요청 본문은 없다. 현재 계정에 연결된 모든 기수 Membership을 `WITHDRAWN`으로 바꾸고 모든 사용자 세션을 폐기한다. 이름, 전화번호, OIDC subject/email, 가입 신청 및 명단·공지 수신자·팀 사진 명단에 복제된 이름과 전화번호를 비식별화하며 User와 운영·출결·심사 이력의 연결 ID는 보존한다. 기수 Membership이 없거나 가입 심사가 대기·거절 상태여도 탈퇴할 수 있다. Web refresh cookie가 있으면 만료된 `Set-Cookie`를 반환한다. Native 앱은 보관한 token을 삭제한다.
+`Authorization: Bearer <access-token>`이 필요하다. 요청 본문은 없다. 현재 계정에 연결된 모든 기수 소속을 `WITHDRAWN`으로 바꾸고 모든 사용자 세션을 폐기하고 등록된 알림 기기를 삭제한다. Apple 계정은 자격 증명 폐기 작업을 등록한다. 이름, 전화번호, OIDC subject/email, 가입 신청 및 명단·공지 수신자·팀 사진 명단에 복제된 이름과 전화번호를 비식별화하며 사용자와 운영·출결·심사 이력의 연결 ID는 보존한다. 기수 소속이 없거나 가입 심사가 대기·반려 상태여도 탈퇴할 수 있다. Web refresh cookie가 있으면 만료된 `Set-Cookie`를 반환한다. Native 앱은 보관한 token을 삭제한다.
 
 - `204 No Content`: 탈퇴 완료. 응답 본문 없음
 - `401 AUTHENTICATION_FAILED`: access token 누락·만료·폐기, 또는 이미 탈퇴한 계정의 token
 - `503 USER_WITHDRAWAL_FAILED`: 저장소 오류로 탈퇴가 완료되지 않음
 
-재가입은 새 User와 새 승인 절차로 시작한다. 기존 이력은 새 계정에 연결하지 않는다. 이전에 발급된 presigned GET/PUT URL은 만료 시각까지 S3에서 철회할 수 없다. 새 URL의 유효 시간은 최대 5분이다. 배포 전에 발급된 15분 URL은 해당 URL의 만료 시각까지 사용할 수 있으나, 탈퇴 후 팀 사진 최종 제출은 거절된다.
+재가입은 새 사용자와 새 승인 절차로 시작한다. 기존 이력은 새 계정에 연결하지 않는다. 이전에 발급된 presigned GET/PUT URL은 만료 시각까지 S3에서 철회할 수 없다. 새 URL의 유효 시간은 최대 5분이다. 배포 전에 발급된 15분 URL은 해당 URL의 만료 시각까지 사용할 수 있으나, 탈퇴 후 팀 사진 최종 제출은 거절된다.
 
 `GET /api/admin/users/{userId}/retained-history?cursor=&size=20`
 
 현행 사전보고 사유는 `ATTENDANCE_SUBMISSION`으로 제공한다. 구형 출결 보고 구조의 `ATTENDANCE_REPORT`·`ATTENDANCE_REPORT_CHANGE`·`ATTENDANCE_REPORT_HISTORY_ITEM`은 조회 원천에서 제외한다. 심사·회원 상태·출결·TEAM 사진 판단 등 다른 보존 이력과 응답 필드·정렬·페이지·인증 정책은 유지한다. 구형 테이블 자체의 삭제는 코드 참조 제거가 각 대상 환경에 배포된 뒤 별도 migration 단계로 진행한다. 이번 1차에서는 테이블을 유지한다.
 
 
-인증된 모든 Staff에게 `staffBearerAuth`로 보존된 자유 입력 사유를 제공한다. `userId`는 필수 path parameter, `cursor`는 직전 응답의 `nextCursor`, `size`는 1–100이다. `200` 응답은 `{ "items": [{ "sourceType", "sourceId", "occurredAt", "reason" }], "nextCursor": null }` 형식이다. 이력은 최신 시각부터 정렬하며 이름·전화번호·OIDC 식별자는 반환하지 않는다. 이력이 없으면 빈 배열을 반환한다. `400 INVALID_HISTORY_REQUEST`는 잘못된 cursor/size, `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증 실패, `404 USER_NOT_FOUND`는 존재하지 않는 User, `503 RETAINED_HISTORY_UNAVAILABLE`은 저장소 오류다. 보존된 팀 사진 원본은 기존 Staff 전용 팀 사진 조회 API의 `readUrl`로 열람한다.
+인증된 모든 어드민 계정에게 `staffBearerAuth`로 보존된 자유 입력 사유를 제공한다. `userId`는 필수 path parameter, `cursor`는 직전 응답의 `nextCursor`, `size`는 1–100이다. `200` 응답은 `{ "items": [{ "sourceType", "sourceId", "occurredAt", "reason" }], "nextCursor": null }` 형식이다. 이력은 최신 시각부터 정렬하며 이름·전화번호·OIDC 식별자는 반환하지 않는다. 이력이 없으면 빈 배열을 반환한다. `400 INVALID_HISTORY_REQUEST`는 잘못된 cursor/size, `401 STAFF_AUTHENTICATION_FAILED`는 어드민 인증 실패, `404 USER_NOT_FOUND`는 존재하지 않는 사용자, `503 RETAINED_HISTORY_UNAVAILABLE`은 저장소 오류다. 보존된 팀 사진 원본은 기존 어드민 전용 팀 사진 조회 API의 `readUrl`로 열람한다.
 
 ## API 변경 체크리스트
 
@@ -1603,19 +1748,23 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 5. Controller/acceptance test와 `/v3/api-docs` integration test
 6. 클라이언트가 사용하는 field/status/error code의 하위 호환성
 
-### 앱 기수 소속 STAFF 상태
+<a id="앱-기수-소속-staff-상태"></a>
 
-앱 회원의 `STAFF`는 특정 기수의 단일 Membership 상태이며 같은 기수에서 PLAYER·OB와 동시에 가지지 않는다. 다른 기수의 기존 소속·팀·출결·점수는 보존한다. 독립 관리자 `Staff` 계정과 연결하지 않으며 앱 STAFF의 사용자 토큰으로 `/api/admin/**`에 접근하면 `401 STAFF_AUTHENTICATION_FAILED`다.
+### 활동 운영진
+
+활동 운영진은 해당 기수의 `STAFF` 소속 상태를 가진다. 같은 기수에서 활동회원(`PLAYER`)이나 정회원 (OB) 상태를 동시에 가질 수 없다. 다른 기수의 기존 소속·팀·출결·점수는 보존한다. 독립 어드민 `Staff` 계정과 연결하지 않으며 활동 운영진의 사용자 토큰으로 `/api/admin/**`에 접근하면 `401 STAFF_AUTHENTICATION_FAILED`다.
 
 명단 등록/조회, 수동·명단 승인 입력, 자동 승인, 회원 전체 목록·상세·정정, 프로필 응답에서 STAFF를 지원한다. 최초 STAFF 승인 시 `Member.role`, `Membership.joinedAs`, `Membership.status`를 STAFF로 저장한다. 기존 소속의 상태를 정정할 때 최초 joinedAs는 바꾸지 않으며 변경 이력만 추가한다. STAFF에서 기존 상태로 운영진 정정도 가능하나 탈퇴/복원은 기존 별도 흐름을 따른다. STAFF 자체는 PLAYER 출석·점수 대상이 아니며 기존 PLAYER 시기의 점수는 기존 보존 기준을 따른다. 직군·팀별 회원 필터의 PLAYER 한정, 출석 통계의 기존 4종 범위와 공지/알림 대상 그룹 선택지는 변경하지 않는다. ALL_USERS는 기존 승인·탈퇴 정책을 적용한다. STAFF 전용 관리자 기능이나 새 알림 그룹은 추가하지 않는다.
 
-## Afterparty — 기수 초대 및 참석 조사
+<a id="afterparty--기수-초대-및-참석-조사"></a>
 
-Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 초대 대상이다. 앱의 `STAFF` 기수 상태는 독립 어드민 `Staff` 계정과 다르다. 이후 신규 가입·역할/팀 변경으로 초대 대상을 추가·제거하지 않지만 `WITHDRAWN` 소속·soft delete 계정은 모든 열람·투표·집계에서 제외한다. 이름과 직군은 현재 사용자/해당 기수 소속 값이고, 팀 ID·팀 이름·그룹 역할은 생성 당시 값이다. 운영진 정정으로 응답이 입력된 경우에도 현재 응답이 있으면 참석자 명단을 조회할 수 있다. 운영진이 미응답으로 초기화하면 이 열람 권한은 다시 사라진다.
+## 뒤풀이 — 기수 초대 및 참석 조사
+
+뒤풀이를 만들 때 지정한 기수에서 승인된 앱 회원 중 초대 대상을 확정한다. 활동 운영진(`STAFF`)은 독립 어드민 `Staff` 계정과 구분한다. 이후 신규 가입·역할/팀 변경으로 초대 대상을 추가·제거하지 않지만 `WITHDRAWN` 소속·soft delete 계정은 모든 열람·투표·집계에서 제외한다. 이름과 직군은 현재 사용자/해당 기수 소속 값이고, 팀 ID·팀 이름·그룹 역할은 생성 당시 값이다. 운영진 정정으로 응답이 입력된 경우에도 현재 응답이 있으면 참석자 명단을 조회할 수 있다. 운영진이 미응답으로 초기화하면 이 열람 권한은 다시 사라진다.
 
 ### 공통 계약
 
-- 어드민 `/api/admin/**`: 독립 Staff Bearer 인증. 앱 `/api/afterparties/**`: User Bearer 인증. 토큰 없음·무효는 각각 `401 STAFF_AUTHENTICATION_FAILED` / `401 AUTHENTICATION_FAILED`다. OPTIONS는 기존 CORS 정책을 따른다.
+- 어드민 `/api/admin/**`: 독립 어드민 Bearer 인증. 앱 `/api/afterparties/**`: 사용자 Bearer 인증. 토큰 없음·무효는 각각 `401 STAFF_AUTHENTICATION_FAILED` / `401 AUTHENTICATION_FAILED`다. OPTIONS는 기존 CORS 정책을 따른다.
 - 생성 본문: 필수 `title`, `content`, `startsAt`, `deadline`, `invitationRoles`.
 - 수정 본문: 필수 `title`, `content`, `startsAt`, `deadline`. 생성과 같은 제목·내용·일시 규칙(미래 `deadline < startsAt`)을 적용한다. 초대 역할은 수정할 수 없다.
 - 생성·수정 본문에서 선택 필드 `hyperlink`로 본문과 별도의 URL 하나를 받는다. 문자열의 앞뒤 공백을 제거한 뒤 최대 2,048자이며 호스트가 있는 절대 HTTP(S) URL이어야 한다. 생성에서 생략하거나 `null`이면 링크 없이 저장한다. 수정에서 생략하면 기존 링크를 유지하고, 문자열을 보내면 교체하며, `null`을 보내면 삭제한다.
@@ -1660,9 +1809,9 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | GET | `/api/afterparties/{afterpartyId}/attendees` | 선택 cursor. 본인 현재 응답이 참석·불참 중 하나일 때만 가능. `200 {afterpartyId,attendingCount,items,nextCursor}`. |
 | PUT | `/api/afterparties/{afterpartyId}/response` | 필수 문자열 response=`ATTENDING`/`NOT_ATTENDING`. `200 {afterpartyId,recipientId,response,respondedAt}`. |
 
-`INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 납부 대상인 뒤풀이를 한 번씩 반환한다. 납부 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
+`INVITED`는 본인이 참석 조사 대상인 뒤풀이를 조회한다. `SETTLEMENT`는 참석 조사 대상이나 응답 여부와 관계없이 본인이 조회할 수 있는 정산을 생성했거나 현재 송금 대상인 뒤풀이를 한 번씩 반환한다. 송금 완료도 포함하며 정산 대상에서 제외되거나 정산이 비활성화되면 해당 정산을 조회 조건에서 제외한다. 반환된 ID는 `GET /api/afterparties/{afterpartyId}/settlements`에 사용할 수 있다. 뒤풀이 상세·참석자 명단·투표에는 기존 초대 권한을 적용한다. 커서는 동일 사용자·범위·필터에서 사용하며 값이 잘못되거나 다른 범위의 커서를 보내면 `400 INVALID_AFTERPARTY_REQUEST`다.
 
-목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`. 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
+목록 항목: `afterpartyId`, `title`, `startsAt`(세 필드 모두 OpenAPI 필수), `startsAtDisplay`, `deadline`, `deadlineDisplay`, `respondedCount`, `state`, 필수 `response`. 목록의 `response`는 로그인한 회원의 현재 응답이며, 참석 조사 대상이면 상세와 동일하게 `UNANSWERED`(미응답), `ATTENDING`(참석), `NOT_ATTENDING`(불참) 중 하나다. `scope=SETTLEMENT`에서 참석 조사 대상이 아닌 회원에게는 `response: null`을 반환한다. (COM-01, COM-02, MEM-05) 상세: `afterpartyId`, `title`, `content`, 동일 일정 필드, `state`, `response`, `attendingCount`(미응답이면 null). 목록과 상세의 필수 Boolean `settlementOpen`은 서버 시각이 투표 마감 시각(`deadline`)에 도달하면 `true`다. `scope=SETTLEMENT`에서도 같은 시간 기준을 사용하며, 신규 정산에 필요한 초대 등 사용자 권한은 별도로 확인한다. 투표 후 상세 화면의 참석자 목록은 `/attendees`로 이어서 조회한다.
 
 참석자 항목: `recipientId`, `userId`, `membershipId`, `name`, `teamId`(nullable), `teamName`(nullable), `position`(nullable), **필수 Boolean `isMe`**. 참석으로 응답한 대상만 응답 시각·대상 ID 오름차순 20건이며 본인이 불참이어도 조회할 수 있다. 마감·종료 후에도 열람 가능하다.
 
@@ -1675,7 +1824,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | HTTP | code | 조건 |
 |---|---|---|
 | 400 | `INVALID_AFTERPARTY_REQUEST` | 필수/타입/ID/enum/문자/일시/커서/하이퍼링크 오류. 고정 메시지 `뒤풀이 요청이 올바르지 않습니다.` |
-| 401 | 기존 인증 코드 | 유효한 User 또는 Staff 인증 없음. |
+| 401 | 기존 인증 코드 | 유효한 사용자 또는 어드민 인증 없음. |
 | 403 | `AFTERPARTY_RESPONSE_REQUIRED` | 초대됐지만 현재 미응답인 사용자의 참석자 명단 조회. |
 | 404 | `GENERATION_NOT_FOUND` | 어드민 대상 수/생성/목록의 기수가 없음. |
 | 404 | `AFTERPARTY_NOT_FOUND` | 글/대상 없음, 앱 초대 권한 없음, 탈퇴로 접근 권한 상실. |
@@ -1685,7 +1834,407 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 초대 범위 수정, 글 삭제, 푸시/앱 알림 생성은 이번 범위에 포함하지 않는다.
 
-## 사용자 Afterparty 정산
+<a id="사용자-afterparty-정산"></a>
+
+## 앱 모임 목록
+
+`GET /api/gatherings`는 앱 사용자 Bearer 인증을 요구한다. [YAP-194의 결정](https://linear.app/yappplus/issue/YAP-194)과 [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)에 따라 비멤버를 포함한 승인·미탈퇴 사용자가 매 페이지를 조회할 수 있다.
+
+| 쿼리 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
+| `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
+
+`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
+
+| 카드 필드 | 타입 및 값 |
+| --- | --- |
+| `type`, `id` | 각각 `GATHERING`과 양의 long. 두 값을 함께 카드 식별에 사용한다. |
+| `title`, `subtitle` | 필수 문자열. |
+| `thumbnailReference` | 대표 이미지의 절대 HTTPS URL 또는 기본 이미지 표시용 빈 문자열. 필수 문자열. |
+| `status`, `startDate`, `endDate`, `openChatUrl` | 새 모임은 시작 전 `SCHEDULED`, 진행 중 `ACTIVE`, 종료 `ENDED`로 표시한다. 한국 시간 활동 날짜와 선택 링크를 제공한다. |
+| `recruitmentStatus` | 필수 문자열 enum `RECRUITING`, `CLOSED`. `GATHERING`의 진행 중 항목은 `CLOSED`(마감)로 표시한다. |
+| `recruitmentClosesAt` | 필수 ISO-8601 UTC 시각. 카드 날짜 표시의 기준이다. |
+| `participantCount`, `capacity` | 현재 인원은 모임장을 포함한다. 새 모임의 정원은 null이다. |
+
+목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
+
+오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 어드민 소모임 생성·수정과 멤버 관리
+
+두 API는 `Authorization: Bearer <staffAccessToken>`을 요구한다. 쿼리 파라미터, 쿠키와 별도 성공 헤더는 없다. [YAP-217](https://linear.app/yappplus/issue/YAP-217) · [COM-03·MEM-01·MEM-04·MEM-05·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+`POST /api/admin/gatherings`의 `Content-Type`은 `application/json`이다. 소개와 오픈채팅 URL은 선택이다.
+
+| 필드 | 타입 | 의미 |
+| --- | --- | --- |
+| `leaderUserId` | 양의 int64 | 가입 승인·미탈퇴 모임장. 대상 기수와 회원 분류는 면제된다. |
+| `title`, `thumbnailReference` | string | 필수. 제목은 최대 30자, 대표 이미지 한 장 필수 |
+| `description`, `openChatUrl` | string 또는 null | 선택. 기존 부제는 소개로 사용 |
+| `startDate`, `endDate` | date | 한국 시간 기준 시작일과 종료일. 현재 기수가 참여 대상이면 종료일은 기수 종료일 이하여야 한다. |
+| `memberUserIds` | int64[] | 모임장을 제외한 최초 멤버 ID 한 명 이상. 중복 불가. |
+| `participationTarget.generationIds` | int64[] | 등록된 양의 기수 ID. 중복 없이 하나 이상 지정한다. |
+| `participationTarget.memberCategories` | string[] | `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` 중 중복 없이 하나 이상 지정한다. |
+
+`201 Created`는 `gatheringId`와 저장한 `participationTarget`을 반환한다. 모임장과 최초 명단을 함께 저장한다. 개설 기수는 등록일의 활동 기수다. 참여 대상 기수는 멤버 자격에 적용한다.
+
+### 소모임 수정과 멤버 제외
+
+`PUT /api/admin/gatherings/{gatheringId}`는 생성 요청에서 `participationTarget`을 제외한 기본 정보와 명단을 교체한다. 기존 참여 대상에 따라 새 멤버의 자격을 검사한다. 활동 시작 후 시작일 변경은 거절한다. 모임장 교체는 명단과 함께 처리한다.
+
+`DELETE /api/admin/gatherings/{gatheringId}/members/{userId}`는 모임장을 제외한 멤버를 제외한다. 모임장 포함 2명 미만이 되거나 종료 후 변경하면 `409 GATHERING_MEMBERSHIP_CLOSED`다. 기존 인증 글과 주차별 결과는 유지한다. 두 요청 모두 성공 시 204다.
+
+### 어드민 소모임 종료와 삭제
+
+COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다. `POST /api/admin/gatherings/{gatheringId}/end`는 활동 중인 모임을 즉시 종료하며 이미 종료된 경우에도 204다. 모집 중·반려 또는 활동 시작 시각과 동일한 시각에는 `409 GATHERING_NOT_ACTIVE`다. `DELETE /api/admin/gatherings/{gatheringId}`는 인증 글 작성 이력이 없을 때만 삭제 표시하고 204를 반환한다. 삭제한 인증 글도 작성 이력에 포함하며 이력이 있으면 `409 GATHERING_DELETE_CONFLICT`다. 두 API 모두 본문 없이 호출한다. ID 오류는 400, 인증 오류는 401, 삭제되었거나 없는 모임은 404, 저장소 장애는 503이다.
+
+### 어드민 소모임 멤버 목록
+
+`GET /api/admin/gatherings/{gatheringId}/members`는 독립 어드민 Staff Bearer 인증과 양의 int64 모임 ID를 요구한다. COM-03·MEM-05·ADM-01 기준으로 삭제되지 않은 모임의 명단을 페이지 구분 없이 조회한다. 탈퇴·제적 계정을 제외하고 모임장 우선, 가입 시각·사용자 ID 오름차순으로 정렬한다.
+
+`200` 응답은 `{ gatheringId, members: [{ userId, name, role, generationId, generationNumber, membershipStatus, position }] }`이다. `role`은 `LEADER` 또는 `MEMBER`다. 소속은 WITHDRAWN을 제외한 가장 높은 번호의 기수 기준이며 소속이 없으면 기수 ID·번호·상태·직군은 null이다. 앱 참여자 응답에는 사용자 ID를 추가하지 않는다.
+
+오류는 `400 INVALID_GATHERING_REQUEST`, `401 STAFF_AUTHENTICATION_FAILED`, `404 GATHERING_NOT_FOUND`, `503 GATHERING_UNAVAILABLE`이다.
+
+### 어드민 소모임 멤버 추가
+
+`PUT /api/admin/gatherings/{gatheringId}/members/{userId}`의 경로 ID는 양의 int64이고 요청 본문은 없다. 시작 전 또는 활동 중인 소모임에 정원 제한 없이 가입 승인·미탈퇴 회원을 추가한다. 지정된 기수와 분류가 한 기수 소속에서 모두 일치해야 한다. 활동 운영진은 한국 시간 기준 활동 중인 기수의 `STAFF`다. 이전 운영진은 활동이 끝난 기수의 `STAFF` 중 활동 중인 기수에 `STAFF` 소속이 없는 회원이다. 미설정 소모임에는 모든 정상 회원을 추가할 수 있다. 모임장이나 기존 모임멤버에게 같은 요청을 보내도 참여 관계를 유지한다. 성공 시 본문 없이 `204 No Content`를 반환한다.
+
+| HTTP | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 본문, 경로 ID, 기수, 분류, 활동 날짜 또는 최초 명단 |
+| 401 | `STAFF_AUTHENTICATION_FAILED` | Staff 인증 실패 |
+| 404 | `GATHERING_NOT_FOUND` | 멤버 추가 대상 소모임이 없거나 삭제됨 |
+| 409 | `GATHERING_MEMBERSHIP_CLOSED` | 반려·종료 상태에서 새 멤버 추가 |
+| 422 | `GATHERING_PARTICIPANT_INELIGIBLE` | 모임장 또는 새 멤버가 승인·미탈퇴 조건을 충족하지 않거나 새 멤버가 참여 대상 밖에 있음 |
+| 503 | `GATHERING_UNAVAILABLE` | 저장 또는 조회 실패 |
+
+
+## 어드민 소모임 목록 조회
+
+`GET /api/admin/gatherings`는 `Authorization: Bearer <staffAccessToken>`이 있는 모든 Staff 계정에 열려 있다. 선택 기수는 개설 기수와 비교한다. 개설 기수를 확정할 수 없는 기존 모임은 모든 기수의 목록과 탭별 집계에 포함한다. [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/admin.md#adm-01-공통-미반영-원문-10-0) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-207](https://linear.app/yappplus/issue/YAP-207)
+
+| Query | 타입 | 의미 |
+| --- | --- | --- |
+| `generationId` | 양의 정수, 필수 | 사이드바에서 선택한 기수 ID |
+| `tab` | enum, 선택 | `OPERATING`(기본값) 또는 `ENDED` |
+| `query` | 문자열, 선택 | 이름의 부분 문자열. 앞뒤 공백을 제거하고 대소문자를 무시하며 최대 100자 |
+| `cursor` | 문자열, 선택 | 같은 기수·탭·검색어의 이전 응답 `nextCursor`. 최대 256자 |
+
+`200`은 `items`, `operatingCount`, `endedCount`, `nextCursor`를 반환한다. 두 집계는 같은 기수와 이름 검색을 적용한 각 탭의 전체 건수다. 빈 결과의 `items`는 빈 배열이며 마지막 페이지의 `nextCursor`는 null이다. 정상 응답은 추가 헤더나 쿠키를 요구하지 않는다.
+
+각 행은 `id`, `title`, nullable `leaderName`, `participantCount`, `capacity`, `status`, UTC `createdAt`, UTC `recruitmentClosesAt`를 반환한다. 현재 인원과 정원에는 모임장을 포함한다. 페이지는 최대 20건이며 상태 판정 기준 시각은 첫 페이지에서 정한다.
+
+각 행에 `openingGenerationId`, `startDate`, `endDate`, `description`, `openChatUrl`, `thumbnailReference`를 추가한다. 개설 기수 미상은 null이다.
+
+각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 시작 전·기존 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
+
+`OPERATING`에는 `ACTIVE`와 `SCHEDULED`를 반환한다. 기존 모집형 모임은 `RECRUITING`으로 표시한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 기존 모집형 모임은 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
+
+- `400 INVALID_GATHERING_REQUEST`는 기수 ID 누락·형식 오류, 알 수 없는 탭, 길이를 초과한 검색어 또는 잘못된 커서에 반환한다.
+- `401 STAFF_AUTHENTICATION_FAILED`는 Staff 인증이 없거나 유효하지 않을 때 반환한다. 앱 토큰도 이 오류에 해당한다.
+- `503 GATHERING_UNAVAILABLE`는 저장소 조회에 실패했을 때 반환한다.
+
+## 앱 소모임 활동 인증 조회
+
+`GET /api/gatherings/{gatheringId}/activity`는 활동 중이거나 종료된 소모임의 주차 요약과 인증 글 목록을 반환한다. 앱 사용자 Bearer 인증이 필요하며 소모임 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. [YAP-197](https://linear.app/yappplus/issue/YAP-197) · [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+| 입력 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| 경로 `gatheringId` | int64 | 예 | 양의 소모임 ID |
+| 쿼리 `cursor` | string | 아니요 | 1–512자. 같은 사용자·소모임의 이전 응답 `nextCursor`. 생략하면 첫 페이지다. |
+
+`200` 응답 필드는 아래와 같다. 모든 필드가 응답에 포함된다.
+
+| 필드 | 타입 및 의미 |
+| --- | --- |
+| `weeks` | `{week: int, completed: boolean}` 배열. 한국 시간 기준 1주차부터 현재 주차 또는 실제 마지막 활동 주차까지 오름차순으로 제공한다. 삭제되지 않은 글이 주차에 하나 이상 있으면 `completed: true`다. |
+| `canWrite` | boolean. 활동 중인 모임장·모임멤버만 `true`다. |
+| `items` | 인증 글 배열. 선택한 인증 주차·실제 작성 시각·글 ID 내림차순으로 최대 20건을 제공한다. 글이 없으면 빈 배열이다. |
+| `nextCursor` | nullable string. 이어 읽을 글이 없으면 `null`이다. |
+
+글 항목에는 `id`, `authorId`(int64), `week`(양의 정수), `createdAt`(ISO-8601 UTC 시각), `authorName`(이름이 삭제된 계정이면 null), `body`(생략 시 null), `photoPreviewReferences`(등록 순서대로 앞의 최대 3장 문자열 참조), `photoPreviewUrls`(같은 순서의 5분 유효 서명 읽기 URL 배열), `photoCount`(전체 사진 개수), `likeCount`, `commentCount`(int64), `likedByMe`(boolean)가 포함된다. 삭제된 글과 댓글은 목록과 집계에서 제외한다. 이전 주차를 선택해 늦게 쓴 글은 선택한 주차에 표시된다. 주차 요약, 작성 가능 여부 및 집계는 각 요청 시점의 상태를 반영한다.
+
+사진 URL은 목록을 요청할 때마다 발급한다. 각 URL은 같은 인덱스의 사진 참조에 대응하며, 미리보기로 제공할 사진이 없으면 빈 배열이다.
+
+```json
+{
+  "weeks": [{"week": 1, "completed": true}],
+  "canWrite": false,
+  "items": [{
+    "id": 123,
+    "authorId": 42,
+    "week": 1,
+    "createdAt": "2026-12-19T08:00:00Z",
+    "authorName": "김얍",
+    "body": null,
+    "photoPreviewReferences": ["activity/1.jpg"],
+    "photoPreviewUrls": ["https://photos.example.com/activity/1.jpg?X-Amz-Expires=300&X-Amz-Signature=example"],
+    "photoCount": 1,
+    "likeCount": 0,
+    "commentCount": 0,
+    "likedByMe": false
+  }],
+  "nextCursor": null
+}
+```
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 ID 또는 커서 |
+| 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
+| 404 | `GATHERING_NOT_FOUND` | 없거나 삭제된 소모임 |
+| 409 | `GATHERING_ACTIVITY_NOT_STARTED` | 시작 전·기존 모집 중·반려 상태인 소모임 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 읽기 URL 발급 실패 |
+
+오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 어드민 소모임 지정 주차 인증 상세
+
+어드민 주차별 인증 글 목록은 `GET /api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts`로 조회한다. 아래 상세 API와 같은 Staff 인증·주차 범위·오류 조건을 적용한다. 삭제되지 않은 인증 글을 작성 시각·ID 오름차순 20건씩 반환한다. 응답은 `{ items, nextCursor }`이며 각 항목은 아래 `representativePost`와 같은 형식이다. 마지막 페이지의 `nextCursor`는 null이다. 다음 조회는 같은 모임과 주차의 `nextCursor`를 쿼리 `cursor`에 전달한다. 잘못된 커서는 `400 INVALID_GATHERING_REQUEST`다.
+
+`GET /api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}`는 진행 중이거나 종료된 소모임 한 곳의 활동 주차 상세를 반환한다. `Authorization: Bearer <staffAccessToken>`이 필요하며 모든 백오피스 Staff가 사이드바의 선택 기수와 관계없이 조회할 수 있다. `gatheringId`는 양의 long, `weekNumber`는 `1`~`14` 정수다. 추가 요청 헤더, 본문, 쿼리, 쿠키 또는 추가 정상 응답 헤더·쿠키는 없다. [YAP-209 기획 결정](https://linear.app/yappplus/issue/YAP-209#comment-a342b042-4e29-4b90-952a-c075337863d3) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+`200` JSON은 `gatheringId`, `title`, `weekNumber`, `startsAt`(포함), `endsAt`(미포함), `status`, `representativePost`를 반환한다. 시각은 UTC ISO 8601이고 주차 경계는 한국 시간 기준이다. 1주차는 모집 마감 시각에 시작하고 다음 주차부터 월요일 0시에 시작한다. 유효 글이 있으면 `COMPLETED`, 글이 없는 현재 주차는 `IN_PROGRESS`, 글이 없는 지난 주차는 `NOT_CERTIFIED`이며 글이 없는 경우 `representativePost`는 `null`이다.
+
+종료된 모임은 마지막 활동 주까지만 조회할 수 있으며 마지막 주의 종료 시각은 실제 종료 시각을 넘지 않는다. 글이 없는 마지막 주는 `NOT_CERTIFIED`다.
+
+`representativePost`는 삭제되지 않은 글 중 작성 시각·ID가 가장 빠른 한 건이다. `id`, `authorName`, `createdAt`, `body`, `photoUrls`, `likeCount`, `commentCount`, `comments`를 포함한다. 선택 본문과 표시할 수 없는 작성자 이름은 `null`이며, 탈퇴가 확인된 글·댓글 작성자는 `탈퇴 사용자`로 표시한다. `photoUrls`는 등록 순서의 5분 유효 읽기 URL이며 첫 사진이 대표 사진이다. `commentCount`는 삭제되지 않은 전체 댓글 수다. `comments`는 그중 작성 시각·ID 내림차순 최대 20개이며 각 항목에 `id`, `authorName`, `body`를 제공한다. 댓글이 없으면 빈 배열이다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| `400` | `INVALID_GATHERING_REQUEST` | 경로 형식 또는 범위 오류, 미래 주차 |
+| `401` | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff Bearer 토큰 없음 |
+| `404` | `GATHERING_NOT_FOUND` | 존재하지 않거나 삭제된 소모임 |
+| `409` | `GATHERING_NOT_ACTIVE` | 시작 전·기존 모집 중·반려 상태 |
+| `503` | `GATHERING_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` | 조회 저장소 또는 사진 URL 발급 장애 |
+
+## 앱 소모임 활동 인증 글 상세
+
+`GET /api/gatherings/{gatheringId}/posts/{postId}`는 활동 중이거나 종료된 모임의 인증 글 한 건을 반환한다. 앱 사용자 Bearer 인증이 필요하며 비멤버를 포함한 승인·미탈퇴 사용자가 열람할 수 있다. 두 경로 ID는 양의 정수다. 추가 요청 헤더, 쿼리, 본문 또는 쿠키와 추가 정상 응답 헤더 또는 쿠키는 없다. [YAP-199](https://linear.app/yappplus/issue/YAP-199) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-04-탈퇴제적-원문-1-4)
+
+`200` JSON 응답은 `id`, `week`(1 이상), `createdAt`(UTC), `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`를 반환한다. 탈퇴 작성자는 `authorId=null`, `authorName="탈퇴 사용자"`로 표시하고 글을 보존한다. `authorProfileImageUrl=null`이면 앱 기본 이미지를 사용한다. 본문 생략 시 `body=null`이다. `photoUrls`는 등록 순서의 전체 사진에 대한 5분 유효 읽기 URL이다. `photoReferences`는 같은 순서의 전체 사진 참조다. 댓글·좋아요 수와 요청자의 좋아요 여부는 활동 목록과 같은 기준으로 계산한다. 댓글 목록은 별도로 요청한다.
+
+| 상태 | 오류 코드와 조건 |
+| --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` · 잘못된 경로 ID |
+| 401 | `AUTHENTICATION_FAILED` · 사용자 인증 실패 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` · 승인 회원 아님 |
+| 404 | `GATHERING_POST_NOT_FOUND` · 누락·삭제·다른 모임 소속의 글 또는 열람 불가 모임 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_PHOTO_UNAVAILABLE` · 조회, 승인 확인 또는 사진 URL 발급 실패 |
+
+## 앱 소모임 활동 인증 글 작성
+
+[YAP-258](https://linear.app/yappplus/issue/YAP-258) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+앱 사용자 Bearer 인증, 양의 int64 `gatheringId`, `Content-Type: application/json`이 필요하다. 쿼리와 쿠키는 사용하지 않는다. 승인·미탈퇴 상태인 현재 모임장 또는 모임멤버가 활동 중인 모임에서 예약하고 작성할 수 있다.
+
+1. `POST /api/gatherings/{gatheringId}/post-photo-uploads`로 사진 한 장을 예약한다. 예를 들어 PNG 파일이라면 `{"contentType":"image/png","sizeBytes":2048,"checksumSha256":"<파일 SHA-256 다이제스트의 Base64>"}`를 보낸다. JPEG·PNG만 허용하며 크기는 1~10,485,760바이트다. `201` JSON은 `reference`, `uploadUrl`, `uploadHeaders`(문자열 맵), `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 별도 정상 응답 헤더는 없다.
+2. 발급 후 5분 이내에 `uploadUrl`로 지정된 `uploadHeaders`와 원본 파일을 PUT한다. 각 사진에 대해 이 과정을 반복한다. 예약은 1시간 유효하다.
+3. `POST /api/gatherings/{gatheringId}/posts`로 `{"weekNumber":1,"body":"이번 주 활동 기록","photoReferences":["<예약 응답의 reference>"]}`를 보낸다. `weekNumber`(int32, 필수)는 1 이상의 현재 또는 지난 활동 주차다. `body`(string, 선택)는 확장 자소 클러스터 기준 최대 500자로, 생략하거나 null이면 본문 없이 저장한다. `photoReferences`(string[], 필수)는 해당 소모임에서 요청자가 작성용으로 예약하고 업로드한 미사용 참조 1~10개다. 중복 참조는 거절하고 배열 순서대로 저장한다. 첫 사진을 대표로 사용한다.
+
+작성 성공은 `201 Created`이며 `Location: /api/gatherings/{gatheringId}/posts/{postId}`와 상세 조회와 같은 JSON(`id`, `week`, `createdAt`, `authorId`, `authorName`, `authorProfileImageUrl`, `body`, `photoUrls`, `photoReferences`, `likeCount`, `commentCount`, `likedByMe`)을 반환한다. 초기 집계는 `0`, `0`, `false`다. 작성자는 인증 주체이며 이미 완료된 주차에도 새 글을 작성할 수 있다. 작성 응답을 받지 못하면 활동 목록을 새로고침해 게시 여부를 확인한다. 글 저장이 완료된 예약은 다시 사용할 수 없다.
+
+| 상태 | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID·JSON·입력값 또는 중복 참조 |
+| 400 | `INVALID_GATHERING_PHOTO_UPLOAD` | 유효한 작성용 예약이 아니거나 파일 미업로드·검증 실패. 작성 요청에 해당한다. |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 누락 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 회원이 아님 |
+| 403 | `GATHERING_POST_CREATE_FORBIDDEN` | 현재 모임에 참여하지 않음 |
+| 404 | `GATHERING_NOT_FOUND` | 모임이 없거나 삭제됨 |
+| 409 | `GATHERING_POST_CREATE_CLOSED` | 활동 시작 전·반려·종료 |
+| 409 | `GATHERING_POST_FUTURE_WEEK` | 미래 주차. 작성 요청에 해당한다. |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 조회 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 저장소 또는 URL 발급 장애 |
+
+## 앱 소모임 활동 인증 글 수정
+
+[YAP-204](https://linear.app/yappplus/issue/YAP-204) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-승인-회원-접근-범위)
+
+두 API 모두 앱 사용자 Bearer 인증, 양의 `int64` 경로 ID `gatheringId`와 `postId`, `Content-Type: application/json`을 요구한다. 쿼리와 쿠키는 사용하지 않는다. 승인·미탈퇴 상태이며 활동 중인 모임에 현재 참여하는 작성자만 요청할 수 있다.
+
+### 사진 업로드 예약
+
+`POST /api/gatherings/{gatheringId}/posts/{postId}/photo-uploads`는 요청당 사진 한 장을 예약한다.
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `contentType` | string | 예 | `image/jpeg` 또는 `image/png` |
+| `sizeBytes` | int64 | 예 | 1–10,485,760바이트 |
+| `checksumSha256` | string | 예 | 파일 SHA-256 다이제스트의 표준 Base64 인코딩 |
+
+`201` JSON 응답은 `reference`, `uploadUrl`, `uploadHeaders`(문자열 맵), `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 별도 정상 응답 헤더는 없다. 앱은 발급 후 5분 이내에 `uploadUrl`에 지정된 헤더와 원본 파일을 `PUT`한다. 예약은 생성 후 1시간 유효하다. 성공한 파일 PUT의 `reference`를 아래 글 수정 요청에 포함하면 서버가 파일 형식·크기·체크섬·파일 서명과 예약 대상을 확인한다.
+
+### 글 수정
+
+`PUT /api/gatherings/{gatheringId}/posts/{postId}`는 주차와 본문, 최종 사진 목록을 한 번에 반영한다.
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `weekNumber` | int32 | 예 | 양의 정수. 수정 시점 기준 현재 또는 지난 활동 주차 |
+| `body` | string | 아니요 | 확장 자소 클러스터 기준 최대 500자. 생략하거나 null이면 본문을 지운다. |
+| `photoReferences` | string[] | 예 | 1–10개. 이 글의 기존 참조와 이 글에 예약한 본인 소유의 완료된 신규 업로드를 최종 순서로 보낸다. 첫 사진을 대표로 사용한다. |
+
+성공 응답은 `204`이며 본문과 별도 헤더는 없다. 글 ID·작성자·최초 작성 시각·댓글·좋아요는 유지된다. 이전 주차에 유효한 글이 남지 않으면 미인증으로 표시된다. 실패하면 이전 글을 보존한다.
+
+| 상태 | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON 또는 입력값 |
+| 400 | `INVALID_GATHERING_PHOTO_UPLOAD` | 현재 글에서 사용할 수 없는 사진 참조, 만료된 예약, 파일 미업로드 또는 파일 검증 실패. 수정 요청에 해당한다. |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 누락 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 회원이 아님 |
+| 403 | `GATHERING_POST_EDIT_FORBIDDEN` | 작성자가 아니거나 현재 모임에 참여하고 있지 않음 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 글 또는 모임이 없거나 삭제됨. 글이 다른 모임에 속한 경우 포함. |
+| 409 | `GATHERING_POST_EDIT_CLOSED` | 활동 시작 전, 반려 또는 종료 |
+| 409 | `GATHERING_POST_FUTURE_WEEK` | 미래 주차. 수정 요청에 해당한다. |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 조회 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+| 503 | `GATHERING_PHOTO_UNAVAILABLE` | 사진 저장소 장애 |
+
+오류 응답은 공통 `ErrorResponse` 형식을 사용한다. 허용 교차 출처 요청에는 공통 CORS 응답 헤더를 적용한다.
+
+## 소모임 활동 인증 글에 댓글 작성
+
+`POST /api/gatherings/{gatheringId}/posts/{postId}/comments`는 활동 중이거나 종료된 소모임의 열람 가능한 글에 댓글을 등록한다. 앱 사용자 Bearer 인증이 필요하다. 작성자는 인증 주체로 설정하며, 승인·미탈퇴 사용자라면 소모임 비멤버도 작성할 수 있다. 같은 사용자가 동일한 본문을 여러 번 보내면 각각 댓글로 등록한다. [YAP-202](https://linear.app/yappplus/issue/YAP-202) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md#mem-05-기능별-권한대상-원문-1-5)
+
+경로의 `gatheringId`와 `postId`는 양의 정수다. `Content-Type: application/json` 요청의 필수 `body`는 공백뿐인 값과 NUL을 제외한 일반 텍스트다. 화면에 보이는 글자(Unicode 확장 자소 클러스터) 기준 최대 200자이며 입력한 본문을 그대로 저장한다.
+
+성공하면 `201 Created`로 `comment`와 `commentCount`를 반환한다. `comment`는 댓글 목록의 항목과 같은 구조다. 새 댓글의 `edited`는 `false`, `editedAt`은 `null`이며 `canDelete`는 `true`이며 `canEdit`은 활동 중에만 `true`다. `commentCount`는 해당 글의 삭제되지 않은 댓글 수로, 새 댓글을 포함한다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON 또는 본문 규칙 위반 |
+| 401 | `AUTHENTICATION_FAILED` | 유효한 앱 사용자 인증 없음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 대상 없음, 경로 소속 불일치, 삭제된 모임·글 또는 열람할 수 없는 글 |
+| 415 | — | 요청 Content-Type이 `application/json`이 아님 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 댓글 저장 또는 회원 승인 확인 실패 |
+
+## 앱 소모임 활동 인증 글 삭제
+
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}`는 승인·미탈퇴 상태의 앱 사용자 Bearer 인증과 양의 정수 경로 ID를 요구한다. 활동 중인 소모임의 모임장 또는 모임멤버가 본인의 글을 삭제할 수 있다. 요청 본문·쿼리·추가 헤더·쿠키는 없다. 성공하면 본문·추가 헤더·쿠키 없이 `204 No Content`를 반환한다. [YAP-205](https://linear.app/yappplus/issue/YAP-205) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+삭제된 글과 그 사진·댓글·좋아요는 글 조회에서 제외한다. 활동 목록을 다시 읽으면 같은 주차에 글이 남아 있는 동안 인증 완료가 유지되며, 마지막 글을 지우면 미인증으로 돌아간다.
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 경로 ID가 양의 long이 아님 |
+| 401 | `AUTHENTICATION_FAILED` | 토큰이 없거나 유효하지 않음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED`, `GATHERING_POST_DELETE_FORBIDDEN` | 승인된 계정이 아니거나 작성자·현재 참여 조건을 충족하지 않음 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 해당 모임의 글을 찾을 수 없음. 다른 모임의 글이나 삭제된 글에 대한 재요청도 포함 |
+| 409 | `GATHERING_POST_DELETE_CLOSED` | 모임이 활동 중이 아님. 종료 시각 정각부터 적용 |
+| 503 | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 소모임 저장소 또는 승인 상태 조회를 사용할 수 없음 |
+
+## 소모임 활동 인증 글의 본인 댓글 수정
+
+`PATCH /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 앱 사용자 Bearer 인증과 `Content-Type: application/json`을 요구한다. 경로의 세 ID는 모두 양의 int64다. 승인·미탈퇴인 댓글 작성자가 활동 중인 소모임에서 호출할 수 있으며 소모임 소속은 필요하지 않다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [YAP-203](https://linear.app/yappplus/issue/YAP-203)
+
+요청 본문은 필수 문자열 필드 `body`를 받는다. 본문 전체가 공백일 수 없으며 확장 자소 클러스터 기준 최대 200자다. 가족 이모지나 결합 문자처럼 화면에서 한 글자로 보이는 시퀀스를 1자로 센다. [YAP-202](https://linear.app/yappplus/issue/YAP-202)
+
+`200 OK` JSON 응답은 댓글 `id`(int64), 수정한 `body`(문자열), 최초 `createdAt`(UTC date-time), `edited`(boolean, true), 마지막 `editedAt`(UTC date-time)을 반환한다. 기존 작성자, 글 소속, 댓글 수와 최초 작성 시각·ID 기준 목록 순서를 유지한다. 허용된 교차 출처에는 공통 CORS 응답 헤더를 적용한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 경로 ID, JSON, 본문 값 또는 길이 |
+| 401 | `AUTHENTICATION_FAILED` | 토큰 없음 또는 무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인·미탈퇴 조건 미충족 |
+| 403 | `GATHERING_COMMENT_AUTHOR_REQUIRED` | 댓글 작성자만 수정 가능 |
+| 404 | `GATHERING_COMMENT_NOT_FOUND` | 없는 대상, 소속이 다른 글·댓글, 삭제된 대상 또는 아직 볼 수 없는 주차의 글 |
+| 409 | `GATHERING_COMMENT_EDIT_CLOSED` | 모집 중·반려·종료로 수정할 수 없는 소모임 |
+| 415 | — | 지원하지 않는 요청 Content-Type |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 회원 승인 확인 장애 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+
+## 어드민 소모임 주차별 인증 현황
+
+`GET /api/admin/gatherings/{gatheringId}/certification-status`는 활동 중이거나 종료된 소모임 한 곳의 주차별 인증 현황을 반환한다. 모든 백오피스 Staff가 `Authorization: Bearer <staffAccessToken>`으로 접근하며, 사이드바 기수 선택은 이 조회에 적용하지 않는다. `gatheringId`는 양의 int64다. 쿼리와 요청 본문은 없다. [YAP-208](https://linear.app/yappplus/issue/YAP-208) · [YAP-207 권한 결정](https://linear.app/yappplus/issue/YAP-207#comment-1148664c-0c9d-4bc8-b046-9eb5c91ee4e6) · [COM-03](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/community.md#com-03-소모임-미반영-원문-9-3) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/main/admin.md#adm-01-공통-미반영-원문-10-0)
+
+`participationTarget`은 지정한 대상 기수 `generations: [{ generationId, generationNumber }]`와 `memberCategories`를 반환한다. 기수는 번호 내림차순이다. 각 축의 빈 배열은 해당 축 전체를 뜻한다. 두 축이 미설정인 소모임은 `null`이며 모든 기수의 가입 승인·미탈퇴 회원이 대상이다. [YAP-217](https://linear.app/yappplus/issue/YAP-217)
+
+성공 시 `200 OK`로 JSON을 반환한다. 시각은 ISO 8601 UTC이며 기간의 종료 시각은 배타적이다. 허용된 교차 출처에는 기존 CORS 응답 헤더를 적용한다.
+
+| 응답 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `gatheringId`, `title` | int64, string | 소모임 ID와 이름 |
+| `activityStartedAt`, `activityEndsAt` | date-time | 시작일 0시부터 종료일 다음 날 0시 직전까지. 조기 종료 시 실제 종료 시각을 사용한다. |
+| `leaderName`, `participantCount` | string 또는 null, int32 | 모임장 이름과 모임장을 포함한 멤버 수 |
+| `completedWeekCount`, `countedWeekCount` | int32 | 완료한 주차 수와 집계 대상 주차 수. 지난 주차는 모두 분모에 포함하고 이번 주는 인증을 마친 경우 두 값에 포함한다. 첫 주에 인증이 없으면 각각 0이다. 종료된 모임은 마지막 주도 집계에 포함한다. |
+| `currentWeekStatus` | enum | `COMPLETED` 또는 `IN_PROGRESS`. 종료된 모임은 마지막 활동 주의 `COMPLETED` 또는 `NOT_CERTIFIED` |
+| `weeks[]` | 배열 | 진행 중이면 이번 주부터, 종료된 경우 마지막 활동 주부터 1주차까지 내림차순 |
+| `weeks[].week`, `weeks[].startsAt`, `weeks[].endsAt` | int32, date-time, date-time | 주차 번호(1 이상)와 실제 기간. 1주차는 시작일 0시에 시작한다. 기존 모임은 모집 마감 시각을 유지한다. 이후 주차는 한국 시간 월요일 0시에 전환한다. |
+| `weeks[].status` | enum | 유효한 인증 글이 있으면 `COMPLETED`, 글이 없는 이번 주는 `IN_PROGRESS`, 글이 없는 지난 주차는 `NOT_CERTIFIED` |
+| `weeks[].post` | 객체 또는 null | 삭제되지 않은 글 중 작성 시각과 ID 순으로 가장 먼저 등록된 글의 `id`(int64), `authorName`(string 또는 null), `createdAt`(date-time). 해당 주차에 글이 없으면 null이다. |
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | ID가 양의 int64가 아님 |
+| 401 | `STAFF_AUTHENTICATION_FAILED` | 유효한 Staff 인증이 없음 |
+| 404 | `GATHERING_NOT_FOUND` | 소모임이 없거나 삭제됨 |
+| 409 | `GATHERING_NOT_ACTIVE` | 시작 전·기존 모집 중·반려 |
+| 503 | `GATHERING_UNAVAILABLE` | 소모임 저장소 장애 |
+
+## 앱 소모임 참여자 조회
+
+`GET /api/gatherings/{gatheringId}/participants`는 양의 long 소모임 ID와 앱 사용자 Bearer 인증을 요구한다. [정책 PR #5의 COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)와 [YAP-196](https://linear.app/yappplus/issue/YAP-196)의 결정에 따라 승인·미탈퇴 사용자가 소속 여부와 관계없이 조회한다.
+
+| 200 필드 | 계약 |
+| --- | --- |
+| `id`, `title`, `subtitle` | 소모임 ID와 상세 화면 헤더 |
+| `thumbnailReference` | 필수 문자열. 앱 모임 목록과 동일한 대표 이미지 HTTPS URL 계약을 적용한다. |
+| `participantCount`, `capacity` | 표시하는 현재 인원과 모임장을 포함한 정원 |
+| `participants[]` | 참여자 전원. 모임장 우선, 합류 시각 오름차순, 시각이 같으면 사용자 ID 오름차순 |
+| `participants[].name`, `participants[].role` | 이름과 역할 (`LEADER`, `MEMBER`) |
+| `participants[].generationNumber`, `participants[].position` | 최신 유효 소속의 기수와 직군. 소속이 없으면 둘 다 `null`이며, 소속에 직군이 미지정이면 직군만 `null` |
+
+`position` 값은 `PM`, `DESIGN`, `ANDROID`, `IOS`, `WEB`, `MOBILE`, `SERVER`, `AI_NATIVE`다.
+
+모임장은 한 번만 반환한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md)의 탈퇴·제적 계정은 목록과 현재 인원에서 제외한다. 빈자리는 `capacity`와 `participantCount`로 표시한다. 아바타는 앱에서 직군에 따라 표시할 예정이다.
+
+오류는 공통 `ErrorResponse`를 반환한다. 잘못된 ID는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`, 없거나 삭제된 소모임은 `404 GATHERING_NOT_FOUND`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 조회 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 앱 소모임 활동 인증 글 댓글 목록 조회
+
+`GET /api/gatherings/{gatheringId}/posts/{postId}/comments`는 앱 사용자 Bearer 인증을 요구한다. 소모임 비멤버를 포함한 승인·미탈퇴 사용자가 활동 중이거나 종료된 소모임의 공개 인증 글을 조회한다. [YAP-201](https://linear.app/yappplus/issue/YAP-201) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5) · [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/96f7493a983cb276987106d34b5ffc80da568be6/members.md)
+
+| 요청 위치와 이름 | 형식 | 필수 | 계약 |
+| --- | --- | --- | --- |
+| 경로 `gatheringId`, `postId` | int64 | 예 | 양의 소모임 ID와 해당 소모임에 속한 인증 글 ID |
+| 쿼리 `cursor` | string | 아니요 | 이전 응답의 `nextCursor` 그대로 전달. 첫 페이지는 생략 |
+
+요청 본문은 없다. 삭제된 댓글을 제외하고 한 페이지에 최대 20건을 반환한다. 최초 작성 시각 내림차순이며 같은 시각에는 댓글 ID 내림차순이다. 수정해도 정렬 위치는 유지된다. 다음 페이지는 커서보다 오래된 댓글부터 이어진다. 페이지 중간에 위쪽에 추가된 댓글은 첫 페이지를 다시 조회하면 보인다. 커서가 가리키는 댓글이 삭제돼도 다음 페이지를 조회할 수 있다.
+
+| 200 필드 | 계약 |
+| --- | --- |
+| `items[]` | 댓글 배열. 댓글이 없으면 `[]` |
+| `items[].id` | 댓글 ID (int64) |
+| `items[].authorId`, `items[].authorName`, `items[].authorProfileImageUrl` | 작성자 ID (int64 또는 `null`), 표시 이름 (string), 프로필 URL (string 또는 `null`). URL이 `null`이면 앱 기본 이미지. 탈퇴 작성자는 이름을 `탈퇴 사용자`로 표시하고 ID와 URL은 `null` |
+| `items[].body`, `items[].createdAt` | 본문 (string)과 최초 작성 시각 (ISO 8601 UTC). 탈퇴 작성자의 본문도 보존 |
+| `items[].edited`, `items[].editedAt` | 수정 여부 (boolean) 및 마지막 수정 시각 (UTC date-time). 미수정 댓글은 각각 `false`, `null`. 정렬과 커서는 최초 `createdAt`과 ID를 사용한다. [YAP-203](https://linear.app/yappplus/issue/YAP-203) |
+| `items[].canEdit`, `items[].canDelete` | 각각 수정·삭제 가능 여부 (boolean). 본인 댓글의 삭제는 종료 후에도 `true`이며 수정은 활동 중에만 `true` |
+| `nextCursor` | 다음 페이지가 있으면 string, 마지막 페이지나 빈 목록이면 `null` |
+
+응답 필드는 항상 포함한다. 글 상세 및 활동 목록의 댓글 수는 같은 글의 삭제되지 않은 댓글 수이며, 탈퇴 작성자의 댓글도 포함한다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 잘못된 ID·커서 또는 다른 글의 커서 |
+| 401 | `AUTHENTICATION_FAILED` | 사용자 토큰 없음·무효 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
+| 404 | `GATHERING_POST_NOT_FOUND` | 없거나 삭제된 글·소모임, 소모임과 글 불일치 또는 아직 활동이 시작되지 않은 소모임 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 승인 확인 실패 |
+| 503 | `GATHERING_UNAVAILABLE` | 조회 저장소 장애 |
+
+오류는 공통 `ErrorResponse`를 반환한다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 사용자 정산
 
 모든 경로는 사용자 Bearer 인증이 필요하다. 실제 계좌이체는 수행하지 않는다. 뒤풀이에 초대된 승인·미탈퇴 회원은 `UNANSWERED`, `ATTENDING`, `NOT_ATTENDING` 모두 투표 마감 시각(`deadline`)부터 신규 정산 후보 조회, 증빙 사진 업로드 예약 및 첨부, 정산 생성이 가능하다. 정산을 생성해도 기존 참석 응답은 유지된다. 마감 전 신규 정산 요청은 `409 SETTLEMENT_VOTING_OPEN`이다. 운영진이 마감을 연장하면 새 마감 시각까지 신규 정산이 닫힌다. `settlementId`를 지정한 후보 조회와 사진 업로드 예약 등 기존 정산 수정 기능은 작성자 전용이며 투표 마감 시각과 무관하다. 다른 사용자에게 계좌가 노출되지 않도록 정산자 또는 유효한 고정 정산 대상자만 조회한다. 뒤풀이 참석 응답을 나중에 변경해도 기존 정산 권한은 유지된다. 탈퇴·정산 대상 제거 후에는 접근할 수 없다.
 
@@ -1704,7 +2253,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 정산 후보 `items[].generationIds`는 탈퇴하지 않은 전체 소속의 기수 ID 배열이다. 중복 없이 기수 ID 오름차순이며, 예를 들어 `"generationIds": [5, 7]`은 `GET /api/generations`의 ID 5와 7에서 모두 이 후보를 표시할 수 있다는 뜻이다. 후보는 기존처럼 사용자당 한 행이고 대표 `membershipId`·직군·팀 필드는 유지한다. 전체 조회, `settlementId` 지정 조회, 기존 커서 조회에 동일하게 제공한다. 송금 상태 명단 응답에는 적용하지 않는다.
 
-생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `imageIds`가 필수다. 대상은 승인·미탈퇴 회원의 `recipientUserIds` 또는 기존 초대 대상의 `recipientIds` 중 하나로 지정한다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 Afterparty 초대 대상 ID이며 중복/본인 선택은 금지한다. 새 대상은 승인·미탈퇴 상태를 검사한다. 초대 여부와 참석 응답은 대상 검증에 사용하지 않는다. 미초대 대상이 있는 정산을 수정할 때는 `recipientUserIds`를 사용한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
+생성 본문은 `bank`, `accountNumber`, `accountHolder`, `totalAmount`, `perPersonAmount`, `imageIds`가 필수다. 대상은 승인·미탈퇴 회원의 `recipientUserIds` 또는 기존 초대 대상의 `recipientIds` 중 하나로 지정한다. PUT은 여기에 `expectedRevision`(0 이상의 int64)도 필수다. `recipientIds`는 뒤풀이 초대 대상 ID이며 중복/본인 선택은 금지한다. 새 대상은 승인·미탈퇴 상태를 검사한다. 초대 여부와 참석 응답은 대상 검증에 사용하지 않는다. 미초대 대상이 있는 정산을 수정할 때는 `recipientUserIds`를 사용한다. `imageIds`는 0~5개 업로드 예약 ID로 순서를 보존한다. 금액은 각각 양의 int64 원 단위 정수이며 입력된 두 값을 독립적으로 저장한다. 서버 분할 계산과 총액 일치 검증은 없다. `perPersonAmount × 유효 대상 수`가 int64 범위를 넘으면 400이다.
 
 계좌번호는 앞자리 0이 보존되는 문자열이다. trim 후 1~50자의 숫자·하이픈만 허용하며 숫자를 하나 이상 포함해야 한다. JSON 숫자형은 거절한다. 예금주는 trim 후 1~100 Unicode 코드포인트이며 NUL·잘못된 Unicode는 거절한다. 은행은 다음 24개 enum이다.
 
@@ -1712,19 +2261,19 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 
 정산 목록의 `settlementId`와 `creatorUserId`, 정산자 수금 요약의 `debtorCount`와 `paidCount`는 OpenAPI 필수 필드다. 목록 항목과 상세 응답의 `myAmount`도 필수이며, 성공 응답에 항상 원 단위 정수로 포함된다. 정산자는 `0`, 송금 대상자는 `perPersonAmount`를 받는다. `myAmount`가 빠져 있거나 `null`이면 응답 계약 위반이다.
 
-목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인 납부 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
+목록 item은 `settlementId`, `afterpartyId`, `creatorUserId`, `creatorName`, `isMe`, `participantCount`, `myAmount`, `paymentStatus`, `bank`, `accountNumber`, `accountHolder`다. 정산자 본인은 myAmount=0, paymentStatus와 목록 계좌 필드는 null이다. 나머지 대상자는 인당 금액·본인의 송금 상태·계좌가 제공된다. `participantCount`는 정산자+탈퇴하지 않은 유효 대상자 수다. 응답은 `items`, nullable `nextCursor`를 가진다.
 
 목록에서 선택 boolean query `all`의 기본값은 `false`다. `GET /api/afterparties/{afterpartyId}/settlements?all=true`는 본인이 정산자이거나 유효한 송금 대상인 정산을 한 번에 반환한다. `nextCursor`는 항상 `null`이며 결과가 없으면 `items: []`다. `all=true`와 `cursor`를 함께 보내거나 `all`의 형식이 잘못되면 `400 INVALID_SETTLEMENT_REQUEST`다. `all`을 생략하거나 `false`로 보내면 기존처럼 최대 20건을 반환하고 다음 페이지가 있을 때만 `nextCursor`를 제공한다. 요청 본문과 전용 응답 헤더는 없다.
 
-상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 납부 명단에서는 본인 표시 상태와 시각을 반환한다.
+상세/수정 원본에는 목록 식별 정보와 `totalAmount`, `perPersonAmount`, 계좌, `participantCount`, `debtorCount`, `paidCount`, `myAmount`, nullable `paymentStatus`, `recipientUserIds`(전체 정산 대상 사용자 ID), `recipientIds`(초대 명단에 연결된 대상 ID). 두 필드는 정산자에게만 제공하고 대상자에게는 빈 배열을 반환한다, `photos`, `revision`, `createdAt`이 포함된다. 수금 요약은 `settlementId`, `expectedReceivableAmount`(인당 금액×유효 debtorCount), `perPersonAmount`, `debtorCount`, `paidCount`다. raw totalAmount와 expectedReceivableAmount는 일치하지 않아도 된다. 명단 응답은 `afterpartyId`, nullable `settlementId`, `items`, nullable `nextCursor`이며 각 인원은 `recipientId`, `userId`, `membershipId`, `name`, `isMe`(로그인 사용자와 비교, 후보는 본인 제외이므로 false), nullable `teamId`, nullable `teamName`, nullable `position`, nullable `paymentStatus`, nullable `statusChangedAt`을 제공한다. 후보 목록에서는 납부 상태와 변경 시각이 null이고, 정산 송금 상태 명단에서는 본인 표시 상태와 시각을 반환한다.
 
-현재 PAID인 유효 대상자가 한 명이라도 있으면 실제 금액·대상·은행·계좌·예금주 변경은 409다. 사진만 변경할 수 있다. 전원이 UNPAID로 돌아오면 다시 금융 수정이 가능하다. 완전히 동일한 PUT은 revision/수정 시각을 유지한다. 변경된 PUT은 revision을 증가시킨다. 본인 납부 PUT의 동일 값 재요청은 기존 표시 시각을 유지한다. 대상 제거/재추가 시 내부 대상 ID와 감사 기록은 보존하고 UNPAID와 24시간 리마인드 기한을 새로 시작한다. 표시 시각은 UTC ISO-8601, 화면 날짜는 클라이언트에서 KST로 변환한다. 원본 테이블 커서 조회이므로 페이지 이동 중 변경에 따른 중복·누락은 허용된다.
+현재 PAID인 유효 대상자가 한 명이라도 있으면 실제 금액·대상·은행·계좌·예금주 변경은 409다. 사진만 변경할 수 있다. 전원이 UNPAID로 돌아오면 다시 금융 수정이 가능하다. 완전히 동일한 PUT은 revision/수정 시각을 유지한다. 변경된 PUT은 revision을 증가시킨다. 본인이 같은 송금 상태로 다시 요청하면 기존 표시 시각을 유지한다. 대상 제거/재추가 시 내부 대상 ID와 감사 기록은 보존하고 UNPAID 상태와 24시간 미송금 알림 기한을 새로 시작한다. 표시 시각은 UTC ISO-8601, 화면 날짜는 클라이언트에서 KST로 변환한다. 원본 테이블 커서 조회이므로 페이지 이동 중 변경에 따른 중복·누락은 허용된다.
 
 사진은 JPEG/PNG·파일당 최대 10MB이며 Base64 SHA-256 체크섬과 실제 헤더/크기/시그니처를 검증한다. presign 응답은 `imageId`, `uploadUrl`, `signedHeaders`, `expiresAt`이다. 클라이언트는 모든 signedHeaders를 유지해 PUT해야 한다. URL은 최대 5분이며 예약이 만료되면 첨부할 수 없다. 상세의 photo는 `imageId`, nullable `readUrl`, nullable `expiresAt`(서명 URL 만료), nullable `retentionExpiresAt`(원본 보관 만료)이다. 최초 첨부 등록부터 UTC 달력상 6개월 보관하며 만료 직전 남은 유효 시간이 1초 미만이면 URL은 null이다. 제거/만료 시 새 조회를 즉시 막고 S3의 모든 버전·삭제 마커를 재시도 정리한다. 이미 발급된 GET은 최대 5분 유효할 수 있다. 사진 삭제 이후에도 정산 금액 기록은 유지된다. 수정 중 사진이 정리되어 404가 발생하면 edit을 새로 조회해 현재 imageIds로 다시 요청한다.
 
 받을 돈의 정산 현황에서는 정산 상세의 `photos`를 사용한다. 미송금, 일부 송금 완료, 전체 송금 완료 상태에 동일하게 적용되며 사진은 저장된 첨부 순으로 반환한다. 첨부 사진이 없으면 `photos: []`다. `expiresAt`이 지난 경우 정산 상세를 다시 호출하면 보관 기한 안에서 새 URL을 받을 수 있다. 보관 기한이 지났거나 남은 시간이 1초 미만이면 정리 작업 전에도 `readUrl`과 `expiresAt`이 모두 `null`이며, 정리된 사진은 배열에서 빠진다.
 
-생성과 매 24시간 미납 리마인드는 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. 최초 정산 요청은 생성 시 발송 대기열에 등록하며, 대상자가 발송 전에 PAID로 변경해도 발송 대상에 포함된다. PAID는 리마인드를 멈추고 UNPAID 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 리마인드를 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
+정산 요청과 매 24시간 미송금 알림은 일반 알림 목록에도 `type=SETTLEMENT`, `navigationTarget=SETTLEMENT`, `settlementId`, `afterpartyId`, `title`, `settlementKind=CREATED/REMINDER`로 기록한다. 대상자에게만 앱 푸시를 보내며 기기/푸시 성공과 무관하게 목록에 남는다. 최초 정산 요청은 생성 시 발송 대기열에 등록하며, 대상자가 발송 전에 PAID로 변경해도 발송 대상에 포함된다. `PAID`는 미송금 알림을 멈추고 `UNPAID` 복귀는 복귀 시각+24시간부터 다시 시작한다. 장애 후 밀린 미송금 알림을 한꺼번에 발송하지 않는다. 금융 수정은 대기 작업의 금액을 최신 값으로 교체한다. 정산자 탈퇴 시 정산 접근·발송을 중단하고 계좌 암호문과 복사된 이름 문구를 비식별화한다. 대상자 탈퇴는 그 대상만 제외하고 다른 인원의 금액은 재계산하지 않는다.
 
 공통 오류는 `ErrorResponse` 형식이다. 400 `INVALID_SETTLEMENT_REQUEST`(잘못된 enum/타입/금액/이미지/예약 만료/커서), 401 `AUTHENTICATION_FAILED`, 403 `SETTLEMENT_FORBIDDEN`(참여자의 정산자 전용 기능·본인 아닌 납부), 404 `SETTLEMENT_NOT_FOUND`(없는/접근 불가/제거·탈퇴·비활성 대상), 409 `SETTLEMENT_VOTING_OPEN`(마감 전 신규 정산), `SETTLEMENT_REVISION_CONFLICT` 또는 `SETTLEMENT_FINANCIAL_EDIT_LOCKED`, 503 `SETTLEMENT_UNAVAILABLE`(DB/S3/계좌 암호화 서비스 실패)다. KMS가 설정되지 않아도 서버 전체 시작을 막지 않으며 정산 요청만 503으로 응답한다. API는 기존 사용자 Bearer 방식만 사용하며 추가 cookie/header는 없다.
 
@@ -1744,7 +2293,7 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | FORESTRY | 산림조합 | CREDIT_UNION | 신협 |
 | POST_OFFICE | 우체국 | SAVINGS | 저축 |
 
-정산 생성·수정의 `recipientUserIds`에는 후보의 `userId`를 전달한다. 후보의 `recipientId`는 기존 Afterparty 초대 대상 ID이며 미초대 후보는 null이다. 납부 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인 납부 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
+정산 생성·수정의 `recipientUserIds`에는 후보의 `userId`를 전달한다. 후보의 `recipientId`는 기존 뒤풀이 초대 대상 ID이며 미초대 후보는 null이다. 송금 상태 명단의 `recipientId`는 정산 대상 행 ID이므로 이 두 식별자를 서로 대체해 보내면 안 된다. 본인의 송금 상태 응답은 `settlementId`, `recipientId`(정산 대상), `paymentStatus`, `statusChangedAt`이다.
 
 
 ## FCM 푸시 전용 스냅샷과 목록 이동 계약
@@ -1764,13 +2313,13 @@ Afterparty는 특정 기수의 승인된 앱 회원에게 생성 시 확정한 �
 | 정산 요청 | 정산자님이 정산을 요청했어요 | 뒤풀이 제목 · 인당금액원 | SETTLEMENT |
 | 미송금 | 보내지 않은 정산이 있어요 | 뒤풀이 제목 · 정산자님에게 인당금액원 | SETTLEMENT |
 
-날짜·요일·시각은 Asia/Seoul이다. TEAM 사진의 Staff 승인 시 출석으로 인정된 선택 대상에게 사용자별 목록 기록과 푸시 작업을 생성한다. 목록과 푸시는 동일 목적지·ID를 사용한다. 기존 `notificationId`, `source`, `postId`, `postPushDeliveryId`, `sessionId`, `reminderKind`, `settlementId`, `afterpartyId`, `settlementKind`는 보존하고 해당되는 ID만 문자열 data로 보낸다. 신규 일반 알림의 source는 GENERAL이다. HOME/NOTIFICATION_LIST는 추가 목적지 ID가 필요 없다. 세션 리마인드에는 sessionId, POST_DETAIL에는 postId, SETTLEMENT에는 settlementId와 afterpartyId가 포함된다. 팀 사진 승인 푸시는 `source=GENERAL`, `navigationTarget=HOME`, `notificationId`를 보내며, 해당 세션 ID는 앱 알림 목록 응답에 포함된다. AFTERPARTY_DETAIL은 후속 기능을 위한 enum이며 이번에 초대 이벤트는 생성하지 않는다.
+날짜·요일·시각은 Asia/Seoul이다. TEAM 사진의 운영진 승인 시 출석으로 인정된 선택 대상에게 사용자별 목록 기록과 푸시 작업을 생성한다. 목록과 푸시는 동일 목적지·ID를 사용한다. 기존 `notificationId`, `source`, `postId`, `postPushDeliveryId`, `sessionId`, `reminderKind`, `settlementId`, `afterpartyId`, `settlementKind`는 보존하고 해당되는 ID만 문자열 data로 보낸다. 신규 일반 알림의 source는 GENERAL이다. HOME/NOTIFICATION_LIST는 추가 목적지 ID가 필요 없다. 세션 리마인드에는 sessionId, POST_DETAIL에는 postId, SETTLEMENT에는 settlementId와 afterpartyId가 포함된다. 팀 사진 승인 푸시는 `source=GENERAL`, `navigationTarget=HOME`, `notificationId`를 보내며, 해당 세션 ID는 앱 알림 목록 응답에 포함된다. AFTERPARTY_DETAIL은 후속 기능을 위한 enum이며 이번에 초대 이벤트는 생성하지 않는다.
 
 기존 NULL 스냅샷 작업은 기존 제목·본문·data 및 목록 목적지를 유지한다. 기존 일반·공지 목록의 navigationTarget은 null, 기존 세션은 SESSION_SCHEDULE, 정산은 SETTLEMENT다. 기존 예약은 단순 배포·반복 worker 실행·NULL 차이만으로 새 payload로 변환하지 않는다. 실제 일정이 달라져 기존 정책상 재계획되는 미확정 작업만 새 스냅샷을 저장한다. 수신자 확정·완료 작업을 되살리거나 과거 이벤트를 재발송하지 않는다. 공지 수정은 발행 당시 푸시 문구를 바꾸지 않으며 삭제는 기존대로 남은 발송만 취소한다.
 
 FCM에 보내는 notification/data와 플랫폼별 실 payload는 UTF-8 4096바이트 이하로 검사하며 토큰·HTTP envelope는 예산에 합산하지 않는다. 초과는 외부 호출 없이 해당 delivery를 영구 실패시키고 다음 기기를 처리하며 목록은 보존한다. 공통 제목·본문과 APNs override는 일치하고 기존 Android TTL/APNs expiration은 유지한다. FCM 수락과 실제 단말 표시는 구분한다.
 
-`PUT|DELETE /api/users/me/notification-devices/{installationId}`만 APPROVED·PENDING에 허용한다. REJECTED·Member 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 무효·만료·폐기·삭제 계정 세션은 기존 `401 AUTHENTICATION_FAILED`다. 다른 앱 업무의 APPROVED 조건과 기기/FID/token 소유권·충돌·로그아웃/탈퇴 해제 정책을 유지한다. 별도 요청·응답 필드는 추가하지 않는다.
+`PUT|DELETE /api/users/me/notification-devices/{installationId}`만 APPROVED·PENDING에 허용한다. REJECTED·회원 심사 기록 없음은 `403 MEMBER_APPROVAL_REQUIRED`, 승인 조회 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 무효·만료·폐기·삭제 계정 세션은 기존 `401 AUTHENTICATION_FAILED`다. 다른 앱 업무의 APPROVED 조건과 기기/FID/token 소유권·충돌·로그아웃/탈퇴 해제 정책을 유지한다. 별도 요청·응답 필드는 추가하지 않는다.
 
 V50은 nullable 전용 컬럼만 추가하며 기존 행을 backfill하지 않는다. 기존 source CHECK 및 title/content와 공지·정산 원본은 보존한다. 장애 복구는 컬럼 삭제가 아닌 호환 가능한 forward fix로 진행한다. 기존 Lambda/코드도 추가 컬럼을 무시할 수 있으며 발송 설정·자격증명은 이 변경에서 수정하지 않는다.
 
@@ -1794,3 +2343,33 @@ worker는 현재 지원하는 GENERAL(종류 없음), SESSION_REMINDER(DAY_BEFOR
 - `503 APP_VERSION_POLICY_UNAVAILABLE`: 정책 행 누락 또는 조회 실패.
 
 앱은 설치 빌드가 응답의 최소 빌드보다 낮을 때만 업데이트를 요구한다. 조회 실패의 경우 앱 진입을 허용하고 다음 앱 시작 시 재시도한다. 스토어 주소는 앱이 관리한다. 운영자는 앱 판정 기능이 배포되고 대상 빌드가 스토어에서 제공되는 것을 확인한 뒤 플랫폼별 최소값을 조정한다.
+
+### 소모임 활동 인증 글의 본인 댓글 삭제
+
+`DELETE /api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}`는 활동 중이거나 종료된 소모임에서 승인·미탈퇴 작성자가 본인 댓글을 삭제한다. 승인·미탈퇴한 비멤버도 본인이 작성한 댓글을 삭제할 수 있다. 앱 사용자 Bearer 인증과 양의 정수 ID 세 개가 필요하다. 요청 본문과 쿼리 파라미터는 없다. [YAP-206](https://linear.app/yappplus/issue/YAP-206) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/2bda39a8fe94d298f893656cdab54b08f97f8d9c/gathering.md#com-03-소모임-미반영-원문-9-3)
+
+성공 응답은 본문이 없는 `204 No Content`다. 같은 권한과 활동 상태에서 재시도해도 `204`를 반환하고 최초 삭제 시각을 유지한다. 삭제된 댓글은 이후 댓글 목록과 활동 인증 글의 유효 댓글 수에서 제외된다. 인증 글, 사진, 좋아요와 주차 인증 상태는 유지된다.
+
+| 상태 | 오류 코드와 조건 |
+| --- | --- |
+| `400` | `INVALID_GATHERING_REQUEST` (ID 형식이 잘못됐거나 양수가 아님) |
+| `401` | `AUTHENTICATION_FAILED` (인증 실패) |
+| `403` | `MEMBER_APPROVAL_REQUIRED` (승인·미탈퇴 조건 미충족), `GATHERING_COMMENT_AUTHOR_REQUIRED` (댓글 작성자가 아님) |
+| `404` | `GATHERING_COMMENT_NOT_FOUND` (경로 소속 불일치, 대상 없음, 상위 모임·글이 삭제됐거나 글이 열람 범위 밖임) |
+| `409` | `GATHERING_COMMENT_DELETE_CLOSED` (활동 시작 전 또는 반려 상태) |
+| `503` | `GATHERING_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` (모임 저장소 또는 회원 승인 조회 실패) |
+
+### 소모임 인증 글 좋아요 추가·취소
+
+`PUT /api/gatherings/{gatheringId}/posts/{postId}/likes/me`는 본인 좋아요를 추가하고 `DELETE`는 취소한다. 앱 사용자 Bearer 인증이 필요하다. 승인·미탈퇴 사용자는 활동 중이거나 종료된 소모임의 열람 가능한 글에 좋아요를 누르거나 취소할 수 있다. 비멤버도 같은 권한을 갖는다. [YAP-200](https://linear.app/yappplus/issue/YAP-200) · [COM-03·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/pull/5)
+
+두 경로 변수는 양의 정수 ID다. 요청 본문과 쿼리 파라미터는 없다. 성공 응답은 `200 OK`이며 `likedByMe`(boolean)와 `likeCount`(int64)를 반환한다. 같은 요청을 반복해도 좋아요 행은 한 건만 추가되거나 삭제된다. 응답 집계는 이번 요청을 적용한 시점의 값이며 이후 요청으로 달라질 수 있다.
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_GATHERING_REQUEST` | 경로 ID가 양의 정수가 아님 |
+| 401 | `AUTHENTICATION_FAILED` | 인증 정보가 없거나 유효하지 않음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 승인된 유효 계정이 필요함 |
+| 404 | `GATHERING_NOT_FOUND` | 모임이나 글이 없거나 삭제됨, 글이 다른 모임 소속이거나 열람 가능한 주차 밖에 있음 |
+| 409 | `GATHERING_POST_LIKES_CLOSED` | 모집 중 또는 반려 상태라 변경할 수 없음 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `GATHERING_UNAVAILABLE` | 승인 조회 또는 저장소 사용 실패 |

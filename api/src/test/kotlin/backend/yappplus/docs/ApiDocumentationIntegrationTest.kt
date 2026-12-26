@@ -144,6 +144,24 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/afterparties/{afterpartyId}/settlements/{settlementId}/payment",
             "/api/afterparties/{afterpartyId}/settlements/{settlementId}/summary",
             "/api/afterparties/{afterpartyId}/settlements/{settlementId}/recipients",
+            "/api/gatherings",
+            "/api/gatherings/{gatheringId}/activity",
+            "/api/gatherings/{gatheringId}/posts",
+            "/api/gatherings/{gatheringId}/post-photo-uploads",
+            "/api/gatherings/{gatheringId}/posts/{postId}",
+            "/api/gatherings/{gatheringId}/posts/{postId}/photo-uploads",
+            "/api/gatherings/{gatheringId}/posts/{postId}/likes/me",
+            "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
+            "/api/gatherings/{gatheringId}/participants",
+            "/api/admin/gatherings",
+            "/api/admin/gatherings/{gatheringId}",
+            "/api/admin/gatherings/{gatheringId}/end",
+            "/api/admin/gatherings/{gatheringId}/members/{userId}",
+            "/api/admin/gatherings/{gatheringId}/members",
+            "/api/admin/gatherings/{gatheringId}/certification-status",
+            "/api/gatherings/{gatheringId}/posts/{postId}/comments",
+            "/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}",
+            "/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts",
 
             "/api/users",
             "/api/users/me",
@@ -189,12 +207,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/generations",
             "/api/app-versions/minimum",
             "/api/generations/current/sessions",
+            "/api/generations/{generationId}/team-attendance-photos",
             "/api/attendance-history",
             "/api/attendance-reports",
             "/api/attendance-reports/current-week",
             "/api/attendance-reports/{reportId}",
             "/api/attendance-verifications",
             "/api/attendance-scores/me",
+            "/api/sessions/current-week/team-attendance-photos",
             "/api/sessions/{sessionId}/team-attendance-photos/presign",
             "/api/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance",
@@ -204,6 +224,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/attendance/close/cancel",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos",
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision",
+            "/api/sessions/{sessionId}/team-attendance-photos/feed",
         )
 
         val result = mockMvc.perform(get("/v3/api-docs"))
@@ -216,6 +237,21 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         paths.forEach { path ->
             check(document.contains("\"$path\"")) { "OpenAPI path가 누락되었습니다: $path" }
         }
+    }
+
+    test("소모임 생성과 멤버 추가의 Staff 인증 및 인증 현황의 참여 대상 계약을 제공한다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val paths = document.path("paths")
+        val create = paths.path("/api/admin/gatherings").path("post")
+        val add = paths.path("/api/admin/gatherings/{gatheringId}/members/{userId}").path("put")
+        check(create.path("security").any { it.has("staffBearerAuth") })
+        check(add.path("security").any { it.has("staffBearerAuth") })
+        check(create.path("requestBody").path("required").asBoolean())
+        check(create.path("responses").has("201"))
+        check(add.path("responses").has("204"))
+        val certification = document.path("components").path("schemas").path("AdminGatheringCertificationResponse")
+        check(certification.path("required").any { it.asText() == "participationTarget" })
     }
 
     test("관리자 전체 기수 목록의 STAFF 인증과 필수 응답 오류 계약을 OpenAPI에 반영한다") {
@@ -870,7 +906,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val schema = document.path("components").path("schemas").path("CurrentWeekSessionDetailResponse")
         check(schema.path("properties").path("attendanceStatus").path("enum").map { it.asText() }.toSet() ==
             setOf("NOT_ELIGIBLE", "NOT_OPEN", "AVAILABLE", "CHECKED_IN", "PENDING_APPROVAL", "ABSENT", "REJECTED"))
-        check(setOf("attendanceStatus", "canSubmitTeamPhoto").all { it in schema.path("required").map { node -> node.asText() } })
+        val displayStatus = schema.path("properties").path("attendanceDisplayStatus").path("oneOf")
+        check(displayStatus.single { it.path("enum").isArray }.path("enum").map { it.asText() }.toSet() ==
+            setOf("UNDECIDED", "PRESENT", "LATE", "EARLY_LEAVE", "LATE_AND_EARLY_LEAVE", "ABSENT", "EXCUSED_ABSENCE"))
+        check(displayStatus.any { it.path("type").asText() == "null" })
+        val required = schema.path("required").map { it.asText() }
+        check(required.containsAll(listOf("attendanceStatus", "attendanceDisplayStatus", "canSubmitTeamPhoto")))
         check("checkedInAt" !in schema.path("properties").fieldNames().asSequence().toList())
         check("CHECKED_IN" in document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText())
         val description = document.path("paths").path("/api/sessions/current-week").path("get").path("description").asText()
@@ -1132,6 +1173,14 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check(resolved(vote).path("enum").map { it.asText() }.toSet() == setOf("ATTENDING", "NOT_ATTENDING"))
         val correction = schemas.path("AdminAfterpartyResponseRequest").path("properties").path("response")
         check(resolved(correction).path("enum").map { it.asText() }.toSet() == setOf("UNANSWERED", "ATTENDING", "NOT_ATTENDING"))
+        val listItem = schemas.path("AppAfterpartyListItemResponse")
+        check(listItem.path("required").any { it.asText() == "response" })
+        val listResponse = listItem.path("properties").path("response").path("oneOf")
+        check(listResponse.any { it.path("type").asText() == "null" }) { listItem.toString() }
+        val detailResponse = schemas.path("AppAfterpartyDetailResponse").path("properties").path("response")
+        val responseValues = resolved(detailResponse).path("enum").map { it.asText() }.toSet()
+        check(responseValues == setOf("UNANSWERED", "ATTENDING", "NOT_ATTENDING"))
+        check(listResponse.any { resolved(it).path("enum").map { value -> value.asText() }.toSet() == responseValues })
         val attendee = schemas.path("AfterpartyAttendeeResponse")
         check(attendee.path("properties").path("isMe").path("type").asText() == "boolean") { attendee.toString() }
         check(attendee.path("required").map { it.asText() }.contains("isMe"))

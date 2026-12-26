@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 
 @Repository
-internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTeamPhotoQueryPort, UserTeamMembersQueryPort {
+internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTeamPhotoQueryPort, UserTeamMembersQueryPort, TeamPhotoProgressQueryPort {
     override fun find(sessionId: Long, userId: UserId): UserTeamPhotoRecord? = try {
         val result = jdbc.query(
             """
@@ -62,6 +62,39 @@ internal class JdbcUserTeamQueryAdapter(private val jdbc: JdbcTemplate) : UserTe
         result.single()
     } catch (failure: DataAccessException) {
         throw TeamPhotoStorageException(failure)
+    }
+
+    override fun findTeams(sessionId: Long, viewer: UserId): List<TeamPhotoProgress> = try {
+        val rows = jdbc.query(
+            """
+            SELECT self.id IS NOT NULL AS eligible, t.id AS team_id, t.name AS team_name,
+                   photo.id IS NOT NULL AS approved, uploader.position
+            FROM sessions s
+            LEFT JOIN users viewer ON viewer.id = ? AND viewer.deleted_at IS NULL
+            LEFT JOIN memberships self ON self.user_id = viewer.id AND self.generation_id = s.generation_id
+                AND self.status IN ('PLAYER', 'STAFF')
+            LEFT JOIN teams t ON self.id IS NOT NULL AND t.generation_id = s.generation_id AND t.deleted_at IS NULL
+            LEFT JOIN team_attendance_photos photo ON photo.session_id = s.id AND photo.generation_id = s.generation_id
+                AND photo.team_id = t.id AND photo.status = 'APPROVED'
+            LEFT JOIN memberships uploader ON uploader.id = photo.uploader_membership_id
+                AND uploader.generation_id = s.generation_id
+            WHERE s.id = ? AND s.session_type = 'TEAM' AND s.deleted_at IS NULL
+            ORDER BY t.id
+            """.trimIndent(),
+            { rs, _ ->
+                if (!rs.getBoolean("eligible")) throw TeamPhotoProgressNotEligibleException()
+                if (rs.getObject("team_id") == null) null else TeamPhotoProgress(
+                    teamId = rs.getLong("team_id"),
+                    teamName = rs.getString("team_name"),
+                    approved = rs.getBoolean("approved"),
+                    uploaderPosition = rs.getString("position")?.let(Position::valueOf),
+                )
+            }, viewer.value, sessionId,
+        )
+        if (rows.isEmpty()) throw TeamPhotoNotFoundException()
+        rows.filterNotNull()
+    } catch (failure: DataAccessException) {
+        throw AttendancePersistenceException(failure)
     }
 
     override fun findMembers(sessionId: Long, userId: UserId): UserTeamMembersView = try {
