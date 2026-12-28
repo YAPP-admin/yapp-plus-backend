@@ -75,7 +75,11 @@ class GatheringPostEdits(
 
 internal val GATHERING_UPLOAD_TTL: Duration = Duration.ofMinutes(5)
 
-internal fun newGatheringPhotoReservation(spec: GatheringPhotoUploadSpec, now: Instant): GatheringPhotoReservation {
+internal fun newGatheringPhotoReservation(
+    spec: GatheringPhotoUploadSpec,
+    now: Instant,
+    prefix: String = "gathering-post-uploads",
+): GatheringPhotoReservation {
     val decodedChecksum = try {
         Base64.getDecoder().decode(spec.checksumSha256)
     } catch (_: IllegalArgumentException) {
@@ -87,7 +91,7 @@ internal fun newGatheringPhotoReservation(spec: GatheringPhotoUploadSpec, now: I
         throw InvalidGatheringPostWriteException()
     }
     return GatheringPhotoReservation(
-        "gathering-post-uploads/${UUID.randomUUID()}", spec, now.plus(Duration.ofHours(1)),
+        "$prefix/${UUID.randomUUID()}", spec, now.plus(Duration.ofHours(1)),
     )
 }
 

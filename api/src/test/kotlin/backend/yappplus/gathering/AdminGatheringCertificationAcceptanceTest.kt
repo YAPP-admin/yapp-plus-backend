@@ -50,6 +50,31 @@ internal class AdminGatheringCertificationAcceptanceTest @Autowired constructor(
 ) : BehaviorSpec({
     val fixture = AdminCertificationFixture(jdbc, mvc, mapper)
 
+    given("어드민이 소모임 생성 전 대표 사진 업로드를 준비할 때") {
+        then("Staff만 사진 키와 PUT 정보를 발급받고 잘못된 메타데이터는 거절한다") {
+            val path = "/api/admin/gatherings/thumbnail-images/presign"
+            val token = fixture.staffToken()
+            val checksum = java.util.Base64.getEncoder().encodeToString(ByteArray(32))
+            val body = """{"filename":"cover.png","contentType":"image/png","sizeBytes":1024,"checksumSha256":"$checksum"}"""
+            fun request(json: String) = httpPost(path).contentType(MediaType.APPLICATION_JSON).content(json)
+            mvc.perform(request(body)).andExpect(status().isUnauthorized)
+            mvc.perform(request(body).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.imageKey").value(org.hamcrest.Matchers.startsWith("gathering/thumbnails/")))
+                .andExpect(jsonPath("$.signedHeaders['If-None-Match']").value("*"))
+                .andExpect(jsonPath("$.expiresAt").exists())
+                .andExpect(jsonPath("$.uploadUrl").exists())
+            for (invalid in listOf(body.replace("image/png", "image/gif"), body.replace("1024", "10485761"),
+                body.replace(checksum, "invalid"), body.replace("cover.png", ""))) {
+                mvc.perform(request(invalid).header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                    .andExpect(status().isBadRequest)
+            }
+            val spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response
+            val operation = mapper.readTree(spec.contentAsString).path("paths").path(path).path("post")
+            operation.path("security").any { it.has("staffBearerAuth") } shouldBe true
+        }
+    }
+
     given("COM-03 활동 중인 특정 소모임을 백오피스 Staff가 조회할 때") {
         then("서울 월요일에 주차가 전환되고 첫 유효 글과 이번 주 완료 집계가 삭제 후에도 일치한다") {
             clock.now = CERTIFICATION_MONDAY.minusSeconds(1)
@@ -319,6 +344,10 @@ private class AdminCertificationFixture(
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class CertificationClockConfiguration {
+    @Bean
+    @Primary
+    fun thumbnailPhotos() = RecordingGatheringPhotos()
+
     @Bean
     @Primary
     fun certificationClock() = CertificationClock()

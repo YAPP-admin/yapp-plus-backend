@@ -11,6 +11,10 @@ import backend.yappplus.gathering.application.GatheringMembershipClosedException
 import backend.yappplus.gathering.application.GatheringNotFoundException
 import backend.yappplus.gathering.application.GatheringParticipantIneligibleException
 import backend.yappplus.gathering.application.GatheringPersistenceException
+import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
+import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.gathering.application.GatheringThumbnailUploads
+import backend.yappplus.gathering.application.InvalidGatheringPostWriteException
 import backend.yappplus.gathering.application.InvalidGatheringTargetException
 import backend.yappplus.user.UserId
 import com.fasterxml.jackson.annotation.JsonCreator
@@ -36,6 +40,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import tools.jackson.databind.JsonNode
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -63,6 +68,25 @@ internal data class AdminGatheringTargetRequest(
     val generationIds: List<Long?>,
     @field:Schema(description = "중복 없는 참여 대상 회원 분류. 하나 이상")
     val memberCategories: List<AdminGatheringMemberCategory?>,
+)
+
+internal data class PresignGatheringThumbnailRequest(
+    @field:Schema(maxLength = 255)
+    val filename: String,
+    @field:Schema(allowableValues = ["image/jpeg", "image/png"])
+    val contentType: String,
+    @field:Schema(minimum = "1", maximum = "10485760")
+    val sizeBytes: Long,
+    @field:Schema(description = "파일의 SHA-256 체크섬을 Base64로 인코딩한 값")
+    val checksumSha256: String,
+)
+
+internal data class PresignGatheringThumbnailResponse(
+    @field:Schema(description = "업로드 성공 후 thumbnailReference에 전달할 객체 키")
+    val imageKey: String,
+    val uploadUrl: String,
+    val signedHeaders: Map<String, String>,
+    val expiresAt: Instant,
 )
 
 internal data class AdminGatheringUpdateRequest(
@@ -107,7 +131,31 @@ internal data class AdminGatheringCreatedResponse(
 @RestController
 @Tag(name = "Admin Gathering")
 @SecurityRequirement(name = "staffBearerAuth")
-internal class AdminGatheringCommandController(private val commands: AdminGatheringCommands) {
+internal class AdminGatheringCommandController(
+    private val commands: AdminGatheringCommands,
+    private val thumbnails: GatheringThumbnailUploads,
+) {
+    @PostMapping("/api/admin/gatherings/thumbnail-images/presign")
+    @Operation(
+        summary = "소모임 대표 이미지 업로드 URL 발급",
+        description = "소모임 등록 전 5분 유효한 PUT URL을 발급한다. signedHeaders와 파일을 전송한 후 imageKey를 thumbnailReference로 사용한다.",
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "업로드 URL 발급 성공"),
+        ApiResponse(responseCode = "400", description = "INVALID_GATHERING_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "STAFF_AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "GATHERING_PHOTO_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun presignThumbnail(@RequestBody request: PresignGatheringThumbnailRequest): PresignGatheringThumbnailResponse {
+        val spec = GatheringPhotoUploadSpec(request.contentType, request.sizeBytes, request.checksumSha256)
+        val upload = thumbnails.presign(request.filename, spec)
+        return PresignGatheringThumbnailResponse(upload.reference, upload.uploadUrl, upload.uploadHeaders, upload.uploadExpiresAt)
+    }
+
+    @ExceptionHandler(GatheringPhotoUnavailableException::class)
+    fun photoUnavailable(ex: GatheringPhotoUnavailableException) =
+        error(HttpStatus.SERVICE_UNAVAILABLE, ApiErrorCode.GATHERING_PHOTO_UNAVAILABLE, ex.message)
+
     @PostMapping("/api/admin/gatherings")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "어드민 소모임 생성", description = "COM-03·MEM-05. 모임장과 최초 멤버를 함께 등록한다. 현재 기수가 참여 대상이면 종료일은 기수 종료일 이하여야 한다.")
@@ -220,6 +268,7 @@ internal class AdminGatheringCommandController(private val commands: AdminGather
 
     @ExceptionHandler(
         InvalidGatheringTargetException::class, InvalidGatheringDefinitionException::class,
+        InvalidGatheringPostWriteException::class,
         HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class,
     )
     fun invalid() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_GATHERING_REQUEST, "Invalid gathering request.")
