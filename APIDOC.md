@@ -274,6 +274,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/auth/sessions` | 독립 어드민 계정 로그인 및 어드민 액세스 토큰 발급 |
 | `DELETE` | `/api/admin/auth/sessions/current` | 현재 어드민 계정 세션 로그아웃 |
 | `GET` | `/api/admin/generations` | STAFF가 관리 가능한 전체 기수 목록 조회 |
+| `GET` | `/api/admin/generations/{generationId}` | 기수 상세 및 활동 기간 조회 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}/posts` | 어드민 주차별 인증 글 목록 |
 | `GET` | `/api/admin/gatherings/{gatheringId}/certification-status/{weekNumber}` | 어드민 소모임 지정 주차 인증 상세 조회 |
 | `GET` | `/api/sessions/current-week` | 현재 활동 기수의 오늘 우선·가까운 미래 홈 세션, 출석 UI 상태와 출결 판정 조회 |
@@ -1228,6 +1229,25 @@ path·상위·각 행의 `generationId`는 같아야 한다. `entries`는 1~1,00
 - `200 OK`: 전체 기수 목록
 - `401 STAFF_AUTHENTICATION_FAILED`: 어드민 토큰 없음·무효 또는 일반 사용자 토큰 사용
 - `500 GENERATION_QUERY_FAILED`: 기수 목록 저장소 조회 실패. 내부 원인은 응답에 포함하지 않는다.
+
+### 어드민 기수 상세 조회
+
+`GET /api/admin/generations/{generationId}`는 Staff Bearer 인증과 양의 정수 기수 ID를 요구한다. 과거·현재·미래 기수 모두 조회할 수 있다. [ADM-01·COM-03](https://github.com/YAPP-admin/yapp-plus-policy/tree/7884b7d915ec5ff8a4589a1aa2c339636c2ed173)
+
+```json
+{
+  "generationId": 7,
+  "generationNumber": 29,
+  "generationName": "29기",
+  "activityStartDate": "2026-11-14",
+  "activityEndDate": "2026-12-12",
+  "current": true
+}
+```
+
+응답 필드는 모두 필수다. `current`는 한국 날짜가 활동 시작일과 종료일 사이에 있는지 나타내며 양 끝 날짜를 포함한다. 소모임 참여 대상에 현재 기수가 포함되면 `endDate`는 해당 `activityEndDate` 이하여야 한다.
+
+잘못된 ID는 `400 INVALID_REQUEST`, 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 없는 기수는 `404 GENERATION_NOT_FOUND`, 저장소 오류는 `500 GENERATION_QUERY_FAILED`를 반환한다.
 
 ## 어드민 세션 관리
 

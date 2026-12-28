@@ -75,7 +75,8 @@ internal class AdminGenerationListAcceptanceTest @Autowired constructor(
                 val token = staffToken()
                 val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
                 val ids = mutableMapOf<Int, Long>()
-                listOf(30 to today.plusYears(1), 28 to today.minusYears(1), 29 to today).forEachIndexed { index, (number, date) ->
+                val dates = mapOf(30 to today.plusYears(1), 28 to today.minusYears(1), 29 to today)
+                dates.entries.forEachIndexed { index, (number, date) ->
                     ids[number] = jdbc.queryForObject(
                         "INSERT INTO generations(number, name, activity_started_at, activity_ended_at, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
                         Long::class.java, number, "${number}기", date, date.plusDays(10),
@@ -88,6 +89,15 @@ internal class AdminGenerationListAcceptanceTest @Autowired constructor(
                     response.andExpect(jsonPath("$.generations[$index].generationNumber").value(number))
                         .andExpect(jsonPath("$.generations[$index].generationId").value(ids.getValue(number)))
                         .andExpect(jsonPath("$.generations[$index].generationName").value("${number}기"))
+                    val start = dates.getValue(number)
+                    mvc.perform(get("/api/admin/generations/{generationId}", ids.getValue(number))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $token"))
+                        .andExpect(status().isOk)
+                        .andExpect(jsonPath("$.generationId").value(ids.getValue(number)))
+                        .andExpect(jsonPath("$.generationNumber").value(number))
+                        .andExpect(jsonPath("$.activityStartDate").value(start.toString()))
+                        .andExpect(jsonPath("$.activityEndDate").value(start.plusDays(10).toString()))
+                        .andExpect(jsonPath("$.current").value(number == 29))
                 }
             }
         }

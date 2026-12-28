@@ -110,6 +110,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             }
         }
         verify("/api/admin/generations", listOf("401"))
+        verify("/api/admin/generations/{generationId}", listOf("401"))
         verify("/api/generations", listOf("401", "403", "503"))
     }
 
@@ -181,6 +182,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/membership-approvals/{memberId}/approve",
             "/api/admin/membership-approvals/{memberId}/reject",
             "/api/admin/generations",
+            "/api/admin/generations/{generationId}",
             "/api/admin/generations/{generationId}/roster-registrations",
             "/api/admin/generations/{generationId}/roster-entries",
             "/api/admin/generations/{generationId}/members",
@@ -283,6 +285,13 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         check("기수 번호" in operation.path("description").asText())
         val schemas = document.path("components").path("schemas")
         check("generations" in schemas.path("AdminGenerationListResponse").path("required").map { it.asText() })
+        val detail = document.at("/paths/~1api~1admin~1generations~1{generationId}/get")
+        check(detail.path("security").any { it.has("staffBearerAuth") })
+        check(detail.at("/responses/404/description").asText() == "GENERATION_NOT_FOUND")
+        val fields = schemas.at("/AdminGenerationDetailResponse/properties")
+        check(fields.at("/activityStartDate/format").asText() == "date")
+        check(fields.at("/activityEndDate/format").asText() == "date")
+        check(fields.at("/current/type").asText() == "boolean")
         val item = schemas.path("AdminGenerationListItemResponse")
         listOf("generationId", "generationNumber", "generationName").forEach { field ->
             check(field in item.path("required").map { it.asText() })

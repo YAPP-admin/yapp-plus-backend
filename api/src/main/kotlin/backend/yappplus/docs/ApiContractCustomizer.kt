@@ -131,6 +131,9 @@ class ApiContractCustomizer {
         )
 
         val operationErrors = mapOf(
+            "GET /api/admin/generations/{generationId}" to mapOf(
+                "400" to "INVALID_REQUEST", "404" to "GENERATION_NOT_FOUND", "500" to "GENERATION_QUERY_FAILED",
+            ),
             "GET /api/admin/generations" to mapOf("500" to "GENERATION_QUERY_FAILED"),
             "GET /api/admin/notifications" to mapOf("400" to "INVALID_NOTIFICATION_HISTORY_CURSOR", "503" to "NOTIFICATION_UNAVAILABLE"),
             "GET /api/users/me/notifications" to mapOf("400" to "INVALID_USER_NOTIFICATION_CURSOR", "503" to "NOTIFICATION_UNAVAILABLE"),
