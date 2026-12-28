@@ -1928,6 +1928,8 @@ COM-03·ADM-01에 따라 Staff Bearer 인증과 양의 모임 ID가 필요하다
 
 각 행에 `openingGenerationId`, `startDate`, `endDate`, `description`, `openChatUrl`, `thumbnailReference`를 추가한다. 개설 기수 미상은 null이다.
 
+어드민 목록의 `items[].thumbnailUrl`은 이미지 표시용 HTTPS 주소다. 공개 URL은 그대로 반환하고 `gathering/` 키는 5분짜리 조회 URL로 변환한다. 만료 시 목록을 다시 조회한다. 참조가 없거나 지원하지 않는 값 또는 서명 실패 시 null이다. 수정 요청에는 원래의 `thumbnailReference`를 사용한다. [COM-03·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/tree/7884b7d915ec5ff8a4589a1aa2c339636c2ed173)
+
 각 행의 `participationTarget`은 인증 현황과 동일한 기수·회원 분류 객체이며 두 축이 모두 미설정이면 null이다. `currentWeekStatus`는 활동 중인 모임의 한국 시간 기준 이번 주에 삭제되지 않은 인증 글이 있으면 `COMPLETED`, 없으면 `IN_PROGRESS`다. 시작 전·기존 모집 중·반려·종료 시 null이다. 목록의 기준 시각을 사용한다.
 
 `OPERATING`에는 `ACTIVE`와 `SCHEDULED`를 반환한다. 기존 모집형 모임은 `RECRUITING`으로 표시한다. `ENDED`에는 `ENDED`, `REJECTED`를 반환한다. 각 정렬 그룹은 생성 시각·ID 내림차순이다. 기존 모집형 모임은 모집 마감 정각에 모임장 밖의 참여자가 없으면 `REJECTED`다. 삭제된 행은 조회하지 않는다.
