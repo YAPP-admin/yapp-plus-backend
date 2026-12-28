@@ -91,7 +91,7 @@ internal class AdminGatheringListController(private val gatherings: AdminGatheri
         @RequestParam generationId: Long,
         @Parameter(description = "운영 중(OPERATING, 기본값) 또는 종료(ENDED)")
         @RequestParam(defaultValue = "OPERATING") tab: AdminGatheringTab,
-        @Parameter(description = "이름의 부분 문자열. 앞뒤 공백과 대소문자를 무시한다.", schema = Schema(maxLength = 100))
+        @Parameter(description = "소모임 이름 또는 모임장 이름의 부분 문자열. 앞뒤 공백과 대소문자를 무시한다.", schema = Schema(maxLength = 100))
         @RequestParam(required = false) query: String?,
         @Parameter(description = "같은 기수·탭·검색어의 이전 응답 nextCursor", schema = Schema(maxLength = 256))
         @RequestParam(required = false) cursor: String?,
