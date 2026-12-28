@@ -1,5 +1,6 @@
 package backend.yappplus.team.persistence
 
+import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.team.application.CreateTeamCommand
 import backend.yappplus.team.application.ReplaceTeamMembersCommand
 import backend.yappplus.team.application.TeamAssignmentStaleException
@@ -100,6 +101,40 @@ internal class TeamPersistenceAdapterIntegrationTest @Autowired constructor(
         }
     }
 
+    given("과거 기수와 현재 기수에 운영진 소속이 있을 때") {
+        then("소모임 대상 분류를 소속별로 반환하고 유예회원도 후보에 유지한다") {
+            val past = jdbcTemplate.queryForObject(
+                "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (203, '203기', DATE '2025-01-01', DATE '2025-06-30') RETURNING id",
+                Long::class.java,
+            )!!
+            val current = jdbcTemplate.queryForObject(
+                "INSERT INTO generations(number, name, activity_started_at, activity_ended_at) VALUES (204, '204기', DATE '2026-07-01', DATE '2026-12-31') RETURNING id",
+                Long::class.java,
+            )!!
+            val former = insertUser(jdbcTemplate, "+821020000011", "former")
+            val active = insertUser(jdbcTemplate, "+821020000012", "active")
+            val deferred = insertUser(jdbcTemplate, "+821020000013", "deferred")
+            for (id in listOf(former, active)) {
+                jdbcTemplate.update(
+                    "INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'STAFF', 'STAFF', now(), now())",
+                    id, past,
+                )
+            }
+            jdbcTemplate.update(
+                "INSERT INTO memberships (user_id, generation_id, joined_as, status, joined_at, status_changed_at) VALUES (?, ?, 'STAFF', 'STAFF', now(), now())",
+                active, current,
+            )
+            val deferredId = insertMembership(jdbcTemplate, deferred, current)
+            jdbcTemplate.update("UPDATE memberships SET status = 'DEFERRED' WHERE id = ?", deferredId)
+            val old = teamPort.findCandidates(past, false).associateBy { it.userId }
+            old.getValue(former).memberCategory shouldBe GatheringMemberCategory.FORMER_STAFF
+            old.getValue(active).memberCategory shouldBe null
+            val recent = teamPort.findCandidates(current, null).associateBy { it.userId }
+            recent.getValue(active).memberCategory shouldBe GatheringMemberCategory.ACTIVE_STAFF
+            recent.getValue(deferred).memberCategory shouldBe null
+        }
+    }
+
     given("Team 소속 회원이 탈퇴한 경우") {
         then("전체 교체와 Team 삭제 후에도 기존 연결을 보존하고 이름을 익명화한다") {
             val generationId = jdbcTemplate.queryForObject(
@@ -138,6 +173,9 @@ internal class TeamPersistenceAdapterIntegrationTest @Autowired constructor(
 @EnableJpaRepositories(basePackageClasses = [TeamJpaRepository::class, TeamMembershipJpaRepository::class, GenerationJpaRepository::class])
 @Import(TeamPersistenceAdapter::class)
 internal class TeamTestApplication {
+    @org.springframework.context.annotation.Bean
+    fun clock(): java.time.Clock = java.time.Clock.fixed(java.time.Instant.parse("2026-06-30T15:00:00Z"), java.time.ZoneOffset.UTC)
+
     @org.springframework.context.annotation.Bean
     @ServiceConnection
     fun postgres(): PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")

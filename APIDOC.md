@@ -910,6 +910,8 @@ version을 요구하지 않는다. 팀에는 삭제 표지를 남기고 탈퇴�
 
 후보 응답은 `membershipId`, 이름, nullable `position`, `assigned`, nullable `currentTeam`을 포함한다. 삭제된 팀은 현재 소속으로 노출하지 않는다.
 
+`userId`는 소모임 생성의 `leaderUserId`, `memberUserIds`에 사용하는 사용자 ID다. 팀 배정에는 기존 `membershipId`를 사용한다. `memberCategory`는 소모임의 `participationTarget.memberCategories`와 동일한 `PLAYER`, `ACTIVE_STAFF`, `FORMER_STAFF`, `OB`, `COMPLETED_MEMBER` 또는 null이다. 한국 시간 기준 활동 기수의 STAFF는 ACTIVE_STAFF, 종료 기수의 STAFF는 활동 기수에 STAFF 소속이 없을 때만 FORMER_STAFF다. 유예회원, 미래 기수 운영진, 현재도 운영진인 사람의 과거 운영진 소속은 null이다. [ADM-01·MEM-05·COM-03](https://github.com/YAPP-admin/yapp-plus-policy/tree/7884b7d915ec5ff8a4589a1aa2c339636c2ed173)
+
 <a id="team-오류"></a>
 
 ### 팀 관리 오류
