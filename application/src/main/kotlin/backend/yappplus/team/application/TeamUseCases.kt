@@ -1,5 +1,6 @@
 package backend.yappplus.team.application
 
+import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.user.Position
 
 data class TeamMemberCommand(
@@ -53,6 +54,8 @@ data class TeamMemberCandidateView(
     val position: Position?,
     val assigned: Boolean,
     val currentTeam: CurrentTeamView?,
+    val userId: Long,
+    val memberCategory: GatheringMemberCategory?,
 )
 
 data class CurrentTeamView(val teamId: Long, val name: String)

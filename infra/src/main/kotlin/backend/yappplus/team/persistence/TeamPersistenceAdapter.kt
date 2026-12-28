@@ -1,5 +1,6 @@
 package backend.yappplus.team.persistence
 
+import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.team.application.CreateTeamCommand
 import backend.yappplus.team.application.CurrentTeamView
 import backend.yappplus.team.application.GenerationNotFoundForTeamException
@@ -29,7 +30,10 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import jakarta.persistence.LockModeType
 import jakarta.persistence.EntityManager
+import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 internal interface TeamJpaRepository : JpaRepository<TeamJpaEntity, Long> {
     fun findByGenerationIdAndDeletedAtIsNullOrderByIdAsc(generationId: Long): List<TeamJpaEntity>
@@ -44,6 +48,12 @@ internal interface TeamJpaRepository : JpaRepository<TeamJpaEntity, Long> {
 internal interface TeamMembershipJpaRepository : JpaRepository<MembershipJpaEntity, Long> {
     @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.status <> :status and membership.user.deletedAt is null order by membership.id asc")
     fun findCandidates(@Param("generationId") generationId: Long, @Param("status") status: MembershipStatus): List<MembershipJpaEntity>
+
+    @Query("""
+        select staff.user.id from MembershipJpaEntity staff
+        where staff.status = :status and :today between staff.generation.activityStartedAt and staff.generation.activityEndedAt
+    """)
+    fun activeStaffIds(@Param("status") status: MembershipStatus, @Param("today") today: LocalDate): Set<Long>
 
     @Query("select membership from MembershipJpaEntity membership where membership.generation.id = :generationId and membership.team.id = :teamId order by membership.id asc")
     fun findByTeam(@Param("generationId") generationId: Long, @Param("teamId") teamId: Long): List<MembershipJpaEntity>
@@ -68,6 +78,7 @@ internal class TeamPersistenceAdapter(
     private val membershipRepository: TeamMembershipJpaRepository,
     private val generationRepository: GenerationJpaRepository,
     private val entityManager: EntityManager,
+    private val clock: Clock = Clock.systemUTC(),
 ) : TeamManagementPort {
     @Transactional
     override fun create(command: CreateTeamCommand): TeamView {
@@ -146,10 +157,17 @@ internal class TeamPersistenceAdapter(
     @Transactional(readOnly = true)
     override fun findCandidates(generationId: Long, assigned: Boolean?): List<TeamMemberCandidateView> {
         requireGeneration(generationId)
-        return membershipRepository.findCandidates(generationId, MembershipStatus.WITHDRAWN)
+        val today = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")))
+        val candidates = membershipRepository.findCandidates(generationId, MembershipStatus.WITHDRAWN)
+        val activeStaff = if (candidates.any { it.status == MembershipStatus.STAFF && it.generation.activityEndedAt < today }) {
+            membershipRepository.activeStaffIds(MembershipStatus.STAFF, today)
+        } else emptySet()
+        return candidates
             .map { membership ->
                 val team = membership.team?.takeIf { it.deletedAt == null }
                 TeamMemberCandidateView(
+                    userId = requireNotNull(membership.user.id),
+                    memberCategory = membership.category(today, activeStaff),
                     membershipId = requireNotNull(membership.id),
                     name = if (membership.user.deletedAt != null) "탈퇴 사용자" else membership.user.name ?: "탈퇴 사용자",
                     position = membership.position,
@@ -159,6 +177,19 @@ internal class TeamPersistenceAdapter(
             }
             .filter { assigned == null || it.assigned == assigned }
     }
+
+    private fun MembershipJpaEntity.category(today: LocalDate, activeStaff: Set<Long>): GatheringMemberCategory? =
+        when (status) {
+            MembershipStatus.PLAYER -> GatheringMemberCategory.PLAYER
+            MembershipStatus.OB -> GatheringMemberCategory.OB
+            MembershipStatus.COMPLETED_MEMBER -> GatheringMemberCategory.COMPLETED_MEMBER
+            MembershipStatus.STAFF -> when {
+                today in generation.activityStartedAt..generation.activityEndedAt -> GatheringMemberCategory.ACTIVE_STAFF
+                generation.activityEndedAt < today && user.id !in activeStaff -> GatheringMemberCategory.FORMER_STAFF
+                else -> null
+            }
+            MembershipStatus.DEFERRED, MembershipStatus.WITHDRAWN -> null
+        }
 
     @Transactional
     override fun replaceMembers(command: ReplaceTeamMembersCommand): TeamView {

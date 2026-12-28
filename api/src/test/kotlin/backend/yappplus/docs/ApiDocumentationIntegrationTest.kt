@@ -239,6 +239,23 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         }
     }
 
+    test("팀원 후보는 소모임 생성에 필요한 사용자 ID와 회원 분류를 반환한다") {
+        val doc = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andReturn().response.contentAsString)
+        val candidate = doc.at("/components/schemas/TeamMemberCandidateResponse")
+        check(candidate.path("properties").fieldNames().asSequence().toSet().containsAll(
+            setOf("membershipId", "name", "position", "assigned", "currentTeam", "userId", "memberCategory"),
+        ))
+        val category = candidate.at("/properties/memberCategory")
+        fun enumValues(node: com.fasterxml.jackson.databind.JsonNode): Set<String> {
+            val reference = node.path("\$ref").asText()
+            val schema = if (reference.startsWith("#/")) doc.at(reference.removePrefix("#")) else node
+            return schema.path("enum").filter { it.isTextual }.map { it.asText() }.toSet() +
+                listOf("oneOf", "anyOf", "allOf").flatMap { key -> schema.path(key).flatMap { enumValues(it) } }
+        }
+        val categories = enumValues(category)
+        check(categories == setOf("PLAYER", "ACTIVE_STAFF", "FORMER_STAFF", "OB", "COMPLETED_MEMBER")) { "$category $categories" }
+    }
+
     test("소모임 생성과 멤버 추가의 Staff 인증 및 인증 현황의 참여 대상 계약을 제공한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk).andReturn().response.contentAsString)

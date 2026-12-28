@@ -1,5 +1,6 @@
 package backend.yappplus.team
 
+import backend.yappplus.gathering.application.GatheringMemberCategory
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.staff.STAFF_ID_ATTRIBUTE
 import backend.yappplus.team.application.CreateTeamCommand
@@ -87,6 +88,13 @@ data class TeamMemberCandidateResponse(
     val position: Position?,
     val assigned: Boolean,
     val currentTeam: CurrentTeamResponse?,
+    val userId: Long,
+    @field:Schema(
+        requiredMode = Schema.RequiredMode.REQUIRED,
+        nullable = true,
+        description = "소모임 참여 대상 분류. 유예회원 등 해당 분류가 없으면 null",
+    )
+    val memberCategory: GatheringMemberCategory?,
 )
 
 data class CurrentTeamResponse(val teamId: Long, val name: String)
@@ -172,7 +180,10 @@ internal class TeamController(private val service: TeamManagementService) {
 private fun List<TeamMemberRequest>.toCommands() = map { TeamMemberCommand(it.membershipId, it.expectedCurrentTeamId) }
 
 private fun TeamView.toResponse() = TeamResponse(teamId, name, serviceName, totalMemberCount, version, members.map { TeamMemberResponse(it.membershipId, it.name, it.position) })
-private fun TeamMemberCandidateView.toResponse() = TeamMemberCandidateResponse(membershipId, name, position, assigned, currentTeam?.let { CurrentTeamResponse(it.teamId, it.name) })
+private fun TeamMemberCandidateView.toResponse() = TeamMemberCandidateResponse(
+    membershipId, name, position, assigned, currentTeam?.let { CurrentTeamResponse(it.teamId, it.name) },
+    userId, memberCategory,
+)
 private fun RuntimeException.errorCode() = when (this) {
     is TeamNameConflictException -> "TEAM_NAME_CONFLICT"
     is TeamMemberIneligibleException -> "TEAM_MEMBER_INELIGIBLE"
