@@ -110,7 +110,7 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             val rejected = create(closeMinutesFromNow = 0)
             val ended = create(createdMinutesAgo = 100, closeMinutesFromNow = -5, endsNow = true)
             addBeforeClose(ended)
-            create(title = "달리기")
+            val running = create(title = "달리기")
             create(generationIds = listOf(other))
             val unrestricted = create(generationIds = emptyList())
             val unrestrictedEnded = create(generationIds = emptyList(), closeMinutesFromNow = 0)
@@ -142,6 +142,17 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
                 listOf(unrestrictedEnded to "REJECTED", rejected to "REJECTED", ended to "ENDED")
             request(generationId = other).path("operatingCount").asLong() shouldBe 2L
             request(generationId = other).path("endedCount").asLong() shouldBe 1L
+            val byLeader = request(query = "  모임장  ")
+            byLeader.path("operatingCount").asLong() shouldBe 24L
+            byLeader.path("endedCount").asLong() shouldBe 3L
+            val leaderPage = request(query = "모임장", cursor = byLeader.path("nextCursor").asText())
+            val leaderIds = (byLeader.path("items") + leaderPage.path("items")).map { it.path("id").asLong() }
+            leaderIds.size shouldBe 24
+            leaderIds.contains(running) shouldBe true
+            request(tab = "ENDED", query = "모임장").path("items").size() shouldBe 3
+            val byBoth = request(query = "책")
+            byBoth.path("operatingCount").asLong() shouldBe 24L
+            byBoth.path("endedCount").asLong() shouldBe 3L
             val empty = request(query = "%")
             empty.path("items").size() shouldBe 0
             empty.path("operatingCount").asLong() shouldBe 0L
@@ -171,6 +182,7 @@ internal class AdminGatheringListAcceptanceTest @Autowired constructor(
             operation.path("security").any { it.has("staffBearerAuth") } shouldBe true
             val parameters = operation.path("parameters").associateBy { it.path("name").asText() }
             parameters.keys shouldBe setOf("generationId", "tab", "query", "cursor")
+            parameters.getValue("query").path("description").asText().contains("모임장 이름") shouldBe true
             parameters.getValue("generationId").path("required").asBoolean() shouldBe true
             parameters.getValue("tab").at("/schema/default").asText() shouldBe "OPERATING"
             operation.path("responses").fieldNames().asSequence().toSet() shouldBe setOf("200", "400", "401", "503")

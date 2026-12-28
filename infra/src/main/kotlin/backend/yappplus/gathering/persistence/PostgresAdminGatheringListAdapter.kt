@@ -68,7 +68,10 @@ class PostgresAdminGatheringListAdapter(jdbc: JdbcTemplate) : AdminGatheringList
                     WHERE EXISTS (SELECT 1 FROM generations WHERE id = :generationId)
                       AND (g.opening_generation_id = :generationId OR g.opening_generation_id IS NULL)
                       AND g.deleted_at IS NULL AND g.created_at <= :asOf
-                      AND strpos(lower(g.title), lower(:query)) > 0
+                      AND (
+                          strpos(lower(g.title), lower(:query)) > 0
+                          OR strpos(lower(leader.name), lower(:query)) > 0
+                      )
                 ),
                 classified AS (
                     SELECT *, state = 'ACTIVE' AS active, state IN ('ACTIVE', 'RECRUITING', 'SCHEDULED') AS operating
