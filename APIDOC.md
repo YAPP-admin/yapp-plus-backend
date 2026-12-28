@@ -281,6 +281,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `PATCH` | `/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}` | 소모임 활동 인증 글의 본인 댓글 본문 수정 |
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
+| `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
 | `DELETE` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 제외 |
@@ -1860,6 +1861,16 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+## 어드민 소모임 대표 이미지 업로드
+
+`POST /api/admin/gatherings/thumbnail-images/presign`은 Staff Bearer 인증을 요구하며 소모임 ID 없이 호출한다. [COM-03·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/tree/7884b7d915ec5ff8a4589a1aa2c339636c2ed173)
+
+공지 이미지와 동일하게 `filename` (1~255자), `contentType` (image/jpeg 또는 image/png), `sizeBytes` (1~10,485,760바이트), `checksumSha256` (SHA-256의 표준 Base64)을 JSON으로 전달한다. `200`은 `imageKey`, `uploadUrl`, `signedHeaders`, `expiresAt`을 반환한다. 키는 `gathering/thumbnails/`로 시작한다.
+
+5분 이내에 `uploadUrl`로 원본 파일을 PUT한다. 서명된 헤더를 전달하고 브라우저에서는 Content-Length를 자동 설정한다. 성공 후 `imageKey`를 소모임 생성·수정 요청의 `thumbnailReference`로 보낸다. 업로드 URL 자체는 저장하지 않는다. 기존 HTTPS 참조도 유지한다. 발급은 업로드 완료 확인을 보장하지 않는다.
+
+오류는 `400 INVALID_GATHERING_REQUEST`, `401 STAFF_AUTHENTICATION_FAILED`, `503 GATHERING_PHOTO_UNAVAILABLE`이다.
 
 ## 어드민 소모임 생성·수정과 멤버 관리
 
