@@ -1,6 +1,7 @@
 package backend.yappplus.gathering
 
 import backend.yappplus.gathering.application.AdminGatheringList
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.gathering.application.AdminGatheringListEntry
 import backend.yappplus.gathering.application.AdminGatheringListResult
 import backend.yappplus.staff.StaffAuthenticationFilter
@@ -51,6 +52,10 @@ internal class AdminGatheringListControllerTest @Autowired constructor(mvc: Mock
         val response = mvc.perform(request("1"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.items.length()").value(20))
+            .andExpect(jsonPath("$.items[0].thumbnailReference").value("gathering/thumbnails/cover"))
+            .andExpect(jsonPath("$.items[0].thumbnailUrl").value("https://photos.test/gathering/thumbnails/cover"))
+            .andExpect(jsonPath("$.items[1].thumbnailUrl").value("https://images.test/cover.png"))
+            .andExpect(jsonPath("$.items[2].thumbnailUrl").doesNotExist())
             .andExpect(jsonPath("$.items[0].status").value("RECRUITING"))
             .andExpect(jsonPath("$.operatingCount").value(21))
             .andReturn().response
@@ -93,10 +98,21 @@ internal class AdminGatheringListControllerTestConfiguration {
     fun adminGatheringListClock(): Clock = Clock.fixed(TEST_TIME, ZoneOffset.UTC)
 
     @Bean
+    fun thumbnails() = GatheringThumbnailUrls { "https://photos.test/$it" }
+
+    @Bean
     fun adminGatheringListUseCase() = AdminGatheringList { criteria, limit ->
         check(criteria.generationId == 1L && criteria.query == "책" && criteria.asOf == TEST_TIME)
         val items = ((criteria.after?.id ?: 22L) - 1 downTo 1L).take(limit).map { id ->
-            AdminGatheringListEntry(id, "책 $id", "모임장", 1, 4, GatheringState.RECRUITING, TEST_TIME, TEST_TIME.plusSeconds(60))
+            val reference = when (id) {
+                21L -> "gathering/thumbnails/cover"
+                20L -> "https://images.test/cover.png"
+                else -> null
+            }
+            AdminGatheringListEntry(
+                id, "책 $id", "모임장", 1, 4, GatheringState.RECRUITING, TEST_TIME, TEST_TIME.plusSeconds(60),
+                thumbnailReference = reference,
+            )
         }
         AdminGatheringListResult(items, 21, 0)
     }

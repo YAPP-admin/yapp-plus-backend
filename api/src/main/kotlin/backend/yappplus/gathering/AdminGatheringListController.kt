@@ -6,6 +6,7 @@ import backend.yappplus.gathering.application.AdminGatheringAnchor
 import backend.yappplus.gathering.application.AdminGatheringListCriteria
 import backend.yappplus.gathering.application.AdminGatheringListEntry
 import backend.yappplus.gathering.application.AdminGatheringList
+import backend.yappplus.gathering.application.GatheringThumbnailUrls
 import backend.yappplus.gathering.application.AdminGatheringTab
 import backend.yappplus.gathering.application.GatheringPersistenceException
 import io.swagger.v3.oas.annotations.Operation
@@ -65,13 +66,20 @@ internal data class AdminGatheringRowResponse(
     val endDate: java.time.LocalDate?,
     val description: String?,
     val openChatUrl: String?,
+    @field:Schema(description = "수정 요청에 재사용할 원본 대표 이미지 참조")
     val thumbnailReference: String?,
+    @field:Schema(description = "표시용 HTTPS URL. 비공개 이미지는 5분간 유효하며 조회할 수 없으면 null", nullable = true)
+    val thumbnailUrl: String?,
 )
 
 @RestController
 @Tag(name = "Admin Gathering", description = "어드민 소모임 목록")
 @SecurityRequirement(name = "staffBearerAuth")
-internal class AdminGatheringListController(private val gatherings: AdminGatheringList, private val clock: Clock) {
+internal class AdminGatheringListController(
+    private val gatherings: AdminGatheringList,
+    private val clock: Clock,
+    private val thumbnails: GatheringThumbnailUrls,
+) {
     @Operation(
         summary = "어드민 소모임 목록 조회",
         description = "선택한 기수에 개설된 소모임과 개설 기수가 불명확한 기존 소모임을 20건씩 조회한다. " +
@@ -108,7 +116,7 @@ internal class AdminGatheringListController(private val gatherings: AdminGatheri
             Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(Charsets.UTF_8))
         }
         return AdminGatheringListResponse(
-            result.items.map(AdminGatheringListEntry::toResponse), result.operatingCount, result.endedCount, next,
+            result.items.map { it.toResponse(thumbnails) }, result.operatingCount, result.endedCount, next,
         )
     }
 
@@ -126,10 +134,11 @@ internal class AdminGatheringListController(private val gatherings: AdminGatheri
         .body(ErrorResponse(ApiErrorCode.GATHERING_UNAVAILABLE.name, exception.message))
 }
 
-private fun AdminGatheringListEntry.toResponse() = AdminGatheringRowResponse(
+private fun AdminGatheringListEntry.toResponse(thumbnails: GatheringThumbnailUrls) = AdminGatheringRowResponse(
     id, title, leaderName, participantCount, capacity, state, createdAt, recruitmentClosesAt,
     participationTarget?.toResponse(), currentWeekStatus,
     openingGenerationId, startDate, endDate, description, openChatUrl, thumbnailReference,
+    thumbnailReference?.let(thumbnails::resolve)?.takeIf { it.isNotEmpty() },
 )
 
 private class InvalidAdminGatheringListRequest : RuntimeException()
