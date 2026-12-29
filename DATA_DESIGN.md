@@ -30,6 +30,7 @@ Flyway 최종 PostgreSQL 스키마의 테이블·필드·키와 백엔드의 저
 | [공지](#공지) · [알림](#알림) | 공지와 수신 범위·읽음, 이미지, 사용자 알림·푸시 배달 |
 | [뒤풀이·정산](#뒤풀이정산) | 초대·투표, 정산·납부, 첨부 |
 | [소모임](#소모임) | 모임장, 정원, 모집 마감, 모임멤버 |
+| [번개 스키마 설계](#번개-스키마-설계) | 개설, 모집, 참여, 기록과 반응의 마이그레이션 전 설계 |
 | [앱 버전](#앱-버전) | 플랫폼별 최소 빌드 |
 | [뷰와 마이그레이션 이력](#뷰와-마이그레이션-이력) | 현재 뷰, 과거 식별자와 제거된 구조 |
 | [개발 전용 FK와 운영 이력](#개발-전용-fk와-운영-이력) | 기본 스키마와 개발의 삭제 규칙 차이 |
@@ -1732,6 +1733,47 @@ Staff 참석 응답 정정 감사 기록.
 | --- | --- | --- | --- |
 | `platform` | `text` | 예 | 앱 플랫폼 |
 | `minimum_build_version` | `bigint` | 예 | 최소 지원 빌드 번호 |
+
+## 번개 스키마 설계
+
+[YAP-292](https://linear.app/yappplus/issue/YAP-292)의 PostgreSQL 설계안이다. 실제 DB 반영 시점은 Flyway 마이그레이션으로 확인한다. 앱의 작성·목록·상세·기록 화면과 어드민 목록에서 필요한 조회를 검토했다. [앱 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3015-20379) · [어드민 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3193-254320)
+
+정책 기준 SHA는 `7884b7d915ec5ff8a4589a1aa2c339636c2ed173`이다. [COM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/community.md#com-04-번개-미반영-원문-9-4) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/admin.md#adm-01-공통-미반영-원문-10-0)
+
+### `impromptu`
+
+| 필드 | PostgreSQL 타입 및 제약 |
+| --- | --- |
+| `id` | `BIGINT` identity, PK |
+| `host_user_id` | `BIGINT NOT NULL`, FK → `users(id)` |
+| `title`, `body` | 각각 `VARCHAR(30)`, `VARCHAR(300)`. 필수이며 공백만으로 채울 수 없다. |
+| `thumbnail_reference` | `TEXT NOT NULL`. 공백이 아닌 파일 참조 한 건을 저장한다. |
+| `capacity` | `INTEGER NOT NULL`, CHECK 2~30. 참여 인원은 별도로 집계한다. |
+| `starts_at` | `TIMESTAMPTZ`. 미정이면 NULL이다. |
+| `manually_closed_at`, `closed_by_staff_id` | 각각 nullable `TIMESTAMPTZ`, `BIGINT`. Staff ID는 `staff(id)`를 참조하며 수동 마감 시각이 함께 있어야 한다. Staff ID 없이 수동 마감 시각이 있으면 방장이 마감한 것이다. |
+| `open_chat_url` | nullable `TEXT`. 링크를 입력하면 공백이 아닌 값을 저장한다. 앱 상세에서 참여 여부를 확인한 뒤 노출한다. |
+| `created_at`, `updated_at` | `TIMESTAMPTZ NOT NULL`. 수정 시각은 생성 시각 이상이다. |
+| `deleted_at`, `host_ineligible_at` | nullable `TIMESTAMPTZ`. 방장 삭제와 방장 탈퇴·제적으로 인한 숨김을 각각 기록한다. 두 시각과 수동 마감 시각은 생성 시각 이상이다. |
+
+### 참여와 기록
+
+| 테이블 | 키와 필드 |
+| --- | --- |
+| `impromptu_participants` | PK `(impromptu_id, user_id)`, 각각 `impromptu(id)`, `users(id)`를 참조한다. `joined_at TIMESTAMPTZ NOT NULL`과 취소 시각 `cancelled_at TIMESTAMPTZ`를 둔다. 취소 시각은 참여 시각 이상이어야 한다. |
+| `impromptu_records` | PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 사진 배열은 1차원이며 최소 한 건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 파일 참조는 저장 전에 검증한다. 배열 순서가 표시 순서다. |
+| `impromptu_record_likes` | PK `(record_id, user_id)`. 각각 `impromptu_records(id)`, `users(id)`를 참조한다. |
+| `impromptu_record_comments` | PK `id BIGINT` identity, `record_id BIGINT NOT NULL` → `impromptu_records(id)`, `author_user_id BIGINT NOT NULL` → `users(id)`, 필수 `body TEXT`와 `created_at TIMESTAMPTZ`. 공백 댓글은 거부한다. |
+
+- 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다. 앱의 승인 확인은 전역 회원 상태를 사용한다.
+- COM-04의 모집 가능 조건은 수동 마감 시각이 없고 시작 시각이 미정이거나 기준 시각보다 늦은 경우다. 예정 시각이 지났는지와 수동 모집 마감을 별도로 판단하면 만남 전 모집 마감과 지난 번개를 구분할 수 있다. 참여·취소와 수동 마감은 같은 번개 행을 잠그고 잠금 획득 후 기준 시각으로 재검사한다.
+- 기록 작성 트랜잭션은 시작 시각 경과와 현재 참여 여부를 확인한다. 복합 FK가 다른 번개의 참여 행을 작성 근거로 쓰는 것을 막는다. 열람·좋아요·댓글은 승인 여부와 상위 번개의 공개 여부를 확인한다.
+- 앱의 목록·상세·기록·댓글·좋아요 조회는 상위 번개의 `deleted_at`과 `host_ineligible_at`이 모두 NULL인 경우만 노출한다. 하위 행은 보존하며 앱에서는 상위 번개와 함께 숨긴다.
+
+### 조회 인덱스와 검증 계획
+
+- 공개 목록은 두 숨김 시각이 모두 NULL인 부분 인덱스 `(created_at DESC, id DESC)`를 사용한다. 방장 탈퇴·제적에 따른 갱신에는 `(host_user_id)` 인덱스를 사용한다.
+- 내 참여 목록에는 참여 중인 행의 `(user_id, impromptu_id)`, 번개 상세의 기록 목록에는 `(impromptu_id, created_at DESC, id DESC)`, 댓글 목록에는 `(record_id, created_at, id)` 인덱스를 둔다.
+- 마이그레이션을 구현할 때 PostgreSQL에서 기존 버전 업그레이드, 제목·정원 경계, 중복 참여·좋아요, 다른 번개 참여자의 기록 작성, 빈 사진 배열을 검증한다. 유스케이스에서는 정원 초과 참여, 마감 경계와 동시 요청, 취소 후 재참여, 기록 작성 자격, 상위 번개 숨김의 전파와 오픈카톡 링크 노출 범위를 확인한다.
 
 ## 뷰와 마이그레이션 이력
 
