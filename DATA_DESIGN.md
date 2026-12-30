@@ -1736,44 +1736,62 @@ Staff 참석 응답 정정 감사 기록.
 
 ## 번개 스키마 설계
 
-[YAP-292](https://linear.app/yappplus/issue/YAP-292)의 PostgreSQL 설계안이다. 실제 DB 반영 시점은 Flyway 마이그레이션으로 확인한다. 앱의 작성·목록·상세·기록 화면과 어드민 목록에서 필요한 조회를 검토했다. [앱 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3015-20379) · [어드민 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3193-254320)
+[YAP-292](https://linear.app/yappplus/issue/YAP-292)의 PostgreSQL 설계안이다. 마이그레이션을 작성할 때 이 설계의 제약과 조회 조건을 적용한다. [앱 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3015-20379) · [어드민 Figma](https://www.figma.com/design/LUFGoDnVmwJT43QhecBI8x/YAPP-?node-id=3193-254320)
 
-정책 기준 SHA는 `7884b7d915ec5ff8a4589a1aa2c339636c2ed173`이다. [COM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/community.md#com-04-번개-미반영-원문-9-4) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-05-기능별-권한대상-원문-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/admin.md#adm-01-공통-미반영-원문-10-0)
+정책 기준 SHA는 `7884b7d915ec5ff8a4589a1aa2c339636c2ed173`이다. [COM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/community.md#com-04-%EB%B2%88%EA%B0%9C-%EB%AF%B8%EB%B0%98%EC%98%81-%EC%9B%90%EB%AC%B8-9-4) · [MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-05-%EA%B8%B0%EB%8A%A5%EB%B3%84-%EA%B6%8C%ED%95%9C%EB%8C%80%EC%83%81-%EC%9B%90%EB%AC%B8-1-5) · [ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/admin.md#adm-01-%EA%B3%B5%ED%86%B5-%EB%AF%B8%EB%B0%98%EC%98%81-%EC%9B%90%EB%AC%B8-10-0)
+
+이 이슈에서 확정한 규칙을 반영한 설계다. 정책 기준본과 달라진 동작은 [COM-04·MEM-05·ADM-01 정책 변경 PR](https://github.com/YAPP-admin/yapp-plus-policy/pull/11)에서 검토한다.
+
+### 앱 권한과 기수 범위
+
+- 이번 이슈에서 확인한 조건은 가입 승인된 미탈퇴 회원이면 기수와 회원 분류에 관계없이 번개를 개설하고, 목록·상세를 조회하고, 참여할 수 있다는 것이다. 앱 권한 판정에는 `members.review_status = APPROVED`와 `users.deleted_at IS NULL`을 사용한다. 앱 목록·상세 조회와 참여에는 기수나 기수별 소속 조건을 붙이지 않는다. 참여 시에는 모집 마감 여부도 검사한다.
+- COM-04는 승인 회원의 개설·참여와 기록 열람을 명시한다. MEM-05는 번개 범위를 전 기수로 두고 앱 접근의 공통 기준을 가입 승인 여부로 정한다. 번개 목록·상세의 앱 조회 자격은 해당 번개 조항에 별도로 명시되어 있지 않으므로 위 확인 사항을 구현 범위로 삼는다.
+- MEM-04는 앱 탈퇴 시 세션과 기기 등록을 폐기하고 새 계정으로 가입하면 다시 승인받도록 한다. 미탈퇴 조건은 이 계정 정책과 일치한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-04-%ED%83%88%ED%87%B4%EC%A0%9C%EC%A0%81-%EC%9B%90%EB%AC%B8-1-4)
+- 번개에는 장소 입력과 기수 선택이 없다. 어드민 번개 목록도 전 기수를 대상으로 조회한다.
 
 ### `impromptu`
 
 | 필드 | PostgreSQL 타입 및 제약 |
-| --- | --- |
+| -- | -- |
 | `id` | `BIGINT` identity, PK |
 | `host_user_id` | `BIGINT NOT NULL`, FK → `users(id)` |
 | `title`, `body` | 각각 `VARCHAR(30)`, `VARCHAR(300)`. 필수이며 공백만으로 채울 수 없다. |
 | `thumbnail_reference` | `TEXT NOT NULL`. 공백이 아닌 파일 참조 한 건을 저장한다. |
 | `capacity` | `INTEGER NOT NULL`, CHECK 2~30. 참여 인원은 별도로 집계한다. |
-| `starts_at` | `TIMESTAMPTZ`. 미정이면 NULL이다. |
-| `manually_closed_at`, `closed_by_staff_id` | 각각 nullable `TIMESTAMPTZ`, `BIGINT`. Staff ID는 `staff(id)`를 참조하며 수동 마감 시각이 함께 있어야 한다. Staff ID 없이 수동 마감 시각이 있으면 방장이 마감한 것이다. |
+| `starts_date` | `DATE NOT NULL`. 번개 날짜는 필수다. |
+| `starts_time` | `TIME WITHOUT TIME ZONE`. 번개 시간은 선택이며, 입력하지 않으면 NULL이다. |
+| `recruitment_deadline_at` | `TIMESTAMPTZ NOT NULL`. 모집 마감 날짜와 시간을 모두 필수 입력으로 받고 두 값을 하나의 시각으로 저장한다. 화면의 날짜·시간은 한국 시간(`Asia/Seoul`)으로 해석한다. |
+| `manually_closed_at`, `closed_by_staff_id` | 각각 nullable `TIMESTAMPTZ`, `BIGINT`. Staff ID는 `staff(id)`를 참조하며 수동 마감 시각이 함께 있어야 한다. Staff ID 없이 수동 마감 시각이 있으면 방장이 마감한 것이다. 수동 마감 시각은 예정 모집 마감 시각보다 앞서야 한다. |
 | `open_chat_url` | nullable `TEXT`. 링크를 입력하면 공백이 아닌 값을 저장한다. 앱 상세에서 참여 여부를 확인한 뒤 노출한다. |
 | `created_at`, `updated_at` | `TIMESTAMPTZ NOT NULL`. 수정 시각은 생성 시각 이상이다. |
 | `deleted_at`, `host_ineligible_at` | nullable `TIMESTAMPTZ`. 방장 삭제와 방장 탈퇴·제적으로 인한 숨김을 각각 기록한다. 두 시각과 수동 마감 시각은 생성 시각 이상이다. |
+| `admin_hidden_at` | nullable `TIMESTAMPTZ`. 값이 있으면 어드민이 숨긴 번개다. 생성 시각 이상이어야 한다. |
+| `admin_hidden_reason` | nullable `TEXT`. 숨김 시각이 있으면 공백이 아닌 사유가 필수이며, 숨김 시각이 NULL이면 사유도 NULL이어야 한다. 두 값을 같은 트랜잭션으로 저장하고 DB CHECK로 조합을 검증한다. |
 
-### 참여와 기록
+### 참여와 후기
 
 | 테이블 | 키와 필드 |
-| --- | --- |
+| -- | -- |
 | `impromptu_participants` | PK `(impromptu_id, user_id)`, 각각 `impromptu(id)`, `users(id)`를 참조한다. `joined_at TIMESTAMPTZ NOT NULL`과 취소 시각 `cancelled_at TIMESTAMPTZ`를 둔다. 취소 시각은 참여 시각 이상이어야 한다. |
-| `impromptu_records` | PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 사진 배열은 1차원이며 최소 한 건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 파일 참조는 저장 전에 검증한다. 배열 순서가 표시 순서다. |
-| `impromptu_record_likes` | PK `(record_id, user_id)`. 각각 `impromptu_records(id)`, `users(id)`를 참조한다. |
-| `impromptu_record_comments` | PK `id BIGINT` identity, `record_id BIGINT NOT NULL` → `impromptu_records(id)`, `author_user_id BIGINT NOT NULL` → `users(id)`, 필수 `body TEXT`와 `created_at TIMESTAMPTZ`. 공백 댓글은 거부한다. |
+| `impromptu_records` | 번개 참가자가 작성한 후기 원문. PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 사진 배열은 1차원이며 최소 한 건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 파일 참조는 저장 전에 검증한다. 배열 순서가 표시 순서다. |
 
-- 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다. 앱의 승인 확인은 전역 회원 상태를 사용한다.
-- COM-04의 모집 가능 조건은 수동 마감 시각이 없고 시작 시각이 미정이거나 기준 시각보다 늦은 경우다. 예정 시각이 지났는지와 수동 모집 마감을 별도로 판단하면 만남 전 모집 마감과 지난 번개를 구분할 수 있다. 참여·취소와 수동 마감은 같은 번개 행을 잠그고 잠금 획득 후 기준 시각으로 재검사한다.
-- 기록 작성 트랜잭션은 시작 시각 경과와 현재 참여 여부를 확인한다. 복합 FK가 다른 번개의 참여 행을 작성 근거로 쓰는 것을 막는다. 열람·좋아요·댓글은 승인 여부와 상위 번개의 공개 여부를 확인한다.
-- 앱의 목록·상세·기록·댓글·좋아요 조회는 상위 번개의 `deleted_at`과 `host_ineligible_at`이 모두 NULL인 경우만 노출한다. 하위 행은 보존하며 앱에서는 상위 번개와 함께 숨긴다.
+- 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다.
+- 실제 모집 마감 시각은 `COALESCE(manually_closed_at, recruitment_deadline_at)`이다. 기준 시각이 실제 마감 시각 이상이면 모집을 마감한다. 예정 마감에 도달한 경우 별도로 DB 상태를 갱신하지 않아도 마감으로 조회한다. 조기 마감을 여러 번 요청하면 최초 수동 마감 시각을 유지한다. 참여·취소와 수동 마감은 같은 번개 행을 잠그고 잠금 획득 후 기준 시각으로 재검사한다.
+- 추가 모집은 방장이 마감된 번개의 예정 마감 시각을 미래 시각으로 갱신하고, 필요하면 정원을 다시 정한다. 같은 번개 행을 잠근 트랜잭션에서 수동 마감 시각과 처리 Staff를 비워 모집을 재개한다. 시작 시간이 있으면 새 마감은 시작 시각 이하, 날짜만 있으면 해당 날짜의 다음 날 00:00(한국 시간) 미만이어야 한다. 기존 모집 회차는 별도로 저장하지 않는다.
+- 시작 시간이 있는 번개는 시작 시각에 지난 탭으로 이동한다. 날짜만 있는 번개는 한국 시간 기준 해당 날짜가 지난 뒤 이동한다. 예를 들어 1월 1일 번개는 1월 2일 00:00부터 지난 번개다. 탭 분류는 모집 마감 상태와 별도로 계산한다.
+- 후기 작성은 번개 날짜·시각이나 모집 마감 상태에 관계없이 취소하지 않은 참여자에게 허용한다. 복합 FK가 다른 번개의 참여 행으로 후기를 쓰는 것을 막는다. 앱의 목록·상세·후기는 상위 번개의 `deleted_at`, `host_ineligible_at`, `admin_hidden_at`이 모두 NULL인 경우에 노출한다. 앱 참여도 같은 조건을 재검사한다. 어드민의 숨김 탭은 `admin_hidden_at IS NOT NULL`으로 구분하고 숨김 사유를 조회할 수 있다. 숨김을 해제할 때는 숨김 시각과 사유를 함께 비우며 이전 사유는 별도로 보존하지 않는다.
+
+### 후기 반응의 범위
+
+번개 자체에는 좋아요 기능을 두지 않는다. COM-04에 명시된 후기 좋아요와 댓글은 후기 ID를 참조한다. `impromptu_record_likes`는 PK `(record_id, user_id)`로 중복 좋아요를 막는다. `impromptu_record_comments`는 identity PK `id`, FK `record_id`와 `author_user_id`, 공백이 아닌 `body TEXT NOT NULL`, `created_at TIMESTAMPTZ NOT NULL`을 둔다. 후기 ID는 `impromptu_records(id)`, 사용자 ID는 `users(id)`를 참조한다.
 
 ### 조회 인덱스와 검증 계획
 
-- 공개 목록은 두 숨김 시각이 모두 NULL인 부분 인덱스 `(created_at DESC, id DESC)`를 사용한다. 방장 탈퇴·제적에 따른 갱신에는 `(host_user_id)` 인덱스를 사용한다.
-- 내 참여 목록에는 참여 중인 행의 `(user_id, impromptu_id)`, 번개 상세의 기록 목록에는 `(impromptu_id, created_at DESC, id DESC)`, 댓글 목록에는 `(record_id, created_at, id)` 인덱스를 둔다.
-- 마이그레이션을 구현할 때 PostgreSQL에서 기존 버전 업그레이드, 제목·정원 경계, 중복 참여·좋아요, 다른 번개 참여자의 기록 작성, 빈 사진 배열을 검증한다. 유스케이스에서는 정원 초과 참여, 마감 경계와 동시 요청, 취소 후 재참여, 기록 작성 자격, 상위 번개 숨김의 전파와 오픈카톡 링크 노출 범위를 확인한다.
+- 공개 목록은 `deleted_at`, `host_ineligible_at`, `admin_hidden_at`이 모두 NULL인 부분 인덱스 `(created_at DESC, id DESC)`를 사용한다. 방장 탈퇴·제적에 따른 갱신에는 `(host_user_id)` 인덱스를 사용한다.
+- 내 참여 목록에는 참여 중인 행의 `(user_id, impromptu_id)`, 번개 상세의 후기 목록에는 `(impromptu_id, created_at DESC, id DESC)` 인덱스를 둔다.
+- 마이그레이션을 구현할 때 PostgreSQL에서 기존 버전 업그레이드, 제목·정원 경계, 필수 날짜와 모집 마감 시각, 시간이 없는 번개의 저장, 중복 참여, 다른 번개 참여자의 후기 작성, 빈 사진 배열, 어드민 숨김 시각과 사유의 조합을 검증한다. 숨김 시각만 있거나 사유만 있는 행, 사유가 공백뿐인 행은 DB에서 거부한다. 유스케이스에서는 정원 초과 참여, 예정 마감 직전과 마감 시각, 조기 수동 마감과 중복·동시 요청, 취소 후 재참여, 후기 작성 자격, 상위 번개 숨김의 전파와 오픈카톡 링크 노출 범위를 확인한다.
+- 권한 검증에서는 현재·이전 기수와 회원 분류가 다른 승인 미탈퇴 회원이 개설·조회·참여할 수 있는지, 승인 대기·반려·탈퇴 계정은 세 동작이 모두 차단되는지 확인한다.
+- 추가 모집의 새 마감 경계와 마감 상태 초기화, 한국 시간 자정 전후의 탭 이동, 일정 이전 후기 작성과 미참여·취소 회원의 작성 거부, 숨김 해제 시 두 값의 동시 초기화를 확인한다.
 
 ## 뷰와 마이그레이션 이력
 
