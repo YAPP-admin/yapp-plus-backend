@@ -5,6 +5,7 @@ import backend.yappplus.YappplusApplication
 import backend.yappplus.auth.application.OidcIdentity
 import backend.yappplus.auth.application.SessionPort
 import backend.yappplus.auth.application.UserPort
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUpload
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
@@ -33,6 +34,8 @@ import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 
@@ -83,6 +86,88 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             "recruitmentDeadlineDate" to "2027-01-01", "recruitmentDeadlineTime" to deadlineTime,
             "capacity" to capacity, "openChatUrl" to "example.test/chat",
         ))
+
+    given("COM-04·MEM-05 앱 번개 목록에 미래 일정과 비공개 일정이 함께 저장되어 있을 때") {
+        then("생성순과 동률 정렬을 커서로 이어가고 현재 공개 카드만 제공한다") {
+            val host = user(0)
+            val cancelled = user(7)
+            val outsider = user(8)
+            val auth = authorization(outsider)
+            val pending = authorization(user(9, approved = false))
+            fun fixture(
+                title: String,
+                date: String = "2027-01-02",
+                time: String? = null,
+                createdAt: Instant = NOW.minusSeconds(3600),
+            ): Long {
+                val id = requireNotNull(jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu
+                        (host_user_id, title, body, thumbnail_reference, capacity, starts_date, starts_time,
+                         recruitment_deadline_at, created_at, updated_at)
+                    VALUES (?, ?, '번개 소개', ?, 2, ?, ?, ?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    host, title, "impromptu/thumbnails/test-$title", LocalDate.parse(date),
+                    time?.let(LocalTime::parse), NOW.plusSeconds(3600).atOffset(ZoneOffset.UTC),
+                    createdAt.atOffset(ZoneOffset.UTC), createdAt.atOffset(ZoneOffset.UTC),
+                ))
+                jdbc.update(
+                    """
+                    INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at, cancelled_at)
+                    VALUES (?, ?, ?, NULL), (?, ?, ?, ?), (?, ?, ?, NULL)
+                    """.trimIndent(),
+                    id, host, createdAt.atOffset(ZoneOffset.UTC), id, cancelled, createdAt.atOffset(ZoneOffset.UTC),
+                    NOW.atOffset(ZoneOffset.UTC), id, outsider, createdAt.atOffset(ZoneOffset.UTC),
+                )
+                return id
+            }
+            val closed = fixture("최신 마감", createdAt = NOW.minusSeconds(1800))
+            jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), closed)
+            val timed = fixture("시간 확정", time = "08:00")
+            val untimed = fixture("시간 미정")
+            fixture("오늘 제외", date = "2027-01-01")
+            val hidden = fixture("어드민 숨김")
+            jdbc.update(
+                "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?",
+                NOW.atOffset(ZoneOffset.UTC), hidden,
+            )
+            for (column in listOf("deleted_at", "host_ineligible_at")) {
+                val id = fixture(column)
+                jdbc.update("UPDATE impromptu SET $column=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+            }
+
+            fun list() = get("/api/gatherings").param("filter", "IMPROMPTU")
+            mvc.perform(list()).andExpect(status().isUnauthorized)
+            mvc.perform(list().header(HttpHeaders.AUTHORIZATION, pending)).andExpect(status().isForbidden)
+            mvc.perform(list().param("size", "101").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isBadRequest)
+            val first = mvc.perform(list().param("size", "2").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items[0].id").value(closed))
+                .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.items[1].id").value(timed))
+                .andExpect(jsonPath("$.items[1].startsTime").value("08:00"))
+                .andExpect(jsonPath("$.items[1].type").value("IMPROMPTU"))
+                .andExpect(jsonPath("$.items[1].recruitmentStatus").value("RECRUITING"))
+                .andExpect(jsonPath("$.items[1].participantCount").value(2))
+                .andReturn().response.contentAsString
+            val cursor = mapper.readTree(first).path("nextCursor").asText()
+            mvc.perform(list().param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(untimed))
+                .andExpect(jsonPath("$.nextCursor").isEmpty)
+            mvc.perform(get("/api/gatherings").param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isBadRequest)
+            mvc.perform(get("$CREATE/$timed/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.url").value("https://photos.test/impromptu/thumbnails/test-시간 확정"))
+                .andExpect(jsonPath("$.expiresAt").value("2026-12-31T15:05:00Z"))
+            mvc.perform(get("$CREATE/$hidden/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNotFound)
+        }
+    }
 
     given("COM-04·MEM-05 승인 미탈퇴 회원이 대표 사진을 예약했을 때") {
         then("미업로드와 타인 예약은 거절하고 업로드한 본인 사진으로 번개와 방장 참여를 저장한다") {
@@ -158,6 +243,11 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         then("생성 및 사진 예약 API의 인증과 응답을 OpenAPI로 제공한다") {
             val document = mapper.readTree(mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
+            val paths = document.path("paths")
+            val list = paths.path("/api/gatherings").path("get")
+            list.path("parameters").any { it.path("name").asText() == "size" } shouldBe true
+            document.path("components").path("schemas").path("AppGatheringCard").path("oneOf").size() shouldBe 2
+            paths.path("$CREATE/{id}/thumbnail-image").path("get").path("responses").has("404") shouldBe true
             for ((path, success) in listOf(CREATE to "201", PRESIGN to "200")) {
                 val operation = document.path("paths").path(path).path("post")
                 operation.path("security").any { it.has("userBearerAuth") } shouldBe true
@@ -169,7 +259,9 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
     }
 })
 
-internal class ImpromptuTestPhotos : GatheringPhotoUploadPort {
+internal class ImpromptuTestPhotos : GatheringPhotoUploadPort, GatheringPhotoReadPort {
+    override fun issueReadUrl(reference: String) = "https://photos.test/$reference"
+
     val uploaded = ConcurrentHashMap.newKeySet<String>()
 
     override fun signUpload(reservation: GatheringPhotoReservation, ttl: Duration) =

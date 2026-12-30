@@ -33,6 +33,8 @@ data class GatheringActivityPostDetail(
     val photoReferences: List<String>,
 )
 
+val GATHERING_PHOTO_READ_TTL: java.time.Duration = java.time.Duration.ofMinutes(5)
+
 fun interface GatheringPhotoReadPort {
     fun issueReadUrl(reference: String): String
 }

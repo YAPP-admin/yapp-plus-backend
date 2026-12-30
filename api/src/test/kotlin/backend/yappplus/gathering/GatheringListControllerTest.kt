@@ -170,6 +170,13 @@ internal class GatheringListControllerTestConfiguration {
     fun thumbnails() = GatheringThumbnailUrls { key -> "https://images.example.test/$key" }
 
     @Bean
+    fun impromptus(approval: MemberApprovalAccessService, clock: Clock) =
+        backend.yappplus.impromptu.application.ImpromptuQueries(
+            org.mockito.Mockito.mock(backend.yappplus.impromptu.application.ImpromptuQueryPort::class.java),
+            approval, { error("Unexpected impromptu photo request") }, clock,
+        )
+
+    @Bean
     fun queries(approval: MemberApprovalAccessService) = GatheringQueries(object : GatheringQueryPort {
         override fun findParticipants(id: Long): GatheringParticipants? =
             if (id == 1L) GatheringParticipants(
