@@ -450,6 +450,28 @@ never be edited. Stack deletion is not a rollback mechanism.
 현재 개발 배포는 GitHub `development`의 `PAUSE_NOTIFICATION_DISPATCH`로 FCM 발송을 제어한다. 개발 스택의 기존 Firebase, KMS 및 HMAC 연결을 재사용한다. 운영 배포의 설정 관리는 GitHub `prod`와 운영 스택의 기존 파라미터를 따른다.
 활성화된 dev에는 1분 주기 Scheduler, 별도 dispatch Lambda, 실패 호출용 SQS DLQ 및 지연·DLQ 경보가 생성된다. 활성화 직전 기존 `notification_jobs`·`post_push_jobs` 대기 건수를 다시 확인한다. 기존 미발송 작업이 있으면 사용자 결정에 맞게 이력·수신 기록을 보존하며 안전하게 종결한 뒤 배포한다. 없으면 DB를 수정하지 않는다. Lambda 역할·permissions boundary·KMS key policy·CloudFormation 변화와 경보를 확인한 뒤 클라이언트 QA에서 기기 등록과 실제 수신을 검증한다. FCM 응답 수락은 단말 표시 확인이 아니다.
 
+## API 응답 시간 조회
+
+API Gateway 접근 로그의 `responseLatency`(ms)로 API별 응답 시간을 확인한다. Lambda 복원과
+인증 시간은 포함하고, 클라이언트와 API Gateway 사이의 네트워크 시간은 포함하지 않는다.
+`path`에는 경로의 식별자가 남으며 쿼리 문자열은 기록하지 않는다.
+
+| 환경 | 로그 그룹 |
+| --- | --- |
+| 개발 | `/aws/apigateway/yappplus-prod-api` |
+| 운영 | `/aws/apigateway/yappplus-dev-api` |
+
+서울 리전의 CloudWatch Logs Insights에서 로그 그룹과 기간을 선택하고 실행한다.
+다른 API를 조회할 때는 첫 번째 `filter`의 경로 조건을 바꾼다.
+
+```text
+fields regexReplace(path, "/[0-9]+", "/{id}") as api, toNumber(responseLatency) as latencyMs
+| filter path like /attendance|team-members/
+| filter httpMethod != "OPTIONS"
+| stats count(*) as requests, pct(latencyMs, 50) as p50, pct(latencyMs, 95) as p95, pct(latencyMs, 99) as p99, max(latencyMs) as maxMs by httpMethod, api
+| sort p95 desc
+```
+
 ## API SnapStart (dev / prod)
 
 - 각 GitHub Environment의 `ENABLE_API_SNAPSTART=true`를 배포 시 명시적으로
