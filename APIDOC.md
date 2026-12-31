@@ -286,6 +286,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
+| `POST` | `/api/impromptus/{id}/participants` | 앱 번개 참여 |
 | `DELETE` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 삭제 |
 | `DELETE` | `/api/impromptus/{impromptuId}/participants/me` | 내 앱 번개 참여 취소 |
 | `GET` | `/api/impromptus/{impromptuId}` | 앱 번개 상세 조회 |
@@ -2484,6 +2485,20 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 성공 시 `201`과 `{"id": 1}` 형태를 반환한다. 방장은 생성과 동시에 참여자로 등록된다. 인증 사용자 ID가 방장 ID가 된다. 별도의 응답 헤더는 없다.
 
 두 API의 오류는 `400 INVALID_IMPROMPTU_REQUEST` (입력 오류), `400 INVALID_IMPROMPTU_PHOTO` (사진 규격·예약 또는 업로드 확인 실패), `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED`, `415` (지원하지 않는 Content-Type), `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 및 `503 IMPROMPTU_UNAVAILABLE` (저장소 오류)이다.
+
+### 번개 참여
+
+`POST /api/impromptus/{id}/participants`는 양의 정수 ID를 받고 Bearer 토큰의 승인·미탈퇴 회원을 참여자로 등록한다. 요청 본문은 없으며 성공 시 `204 No Content`를 반환한다. 정원을 채운 뒤에도 모집 중이면 참여할 수 있다. 취소한 회원도 모집 중에는 다시 참여할 수 있다. 오늘 열리는 번개에도 시작 및 모집 마감 전까지 참여할 수 있다. [YAP-298](https://linear.app/yappplus/issue/YAP-298) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_IMPROMPTU_REQUEST` | 잘못된 번개 ID |
+| 401 | `AUTHENTICATION_FAILED` | 유효한 사용자 인증 없음 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 승인 필요 |
+| 404 | `IMPROMPTU_NOT_FOUND` | 존재하지 않거나 삭제·숨김·방장 자격 상실로 비공개인 번개 |
+| 409 | `IMPROMPTU_ALREADY_PARTICIPATING` | 공개 번개에 이미 참여 중. 자동 등록된 방장도 포함한다. |
+| 409 | `IMPROMPTU_RECRUITMENT_CLOSED` | 수동 또는 예정 마감 시각에 도달했거나 지난 번개. 메시지는 ‘모집이 마감됐어요’다. |
+| 503 | `IMPROMPTU_UNAVAILABLE`, `MEMBER_APPROVAL_CHECK_UNAVAILABLE` | 참여 저장 또는 가입 승인 확인 실패 |
 
 ### 번개 수정 요청
 

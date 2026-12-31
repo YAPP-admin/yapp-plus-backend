@@ -20,7 +20,6 @@ class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Improm
 class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can perform this action.")
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
-class ImpromptuRecruitmentClosedException : RuntimeException("Impromptu recruitment has already ended.")
 class ImpromptuHostCannotCancelException : RuntimeException("The host cannot cancel participation.")
 class ImpromptuCancellationConflictException(message: String) : RuntimeException(message)
 
