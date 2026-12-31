@@ -288,6 +288,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
 | `POST` | `/api/impromptus/{id}/participants` | 앱 번개 참여 |
 | `DELETE` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 삭제 |
+| `DELETE` | `/api/impromptus/{impromptuId}/participants/me` | 내 앱 번개 참여 취소 |
 | `GET` | `/api/impromptus/{impromptuId}` | 앱 번개 상세 조회 |
 | `GET` | `/api/impromptus/{id}/participants` | 앱 번개 참여 멤버 조회 |
 | `GET` | `/api/impromptus/{id}/thumbnail-image` | 앱 번개 대표 사진 조회 URL 재발급 |
@@ -2522,4 +2523,17 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `401` | `AUTHENTICATION_FAILED`는 앱 인증에 실패했을 때 반환한다. |
 | `403` | `MEMBER_APPROVAL_REQUIRED`는 승인 회원 요건을 충족하지 않을 때, `IMPROMPTU_HOST_REQUIRED`는 공개 상태의 번개를 비방장이 삭제하려 할 때 반환한다. |
 | `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개, 삭제된 번개에 대한 비방장 요청에 반환한다. |
+| `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
+
+### 번개 참여 취소
+
+`DELETE /api/impromptus/{impromptuId}/participants/me`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 회원은 모집 마감과 번개 시작 전까지 본인의 현재 참여를 취소할 수 있다. 예정 마감 또는 수동 마감 시각부터 취소를 차단하며, 시작 시간이 미정이면 KST 기준 번개 날짜의 다음 날 00:00이 시작 경계다. 성공은 별도 응답 헤더와 본문 없는 `204`다. 취소 후에는 참여 인원에서 빠진다. [YAP-299](https://linear.app/yappplus/issue/YAP-299) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| 상태 | 오류 코드 및 조건 |
+| --- | --- |
+| `400` | `INVALID_IMPROMPTU_REQUEST`는 경로 ID가 양의 long이 아닐 때 반환한다. |
+| `401` | `AUTHENTICATION_FAILED`는 앱 인증에 실패했을 때 반환한다. |
+| `403` | `MEMBER_APPROVAL_REQUIRED`는 승인·미탈퇴 요건을 충족하지 않을 때, `IMPROMPTU_HOST_CANNOT_CANCEL`은 방장이 자신의 참여를 취소하려 할 때 반환한다. |
+| `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 삭제된 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개 또는 방장이 탈퇴한 번개에 반환한다. |
+| `409` | `IMPROMPTU_CANCELLATION_CONFLICT`는 모집 마감 또는 시작 시각에 도달했거나 활성 참여가 없을 때 반환한다. 이미 취소한 요청을 다시 보낸 경우도 포함한다. |
 | `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
