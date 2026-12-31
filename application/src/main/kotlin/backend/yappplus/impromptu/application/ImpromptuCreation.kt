@@ -21,6 +21,8 @@ class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
 class ImpromptuRecruitmentClosedException : RuntimeException("Impromptu recruitment has already ended.")
+class ImpromptuHostCannotCancelException : RuntimeException("The host cannot cancel participation.")
+class ImpromptuCancellationConflictException(message: String) : RuntimeException(message)
 
 interface ImpromptuCreationPort {
     fun closeRecruitment(host: UserId, id: Long)
@@ -30,6 +32,8 @@ interface ImpromptuCreationPort {
     /** Rechecks host eligibility and consumes the verified reservation atomically with creation and host participation. */
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
+
+    fun cancelParticipation(userId: UserId, id: Long)
 
     /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
     fun delete(host: UserId, id: Long)
@@ -77,6 +81,11 @@ class ImpromptuCreation(
     fun delete(host: UserId, id: Long) {
         approval.requireApproved(host)
         persistence.delete(host, id)
+    }
+
+    fun cancelParticipation(userId: UserId, id: Long) {
+        approval.requireApproved(userId)
+        persistence.cancelParticipation(userId, id)
     }
 
     private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {
