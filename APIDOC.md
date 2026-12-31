@@ -286,6 +286,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
+| `DELETE` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 삭제 |
 | `GET` | `/api/impromptus/{id}/thumbnail-image` | 앱 번개 대표 사진 조회 URL 재발급 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
@@ -2487,3 +2488,16 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 오류는 `400 INVALID_IMPROMPTU_REQUEST` 또는 `INVALID_IMPROMPTU_PHOTO`, `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED` 또는 `IMPROMPTU_HOST_REQUIRED`, `404 IMPROMPTU_NOT_FOUND`(삭제·숨김 포함), `409 IMPROMPTU_EDIT_CONFLICT`(잠긴 필드 변경, 시작 이후, 동시 사진 변경), `415`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`이다.
 
 날짜 또는 시작 시간이 실제로 바뀌면 유효한 기존 참여자에게 일정 변경 알림을 보낸다. `GET /api/users/me/notifications`에서 `type=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(long)를 반환한다. 다른 유형은 `impromptuId`를 null로 반환하거나 생략한다. 푸시 data에는 `source=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(문자열)가 포함된다. 푸시와 알림함의 제목은 ‘번개 일정이 바뀌었어요’이고 본문은 ‘[번개 이름] · [YYYY-MM-DD] [HH:mm]’이다. 시간이 미정이면 `시간 미정`을 표시한다.
+
+
+### 번개 삭제 요청
+
+`DELETE /api/impromptus/{impromptuId}`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 앱은 생성자인 방장이 삭제를 확정했을 때 호출한다. 승인된 미탈퇴 방장은 모집 중·마감·지난 번개를 삭제할 수 있다. 성공과 동일 방장의 재요청은 모두 본문 없는 `204`를 반환하며 별도 응답 헤더는 없다. 최초 삭제 시각과 참여·후기·후기 반응 및 사진 참조를 보존한다. 참여자 알림 없이 앱에서 즉시 숨기며, 앱에서 복구할 수 없다. [YAP-301](https://linear.app/yappplus/issue/YAP-301) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| 상태 | 오류 코드 및 조건 |
+| --- | --- |
+| `400` | `INVALID_IMPROMPTU_REQUEST`는 경로 ID가 양의 long이 아닐 때 반환한다. |
+| `401` | `AUTHENTICATION_FAILED`는 앱 인증에 실패했을 때 반환한다. |
+| `403` | `MEMBER_APPROVAL_REQUIRED`는 승인 회원 요건을 충족하지 않을 때, `IMPROMPTU_HOST_REQUIRED`는 공개 상태의 번개를 비방장이 삭제하려 할 때 반환한다. |
+| `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개, 삭제된 번개에 대한 비방장 요청에 반환한다. |
+| `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |

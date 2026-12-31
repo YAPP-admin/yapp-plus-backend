@@ -27,6 +27,7 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -91,7 +92,6 @@ internal data class ImpromptuThumbnailResponse(
 @SecurityRequirement(name = "userBearerAuth")
 @ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
 @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-@ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
 @ApiResponse(responseCode = "503", description = "IMPROMPTU_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
 internal class ImpromptuController(private val creation: ImpromptuCreation) {
     @PostMapping
@@ -101,6 +101,7 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
         content = [Content(schema = Schema(implementation = CreateImpromptuResponse::class))])
     @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO",
         content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
     fun create(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody request: CreateImpromptuRequest,
@@ -114,14 +115,32 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
     @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
     @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
     @ApiResponse(responseCode = "409", description = "IMPROMPTU_EDIT_CONFLICT", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
     fun edit(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @PathVariable impromptuId: String,
         @RequestBody request: CreateImpromptuRequest,
     ) {
-        val id = impromptuId.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
-        creation.edit(UserId(userId), id, request.toDraft())
+        creation.edit(UserId(userId), parseId(impromptuId), request.toDraft())
     }
+
+    @DeleteMapping("/{impromptuId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "방장의 번개 삭제", description = "COM-04·MEM-05. 모집 중·마감·지난 번개를 삭제할 수 있다. 같은 방장이 재요청하면 최초 삭제 시각을 유지하고 204를 반환한다.")
+    @ApiResponse(responseCode = "204", description = "삭제 완료 또는 같은 방장의 재요청", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun delete(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+    ) {
+        creation.delete(UserId(userId), parseId(impromptuId))
+    }
+
+    private fun parseId(value: String): Long =
+        value.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
 
     @ExceptionHandler(ImpromptuNotFoundException::class)
     fun notFound(e: ImpromptuNotFoundException) = error(HttpStatus.NOT_FOUND, ApiErrorCode.IMPROMPTU_NOT_FOUND, e.message)
@@ -138,6 +157,7 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
         content = [Content(schema = Schema(implementation = ImpromptuThumbnailResponse::class))])
     @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO",
         content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
     fun presign(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody request: ImpromptuThumbnailRequest,
