@@ -155,6 +155,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/gatherings/{gatheringId}/posts/{postId}/comments/{commentId}",
             "/api/gatherings/{gatheringId}/participants",
             "/api/admin/gatherings",
+            "/api/admin/impromptus/{impromptuId}/hide",
             "/api/admin/gatherings/thumbnail-images/presign",
             "/api/admin/gatherings/{gatheringId}",
             "/api/admin/gatherings/{gatheringId}/end",
@@ -392,6 +393,22 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val history = doc.path("paths").path("/api/admin/users/{userId}/retained-history").path("get")
         check(history.path("description").asText().contains("ATTENDANCE_SUBMISSION"))
         check(history.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/RetainedHistoryPage")
+    }
+
+    test("어드민 번개 숨김과 해제의 요청과 응답을 OpenAPI에 노출한다") {
+        val response = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+            .andReturn().response.contentAsString
+        val doc = JsonMapper.builder().build().readTree(response)
+        val path = doc.path("paths").path("/api/admin/impromptus/{impromptuId}/hide")
+        check(path.path("put").path("requestBody").path("required").asBoolean())
+        check(doc.path("components").path("schemas").path("HideImpromptuRequest")
+            .path("required").any { it.asText() == "reason" })
+        check(!path.path("delete").has("requestBody"))
+        for (method in listOf("put", "delete")) {
+            val operation = path.path(method)
+            check(operation.path("security").any { it.has("staffBearerAuth") })
+            listOf("204", "400", "401", "404", "503").forEach { check(operation.path("responses").has(it)) }
+        }
     }
 
     test("번개 참여 취소의 경로와 상태 코드를 OpenAPI에 노출한다") {
