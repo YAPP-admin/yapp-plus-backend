@@ -38,6 +38,7 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
             val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response
             val doc = JsonMapper.builder().build().readTree(response.contentAsString)
             val list = doc.at("/paths/~1api~1gatherings/get")
+            list.path("description").asText().contains("소모임 활동 시작일·번개 개최일 내림차순") shouldBe true
             list.path("security").any { it.has("userBearerAuth") } shouldBe true
             val filter = list.path("parameters").single { it.path("name").asText() == "filter" }
             filter.path("description").asText().contains("소모임(GATHERING)") shouldBe true

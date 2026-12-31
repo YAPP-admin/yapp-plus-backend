@@ -1,5 +1,9 @@
 package backend.yappplus.config
 
+import backend.yappplus.gathering.application.AllGatheringQueries
+import backend.yappplus.impromptu.application.ImpromptuQueries
+import backend.yappplus.impromptu.application.ImpromptuQueryPort
+
 import backend.yappplus.gathering.application.AdminGatheringList
 import backend.yappplus.gathering.application.AdminGatheringListPort
 import backend.yappplus.gathering.application.CreateGatheringComment
@@ -39,6 +43,14 @@ class GatheringConfiguration {
     @Bean
     fun gatheringQueries(port: GatheringQueryPort, approval: MemberApprovalAccessService): GatheringQueries =
         GatheringQueries(port, approval)
+
+    @Bean
+    fun allGatheringQueries(
+        gatherings: GatheringQueryPort,
+        impromptus: ImpromptuQueryPort,
+        impromptuQueries: ImpromptuQueries,
+        approval: MemberApprovalAccessService,
+    ) = AllGatheringQueries(gatherings, impromptus, impromptuQueries, approval)
 
     @Bean
     fun gatheringThumbnailUploads(photos: GatheringPhotoUploadPort, clock: Clock) = GatheringThumbnailUploads(photos, clock)
