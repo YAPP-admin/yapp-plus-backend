@@ -1778,6 +1778,7 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 | `impromptu_records` | 번개 참가자가 작성한 후기 원문. PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 사진 배열은 1차원이며 최소 한 건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 파일 참조는 저장 전에 검증한다. 배열 순서가 표시 순서다. |
 
 - 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다.
+- [YAP-298](https://linear.app/yappplus/issue/YAP-298)은 기존 복합 키로 참여를 저장한다. 참여 트랜잭션은 요청자 자격을 잠금으로 재확인하고 번개 행을 잠근 뒤 공개 여부·기존 참여·모집 마감 시각을 확인한다. 정원은 참고값으로 사용한다. [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 - 실제 모집 마감 시각은 `COALESCE(manually_closed_at, recruitment_deadline_at)`이다. 기준 시각이 실제 마감 시각 이상이면 모집을 마감한다. 예정 마감에 도달한 경우 별도로 DB 상태를 갱신하지 않아도 마감으로 조회한다. 조기 마감을 여러 번 요청하면 최초 수동 마감 시각을 유지한다. 참여·취소와 수동 마감은 같은 번개 행을 잠그고 잠금 획득 후 기준 시각으로 재검사한다.
 - 추가 모집은 방장이 자동 또는 수동 마감된 공개 번개의 예정 마감 시각과 정원을 다시 설정하는 동작이다. 같은 번개 행을 잠근 트랜잭션에서 잠금 후 시각으로 마감 여부와 새 마감을 검증하고, 수동 마감 시각과 처리 Staff를 함께 비운다. 정원은 2~30명이며 기존 참여자 수보다 작게 설정할 수 있다. 시작 시간이 있으면 새 마감은 시작 시각 이하, 날짜만 있으면 해당 날짜의 다음 날 00:00(한국 시간) 미만이어야 한다. 기존 모집 회차는 별도로 저장하지 않는다.
 - 시작 시간이 있는 번개는 시작 시각부터 목록에서 제외한다. 날짜만 있는 번개는 한국 시간 기준 개최일 다음 날 00:00부터 목록에서 제외한다. 목록의 일정 경과 여부는 모집 상태와 별도로 계산한다.
