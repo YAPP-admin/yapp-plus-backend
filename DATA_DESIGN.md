@@ -1749,6 +1749,8 @@ Staff 참석 응답 정정 감사 기록.
 - MEM-04는 앱 탈퇴 시 세션과 기기 등록을 폐기하고 새 계정으로 가입하면 다시 승인받도록 한다. 미탈퇴 조건은 이 계정 정책과 일치한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-04-%ED%83%88%ED%87%B4%EC%A0%9C%EC%A0%81-%EC%9B%90%EB%AC%B8-1-4)
 - 번개에는 장소 입력과 기수 선택이 없다. 어드민 번개 목록도 전 기수를 대상으로 조회한다.
 
+YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `impromptu_thumbnail_uploads`를 적용한다. 아래 숨김·수동 마감 컬럼, 후기 테이블과 조회 인덱스는 해당 기능의 설계 범위다. 사진 예약은 참조, 소유자, MIME 유형, 바이트 수, SHA-256과 만료 시각을 저장한다. 생성 트랜잭션이 예약을 소비하고 번개와 방장 참여를 함께 저장한다. 생성된 번개의 사진 참조는 유일하다. DB는 모집 마감이 생성 시각보다 미래이며 시작 시각 이하(미정이면 다음 날 00:00 KST 미만)인지 확인한다.
+
 ### `impromptu`
 
 | 필드 | PostgreSQL 타입 및 제약 |

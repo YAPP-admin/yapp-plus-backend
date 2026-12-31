@@ -1,0 +1,154 @@
+package backend.yappplus.impromptu
+
+import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
+import backend.yappplus.auth.ApiErrorCode
+import backend.yappplus.auth.ErrorResponse
+import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuCreation
+import backend.yappplus.impromptu.application.ImpromptuCreationPort
+import backend.yappplus.impromptu.application.ImpromptuUnavailableException
+import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
+import backend.yappplus.gathering.application.GatheringPhotoUploadPort
+import backend.yappplus.user.UserId
+import backend.yappplus.user.application.MemberApprovalAccessService
+import backend.yappplus.user.application.MemberApprovalRequiredException
+import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestAttribute
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+
+internal data class CreateImpromptuRequest(
+    @field:Schema(minLength = 1, maxLength = 30) val title: String,
+    @field:Schema(minLength = 1, maxLength = 300) val body: String,
+    @field:Schema(description = "업로드를 완료한 본인의 사진 예약 참조") val thumbnailReference: String,
+    @field:Schema(example = "2027-01-02") val startsDate: LocalDate,
+    @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "18:30", nullable = true)
+    val startsTime: String?,
+    @field:Schema(example = "2027-01-01") val recruitmentDeadlineDate: LocalDate,
+    @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "23:59")
+    val recruitmentDeadlineTime: String,
+    @field:Schema(minimum = "2", maximum = "30") val capacity: Int,
+    @field:Schema(nullable = true) val openChatUrl: String?,
+) {
+    fun toDraft() = ImpromptuDraft(
+        title, body, thumbnailReference, startsDate, startsTime?.let(::parseTime), recruitmentDeadlineDate,
+        parseTime(recruitmentDeadlineTime), capacity, openChatUrl,
+    )
+
+    private fun parseTime(time: String): LocalTime {
+        if (!MINUTE_TIME.matches(time)) throw InvalidImpromptuException()
+        return LocalTime.parse(time)
+    }
+
+    private companion object {
+        val MINUTE_TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
+    }
+}
+
+internal data class CreateImpromptuResponse(val id: Long)
+
+internal data class ImpromptuThumbnailRequest(
+    @field:Schema(allowableValues = ["image/jpeg", "image/png"]) val contentType: String,
+    @field:Schema(minimum = "1", maximum = "10485760") val sizeBytes: Long,
+    @field:Schema(description = "파일 SHA-256의 표준 Base64 인코딩", minLength = 44, maxLength = 44)
+    val checksumSha256: String,
+)
+
+internal data class ImpromptuThumbnailResponse(
+    val reference: String,
+    val uploadUrl: String,
+    val uploadHeaders: Map<String, String>,
+    val uploadExpiresAt: Instant,
+    val reservationExpiresAt: Instant,
+)
+
+@RestController
+@RequestMapping("/api/impromptus")
+@SecurityRequirement(name = "userBearerAuth")
+@ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+@ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+@ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
+@ApiResponse(responseCode = "503", description = "IMPROMPTU_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+internal class ImpromptuController(private val creation: ImpromptuCreation) {
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "번개 생성", description = "COM-04·MEM-05. 마감은 미래여야 하며 시작 시각까지 허용한다. 시작 시간이 없으면 번개 날짜의 다음 날 00:00 전까지 허용한다. 모든 입력 시각은 한국 시간이다.")
+    @ApiResponse(responseCode = "201", description = "번개 생성 및 방장 참여 등록 완료",
+        content = [Content(schema = Schema(implementation = CreateImpromptuResponse::class))])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO",
+        content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun create(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @RequestBody request: CreateImpromptuRequest,
+    ) = CreateImpromptuResponse(creation.create(UserId(userId), request.toDraft()))
+
+    @PostMapping("/thumbnail-images/presign")
+    @Operation(summary = "번개 대표 사진 업로드 예약", description = "서명 헤더를 포함해 PUT한 뒤, 생성 요청에 reference를 전달한다. PUT URL은 5분, 예약은 1시간 유효하다.")
+    @ApiResponse(responseCode = "200", description = "업로드 예약",
+        content = [Content(schema = Schema(implementation = ImpromptuThumbnailResponse::class))])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO",
+        content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun presign(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @RequestBody request: ImpromptuThumbnailRequest,
+    ): ImpromptuThumbnailResponse {
+        val upload = creation.reserve(UserId(userId), GatheringPhotoUploadSpec(
+            request.contentType, request.sizeBytes, request.checksumSha256,
+        ))
+        return ImpromptuThumbnailResponse(
+            upload.reference, upload.uploadUrl, upload.uploadHeaders, upload.uploadExpiresAt, upload.reservationExpiresAt,
+        )
+    }
+
+    @ExceptionHandler(InvalidImpromptuException::class, HttpMessageNotReadableException::class)
+    fun invalidRequest() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_IMPROMPTU_REQUEST, "Invalid impromptu request.")
+
+    @ExceptionHandler(InvalidImpromptuPhotoException::class)
+    fun invalidPhoto(e: InvalidImpromptuPhotoException) =
+        error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_IMPROMPTU_PHOTO, e.message)
+
+    @ExceptionHandler(MemberApprovalRequiredException::class)
+    fun approvalRequired(e: MemberApprovalRequiredException) =
+        error(HttpStatus.FORBIDDEN, ApiErrorCode.MEMBER_APPROVAL_REQUIRED, e.message)
+
+    @ExceptionHandler(MemberApprovalCheckUnavailableException::class)
+    fun approvalUnavailable(e: MemberApprovalCheckUnavailableException) =
+        error(HttpStatus.SERVICE_UNAVAILABLE, ApiErrorCode.MEMBER_APPROVAL_CHECK_UNAVAILABLE, e.message)
+
+    @ExceptionHandler(ImpromptuUnavailableException::class)
+    fun unavailable(e: ImpromptuUnavailableException) =
+        error(HttpStatus.SERVICE_UNAVAILABLE, ApiErrorCode.IMPROMPTU_UNAVAILABLE, e.message)
+
+    private fun error(status: HttpStatus, code: ApiErrorCode, message: String?) =
+        ResponseEntity.status(status).body(ErrorResponse(code.name, message))
+}
+
+@Configuration(proxyBeanMethods = false)
+internal class ImpromptuConfiguration {
+    @Bean
+    fun impromptuCreation(
+        persistence: ImpromptuCreationPort,
+        approval: MemberApprovalAccessService,
+        photos: GatheringPhotoUploadPort,
+        clock: Clock,
+    ) = ImpromptuCreation(persistence, approval, photos, clock)
+}
