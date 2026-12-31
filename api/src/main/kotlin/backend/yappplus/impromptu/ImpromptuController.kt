@@ -44,7 +44,10 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
-import tools.jackson.databind.JsonNode
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -80,11 +83,20 @@ internal data class ReopenImpromptuRecruitmentRequest(
     @field:Schema(example = "2027-01-01") val recruitmentDeadlineDate: LocalDate,
     @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "23:59")
     val recruitmentDeadlineTime: String,
-    @field:Schema(type = "integer", format = "int32", minimum = "2", maximum = "30") val capacity: JsonNode,
+    @param:JsonDeserialize(using = ImpromptuRecruitmentCapacityDeserializer::class)
+    @field:Schema(minimum = "2", maximum = "30", requiredMode = Schema.RequiredMode.REQUIRED)
+    val capacity: Int,
 ) {
-    fun toRecruitment(): ImpromptuRecruitment {
-        if (!capacity.isIntegralNumber || !capacity.canConvertToInt()) throw InvalidImpromptuException()
-        return ImpromptuRecruitment(recruitmentDeadlineDate, parseTime(recruitmentDeadlineTime), capacity.asInt())
+    fun toRecruitment() = ImpromptuRecruitment(recruitmentDeadlineDate, parseTime(recruitmentDeadlineTime), capacity)
+}
+
+internal class ImpromptuRecruitmentCapacityDeserializer : ValueDeserializer<Int>() {
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): Int {
+        val capacity = context.readTree(parser)
+        if (!capacity.isIntegralNumber || !capacity.canConvertToInt()) {
+            return context.reportInputMismatch(Int::class.java, "capacity must be a JSON integer")
+        }
+        return capacity.intValue()
     }
 }
 
