@@ -128,9 +128,13 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 val token = "Bearer ${staff.login(StaffLoginCommand(login, "test-password")).accessToken}"
                 val host = user(91)
                 val cancelledUser = user(92)
+                val withdrawnHost = user(93)
                 val now = NOW.atOffset(ZoneOffset.UTC)
                 val created = now.minusDays(2)
-                fun fixture(title: String, date: String, time: String? = null, deadline: OffsetDateTime = now.minusHours(1)) =
+                fun fixture(
+                    title: String, date: String, time: String? = null,
+                    deadline: OffsetDateTime = now.minusHours(1), hostId: Long = host,
+                ) =
                     requireNotNull(jdbc.queryForObject(
                         """
                         INSERT INTO impromptu
@@ -138,10 +142,10 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                              recruitment_deadline_at, created_at, updated_at)
                         VALUES (?, ?, '번개 소개', ?, 2, ?, CAST(? AS time), ?, ?, ?) RETURNING id
                         """.trimIndent(),
-                        Long::class.java, host, title, "impromptu/thumbnails/admin-list-$title", LocalDate.parse(date),
+                        Long::class.java, hostId, title, "impromptu/thumbnails/admin-list-$title", LocalDate.parse(date),
                         time, deadline, created, created,
                     ))
-                val firstTie = fixture("동률 첫째", "2099-01-01", "00:00")
+                val firstTie = fixture("동률 첫째", "2099-01-01", "00:00", hostId = withdrawnHost)
                 val secondTie = fixture("동률 둘째", "2099-01-01", "00:00", now.plusHours(1))
                 val unknownTime = fixture("시간 미정", "2099-01-01")
                 val boundary = fixture("시작 시각 경계", "2027-01-01", "00:00")
@@ -149,6 +153,14 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 val hidden = fixture("숨김", "2026-12-31")
                 val deletedHidden = fixture("삭제된 숨김", "2027-01-02")
                 jdbc.update("UPDATE impromptu SET host_ineligible_at=? WHERE id=?", now, firstTie)
+                jdbc.update(
+                    "UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=?, updated_at=? WHERE id=?",
+                    now, now, withdrawnHost,
+                )
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?), (?, ?, ?)",
+                    firstTie, withdrawnHost, created, firstTie, host, created,
+                )
                 jdbc.update(
                     "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id IN (?,?)",
                     now, hidden, deletedHidden,
@@ -176,6 +188,9 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 val firstCursor = mapper.readTree(first).path("nextCursor").asText()
                 val second = page("ONGOING", 1, firstCursor).andExpect(status().isOk)
                     .andExpect(jsonPath("$.items[0].id").value(firstTie))
+                    .andExpect(jsonPath("$.items[0].host.id").value(withdrawnHost))
+                    .andExpect(jsonPath("$.items[0].host.name").isEmpty)
+                    .andExpect(jsonPath("$.items[0].participantCount").value(2))
                     .andExpect(jsonPath("$.items[0].status").value("CLOSED"))
                     .andReturn().response.contentAsString
                 page("ONGOING", 1, mapper.readTree(second).path("nextCursor").asText())

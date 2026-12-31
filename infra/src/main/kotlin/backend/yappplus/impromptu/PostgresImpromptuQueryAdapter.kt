@@ -77,9 +77,9 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                 LIMIT 1
             ) membership ON TRUE
             CROSS JOIN LATERAL (
-                SELECT COUNT(*) AS participant_count
+                SELECT 1 + COUNT(*) AS participant_count
                 FROM impromptu_participants p JOIN users participant ON participant.id = p.user_id
-                WHERE p.impromptu_id = page.id AND $ACTIVE_PARTICIPANT
+                WHERE p.impromptu_id = page.id AND p.user_id <> page.host_user_id AND $ACTIVE_PARTICIPANT
             ) roster
             ORDER BY $ADMIN_ORDER
             """.trimIndent(),

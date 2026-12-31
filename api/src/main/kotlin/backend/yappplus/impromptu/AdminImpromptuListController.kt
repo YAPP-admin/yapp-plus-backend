@@ -54,7 +54,7 @@ internal data class AdminImpromptuListItem(
     val startsDate: LocalDate,
     @field:Schema(type = "string", example = "18:30", description = "한국 현지 시작 시각(HH:mm). 미정이면 null", nullable = true, requiredMode = Schema.RequiredMode.REQUIRED)
     val startsTime: String?,
-    @field:Schema(description = "개설자를 포함한 현재 유효 참여 인원")
+    @field:Schema(description = "개설자 1명과 유효한 일반 참여자의 합계")
     val participantCount: Int,
     @field:Schema(description = "개설자를 포함한 정원")
     val capacity: Int,
