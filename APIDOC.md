@@ -283,11 +283,15 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
+| `GET` | `/api/admin/impromptus` | 어드민 번개 목록 |
 | `GET` | `/api/admin/impromptus/{impromptuId}` | 어드민 번개 상세 조회 |
 | `PUT` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 |
 | `DELETE` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 해제 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
+| `POST` | `/api/impromptus/{impromptuId}/record-photos/presign` | 앱 번개 기록 사진 업로드 예약 |
+| `POST` | `/api/impromptus/{impromptuId}/records` | 앱 번개 기록 등록 |
+| `GET` | `/api/impromptus/{impromptuId}/records` | 앱 번개 기록 목록 조회 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
 | `PUT` | `/api/impromptus/{impromptuId}/recruitment/reopen` | 방장의 앱 번개 추가 모집 |
 | `POST` | `/api/impromptus/{id}/participants` | 앱 번개 참여 |
@@ -2566,7 +2570,7 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 ### 번개 참여 취소
 
-`DELETE /api/impromptus/{impromptuId}/participants/me`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 회원은 모집 마감과 번개 시작 전까지 본인의 현재 참여를 취소할 수 있다. 예정 마감 또는 수동 마감 시각부터 취소를 차단하며, 시작 시간이 미정이면 KST 기준 번개 날짜의 다음 날 00:00이 시작 경계다. 성공은 별도 응답 헤더와 본문 없는 `204`다. 취소 후에는 참여 인원에서 빠진다. [YAP-299](https://linear.app/yappplus/issue/YAP-299) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+`DELETE /api/impromptus/{impromptuId}/participants/me`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 회원은 모집 마감과 번개 시작 전까지 본인의 현재 참여를 취소할 수 있다. 예정 마감 또는 수동 마감 시각부터 취소를 차단하며, 시작 시간이 미정이면 KST 기준 번개 날짜의 다음 날 00:00이 시작 경계다. 성공은 별도 응답 헤더와 본문 없는 `204`다. 취소 후에는 참여 인원에서 빠지고 해당 번개에 작성한 본인 기록이 삭제된다. 재참여해도 삭제된 기록은 복구되지 않는다. [YAP-299](https://linear.app/yappplus/issue/YAP-299) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 
 | 상태 | 오류 코드 및 조건 |
 | --- | --- |
@@ -2577,8 +2581,46 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `409` | `IMPROMPTU_CANCELLATION_CONFLICT`는 모집 마감 또는 시작 시각에 도달했거나 활성 참여가 없을 때 반환한다. 이미 취소한 요청을 다시 보낸 경우도 포함한다. |
 | `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
 
+### 번개 기록 목록 조회
+
+`GET /api/impromptus/{impromptuId}/records`는 앱 Bearer 인증과 양의 long ID를 요구한다. 승인된 미탈퇴 회원은 번개 참여·모집 상태·일정과 관계없이 공개 번개의 기록을 조회할 수 있다. 요청 본문과 페이지 매개변수는 없다. 성공은 `200`, `Cache-Control: no-store`와 JSON 배열이다. 기록이 없으면 `[]`를 반환한다.
+
+* 항목은 `recordId`(long), `authorUserId`(long 또는 null), `authorName`, `createdAt`(ISO 8601 UTC), `body`, `photos`를 포함한다. 작성 시각과 ID 오름차순으로 정렬한다. 저장된 본문이 없으면 빈 문자열이다.
+* 일반 참여자가 탈퇴·제적되어도 기존 기록의 본문과 사진은 보존한다. 응답의 작성자 ID는 null, 이름은 ‘탈퇴 사용자’다. 참여 취소로 삭제된 기록은 반환하지 않는다.
+* 사진은 저장 순서대로 `url`과 `expiresAt`을 반환한다. 서명 URL은 최대 5분 유효하며 만료되면 목록을 다시 조회한다.
+* 잘못된 ID는 `400 INVALID_IMPROMPTU_REQUEST`, 미인증은 `401 AUTHENTICATION_FAILED`, 승인 요건 미충족은 `403 MEMBER_APPROVAL_REQUIRED`다. 존재하지 않거나 삭제·어드민 숨김·방장 자격 상실 상태인 번개는 `404 IMPROMPTU_NOT_FOUND`다. 저장소나 읽기 URL 발급 장애는 `503 IMPROMPTU_UNAVAILABLE`, 승인 확인 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이다.
+
+[YAP-304](https://linear.app/yappplus/issue/YAP-304) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+### 번개 기록 등록
+
+앱 Bearer 인증과 양의 long `impromptuId`가 필요하다. 승인된 미탈퇴 회원이며 공개 번개에 현재 참여 중인 경우 사용할 수 있다. 방장을 포함하며 번개 일정과 모집 상태에 관계없이 쓸 수 있다. [YAP-305](https://linear.app/yappplus/issue/YAP-305) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+1. 사진마다 `POST /api/impromptus/{impromptuId}/record-photos/presign`에 `contentType`, `sizeBytes`, `checksumSha256`을 전달한다. JPEG(`image/jpeg`) 또는 PNG(`image/png`), 1~10,485,760바이트, SHA-256 표준 Base64만 지원한다. `200` 응답은 `reference`, `uploadUrl`, `uploadHeaders`, `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 서명 헤더를 포함해 5분 이내에 PUT한다. 예약은 본인과 해당 번개에 귀속되며 1시간 동안 유효하다.
+2. `POST /api/impromptus/{impromptuId}/records`에 사진 참조 1~10개를 화면에 표시할 순서대로 `photoReferences` 배열에 전달한다. 첫 항목은 기록의 대표 사진이며 서로 다른 참조여야 한다. `body`는 선택이며 Unicode 코드 포인트 500자까지 허용한다. 생략·null·공백 본문은 null로 저장한다. 성공 응답은 `201`과 기록 ID인 `{"id": 1}`이다. 두 API 모두 JSON 요청을 사용하며 별도 정상 응답 헤더는 없다.
+
+| HTTP | 오류 |
+| --- | --- |
+| `400` | 잘못된 ID·JSON·본문·사진 참조 배열은 `INVALID_IMPROMPTU_REQUEST`. 사진 사양 오류 또는 미업로드·만료·다른 사용자나 번개의 예약·이미 사용된 예약은 `INVALID_IMPROMPTU_PHOTO`. |
+| `401` | `AUTHENTICATION_FAILED` |
+| `403` | `MEMBER_APPROVAL_REQUIRED` 또는 `IMPROMPTU_PARTICIPANT_REQUIRED` |
+| `404` | 없는 번개, 삭제·숨김 또는 방장 탈퇴로 공개되지 않는 번개는 `IMPROMPTU_NOT_FOUND`. |
+| `415` | 지원하지 않는 요청 Content-Type |
+| `503` | `IMPROMPTU_UNAVAILABLE` 또는 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` |
 
 ### 어드민 번개 숨김과 해제
+
+#### 어드민 번개 목록
+
+`GET /api/admin/impromptus`는 `Authorization: Bearer <staffAccessToken>`을 요구하며 전 기수를 조회한다. 쿼리 파라미터는 `tab`(`ONGOING` 기본, `PAST`, `HIDDEN`), `size`(기본 20, 1~100), 선택 `cursor`(최대 256자)다. 후속 요청은 같은 탭의 `nextCursor`를 사용한다.
+
+운영진이 숨긴 번개는 숨김 탭에 표시한다. 방장 탈퇴·제적만으로 앱에서 숨긴 번개는 어드민에서 일정에 맞는 탭에 표시한다. 방장이 삭제한 번개는 모든 탭에서 제외한다. 시작 시각부터 지난 번개이며, 시각 미정이면 한국 시간 기준 다음 날 00:00부터 지난 번개다. 모든 탭은 날짜 내림차순, 같은 날짜에서 시각 내림차순(미정은 마지막), 동률은 ID 내림차순이다. 후속 페이지는 동일한 기준 시각으로 일정·마감을 판정하고 최신 숨김 상태를 반영한다.
+
+`200` 응답은 `items`와 `nextCursor`(마지막 페이지는 `null`)를 반환한다. 항목 필드는 `id`(int64), `title`, `status`(`RECRUITING` 또는 `CLOSED`), `host`(`id` int64, `name`, `generation` 기수 번호, `position` 직군), `startsDate`(`YYYY-MM-DD`), `startsTime`(`HH:mm`, 미정이면 `null`), `participantCount`, `capacity`다. 개설자의 비식별화된 이름과 유효 소속이 없는 기수·직군은 `null`이다. 참여 수는 탈퇴·제적 여부와 관계없이 개설자 1명을 포함한다. 일반 참여자는 취소·탈퇴·제적된 경우 제외하며 정원 초과도 집계한다. 모집 마감은 수동 마감 시각 또는 예정 마감 시각에 적용한다.
+
+잘못된 탭·크기·커서는 `400 INVALID_IMPROMPTU_REQUEST`, 어드민 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 조회 장애는 `503 IMPROMPTU_UNAVAILABLE`이다. [YAP-306](https://linear.app/yappplus/issue/YAP-306)
+
+#### 어드민 번개 숨김과 해제
 
 `PUT /api/admin/impromptus/{impromptuId}/hide`는 `Authorization: Bearer <staffAccessToken>`, 양의 int64 경로 ID, JSON 본문 `{"reason":"홍보·광고성 내용"}`을 받는다. 프리셋 또는 직접 입력 사유의 앞뒤 공백을 제거한 뒤 유니코드 문자 1~300자를 요구한다. 최초 숨김 시각과 사유를 한 번 기록하며 재요청 시 기존 기록을 보존한다.
 

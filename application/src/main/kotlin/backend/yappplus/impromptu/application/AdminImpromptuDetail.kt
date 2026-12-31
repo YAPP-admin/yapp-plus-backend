@@ -1,17 +1,9 @@
 package backend.yappplus.impromptu.application
 
-import backend.yappplus.user.Position
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-
-data class AdminImpromptuHost(
-    val id: Long,
-    val name: String?,
-    val position: Position?,
-    val generationNumber: Int?,
-)
 
 data class AdminImpromptuParticipant(val name: String?, val joinedAt: Instant, val isHost: Boolean)
 

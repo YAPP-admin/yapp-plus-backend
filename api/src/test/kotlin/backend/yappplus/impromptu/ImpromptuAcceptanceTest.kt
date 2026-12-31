@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -118,6 +119,99 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         put("$CREATE/$id").contentType(MediaType.APPLICATION_JSON).content(payload).apply {
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
+
+    given("COM-04·MEM-05·ADM-01 운영진이 번개 목록을 조회할 때") {
+        then("세 탭의 일정·숨김 경계와 동일 시각을 포함한 커서 순서를 적용한다") {
+            TransactionTemplate(transactionManager).executeWithoutResult { transaction ->
+                transaction.setRollbackOnly()
+                val login = "admin-impromptu-list"
+                jdbc.update("INSERT INTO staff (login_id, password_hash) VALUES (?, ?)", login, STAFF_TEST_PASSWORD_HASH)
+                val token = "Bearer ${staff.login(StaffLoginCommand(login, "test-password")).accessToken}"
+                val host = user(91)
+                val cancelledUser = user(92)
+                val withdrawnHost = user(93)
+                val now = NOW.atOffset(ZoneOffset.UTC)
+                val created = now.minusDays(2)
+                fun fixture(
+                    title: String, date: String, time: String? = null,
+                    deadline: OffsetDateTime = now.minusHours(1), hostId: Long = host,
+                ) =
+                    requireNotNull(jdbc.queryForObject(
+                        """
+                        INSERT INTO impromptu
+                            (host_user_id, title, body, thumbnail_reference, capacity, starts_date, starts_time,
+                             recruitment_deadline_at, created_at, updated_at)
+                        VALUES (?, ?, '번개 소개', ?, 2, ?, CAST(? AS time), ?, ?, ?) RETURNING id
+                        """.trimIndent(),
+                        Long::class.java, hostId, title, "impromptu/thumbnails/admin-list-$title", LocalDate.parse(date),
+                        time, deadline, created, created,
+                    ))
+                val firstTie = fixture("동률 첫째", "2099-01-01", "00:00", hostId = withdrawnHost)
+                val secondTie = fixture("동률 둘째", "2099-01-01", "00:00", now.plusHours(1))
+                val unknownTime = fixture("시간 미정", "2099-01-01")
+                val boundary = fixture("시작 시각 경계", "2027-01-01", "00:00")
+                val midnight = fixture("다음 날 자정 경계", "2026-12-31")
+                val hidden = fixture("숨김", "2026-12-31")
+                val deletedHidden = fixture("삭제된 숨김", "2027-01-02")
+                jdbc.update("UPDATE impromptu SET host_ineligible_at=? WHERE id=?", now, firstTie)
+                jdbc.update(
+                    "UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=?, updated_at=? WHERE id=?",
+                    now, now, withdrawnHost,
+                )
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?), (?, ?, ?)",
+                    firstTie, withdrawnHost, created, firstTie, host, created,
+                )
+                jdbc.update(
+                    "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id IN (?,?)",
+                    now, hidden, deletedHidden,
+                )
+                jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", now, deletedHidden)
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at, cancelled_at) VALUES (?, ?, ?, NULL), (?, ?, ?, ?)",
+                    secondTie, host, created, secondTie, cancelledUser, created, now,
+                )
+                val path = "/api/admin/impromptus"
+                fun page(tab: String, size: Int = 100, cursor: String? = null) = mvc.perform(
+                    get(path).header(HttpHeaders.AUTHORIZATION, token).param("tab", tab).param("size", "$size").apply {
+                        cursor?.let { param("cursor", it) }
+                    },
+                )
+                mvc.perform(get(path)).andExpect(status().isUnauthorized)
+                mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, authorization(host))).andExpect(status().isUnauthorized)
+                val first = page("ONGOING", 1).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].id").value(secondTie))
+                    .andExpect(jsonPath("$.items[0].host.id").value(host))
+                    .andExpect(jsonPath("$.items[0].startsTime").value("00:00"))
+                    .andExpect(jsonPath("$.items[0].participantCount").value(1))
+                    .andExpect(jsonPath("$.items[0].status").value("RECRUITING"))
+                    .andReturn().response.contentAsString
+                val firstCursor = mapper.readTree(first).path("nextCursor").asText()
+                val second = page("ONGOING", 1, firstCursor).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].id").value(firstTie))
+                    .andExpect(jsonPath("$.items[0].host.id").value(withdrawnHost))
+                    .andExpect(jsonPath("$.items[0].host.name").isEmpty)
+                    .andExpect(jsonPath("$.items[0].participantCount").value(2))
+                    .andExpect(jsonPath("$.items[0].status").value("CLOSED"))
+                    .andReturn().response.contentAsString
+                page("ONGOING", 1, mapper.readTree(second).path("nextCursor").asText())
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].id").value(unknownTime))
+                    .andExpect(jsonPath("$.items[0].startsTime").isEmpty)
+                page("PAST", cursor = firstCursor).andExpect(status().isBadRequest)
+                page("HIDDEN", size = 0).andExpect(status().isBadRequest)
+                fun ids(tab: String): List<Long> {
+                    val items = mapper.readTree(
+                        page(tab).andExpect(status().isOk).andReturn().response.contentAsString,
+                    ).path("items")
+                    return (0 until items.size()).map { items.path(it).path("id").asLong() }
+                }
+                val past = ids("PAST")
+                (boundary in past && midnight in past && hidden !in past) shouldBe true
+                val hiddenIds = ids("HIDDEN")
+                (hidden in hiddenIds && deletedHidden !in hiddenIds) shouldBe true
+            }
+        }
+    }
 
     given("COM-04·MEM-05 방장이 번개 모집을 수동 마감할 때") {
         then("예정 마감 직전의 요청을 저장하고 기존 참여와 예정 시각을 보존한다") {
@@ -1228,6 +1322,159 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-04·MEM-05 공개 번개에 기록을 등록할 때") {
+        then("현재 참여자만 기록하며 사진 순서와 본문 경계를 지키고 예약을 한 번 소비한다") {
+            val host = user(181)
+            val guest = user(182)
+            val hostAuth = authorization(host)
+            val guestAuth = authorization(guest)
+            val thumbnail = reserve(hostAuth).also { photos.uploaded.add(it) }
+            fun createImpromptu(title: String, ref: String): Long {
+                val result = mvc.perform(request(CREATE, body(ref, title = title), hostAuth))
+                    .andExpect(status().isCreated).andReturn().response.contentAsString
+                return mapper.readTree(result).path("id").asLong()
+            }
+            val id = createImpromptu("기록을 작성할 번개", thumbnail)
+            val otherId = createImpromptu("다른 번개", reserve(hostAuth).also { photos.uploaded.add(it) })
+            val records = "$CREATE/$id/records"
+            val presign = "$CREATE/$id/record-photos/presign"
+            fun reserveRecord(auth: String = hostAuth): String {
+                val result = mvc.perform(request(presign, PHOTO, auth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return mapper.readTree(result).path("reference").asText()
+            }
+            fun record(refs: List<String>, text: String? = null) =
+                mapper.writeValueAsString(mapOf("body" to text, "photoReferences" to refs))
+
+            mvc.perform(request(presign, PHOTO)).andExpect(status().isUnauthorized)
+            mvc.perform(request(presign, PHOTO, guestAuth)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_PARTICIPANT_REQUIRED"))
+            jdbc.update("INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                id, guest, NOW.atOffset(ZoneOffset.UTC))
+            val guestRef = reserveRecord(guestAuth).also { photos.uploaded.add(it) }
+            val refs = List(10) { reserveRecord() }
+            val maximumBody = "😀".repeat(500)
+            for (payload in listOf(record(emptyList()), record(refs + guestRef), record(listOf(refs.first(), refs.first())),
+                record(refs, maximumBody + "a"))) {
+                mvc.perform(request(records, payload, hostAuth)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+            }
+            for (ref in listOf(refs.first(), guestRef, thumbnail)) {
+                mvc.perform(request(records, record(listOf(ref)), hostAuth)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_PHOTO"))
+            }
+            refs.forEach { photos.uploaded.add(it) }
+            mvc.perform(request("$CREATE/$otherId/records", record(refs), hostAuth)).andExpect(status().isBadRequest)
+            val payload = record(refs, maximumBody)
+            mvc.perform(request(records, payload, hostAuth)).andExpect(status().isCreated)
+            jdbc.queryForObject(
+                "SELECT array_to_string(photo_references, ',') FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                String::class.java, id, host,
+            ) shouldBe refs.joinToString(",")
+            jdbc.queryForObject(
+                "SELECT char_length(body) FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                Int::class.java, id, host,
+            ) shouldBe 500
+            mvc.perform(request(records, payload, hostAuth)).andExpect(status().isBadRequest)
+
+            mvc.perform(request(records, record(listOf(guestRef), "참여자 기록"), guestAuth)).andExpect(status().isCreated)
+            val cancelledRef = reserveRecord(guestAuth).also { photos.uploaded.add(it) }
+            mvc.perform(delete("$CREATE/$id/participants/me").header(HttpHeaders.AUTHORIZATION, guestAuth))
+                .andExpect(status().isNoContent)
+            fun recordCount(author: Long) = jdbc.queryForObject(
+                "SELECT count(*) FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                Long::class.java, id, author,
+            )
+            recordCount(guest) shouldBe 0L
+            recordCount(host) shouldBe 1L
+            mvc.perform(request(records, record(listOf(cancelledRef)), guestAuth)).andExpect(status().isForbidden)
+            mvc.perform(post("$CREATE/$id/participants").header(HttpHeaders.AUTHORIZATION, guestAuth))
+                .andExpect(status().isNoContent)
+            recordCount(guest) shouldBe 0L
+            jdbc.update("UPDATE impromptu SET manually_closed_at=created_at WHERE id=?", id)
+            val closedRef = reserveRecord().also { photos.uploaded.add(it) }
+            mvc.perform(request(records, record(listOf(closedRef)), hostAuth)).andExpect(status().isCreated)
+            jdbc.queryForObject(
+                "SELECT count(*) FROM impromptu_records WHERE impromptu_id=? AND body IS NULL", Long::class.java, id,
+            ) shouldBe 1L
+
+            val hiddenRef = reserveRecord().also { photos.uploaded.add(it) }
+            jdbc.update("UPDATE impromptu SET deleted_at=created_at WHERE id=?", id)
+            mvc.perform(request(records, record(listOf(hiddenRef)), hostAuth)).andExpect(status().isNotFound)
+            mvc.perform(request(presign, PHOTO, hostAuth)).andExpect(status().isNotFound)
+        }
+    }
+
+    given("COM-04·MEM-05 공개 번개의 기록을 조회할 때") {
+        then("비참여자에게 기록과 사진을 순서대로 반환하고 탈퇴한 작성자를 비식별화한다") {
+            val host = user(191)
+            val author = user(192)
+            val readerAuth = authorization(user(193))
+            val pendingAuth = authorization(user(194, approved = false))
+            val hostAuth = authorization(host)
+            val thumbnail = reserve(hostAuth).also { photos.uploaded.add(it) }
+            val id = mapper.readTree(mvc.perform(request(CREATE, body(thumbnail), hostAuth))
+                .andExpect(status().isCreated).andReturn().response.contentAsString).path("id").asLong()
+            participationFixtures += id
+            val path = "$CREATE/$id/records"
+
+            fun list() = mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth))
+                .andExpect(status().isOk)
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+
+            mvc.perform(get(path)).andExpect(status().isUnauthorized)
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, pendingAuth)).andExpect(status().isForbidden)
+            mvc.perform(get("$CREATE/0/records").header(HttpHeaders.AUTHORIZATION, readerAuth))
+                .andExpect(status().isBadRequest)
+            list().andExpect(content().json("[]"))
+
+            val time = NOW.atOffset(ZoneOffset.UTC)
+            jdbc.update(
+                "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                id, author, time,
+            )
+            fun insertRecord(userId: Long, text: String?, first: String, second: String, at: java.time.OffsetDateTime) =
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu_records (impromptu_id, author_user_id, body, photo_references, created_at)
+                    VALUES (?, ?, ?, ARRAY[?, ?], ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, id, userId, text, first, second, at,
+                )
+
+            val firstId = insertRecord(host, "첫 기록", "two", "one", time)
+            val lowerTimeId = insertRecord(host, "먼저 작성된 기록", "three", "four", time.minusSeconds(1))
+            val lastId = insertRecord(author, null, "five", "six", time)
+            jdbc.update("UPDATE users SET name=NULL, deleted_at=? WHERE id=?", time, author)
+
+            val result = mapper.readTree(list().andReturn().response.contentAsString)
+            result.values().map { it.path("recordId").asLong() } shouldBe listOf(lowerTimeId, firstId, lastId)
+            result[1].path("authorUserId").asLong() shouldBe host
+            result[1].path("authorName").asText() shouldBe "번개 사용자 191"
+            result[1].path("createdAt").asText() shouldBe NOW.toString()
+            result[1].path("body").asText() shouldBe "첫 기록"
+            result[1].path("photos").values().map { it.path("url").asText() } shouldBe
+                listOf("https://photos.test/two", "https://photos.test/one")
+            result[1].at("/photos/0/expiresAt").asText() shouldBe NOW.plusSeconds(300).toString()
+            result[2].path("authorUserId").isNull shouldBe true
+            result[2].path("authorName").asText() shouldBe "탈퇴 사용자"
+            result[2].path("body").asText() shouldBe ""
+            result[2].at("/photos/0/url").asText() shouldBe "https://photos.test/five"
+
+            jdbc.update(
+                "UPDATE impromptu SET admin_hidden_at=created_at, admin_hidden_reason='숨김' WHERE id=?", id,
+            )
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+            jdbc.update(
+                "UPDATE impromptu SET admin_hidden_at=NULL, admin_hidden_reason=NULL, host_ineligible_at=created_at WHERE id=?",
+                id,
+            )
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+            jdbc.update("UPDATE impromptu SET host_ineligible_at=NULL, deleted_at=created_at WHERE id=?", id)
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+        }
+    }
+
     given("COM-04 생성 권한이 없거나 공개 계약을 확인할 때") {
         then("미인증·승인 대기·탈퇴 사용자의 대표 사진 예약과 생성을 거절한다") {
             val pending = authorization(user(5, approved = false))
@@ -1251,12 +1498,26 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val list = paths.path("/api/gatherings").path("get")
             list.path("parameters").any { it.path("name").asText() == "size" } shouldBe true
             document.path("components").path("schemas").path("AppGatheringCard").path("oneOf").size() shouldBe 2
-            listOf("$CREATE/{impromptuId}", "$CREATE/{id}/participants", "$CREATE/{id}/thumbnail-image").forEach { path ->
+            listOf("$CREATE/{impromptuId}", "$CREATE/{id}/participants", "$CREATE/{id}/thumbnail-image", "$CREATE/{impromptuId}/records").forEach { path ->
                 val responses = paths.path(path).path("get").path("responses")
                 listOf("200", "400", "401", "403", "404", "503").forEach { code ->
                     responses.has(code) shouldBe true
                 }
             }
+            for ((suffix, success) in listOf("record-photos/presign" to "200", "records" to "201")) {
+                val operation = paths.path("$CREATE/{impromptuId}/$suffix").path("post")
+                operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+                for (code in listOf(success, "400", "401", "403", "404", "415", "503")) {
+                    operation.path("responses").has(code) shouldBe true
+                }
+            }
+            val recordList = paths.path("$CREATE/{impromptuId}/records").path("get")
+            recordList.path("security").any { it.has("userBearerAuth") } shouldBe true
+            val responseSchema = recordList.at("/responses/200/content/application~1json/schema")
+            responseSchema.path("type").asText() shouldBe "array"
+            val references = document.at("/components/schemas/CreateImpromptuRecordRequest/properties/photoReferences")
+            references.path("minItems").asInt() shouldBe 1
+            references.path("maxItems").asInt() shouldBe 10
             val capacity = document.at("/components/schemas/CreateImpromptuRequest/properties/capacity")
             capacity.path("minimum").asInt() shouldBe 2
             capacity.path("maximum").asInt() shouldBe 30

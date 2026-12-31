@@ -28,6 +28,10 @@ dependencies {
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+tasks.test {
+	maxHeapSize = "1536m"
+}
+
 val lambdaZip = tasks.register<Zip>("lambdaZip") {
 	group = "build"
 	description = "Packages compiled classes, resources, and runtime dependencies for AWS Lambda."

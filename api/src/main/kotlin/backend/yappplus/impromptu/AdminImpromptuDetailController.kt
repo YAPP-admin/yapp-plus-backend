@@ -6,7 +6,6 @@ import backend.yappplus.impromptu.application.AdminImpromptuDetailPort
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.ReadAdminImpromptuDetail
-import backend.yappplus.user.Position
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
@@ -35,13 +34,6 @@ internal class AdminImpromptuDetailConfiguration {
     fun readAdminImpromptuDetail(port: AdminImpromptuDetailPort, clock: Clock) = ReadAdminImpromptuDetail(port, clock)
 }
 
-internal data class AdminImpromptuDetailHostResponse(
-    val id: Long,
-    @field:Schema(nullable = true) val name: String?,
-    @field:Schema(nullable = true) val position: Position?,
-    @field:Schema(nullable = true) val generation: Int?,
-)
-
 internal data class AdminImpromptuParticipantResponse(
     @field:Schema(nullable = true) val name: String?,
     val joinedAt: Instant,
@@ -55,7 +47,7 @@ internal data class AdminImpromptuDetailResponse(
     val status: ImpromptuRecruitmentStatus,
     val participantCount: Int,
     val capacity: Int,
-    val host: AdminImpromptuDetailHostResponse,
+    val host: AdminImpromptuHostResponse,
     val startsDate: LocalDate,
     @field:Schema(nullable = true, example = "18:30") val startsTime: String?,
     @field:Schema(description = "링크가 없으면 빈 문자열") val openChatUrl: String,
@@ -86,7 +78,7 @@ internal class AdminImpromptuDetailController(private val details: ReadAdminImpr
             detail.id, detail.title, detail.body,
             if (detail.closed) ImpromptuRecruitmentStatus.CLOSED else ImpromptuRecruitmentStatus.RECRUITING,
             detail.participants.size, detail.capacity,
-            AdminImpromptuDetailHostResponse(host.id, host.name, host.position, host.generationNumber),
+            AdminImpromptuHostResponse(host.id, host.name, host.generation, host.position),
             detail.startsDate, detail.startsTime?.format(TIME_FORMAT), detail.openChatUrl.orEmpty(),
             detail.adminHiddenAt, detail.adminHiddenReason, detail.hostIneligible,
             detail.participants.map { AdminImpromptuParticipantResponse(it.name, it.joinedAt, it.isHost) },
