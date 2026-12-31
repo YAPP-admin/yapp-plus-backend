@@ -26,6 +26,7 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -40,6 +41,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -102,6 +104,123 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
 
+    given("COM-04·MEM-05 방장이 번개를 삭제할 때") {
+        then("방장만 삭제할 수 있고 모집 상태와 관계없이 최초 삭제 시각과 참여 및 사진을 보존한다") {
+            val host = user(30)
+            val guest = user(31)
+            val auth = authorization(host)
+            val guestAuth = authorization(guest)
+            val pending = authorization(user(32, approved = false))
+            val at = NOW.atOffset(ZoneOffset.UTC)
+            val createdAt = at.minusHours(2)
+
+            fun fixture(title: String, date: String, deadlineHours: Long): Long {
+                val id = requireNotNull(jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu
+                        (host_user_id, title, body, thumbnail_reference, capacity, starts_date,
+                         recruitment_deadline_at, created_at, updated_at)
+                    VALUES (?, ?, '소개', ?, 2, ?, ?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, host, title, "impromptu/thumbnails/$title", LocalDate.parse(date),
+                    at.plusHours(deadlineHours), createdAt, createdAt,
+                ))
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?), (?, ?, ?)",
+                    id, host, createdAt, id, guest, createdAt,
+                )
+                return id
+            }
+
+            val open = fixture("삭제할 모집 중 번개", "2027-01-02", 1)
+            val closed = fixture("삭제할 마감 번개", "2027-01-02", -1)
+            val past = fixture("삭제할 지난 번개", "2026-12-31", -1)
+            val hidden = fixture("어드민 숨김 삭제 검사", "2027-01-02", 1)
+            jdbc.update("UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?", at, hidden)
+
+            fun remove(id: Long, token: String) =
+                mvc.perform(delete("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, token))
+
+            fun isListed(filter: String, id: Long): Boolean {
+                val response = mvc.perform(get("/api/gatherings").param("filter", filter).header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return mapper.readTree(response).path("items").any {
+                    it.path("type").asText() == "IMPROMPTU" && it.path("id").asLong() == id
+                }
+            }
+
+            mvc.perform(delete("$CREATE/$open")).andExpect(status().isUnauthorized)
+            mvc.perform(delete("$CREATE/0").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+            remove(open, pending).andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            remove(open, guestAuth).andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("IMPROMPTU_HOST_REQUIRED"))
+            remove(Long.MAX_VALUE, auth).andExpect(status().isNotFound)
+            remove(hidden, auth).andExpect(status().isNotFound)
+
+            for (filter in listOf("ALL", "IMPROMPTU")) isListed(filter, open) shouldBe true
+            for (id in listOf(open, closed, past)) {
+                remove(id, auth).andExpect(status().isNoContent).andReturn().response.contentAsString shouldBe ""
+                jdbc.queryForObject("SELECT deleted_at FROM impromptu WHERE id=?", OffsetDateTime::class.java, id) shouldBe at
+                jdbc.queryForObject("SELECT count(*) FROM impromptu_participants WHERE impromptu_id=?", Long::class.java, id) shouldBe 2L
+                jdbc.queryForObject("SELECT count(*) FROM notification_jobs WHERE impromptu_id=?", Long::class.java, id) shouldBe 0L
+            }
+
+            // Exercise retry against a deletion timestamp from an earlier request.
+            val firstDeletion = at.minusMinutes(1)
+            jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", firstDeletion, open)
+            remove(open, auth).andExpect(status().isNoContent)
+            jdbc.queryForObject("SELECT deleted_at FROM impromptu WHERE id=?", OffsetDateTime::class.java, open) shouldBe firstDeletion
+            remove(open, guestAuth).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("IMPROMPTU_NOT_FOUND"))
+            for (filter in listOf("ALL", "IMPROMPTU")) isListed(filter, open) shouldBe false
+            mvc.perform(get("$CREATE/$open/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isNotFound)
+            val reference = "impromptu/thumbnails/삭제할 모집 중 번개"
+            mvc.perform(edit(open, body(reference), auth)).andExpect(status().isNotFound)
+            jdbc.queryForObject("SELECT thumbnail_reference FROM impromptu WHERE id=?", String::class.java, open) shouldBe reference
+        }
+
+        then("삭제 커밋을 기다리던 수정은 삭제된 번개를 변경할 수 없다") {
+            val auth = authorization(user(33))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val created = mvc.perform(request(CREATE, body(ref), auth)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+            val id = mapper.readTree(created).path("id").asLong()
+            Executors.newSingleThreadExecutor().use { executor ->
+                val pendingEdit = requireNotNull(TransactionTemplate(transactionManager).execute {
+                    val blocker = jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)
+                    mvc.perform(delete("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, auth))
+                        .andExpect(status().isNoContent)
+                    val update = executor.submit<Int> {
+                        mvc.perform(edit(id, body(ref, title = "저장되면 안 되는 수정"), auth)).andReturn().response.status
+                    }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    var waiting = false
+                    while (!waiting && !update.isDone && System.nanoTime() < deadline) {
+                        waiting = jdbc.queryForObject(
+                            "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid)))",
+                            Boolean::class.java, blocker,
+                        ) == true
+                        if (!waiting) Thread.sleep(20)
+                    }
+                    waiting shouldBe true
+                    update
+                })
+                pendingEdit.get(5, TimeUnit.SECONDS) shouldBe 404
+            }
+            jdbc.queryForObject("SELECT title FROM impromptu WHERE id=?", String::class.java, id) shouldBe "한강 러닝"
+        }
+
+        then("OpenAPI에 요청 본문 없는 삭제 계약을 제공한다") {
+            val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+                .andReturn().response.contentAsString
+            val operation = mapper.readTree(response).path("paths").path("$CREATE/{impromptuId}").path("delete")
+            operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+            operation.has("requestBody") shouldBe false
+            operation.path("responses").path("204").path("content").isEmpty shouldBe true
+            for (code in listOf("204", "400", "401", "403", "404", "503")) operation.path("responses").has(code) shouldBe true
+        }
+    }
+
     given("COM-04·NOTI-02 방장이 모집 중인 번개를 수정할 때") {
         then("권한과 사진을 검증하고 일정 변경은 유효 참여자의 알림함과 대기열에 한 번만 남긴다") {
             val host = user(10)
@@ -161,6 +280,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.items[0].content").value("한강 저녁 러닝 · 2027-01-01 22:30"))
                 .andExpect(jsonPath("$.items[0].navigationTarget").value("IMPROMPTU_DETAIL"))
                 .andExpect(jsonPath("$.items[0].impromptuId").value(id))
+            jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", at, id)
         }
 
         then("마감 후 소개 수정만 허용하고 지난 번개와 숨긴 번개는 저장을 차단한다") {
@@ -209,6 +329,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 request.get(5, TimeUnit.SECONDS) shouldBe 409
             }
             jdbc.queryForObject("SELECT capacity FROM impromptu WHERE id=?", Int::class.java, id) shouldBe 30
+            jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
         }
     }
 
