@@ -53,6 +53,8 @@ internal data class ImpromptuDetailResponse(
     val capacity: Int,
     @field:Schema(description = "예정 모집 마감 시각")
     val recruitmentDeadlineAt: Instant,
+    @field:Schema(nullable = true, description = "실제 수동 마감 시각. 수동 마감 기록이 없으면 null")
+    val manuallyClosedAt: Instant?,
     @field:Schema(nullable = true, description = "현재 참여 중인 조회자에게만 제공")
     val openChatUrl: String?,
 )
@@ -106,7 +108,7 @@ internal class ImpromptuThumbnailController(private val queries: ImpromptuQuerie
                 row.id, thumbnailUrl,
                 if (row.closed) ImpromptuRecruitmentStatus.CLOSED else ImpromptuRecruitmentStatus.RECRUITING,
                 row.title, row.body, row.startsDate, row.startsTime?.format(START_TIME_FORMAT),
-                row.participantCount, row.capacity, row.recruitmentDeadlineAt, row.openChatUrl,
+                row.participantCount, row.capacity, row.recruitmentDeadlineAt, row.manuallyClosedAt, row.openChatUrl,
             ),
         )
     }
