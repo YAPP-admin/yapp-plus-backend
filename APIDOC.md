@@ -283,6 +283,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
+| `PUT` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 |
+| `DELETE` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 해제 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
@@ -2537,3 +2539,18 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 삭제된 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개 또는 방장이 탈퇴한 번개에 반환한다. |
 | `409` | `IMPROMPTU_CANCELLATION_CONFLICT`는 모집 마감 또는 시작 시각에 도달했거나 활성 참여가 없을 때 반환한다. 이미 취소한 요청을 다시 보낸 경우도 포함한다. |
 | `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
+
+
+### 어드민 번개 숨김과 해제
+
+`PUT /api/admin/impromptus/{impromptuId}/hide`는 `Authorization: Bearer <staffAccessToken>`, 양의 int64 경로 ID, JSON 본문 `{"reason":"홍보·광고성 내용"}`을 받는다. 프리셋 또는 직접 입력 사유의 앞뒤 공백을 제거한 뒤 유니코드 문자 1~300자를 요구한다. 최초 숨김 시각과 사유를 한 번 기록하며 재요청 시 기존 기록을 보존한다.
+
+`DELETE /api/admin/impromptus/{impromptuId}/hide`는 같은 인증과 경로 ID를 요구하고 요청 본문은 없다. 숨김 시각과 사유를 함께 지우며 이미 해제된 번개에도 성공한다. 모집 상태, 참여·후기 데이터는 보존한다. 방장 삭제 번개는 처리 대상에서 제외하며, 방장 탈퇴·제적 번개는 처리할 수 있다. 해제 후에도 앱에서 방장 자격과 날짜 등 기존 공개 조건을 적용한다. 알림은 발송하지 않는다. [YAP-308](https://linear.app/yappplus/issue/YAP-308) · [COM-04·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| 상태 | 계약 |
+| --- | --- |
+| `204` | 숨김 또는 해제 완료. 응답 본문과 별도 응답 헤더 없음 |
+| `400` | `INVALID_IMPROMPTU_REQUEST`. ID 또는 사유 오류 |
+| `401` | `STAFF_AUTHENTICATION_FAILED`. Staff 인증 실패 |
+| `404` | `IMPROMPTU_NOT_FOUND`. 없는 번개 또는 방장이 삭제한 번개 |
+| `503` | `IMPROMPTU_UNAVAILABLE`. 저장소 장애 |

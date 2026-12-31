@@ -10,6 +10,9 @@ import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUpload
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
 import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadException
+import backend.yappplus.staff.application.StaffAuthenticationService
+import backend.yappplus.staff.application.StaffLoginCommand
+import backend.yappplus.testing.STAFF_TEST_PASSWORD_HASH
 import backend.yappplus.user.OidcProvider
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.BehaviorSpec
@@ -61,6 +64,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
     jdbc: JdbcTemplate,
     users: UserPort,
     sessions: SessionPort,
+    staff: StaffAuthenticationService,
     mapper: ObjectMapper,
     photos: ImpromptuTestPhotos,
     transactionManager: PlatformTransactionManager,
@@ -201,6 +205,115 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             operation.path("security").any { it.has("userBearerAuth") } shouldBe true
             for (code in listOf("204", "400", "401", "403", "404", "409", "503")) {
                 operation.path("responses").has(code) shouldBe true
+            }
+        }
+    }
+
+    given("COM-04·ADM-01 운영진이 번개의 공개 여부를 관리할 때") {
+        then("최초 숨김 사유를 보존하고 공개 조건에 따라 앱 조회를 복구한다") {
+            val login = "admin-impromptu-visibility"
+            jdbc.update("INSERT INTO staff (login_id, password_hash) VALUES (?, ?)", login, STAFF_TEST_PASSWORD_HASH)
+            val staffAuth = "Bearer ${staff.login(StaffLoginCommand(login, "test-password")).accessToken}"
+            val host = user(68)
+            val appAuth = authorization(host)
+            val id = requireNotNull(jdbc.queryForObject(
+                """
+                INSERT INTO impromptu
+                    (host_user_id, title, body, thumbnail_reference, capacity, starts_date,
+                     recruitment_deadline_at, created_at, updated_at)
+                VALUES (?, '숨김 테스트', '소개', 'impromptu/thumbnails/admin-hide', 2, ?, ?, ?, ?) RETURNING id
+                """.trimIndent(),
+                Long::class.java, host, LocalDate.parse("2027-01-02"), NOW.plusSeconds(3600).atOffset(ZoneOffset.UTC),
+                NOW.minusSeconds(60).atOffset(ZoneOffset.UTC), NOW.minusSeconds(60).atOffset(ZoneOffset.UTC),
+            ))
+            jdbc.update(
+                "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                id, host, NOW.minusSeconds(60).atOffset(ZoneOffset.UTC),
+            )
+            val path = "/api/admin/impromptus/$id/hide"
+            fun hide(payload: String, auth: String = staffAuth) =
+                mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, auth)
+                    .contentType(MediaType.APPLICATION_JSON).content(payload))
+
+            fun unhide() = mvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, staffAuth))
+
+            fun detail() = mvc.perform(get("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, appAuth))
+
+            fun listed(filter: String): Boolean {
+                val response = mvc.perform(get("/api/gatherings").param("filter", filter)
+                    .header(HttpHeaders.AUTHORIZATION, appAuth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return mapper.readTree(response).path("items").any {
+                    it.path("type").asString() == "IMPROMPTU" && it.path("id").asLong() == id
+                }
+            }
+
+            try {
+                detail().andExpect(status().isOk)
+                listed("IMPROMPTU") shouldBe true
+                listed("ALL") shouldBe true
+                hide("""{"reason":"홍보·광고성 내용"}""", appAuth).andExpect(status().isUnauthorized)
+                for (invalid in listOf("{}", """{"reason":42}""", """{"reason":"  "}""",
+                    mapper.writeValueAsString(mapOf("reason" to "가".repeat(301))))) {
+                    hide(invalid).andExpect(status().isBadRequest)
+                }
+
+                hide("""{"reason":" 홍보·광고성 내용 "}""").andExpect(status().isNoContent)
+                val firstHiddenAt = jdbc.queryForObject(
+                    "SELECT admin_hidden_at FROM impromptu WHERE id = ?", OffsetDateTime::class.java, id,
+                )
+                firstHiddenAt shouldBe NOW.atOffset(ZoneOffset.UTC)
+                hide("""{"reason":"다른 사유"}""").andExpect(status().isNoContent)
+                jdbc.queryForObject("SELECT admin_hidden_reason FROM impromptu WHERE id = ?", String::class.java, id) shouldBe "홍보·광고성 내용"
+                jdbc.queryForObject("SELECT admin_hidden_at FROM impromptu WHERE id = ?", OffsetDateTime::class.java, id) shouldBe firstHiddenAt
+                detail().andExpect(status().isNotFound)
+                listed("ALL") shouldBe false
+                listed("IMPROMPTU") shouldBe false
+                mvc.perform(get("$CREATE/$id/thumbnail-image").header(HttpHeaders.AUTHORIZATION, appAuth))
+                    .andExpect(status().isNotFound)
+                mvc.perform(get("$CREATE/$id/participants").header(HttpHeaders.AUTHORIZATION, appAuth))
+                    .andExpect(status().isNotFound)
+                mvc.perform(post("$CREATE/$id/participants").header(HttpHeaders.AUTHORIZATION, appAuth))
+                    .andExpect(status().isNotFound)
+                mvc.perform(delete("$CREATE/$id/participants/me").header(HttpHeaders.AUTHORIZATION, appAuth))
+                    .andExpect(status().isNotFound)
+
+                unhide().andExpect(status().isNoContent)
+                unhide().andExpect(status().isNoContent)
+                detail().andExpect(status().isOk).andExpect(jsonPath("$.participantCount").value(1))
+
+                val executor = Executors.newFixedThreadPool(2)
+                try {
+                    val requests = listOf("동시 사유 1", "동시 사유 2").map { reason ->
+                        executor.submit<Int> {
+                            hide(mapper.writeValueAsString(mapOf("reason" to reason))).andReturn().response.status
+                        }
+                    }
+                    requests.map { it.get(10, TimeUnit.SECONDS) } shouldBe listOf(204, 204)
+                    val firstReason = jdbc.queryForObject(
+                        "SELECT admin_hidden_reason FROM impromptu WHERE id = ?", String::class.java, id,
+                    )
+                    (firstReason in listOf("동시 사유 1", "동시 사유 2")) shouldBe true
+                    hide("""{"reason":"재시도"}""").andExpect(status().isNoContent)
+                    jdbc.queryForObject("SELECT admin_hidden_reason FROM impromptu WHERE id = ?", String::class.java, id) shouldBe firstReason
+                } finally {
+                    executor.shutdownNow()
+                }
+                unhide().andExpect(status().isNoContent)
+
+                jdbc.update("UPDATE impromptu SET host_ineligible_at = ? WHERE id = ?", NOW.atOffset(ZoneOffset.UTC), id)
+                val custom = "가".repeat(300)
+                hide(mapper.writeValueAsString(mapOf("reason" to custom))).andExpect(status().isNoContent)
+                jdbc.queryForObject("SELECT admin_hidden_reason FROM impromptu WHERE id = ?", String::class.java, id) shouldBe custom
+                unhide().andExpect(status().isNoContent)
+                detail().andExpect(status().isNotFound)
+
+                jdbc.update("UPDATE impromptu SET deleted_at = ? WHERE id = ?", NOW.atOffset(ZoneOffset.UTC), id)
+                hide("""{"reason":"다른 사유"}""").andExpect(status().isNotFound)
+                unhide().andExpect(status().isNotFound)
+            } finally {
+                jdbc.update("DELETE FROM impromptu_participants WHERE impromptu_id = ?", id)
+                jdbc.update("DELETE FROM impromptu WHERE id = ?", id)
             }
         }
     }
