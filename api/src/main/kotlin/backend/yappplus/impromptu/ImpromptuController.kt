@@ -12,6 +12,7 @@ import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuReopenConflictException
 import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
@@ -43,6 +44,10 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -65,14 +70,33 @@ internal data class CreateImpromptuRequest(
         title, body, thumbnailReference, startsDate, startsTime?.let(::parseTime), recruitmentDeadlineDate,
         parseTime(recruitmentDeadlineTime), capacity, openChatUrl,
     )
+}
 
-    private fun parseTime(time: String): LocalTime {
-        if (!MINUTE_TIME.matches(time)) throw InvalidImpromptuException()
-        return LocalTime.parse(time)
-    }
+private val MINUTE_TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
-    private companion object {
-        val MINUTE_TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
+private fun parseTime(time: String): LocalTime {
+    if (!MINUTE_TIME.matches(time)) throw InvalidImpromptuException()
+    return LocalTime.parse(time)
+}
+
+internal data class ReopenImpromptuRecruitmentRequest(
+    @field:Schema(example = "2027-01-01") val recruitmentDeadlineDate: LocalDate,
+    @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "23:59")
+    val recruitmentDeadlineTime: String,
+    @param:JsonDeserialize(using = ImpromptuRecruitmentCapacityDeserializer::class)
+    @field:Schema(minimum = "2", maximum = "30", requiredMode = Schema.RequiredMode.REQUIRED)
+    val capacity: Int,
+) {
+    fun toRecruitment() = ImpromptuRecruitment(recruitmentDeadlineDate, parseTime(recruitmentDeadlineTime), capacity)
+}
+
+internal class ImpromptuRecruitmentCapacityDeserializer : ValueDeserializer<Int>() {
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): Int {
+        val capacity = context.readTree(parser)
+        if (!capacity.isIntegralNumber || !capacity.canConvertToInt()) {
+            return context.reportInputMismatch(Int::class.java, "capacity must be a JSON integer")
+        }
+        return capacity.intValue()
     }
 }
 
@@ -148,6 +172,28 @@ internal class ImpromptuController(
     ) {
         creation.closeRecruitment(UserId(userId), parseId(impromptuId))
     }
+
+    @PutMapping("/{impromptuId}/recruitment/reopen")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "방장의 번개 추가 모집", description = "COM-04·MEM-05. 마감된 공개 번개를 시작 전에 다시 연다. 마감은 한국 시간 기준 미래이며, 시작 시각 이하 또는 시작 시간이 미정이면 개최일 다음 날 00:00 미만이다.")
+    @ApiResponse(responseCode = "204", description = "추가 모집 시작", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "409", description = "IMPROMPTU_REOPEN_CONFLICT", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
+    fun reopenRecruitment(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+        @RequestBody request: ReopenImpromptuRecruitmentRequest,
+    ) {
+        creation.reopenRecruitment(UserId(userId), parseId(impromptuId), request.toRecruitment())
+    }
+
+    @ExceptionHandler(ImpromptuReopenConflictException::class)
+    fun reopenConflict(e: ImpromptuReopenConflictException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_REOPEN_CONFLICT, e.message)
 
     @PostMapping("/{id}/participants")
     @ResponseStatus(HttpStatus.NO_CONTENT)

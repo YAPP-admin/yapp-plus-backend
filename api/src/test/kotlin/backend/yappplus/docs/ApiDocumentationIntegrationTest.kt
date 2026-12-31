@@ -232,6 +232,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/impromptus",
             "/api/impromptus/{impromptuId}",
             "/api/impromptus/{impromptuId}/recruitment/close",
+            "/api/impromptus/{impromptuId}/recruitment/reopen",
             "/api/impromptus/{impromptuId}/participants/me",
             "/api/impromptus/thumbnail-images/presign",
             "/api/impromptus/{id}/participants",
