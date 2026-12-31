@@ -1780,7 +1780,7 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 - 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다.
 - 실제 모집 마감 시각은 `COALESCE(manually_closed_at, recruitment_deadline_at)`이다. 기준 시각이 실제 마감 시각 이상이면 모집을 마감한다. 예정 마감에 도달한 경우 별도로 DB 상태를 갱신하지 않아도 마감으로 조회한다. 조기 마감을 여러 번 요청하면 최초 수동 마감 시각을 유지한다. 참여·취소와 수동 마감은 같은 번개 행을 잠그고 잠금 획득 후 기준 시각으로 재검사한다.
 - 추가 모집은 방장이 마감된 번개의 예정 마감 시각을 미래 시각으로 갱신하고, 필요하면 정원을 다시 정한다. 같은 번개 행을 잠근 트랜잭션에서 수동 마감 시각과 처리 Staff를 비워 모집을 재개한다. 시작 시간이 있으면 새 마감은 시작 시각 이하, 날짜만 있으면 해당 날짜의 다음 날 00:00(한국 시간) 미만이어야 한다. 기존 모집 회차는 별도로 저장하지 않는다.
-- 시작 시간이 있는 번개는 시작 시각에 지난 탭으로 이동한다. 날짜만 있는 번개는 한국 시간 기준 해당 날짜가 지난 뒤 이동한다. 예를 들어 1월 1일 번개는 1월 2일 00:00부터 지난 번개다. 탭 분류는 모집 마감 상태와 별도로 계산한다.
+- 시작 시간이 있는 번개는 시작 시각부터 목록에서 제외한다. 날짜만 있는 번개는 한국 시간 기준 해당 날짜가 지난 뒤 이동한다. 예를 들어 1월 1일 번개는 1월 2일 00:00부터 지난 번개다. 탭 분류는 모집 마감 상태와 별도로 계산한다.
 - 후기 작성은 번개 날짜·시각이나 모집 마감 상태에 관계없이 취소하지 않은 참여자에게 허용한다. 복합 FK가 다른 번개의 참여 행으로 후기를 쓰는 것을 막는다. 앱의 목록·상세·후기는 상위 번개의 `deleted_at`, `host_ineligible_at`, `admin_hidden_at`이 모두 NULL인 경우에 노출한다. 앱 참여도 같은 조건을 재검사한다. 어드민의 숨김 탭은 `admin_hidden_at IS NOT NULL`으로 구분하고 숨김 사유를 조회할 수 있다. 숨김을 해제할 때는 숨김 시각과 사유를 함께 비우며 이전 사유는 별도로 보존하지 않는다.
 
 ### 후기 반응의 범위
@@ -1789,7 +1789,7 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 
 ### 조회 인덱스와 검증 계획
 
-- [YAP-295](https://linear.app/yappplus/issue/YAP-295)의 앱 목록은 KST 기준 오늘보다 뒤인 날짜만 조회한다. `V69__add_impromptu_list_visibility.sql`에서 삭제·숨김 및 수동 마감 컬럼과 공개 목록 부분 인덱스를 추가한다. 기존 COM-04의 지난 탭 규칙과의 차이는 YAP-295의 확정 결정에 따른다. 정책 확인 SHA는 `bc023640ac9166c60af80e3f6f7956c2412e77ea`다.
+- [YAP-295](https://linear.app/yappplus/issue/YAP-295)의 미래 날짜 제한은 [YAP-297](https://linear.app/yappplus/issue/YAP-297)에서 일정 경계로 변경한다. `IMPROMPTU`와 `ALL`은 시작 시각 전인 번개와 시간 미정인 오늘 번개를 포함한다. `V69__add_impromptu_list_visibility.sql`에서 삭제·숨김 및 수동 마감 컬럼과 공개 목록 부분 인덱스를 추가한다. 상세, 참여 명단, 대표 사진 재발급은 공개 번개를 날짜와 관계없이 조회한다. 목록·상세·명단의 인원은 취소하거나 탈퇴·제적된 참여자를 제외한 인원이다. 정책 확인 SHA는 `c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009`다.
 - 앱의 `IMPROMPTU` 필터는 생성 시각 내림차순 뒤 모집 상태·시작 날짜·시간·ID로 정렬한다. 시간 미정은 같은 날 마지막이다. 페이지에 포함된 번개의 취소하지 않은 참여 인원을 함께 집계한다. 방장 계정이 이미 탈퇴한 경우에도 목록에서 제외한다.
 - [YAP-296](https://linear.app/yappplus/issue/YAP-296)의 `ALL`은 동일한 번개 공개 조건에서 `starts_date`를 사용한다. 소모임 날짜는 KST 기준 `recruitment_closes_at`의 날짜이며 명시적 활동 기간에서는 `activity_start_date`와 같다. 두 조회가 같은 날짜·유형·ID 경계를 적용하고, 조회한 후보를 합쳐 페이지를 구성한다. 기존 저장 구조를 사용한다. [COM-03·COM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/e8db256dc43a0296d258f11f0728e9ef0f07464d/community.md)
 - [YAP-300](https://linear.app/yappplus/issue/YAP-300)은 수정 시 회원 자격을 잠금으로 재검사한 후 같은 번개 행을 잠근다. 참여·취소·모집 상태 변경도 같은 번개 행을 잠근 뒤 변경한다. 새 사진 예약 소비, 번개 수정, 일정 알림 작업 및 수신자 저장은 같은 트랜잭션이다. `V70__add_impromptu_schedule_notifications.sql`은 `notification_jobs.impromptu_id` FK와 부분 인덱스, `IMPROMPTU_SCHEDULE` 출처 및 `IMPROMPTU_DETAIL` 목적지 제약을 추가한다. 정책 기준은 [COM-04·NOTI-02](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)다.
