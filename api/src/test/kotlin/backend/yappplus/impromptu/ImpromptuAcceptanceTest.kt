@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.transaction.PlatformTransactionManager
@@ -279,6 +280,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.items[0].content").value("한강 저녁 러닝 · 2027-01-01 22:30"))
                 .andExpect(jsonPath("$.items[0].navigationTarget").value("IMPROMPTU_DETAIL"))
                 .andExpect(jsonPath("$.items[0].impromptuId").value(id))
+            jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", at, id)
         }
 
         then("마감 후 소개 수정만 허용하고 지난 번개와 숨긴 번개는 저장을 차단한다") {
@@ -327,6 +329,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 request.get(5, TimeUnit.SECONDS) shouldBe 409
             }
             jdbc.queryForObject("SELECT capacity FROM impromptu WHERE id=?", Int::class.java, id) shouldBe 30
+            jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
         }
     }
 
@@ -342,6 +345,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 date: String = "2027-01-02",
                 time: String? = null,
                 createdAt: Instant = NOW.minusSeconds(3600),
+                deadline: Instant = NOW.plusSeconds(3600),
             ): Long {
                 val id = requireNotNull(jdbc.queryForObject(
                     """
@@ -352,7 +356,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                     """.trimIndent(),
                     Long::class.java,
                     host, title, "impromptu/thumbnails/test-$title", LocalDate.parse(date),
-                    time?.let(LocalTime::parse), NOW.plusSeconds(3600).atOffset(ZoneOffset.UTC),
+                    time?.let(LocalTime::parse), deadline.atOffset(ZoneOffset.UTC),
                     createdAt.atOffset(ZoneOffset.UTC), createdAt.atOffset(ZoneOffset.UTC),
                 ))
                 jdbc.update(
@@ -369,15 +373,39 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), closed)
             val timed = fixture("시간 확정", time = "08:00")
             val untimed = fixture("시간 미정")
-            fixture("오늘 제외", date = "2027-01-01")
+            val started = fixture("정각에 시작", date = "2027-01-01", time = "00:00", deadline = NOW)
+            fixture("이미 시작", date = "2026-12-31", time = "23:59", deadline = NOW.minusSeconds(60))
+            val pastUntimed = fixture("자정에 종료", date = "2026-12-31", deadline = NOW.minusSeconds(60))
+            val todayUntimed = fixture("오늘 시간 미정", date = "2027-01-01")
+            val todayTimed = fixture("오늘 시작 전", date = "2027-01-01", time = "08:00")
+            jdbc.update("UPDATE impromptu SET open_chat_url = 'example.test/chat' WHERE id = ?", started)
             val hidden = fixture("어드민 숨김")
             jdbc.update(
                 "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?",
                 NOW.atOffset(ZoneOffset.UTC), hidden,
             )
-            for (column in listOf("deleted_at", "host_ineligible_at")) {
+            val unavailableIds = listOf(hidden, Long.MAX_VALUE) + listOf("deleted_at", "host_ineligible_at").map { column ->
                 val id = fixture(column)
                 jdbc.update("UPDATE impromptu SET $column=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+                id
+            }
+
+            for (suffix in listOf("", "/participants", "/thumbnail-image")) {
+                mvc.perform(get("$CREATE/$pastUntimed$suffix"))
+                    .andExpect(status().isUnauthorized)
+                mvc.perform(get("$CREATE/$pastUntimed$suffix").header(HttpHeaders.AUTHORIZATION, pending))
+                    .andExpect(status().isForbidden)
+                mvc.perform(get("$CREATE/0$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+                mvc.perform(get("$CREATE/$pastUntimed$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                unavailableIds.forEach { id ->
+                    mvc.perform(get("$CREATE/$id$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                        .andExpect(status().isNotFound)
+                        .andExpect(jsonPath("$.code").value("IMPROMPTU_NOT_FOUND"))
+                }
             }
 
             fun list() = get("/api/gatherings").param("filter", "IMPROMPTU")
@@ -389,17 +417,39 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.items[0].id").value(closed))
                 .andExpect(jsonPath("$.items[0].recruitmentStatus").value("CLOSED"))
-                .andExpect(jsonPath("$.items[1].id").value(timed))
+                .andExpect(jsonPath("$.items[1].id").value(todayTimed))
                 .andExpect(jsonPath("$.items[1].startsTime").value("08:00"))
                 .andExpect(jsonPath("$.items[1].type").value("IMPROMPTU"))
                 .andExpect(jsonPath("$.items[1].recruitmentStatus").value("RECRUITING"))
                 .andExpect(jsonPath("$.items[1].participantCount").value(2))
                 .andReturn().response.contentAsString
+            mvc.perform(get("$CREATE/$started").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.recruitmentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.recruitmentDeadlineAt").value("2026-12-31T15:00:00Z"))
+                .andExpect(jsonPath("$.openChatUrl").value("example.test/chat"))
+            mvc.perform(get("$CREATE/$started").header(HttpHeaders.AUTHORIZATION, authorization(cancelled)))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.openChatUrl").isEmpty)
+            mvc.perform(get("$CREATE/$closed").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.recruitmentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.recruitmentDeadlineAt").value(NOW.plusSeconds(3600).toString()))
+            mvc.perform(get("$CREATE/$started/participants").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.participantCount").value(2))
+                .andExpect(jsonPath("$.participants[0].isHost").value(true))
+                .andExpect(jsonPath("$.participants[1].isMe").value(true))
+                .andExpect(jsonPath("$.participants[1].teamName").isEmpty)
+            mvc.perform(get("$CREATE/$started/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
             val cursor = mapper.readTree(first).path("nextCursor").asText()
             mvc.perform(list().param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].id").value(untimed))
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].id").value(todayUntimed))
+                .andExpect(jsonPath("$.items[1].id").value(timed))
+                .andExpect(jsonPath("$.items[2].id").value(untimed))
                 .andExpect(jsonPath("$.nextCursor").isEmpty)
             mvc.perform(get("/api/gatherings").param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isBadRequest)
@@ -407,8 +457,6 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.url").value("https://photos.test/impromptu/thumbnails/test-시간 확정"))
                 .andExpect(jsonPath("$.expiresAt").value("2026-12-31T15:05:00Z"))
-            mvc.perform(get("$CREATE/$hidden/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(status().isNotFound)
 
             val later = fixture("더 늦은 개최일", date = "2027-01-03")
             repeat(19) {
@@ -433,9 +481,9 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val mixedCursor = mapper.readTree(mixed).path("nextCursor").asText()
             val tail = mvc.perform(all().param("filter", "ALL").param("cursor", mixedCursor))
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items.length()").value(5))
                 .andExpect(jsonPath("$.nextCursor").isEmpty)
-            listOf(closed, timed, untimed).forEachIndexed { index, id ->
+            listOf(closed, timed, untimed, todayUntimed, todayTimed).forEachIndexed { index, id ->
                 tail.andExpect(jsonPath("$.items[$index].id").value(id))
                     .andExpect(jsonPath("$.items[$index].type").value("IMPROMPTU"))
             }
@@ -523,7 +571,12 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val list = paths.path("/api/gatherings").path("get")
             list.path("parameters").any { it.path("name").asText() == "size" } shouldBe true
             document.path("components").path("schemas").path("AppGatheringCard").path("oneOf").size() shouldBe 2
-            paths.path("$CREATE/{id}/thumbnail-image").path("get").path("responses").has("404") shouldBe true
+            listOf("$CREATE/{impromptuId}", "$CREATE/{id}/participants", "$CREATE/{id}/thumbnail-image").forEach { path ->
+                val responses = paths.path(path).path("get").path("responses")
+                listOf("200", "400", "401", "403", "404", "503").forEach { code ->
+                    responses.has(code) shouldBe true
+                }
+            }
             val capacity = document.at("/components/schemas/CreateImpromptuRequest/properties/capacity")
             capacity.path("minimum").asInt() shouldBe 2
             capacity.path("maximum").asInt() shouldBe 30

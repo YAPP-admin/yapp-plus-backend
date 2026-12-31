@@ -8,6 +8,7 @@ import backend.yappplus.impromptu.application.ImpromptuNotFoundException
 import backend.yappplus.impromptu.application.ImpromptuQueries
 import backend.yappplus.impromptu.application.ImpromptuQueryPort
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
+import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
@@ -18,6 +19,7 @@ import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -32,25 +34,116 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+internal enum class ImpromptuRecruitmentStatus { RECRUITING, CLOSED }
+
+internal data class ImpromptuDetailResponse(
+    val id: Long,
+    @field:Schema(nullable = true)
+    val thumbnailUrl: String?,
+    val recruitmentStatus: ImpromptuRecruitmentStatus,
+    val title: String,
+    val body: String,
+    val startsDate: LocalDate,
+    @field:Schema(nullable = true, example = "18:30")
+    val startsTime: String?,
+    val participantCount: Int,
+    val capacity: Int,
+    @field:Schema(description = "예정 모집 마감 시각")
+    val recruitmentDeadlineAt: Instant,
+    @field:Schema(nullable = true, description = "현재 참여 중인 조회자에게만 제공")
+    val openChatUrl: String?,
+)
+
+internal data class ImpromptuParticipantResponse(
+    val name: String,
+    @field:Schema(nullable = true)
+    val position: Position?,
+    @get:Schema(name = "isHost", requiredMode = Schema.RequiredMode.REQUIRED)
+    val isHost: Boolean,
+    @get:Schema(name = "isMe", requiredMode = Schema.RequiredMode.REQUIRED)
+    val isMe: Boolean,
+    @field:Schema(nullable = true)
+    val teamName: String?,
+)
+
+internal data class ImpromptuParticipantsResponse(
+    val participantCount: Int,
+    val capacity: Int,
+    val participants: List<ImpromptuParticipantResponse>,
+)
 
 internal data class ImpromptuThumbnailLinkResponse(val url: String, val expiresAt: Instant)
 
 @RestController
 @SecurityRequirement(name = "userBearerAuth")
+@ApiResponses(
+    ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    ApiResponse(responseCode = "503", description = "IMPROMPTU_UNAVAILABLE / MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+)
 internal class ImpromptuThumbnailController(private val queries: ImpromptuQueries) {
+    @GetMapping("/api/impromptus/{impromptuId}")
+    @Operation(summary = "앱 번개 상세 조회", description = "날짜와 관계없이 공개 번개를 조회한다.")
+    @ApiResponse(
+        responseCode = "200",
+        description = "번개 상세",
+        content = [Content(schema = Schema(implementation = ImpromptuDetailResponse::class))],
+        headers = [Header(name = "Cache-Control", schema = Schema(type = "string", example = "no-store"))],
+    )
+    fun detail(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(minimum = "1")) @PathVariable("impromptuId") id: Long,
+    ): ResponseEntity<ImpromptuDetailResponse> {
+        if (id <= 0) throw InvalidImpromptuException()
+        val (row, thumbnailUrl) = queries.detail(UserId(userId), id)
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+            ImpromptuDetailResponse(
+                row.id, thumbnailUrl,
+                if (row.closed) ImpromptuRecruitmentStatus.CLOSED else ImpromptuRecruitmentStatus.RECRUITING,
+                row.title, row.body, row.startsDate, row.startsTime?.format(START_TIME_FORMAT),
+                row.participantCount, row.capacity, row.recruitmentDeadlineAt, row.openChatUrl,
+            ),
+        )
+    }
+
+    @GetMapping("/api/impromptus/{id}/participants")
+    @Operation(summary = "앱 번개 참여 멤버 조회", description = "공개 번개의 참여 멤버를 방장, 참여 시각, 사용자 ID 순서로 조회한다.")
+    @ApiResponse(
+        responseCode = "200",
+        description = "번개 참여 멤버",
+        content = [Content(schema = Schema(implementation = ImpromptuParticipantsResponse::class))],
+        headers = [Header(name = "Cache-Control", schema = Schema(type = "string", example = "no-store"))],
+    )
+    fun participants(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(minimum = "1")) @PathVariable id: Long,
+    ): ResponseEntity<ImpromptuParticipantsResponse> {
+        if (id <= 0) throw InvalidImpromptuException()
+        val result = queries.participants(UserId(userId), id)
+        val participants = result.participants.map {
+            ImpromptuParticipantResponse(it.name, it.position, it.isHost, it.userId == userId, it.teamName)
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(ImpromptuParticipantsResponse(participants.size, result.capacity, participants))
+    }
+
+    private companion object {
+        val START_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    }
+
     @GetMapping("/api/impromptus/{id}/thumbnail-image")
-    @Operation(summary = "번개 대표 사진 조회 URL 재발급", description = "미래 날짜의 공개 번개에 최대 5분 유효한 읽기 URL을 발급한다.")
+    @Operation(summary = "번개 대표 사진 조회 URL 재발급", description = "날짜와 관계없이 공개 번개에 최대 5분 유효한 읽기 URL을 발급한다.")
     @ApiResponse(
         responseCode = "200",
         description = "대표 사진 URL",
         content = [Content(schema = Schema(implementation = ImpromptuThumbnailLinkResponse::class))],
         headers = [Header(name = "Cache-Control", schema = Schema(type = "string", example = "no-store"))],
     )
-    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-    @ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-    @ApiResponse(responseCode = "503", description = "IMPROMPTU_UNAVAILABLE / MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
     fun thumbnail(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @PathVariable id: Long,

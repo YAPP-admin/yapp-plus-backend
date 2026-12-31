@@ -128,12 +128,12 @@ internal class GatheringListController(
     @GetMapping("/api/gatherings")
     @Operation(
         summary = "앱 모임 목록 조회",
-        description = "승인·미탈퇴 사용자가 조회한다. ALL은 소모임과 미래 날짜의 공개 번개를 합쳐 최대 20건 반환한다. " +
+        description = "승인·미탈퇴 사용자가 조회한다. ALL은 소모임과 아직 시작하지 않은 공개 번개를 합쳐 최대 20건 반환한다. " +
             "ALL은 KST 기준 소모임 활동 시작일·번개 개최일 내림차순이며, 같은 날짜는 소모임 우선, 유형 안에서는 ID 오름차순이다. " +
             "변경 전 발급된 ALL 커서는 기존 소모임 목록을 이어 조회한다. " +
             "소모임(GATHERING) 필터에도 시작 전·진행 중·종료된 신규 소모임을 모두 포함한다. " +
             "모집 중 우선, 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 상태 필터와 모집 표시는 첫 페이지의 기준 시각을 사용한다. " +
-            "IMPROMPTU는 KST 기준 미래 날짜의 공개 번개를 생성 최신순으로 반환한다.",
+            "IMPROMPTU는 아직 시작하지 않은 공개 번개를 생성 최신순으로 반환한다. 두 필터에서 시작 시간 미정 번개는 개최일 다음 날 00:00(KST)부터 제외한다.",
     )
     @ApiResponses(
         ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = GatheringListResponse::class))]),

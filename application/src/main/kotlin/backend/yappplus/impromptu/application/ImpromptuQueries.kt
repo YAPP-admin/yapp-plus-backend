@@ -1,16 +1,16 @@
 package backend.yappplus.impromptu.application
 
-import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringDateKey
+import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
 import backend.yappplus.gathering.application.GATHERING_PHOTO_READ_TTL
+import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 
 data class ImpromptuListKey(
     val createdAt: Instant,
@@ -35,12 +35,40 @@ data class ImpromptuPage(val items: List<ImpromptuCard>, val nextKey: ImpromptuL
 
 data class ImpromptuThumbnail(val url: String, val expiresAt: Instant)
 
+data class ImpromptuDetailRow(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val thumbnailReference: String,
+    val startsDate: LocalDate,
+    val startsTime: LocalTime?,
+    val recruitmentDeadlineAt: Instant,
+    val closed: Boolean,
+    val participantCount: Int,
+    val capacity: Int,
+    val openChatUrl: String?,
+)
+
+data class ImpromptuDetail(val row: ImpromptuDetailRow, val thumbnailUrl: String?)
+
+data class ImpromptuParticipant(
+    val userId: Long,
+    val name: String,
+    val position: Position?,
+    val teamName: String?,
+    val isHost: Boolean,
+)
+
+data class ImpromptuParticipants(val capacity: Int, val participants: List<ImpromptuParticipant>)
+
 class ImpromptuNotFoundException : RuntimeException("Impromptu not found.")
 
 interface ImpromptuQueryPort {
-    fun list(today: LocalDate, asOf: Instant, after: ImpromptuListKey?, limit: Int): List<ImpromptuListRow>
-    fun listByDate(today: LocalDate, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow>
-    fun findThumbnail(id: Long, today: LocalDate): String?
+    fun list(now: Instant, asOf: Instant, after: ImpromptuListKey?, limit: Int): List<ImpromptuListRow>
+    fun listByDate(now: Instant, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow>
+    fun findThumbnail(id: Long): String?
+    fun findDetail(id: Long, user: UserId, now: Instant): ImpromptuDetailRow?
+    fun findParticipants(id: Long): ImpromptuParticipants?
 }
 
 class ImpromptuQueries(
@@ -51,24 +79,35 @@ class ImpromptuQueries(
 ) {
     fun list(user: UserId, now: Instant, asOf: Instant, after: ImpromptuListKey?, size: Int): ImpromptuPage {
         approval.requireApproved(user)
-        val rows = persistence.list(now.atZone(SEOUL).toLocalDate(), asOf, after, size + 1)
+        val rows = persistence.list(now, asOf, after, size + 1)
         val items = rows.take(size).map(::toCard)
         return ImpromptuPage(items, if (rows.size > size) items.last().row.key else null)
     }
 
-    internal fun toCard(row: ImpromptuListRow): ImpromptuCard {
-        val url = try {
-            photos.issueReadUrl(row.thumbnailReference)
-        } catch (_: GatheringPhotoUnavailableException) {
-            null
-        }
-        return ImpromptuCard(row, url)
+    internal fun toCard(row: ImpromptuListRow) =
+        ImpromptuCard(row, optionalPhotoUrl(row.thumbnailReference))
+
+    fun detail(user: UserId, id: Long): ImpromptuDetail {
+        approval.requireApproved(user)
+        val row = persistence.findDetail(id, user, clock.instant()) ?: throw ImpromptuNotFoundException()
+        return ImpromptuDetail(row, optionalPhotoUrl(row.thumbnailReference))
+    }
+
+    fun participants(user: UserId, id: Long): ImpromptuParticipants {
+        approval.requireApproved(user)
+        return persistence.findParticipants(id) ?: throw ImpromptuNotFoundException()
+    }
+
+    private fun optionalPhotoUrl(reference: String): String? = try {
+        photos.issueReadUrl(reference)
+    } catch (_: GatheringPhotoUnavailableException) {
+        null
     }
 
     fun thumbnail(user: UserId, id: Long): ImpromptuThumbnail {
         approval.requireApproved(user)
         val now = clock.instant()
-        val reference = persistence.findThumbnail(id, now.atZone(SEOUL).toLocalDate())
+        val reference = persistence.findThumbnail(id)
             ?: throw ImpromptuNotFoundException()
         val url = try {
             photos.issueReadUrl(reference)
@@ -78,7 +117,4 @@ class ImpromptuQueries(
         return ImpromptuThumbnail(url, now.plus(GATHERING_PHOTO_READ_TTL))
     }
 
-    private companion object {
-        val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
-    }
 }
