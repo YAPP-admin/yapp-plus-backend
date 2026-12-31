@@ -217,7 +217,8 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                             ('member_review_histories', 'reviewed_by_staff_id'),
                             ('user_admin_name_changes', 'changed_by_staff_id'),
                             ('afterparties', 'created_by_staff_id'),
-                            ('afterparty_response_histories', 'changed_by_staff_id')
+                            ('afterparty_response_histories', 'changed_by_staff_id'),
+                            ('impromptu', 'closed_by_staff_id')
                     ) expected(table_name, column_name)
                       ON expected.table_name = c.table_name
                      AND expected.column_name = c.column_name
@@ -259,14 +260,25 @@ class PersistenceSchemaIntegrationTest @Autowired constructor(
                 )
 
                 legacyColumnCount shouldBe 0
-                staffActorColumnCount shouldBe 20
+                staffActorColumnCount shouldBe 21
                 assignmentConstraintCount shouldBe 0
                 legacyStaffTableCount shouldBe 0
-                staffForeignKeyCount shouldBe 27
+                staffForeignKeyCount shouldBe 28
                 jdbcTemplate.queryForObject(
                     """SELECT count(*) FROM pg_constraint
                        WHERE contype='f' AND conrelid='user_admin_name_changes'::regclass
                          AND confrelid='staff'::regclass""".trimIndent(), Int::class.java,
+                ) shouldBe 1
+                jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.key_column_usage key_column
+                    JOIN information_schema.constraint_column_usage referenced
+                      USING (constraint_catalog, constraint_schema, constraint_name)
+                    WHERE key_column.table_schema = 'public' AND key_column.table_name = 'impromptu'
+                      AND key_column.column_name = 'closed_by_staff_id'
+                      AND referenced.table_name = 'staff' AND referenced.column_name = 'id'
+                    """.trimIndent(), Int::class.java,
                 ) shouldBe 1
             }
         }
