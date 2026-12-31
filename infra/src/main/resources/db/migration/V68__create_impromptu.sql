@@ -13,7 +13,7 @@ CREATE TABLE impromptu (
     title VARCHAR(30) NOT NULL CHECK (title ~ '[^[:space:]]'),
     body VARCHAR(300) NOT NULL CHECK (body ~ '[^[:space:]]'),
     thumbnail_reference TEXT NOT NULL UNIQUE CHECK (btrim(thumbnail_reference) <> ''),
-    capacity INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 20),
+    capacity INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),
     starts_date DATE NOT NULL,
     starts_time TIME WITHOUT TIME ZONE,
     recruitment_deadline_at TIMESTAMPTZ NOT NULL,

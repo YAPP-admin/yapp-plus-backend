@@ -46,7 +46,7 @@ internal data class CreateImpromptuRequest(
     @field:Schema(example = "2027-01-01") val recruitmentDeadlineDate: LocalDate,
     @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "23:59")
     val recruitmentDeadlineTime: String,
-    @field:Schema(minimum = "2", maximum = "20") val capacity: Int,
+    @field:Schema(minimum = "2", maximum = "30") val capacity: Int,
     @field:Schema(nullable = true) val openChatUrl: String?,
 ) {
     fun toDraft() = ImpromptuDraft(

@@ -24,7 +24,7 @@ data class ImpromptuDraft(
     init {
         if (title.isBlank() || title.codePointCount(0, title.length) > 30 ||
             body.isBlank() || body.codePointCount(0, body.length) > 300 ||
-            capacity !in 2..20 || thumbnailReference.isBlank() ||
+            capacity !in 2..30 || thumbnailReference.isBlank() ||
             listOfNotNull(title, body, thumbnailReference, openChatUrl).any { '\u0000' in it } ||
             startsDate.year !in 1..9999 || recruitmentDeadlineDate.year !in 1..9999 ||
             (startsTime != null && (startsTime.second != 0 || startsTime.nano != 0)) ||
