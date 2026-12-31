@@ -43,6 +43,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -103,6 +104,136 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         put("$CREATE/$id").contentType(MediaType.APPLICATION_JSON).content(payload).apply {
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
+
+    given("COM-04·MEM-05 마감된 번개의 방장이 추가 모집을 요청할 때") {
+        then("자동·어드민 마감을 다시 열고 정원보다 많은 기존 참여자를 유지한다") {
+            val host = user(71)
+            val guest = user(72)
+            val otherGuest = user(73)
+            val pending = user(74, approved = false)
+            val hostAuth = authorization(host)
+            val now = NOW.atOffset(ZoneOffset.UTC)
+            val createdAt = now.minusDays(1)
+            val staff = jdbc.queryForObject(
+                "INSERT INTO staff(login_id, password_hash) VALUES ('reopen-acceptance', crypt('test-only', gen_salt('bf', 12))) RETURNING id",
+                Long::class.java,
+            )!!
+            val fixtures = mutableListOf<Long>()
+
+            fun fixture(name: String, startsTime: LocalTime? = null, closesAt: OffsetDateTime = now): Long {
+                val id = jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu
+                        (host_user_id, title, body, thumbnail_reference, capacity, starts_date, starts_time,
+                         recruitment_deadline_at, created_at, updated_at)
+                    VALUES (?, ?, '소개', ?, 3, ?, ?, ?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, host, name, "impromptu/thumbnails/reopen-$name",
+                    LocalDate.parse("2027-01-01"), startsTime, closesAt, createdAt, createdAt,
+                )!!
+                fixtures += id
+                listOf(host, guest, otherGuest).forEach {
+                    jdbc.update(
+                        "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                        id, it, createdAt,
+                    )
+                }
+                return id
+            }
+
+            fun reopen(
+                id: Any,
+                auth: String? = hostAuth,
+                date: String = "2027-01-01",
+                time: String = "01:00",
+                capacity: String = "2",
+            ) = mvc.perform(put("$CREATE/$id/recruitment/reopen")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"recruitmentDeadlineDate":"$date","recruitmentDeadlineTime":"$time","capacity":$capacity}""")
+                .apply { if (auth != null) header(HttpHeaders.AUTHORIZATION, auth) })
+
+            try {
+                val automatic = fixture("자동 마감")
+                reopen(automatic, null).andExpect(status().isUnauthorized)
+                reopen(automatic, authorization(pending)).andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+                reopen(automatic, authorization(guest)).andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("IMPROMPTU_HOST_REQUIRED"))
+                reopen(0).andExpect(status().isBadRequest)
+                reopen(Long.MAX_VALUE).andExpect(status().isNotFound)
+                reopen(automatic, time = "00:00").andExpect(status().isBadRequest)
+                reopen(automatic, date = "2027-01-02", time = "00:00").andExpect(status().isBadRequest)
+                reopen(automatic, capacity = "2.5").andExpect(status().isBadRequest)
+                reopen(automatic, capacity = "31").andExpect(status().isBadRequest)
+                reopen(automatic).andExpect(status().isNoContent)
+                reopen(automatic, time = "02:00", capacity = "30").andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("IMPROMPTU_REOPEN_CONFLICT"))
+                mvc.perform(get("$CREATE/$automatic").header(HttpHeaders.AUTHORIZATION, hostAuth))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.recruitmentStatus").value("RECRUITING"))
+                    .andExpect(jsonPath("$.capacity").value(2))
+                    .andExpect(jsonPath("$.participantCount").value(3))
+                jdbc.queryForObject(
+                    "SELECT recruitment_deadline_at FROM impromptu WHERE id=?",
+                    OffsetDateTime::class.java, automatic,
+                )?.toInstant() shouldBe NOW.plusSeconds(3600)
+                mvc.perform(get("/api/gatherings").param("filter", "IMPROMPTU").header(HttpHeaders.AUTHORIZATION, hostAuth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString.let { response ->
+                        mapper.readTree(response).path("items").first { it.path("id").asLong() == automatic }
+                            .path("recruitmentStatus").asText() shouldBe "RECRUITING"
+                    }
+                mvc.perform(delete("$CREATE/$automatic/participants/me")
+                    .header(HttpHeaders.AUTHORIZATION, authorization(guest))).andExpect(status().isNoContent)
+
+                val manual = fixture("어드민 마감", LocalTime.of(1, 0), now.plusMinutes(30))
+                jdbc.update("UPDATE impromptu SET manually_closed_at = ?, closed_by_staff_id = ? WHERE id = ?", now, staff, manual)
+                reopen(manual, time = "01:01").andExpect(status().isBadRequest)
+                reopen(manual).andExpect(status().isNoContent)
+                jdbc.queryForObject(
+                    "SELECT manually_closed_at IS NULL AND closed_by_staff_id IS NULL FROM impromptu WHERE id=?",
+                    Boolean::class.java, manual,
+                ) shouldBe true
+
+                val racing = fixture("동시 요청")
+                val results = Executors.newFixedThreadPool(2).use { executor ->
+                    executor.invokeAll(listOf(
+                        Callable { reopen(racing, capacity = "4").andReturn().response.status },
+                        Callable { reopen(racing, capacity = "5").andReturn().response.status },
+                    ), 5, TimeUnit.SECONDS).map { it.get() }
+                }
+                results.sorted() shouldBe listOf(204, 409)
+                jdbc.queryForObject("SELECT capacity FROM impromptu WHERE id=?", Int::class.java, racing) shouldBe
+                    if (results.first() == 204) 4 else 5
+
+                val started = fixture("시작 정각", LocalTime.MIDNIGHT)
+                reopen(started).andExpect(status().isConflict)
+                val hidden = fixture("숨김")
+                jdbc.update("UPDATE impromptu SET admin_hidden_at = ?, admin_hidden_reason = '숨김' WHERE id = ?", now, hidden)
+                reopen(hidden).andExpect(status().isNotFound)
+            } finally {
+                fixtures.forEach {
+                    jdbc.update("DELETE FROM impromptu_participants WHERE impromptu_id=?", it)
+                    jdbc.update("DELETE FROM impromptu WHERE id=?", it)
+                }
+                jdbc.update("DELETE FROM staff WHERE id=?", staff)
+            }
+        }
+
+        then("OpenAPI에 추가 모집 요청과 응답 계약을 제공한다") {
+            val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+                .andReturn().response.contentAsString
+            val document = mapper.readTree(response)
+            val operation = document.path("paths").path("$CREATE/{impromptuId}/recruitment/reopen").path("put")
+            operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+            operation.path("requestBody").path("required").asBoolean() shouldBe true
+            val request = document.path("components").path("schemas").path("ReopenImpromptuRecruitmentRequest")
+            request.path("properties").path("capacity").path("type").asText() shouldBe "integer"
+            operation.path("responses").path("204").path("content").isEmpty shouldBe true
+            for (code in listOf("204", "400", "401", "403", "404", "409", "415", "503")) {
+                operation.path("responses").has(code) shouldBe true
+            }
+        }
+    }
 
     given("COM-04·MEM-05 승인 회원이 본인의 번개 참여를 취소할 때") {
         then("현재 참여만 취소하고 집계에 반영하며 권한 및 마감 조건을 적용한다") {

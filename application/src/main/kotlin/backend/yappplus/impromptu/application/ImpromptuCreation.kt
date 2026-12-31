@@ -10,6 +10,7 @@ import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadExcepti
 import backend.yappplus.gathering.application.InvalidGatheringPostWriteException
 import backend.yappplus.gathering.application.newGatheringPhotoReservation
 import backend.yappplus.impromptu.ImpromptuDraft
+import backend.yappplus.impromptu.ImpromptuRecruitment
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import java.time.Clock
@@ -23,6 +24,8 @@ class ImpromptuEditConflictException : RuntimeException("The current impromptu s
 class ImpromptuHostCannotCancelException : RuntimeException("The host cannot cancel participation.")
 class ImpromptuCancellationConflictException(message: String) : RuntimeException(message)
 
+class ImpromptuReopenConflictException : RuntimeException("The current impromptu state does not allow reopening recruitment.")
+
 interface ImpromptuCreationPort {
     fun reserve(host: UserId, reservation: GatheringPhotoReservation)
     fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation?
@@ -34,6 +37,7 @@ interface ImpromptuCreationPort {
     /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
     fun cancelParticipation(userId: UserId, id: Long)
     fun delete(host: UserId, id: Long)
+    fun reopenRecruitment(host: UserId, id: Long, recruitment: ImpromptuRecruitment)
 }
 
 class ImpromptuCreation(
@@ -78,6 +82,11 @@ class ImpromptuCreation(
     fun cancelParticipation(userId: UserId, id: Long) {
         approval.requireApproved(userId)
         persistence.cancelParticipation(userId, id)
+    }
+
+    fun reopenRecruitment(host: UserId, id: Long, recruitment: ImpromptuRecruitment) {
+        approval.requireApproved(host)
+        persistence.reopenRecruitment(host, id, recruitment)
     }
 
     private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {

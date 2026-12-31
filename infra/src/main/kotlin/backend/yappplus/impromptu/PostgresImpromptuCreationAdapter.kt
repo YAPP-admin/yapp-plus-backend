@@ -8,6 +8,7 @@ import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuReopenConflictException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
 import backend.yappplus.notification.persistence.NotificationMutationGate
@@ -122,6 +123,27 @@ internal class PostgresImpromptuCreationAdapter(
         }
     }
 
+    override fun reopenRecruitment(host: UserId, id: Long, recruitment: ImpromptuRecruitment) {
+        write {
+            requireApprovedMember(host)
+            val current = findForEdit(id, host, lock = true)
+            val now = clock.instant()
+            if (now >= impromptuStartBoundary(current.date, current.time) || !current.isClosedAt(now)) {
+                throw ImpromptuReopenConflictException()
+            }
+            recruitment.requireOpenAt(now)
+            recruitment.requireWithinSchedule(current.date, current.time)
+            jdbc.update(
+                """
+                UPDATE impromptu SET recruitment_deadline_at = ?, capacity = ?, updated_at = ?,
+                    manually_closed_at = NULL, closed_by_staff_id = NULL
+                WHERE id = ?
+                """.trimIndent(),
+                recruitment.deadline.atOffset(ZoneOffset.UTC), recruitment.capacity, now.atOffset(ZoneOffset.UTC), id,
+            )
+        }
+    }
+
     private fun saveEdit(host: UserId, id: Long, draft: ImpromptuDraft, verified: GatheringPhotoReservation?) {
         NotificationMutationGate.actor(jdbc)
         requireApprovedMember(host)
@@ -151,7 +173,7 @@ internal class PostgresImpromptuCreationAdapter(
         val current = jdbc.query(
             """
             SELECT host_user_id, thumbnail_reference, starts_date, starts_time, recruitment_deadline_at,
-                   capacity, manually_closed_at IS NOT NULL AS manually_closed
+                   capacity, manually_closed_at
             FROM impromptu WHERE id = ? AND deleted_at IS NULL AND admin_hidden_at IS NULL
                 AND host_ineligible_at IS NULL $lockClause
             """.trimIndent(),
@@ -160,7 +182,7 @@ internal class PostgresImpromptuCreationAdapter(
                     row.getLong("host_user_id"), row.getString("thumbnail_reference"),
                     row.getObject("starts_date", LocalDate::class.java), row.getObject("starts_time", LocalTime::class.java),
                     row.getObject("recruitment_deadline_at", OffsetDateTime::class.java).toInstant(),
-                    row.getInt("capacity"), row.getBoolean("manually_closed"),
+                    row.getInt("capacity"), row.getObject("manually_closed_at", OffsetDateTime::class.java)?.toInstant(),
                 )
             }, id,
         ).singleOrNull() ?: throw ImpromptuNotFoundException()
@@ -175,13 +197,15 @@ internal class PostgresImpromptuCreationAdapter(
         val time: LocalTime?,
         val deadline: Instant,
         val capacity: Int,
-        val manuallyClosed: Boolean,
+        val manuallyClosedAt: Instant?,
     ) {
         fun scheduleDiffers(draft: ImpromptuDraft): Boolean = date != draft.startsDate || time != draft.startsTime
 
+        fun isClosedAt(now: Instant): Boolean = now >= (manuallyClosedAt ?: deadline)
+
         fun checkEdit(draft: ImpromptuDraft, scheduleChanged: Boolean, now: Instant) {
             if (now >= impromptuStartBoundary(date, time)) throw ImpromptuEditConflictException()
-            if (manuallyClosed || now >= deadline) {
+            if (manuallyClosedAt != null || now >= deadline) {
                 if (scheduleChanged || deadline != draft.recruitmentDeadline || capacity != draft.capacity) {
                     throw ImpromptuEditConflictException()
                 }

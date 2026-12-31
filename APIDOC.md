@@ -286,6 +286,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
+| `PUT` | `/api/impromptus/{impromptuId}/recruitment/reopen` | 방장의 앱 번개 추가 모집 |
 | `DELETE` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 삭제 |
 | `DELETE` | `/api/impromptus/{impromptuId}/participants/me` | 내 앱 번개 참여 취소 |
 | `GET` | `/api/impromptus/{impromptuId}` | 앱 번개 상세 조회 |
@@ -2497,6 +2498,28 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 날짜 또는 시작 시간이 실제로 바뀌면 유효한 기존 참여자에게 일정 변경 알림을 보낸다. `GET /api/users/me/notifications`에서 `type=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(long)를 반환한다. 다른 유형은 `impromptuId`를 null로 반환하거나 생략한다. 푸시 data에는 `source=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(문자열)가 포함된다. 푸시와 알림함의 제목은 ‘번개 일정이 바뀌었어요’이고 본문은 ‘[번개 이름] · [YYYY-MM-DD] [HH:mm]’이다. 시간이 미정이면 `시간 미정`을 표시한다.
 
+
+### 번개 추가 모집
+
+`PUT /api/impromptus/{impromptuId}/recruitment/reopen`은 앱 Bearer 인증, 양의 long 경로 ID, JSON 요청 본문을 요구한다. 가입 승인된 미탈퇴 방장이 자동 또는 방장·어드민 수동 마감된 공개 번개를 시작 전에 다시 연다. 시작 시간이 미정이면 개최일 다음 날 00:00(KST) 전까지 가능하다. [YAP-303](https://linear.app/yappplus/issue/YAP-303) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| 필수 필드 | 값 |
+| --- | --- |
+| `recruitmentDeadlineDate` | 한국 시간 날짜 `YYYY-MM-DD` |
+| `recruitmentDeadlineTime` | 한국 시간 시각 `HH:mm`. 날짜와 합친 시각은 서버 현재 시각보다 미래여야 한다. 시작 시간이 있으면 시작 시각 이하, 미정이면 개최일 다음 날 00:00 미만이다. |
+| `capacity` | 2~30의 JSON 정수. 현재 참여 인원보다 낮게 지정할 수 있다. |
+
+성공은 별도 헤더와 본문 없는 `204`다. 예정 마감과 정원이 바뀌고 기존 수동 마감 표시가 초기화된다. 기존 참여와 취소 기록은 유지된다. 목록과 상세는 새 마감 직전까지 `RECRUITING`을, 마감 정각부터 `CLOSED`를 반환한다.
+
+| HTTP | 오류 코드와 조건 |
+| --- | --- |
+| 400 | `INVALID_IMPROMPTU_REQUEST` (ID, 필수 입력, 새 마감 또는 정원 오류) |
+| 401 | `AUTHENTICATION_FAILED` |
+| 403 | `MEMBER_APPROVAL_REQUIRED` 또는 `IMPROMPTU_HOST_REQUIRED` |
+| 404 | `IMPROMPTU_NOT_FOUND` (없는 번개, 삭제, 숨김) |
+| 409 | `IMPROMPTU_REOPEN_CONFLICT` (이미 모집 중이거나 번개가 시작됨) |
+| 415 | 지원하지 않는 요청 Content-Type |
+| 503 | `IMPROMPTU_UNAVAILABLE` 또는 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` |
 
 ### 번개 삭제 요청
 
