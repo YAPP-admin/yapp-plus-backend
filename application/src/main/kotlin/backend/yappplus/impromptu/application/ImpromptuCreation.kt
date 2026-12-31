@@ -27,6 +27,7 @@ class ImpromptuCancellationConflictException(message: String) : RuntimeException
 class ImpromptuReopenConflictException : RuntimeException("The current impromptu state does not allow reopening recruitment.")
 
 interface ImpromptuCreationPort {
+    fun closeRecruitment(host: UserId, id: Long)
     fun reserve(host: UserId, reservation: GatheringPhotoReservation)
     fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation?
 
@@ -34,8 +35,9 @@ interface ImpromptuCreationPort {
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
 
-    /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
     fun cancelParticipation(userId: UserId, id: Long)
+
+    /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
     fun delete(host: UserId, id: Long)
     fun reopenRecruitment(host: UserId, id: Long, recruitment: ImpromptuRecruitment)
 }
@@ -72,6 +74,11 @@ class ImpromptuCreation(
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft) {
         approval.requireApproved(host)
         persistence.edit(host, id, draft) { now -> verify(host, draft.thumbnailReference, now) }
+    }
+
+    fun closeRecruitment(host: UserId, id: Long) {
+        approval.requireApproved(host)
+        persistence.closeRecruitment(host, id)
     }
 
     fun delete(host: UserId, id: Long) {
