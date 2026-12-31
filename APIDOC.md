@@ -1913,7 +1913,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 `GET /api/impromptus/{impromptuId}`와 `GET /api/impromptus/{id}/participants`는 가입 승인된 미탈퇴 회원이 날짜와 관계없이 공개 번개를 조회한다. 양의 long ID가 필요하며 요청 본문은 없다. 성공 응답은 `200`과 `Cache-Control: no-store`다.
 
-* 상세는 `id`, `thumbnailUrl`(발급 장애 시 null), `recruitmentStatus`(`RECRUITING` 또는 `CLOSED`), `title`, `body`, `startsDate`(`YYYY-MM-DD`), `startsTime`(`HH:mm` 또는 null), `participantCount`, `capacity`, `recruitmentDeadlineAt`(예정 마감 ISO 8601), `openChatUrl`을 제공한다. 링크는 현재 참여 중인 조회자에게만 제공하며 링크가 없으면 null이다. 모집 상태 판정에는 수동 마감 시각을 우선 적용한다.
+* 상세는 `id`, `thumbnailUrl`(발급 장애 시 null), `recruitmentStatus`(`RECRUITING` 또는 `CLOSED`), `title`, `body`, `startsDate`(`YYYY-MM-DD`), `startsTime`(`HH:mm` 또는 null), `participantCount`, `capacity`, `recruitmentDeadlineAt`(예정 마감 ISO 8601), `manuallyClosedAt`(실제 수동 마감 ISO 8601 또는 null), `openChatUrl`을 제공한다. 링크는 현재 참여 중인 조회자에게만 제공하며 링크가 없으면 null이다. 모집 상태 판정에는 수동 마감 시각을 우선 적용한다.
 * 명단은 `participantCount`, `capacity`, `participants`를 제공한다. 항목 필드는 `name`, `position`(nullable), `isHost`, `isMe`, `teamName`(nullable)이다. 방장 우선, 참여 시각과 사용자 ID 오름차순이다. 직군과 팀은 최신 유효 기수 소속에서 가져온다. 명단 및 각 번개 목록·상세 집계에서 참여 취소와 탈퇴·제적을 제외한다.
 
 `GET /api/impromptus/{id}/thumbnail-image`도 같은 인증과 상세 공개 조건을 적용한다. 아래 오류 계약은 세 조회에 공통이다. 요청은 양의 long 경로 ID만 받는다. 성공 시 `200`, `Cache-Control: no-store`, `{ "url": "https://…", "expiresAt": "2027-01-01T03:05:00Z" }`를 반환한다. 만료된 사진 URL이 필요하면 재발급 API를 호출한다. URL을 가진 사용자는 만료까지 별도 인증 헤더 없이 사진을 읽을 수 있다.
@@ -2496,6 +2496,19 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 날짜 또는 시작 시간이 실제로 바뀌면 유효한 기존 참여자에게 일정 변경 알림을 보낸다. `GET /api/users/me/notifications`에서 `type=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(long)를 반환한다. 다른 유형은 `impromptuId`를 null로 반환하거나 생략한다. 푸시 data에는 `source=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(문자열)가 포함된다. 푸시와 알림함의 제목은 ‘번개 일정이 바뀌었어요’이고 본문은 ‘[번개 이름] · [YYYY-MM-DD] [HH:mm]’이다. 시간이 미정이면 `시간 미정`을 표시한다.
 
+
+### 번개 수동 모집 마감 요청
+
+`PUT /api/impromptus/{impromptuId}/recruitment/close`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 방장이 예정 마감 시각 전에 호출하면 실제 마감 시각을 기록하고 본문 없는 `204`를 반환한다. 별도 응답 헤더는 없다. 예정 마감 전 같은 방장의 재요청도 `204`를 반환하며 최초 수동 마감 시각을 보존한다. 예정 마감 시각과 기존 참여는 유지된다. 앱은 상세를 다시 조회하고 `manuallyClosedAt`이 있으면 해당 시각을, 없으면 `recruitmentDeadlineAt`을 표시한다. [YAP-302](https://linear.app/yappplus/issue/YAP-302) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| 상태 | 오류 코드 및 조건 |
+| --- | --- |
+| `400` | `INVALID_IMPROMPTU_REQUEST`는 경로 ID가 양의 long이 아닐 때 반환한다. |
+| `401` | `AUTHENTICATION_FAILED`는 앱 인증에 실패했을 때 반환한다. |
+| `403` | `MEMBER_APPROVAL_REQUIRED`는 회원 자격 미충족, `IMPROMPTU_HOST_REQUIRED`는 공개 번개에 대한 비방장 요청에 반환한다. |
+| `404` | `IMPROMPTU_NOT_FOUND`는 없거나 삭제·숨김 상태인 번개에 반환한다. |
+| `409` | `IMPROMPTU_RECRUITMENT_CLOSED`는 예정 마감 정각부터 반환한다. |
+| `503` | `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
 
 ### 번개 삭제 요청
 

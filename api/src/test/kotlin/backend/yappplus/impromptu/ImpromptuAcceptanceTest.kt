@@ -104,6 +104,87 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
 
+    given("COM-04·MEM-05 방장이 번개 모집을 수동 마감할 때") {
+        then("예정 마감 직전의 요청을 저장하고 기존 참여와 예정 시각을 보존한다") {
+            val auth = authorization(user(40))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val result = mvc.perform(request(CREATE, body(ref), auth))
+                .andExpect(status().isCreated).andReturn().response.contentAsString
+            val id = mapper.readTree(result).path("id").asLong()
+            val at = NOW.atOffset(ZoneOffset.UTC)
+            val deadline = at.plusNanos(1000)
+            jdbc.update("UPDATE impromptu SET recruitment_deadline_at=? WHERE id=?", deadline, id)
+
+            fun close() = mvc.perform(put("$CREATE/$id/recruitment/close").header(HttpHeaders.AUTHORIZATION, auth))
+            close().andExpect(status().isNoContent)
+            mvc.perform(get("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.recruitmentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.recruitmentDeadlineAt").value(deadline.toInstant().toString()))
+                .andExpect(jsonPath("$.manuallyClosedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.participantCount").value(1))
+
+            val first = at.minusNanos(1000)
+            jdbc.update(
+                "UPDATE impromptu SET created_at=?, manually_closed_at=?, updated_at=? WHERE id=?",
+                first.minusSeconds(1), first, first, id,
+            )
+            close().andExpect(status().isNoContent)
+            jdbc.queryForObject("SELECT manually_closed_at FROM impromptu WHERE id=?", OffsetDateTime::class.java, id) shouldBe first
+            jdbc.queryForObject("SELECT updated_at FROM impromptu WHERE id=?", OffsetDateTime::class.java, id) shouldBe first
+            mvc.perform(delete("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isNoContent)
+        }
+
+        then("미인증·비방장·미승인·숨김 요청과 예정 마감 정각의 요청을 거절한다") {
+            val auth = authorization(user(41))
+            val outsider = authorization(user(42))
+            val pending = authorization(user(43, approved = false))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val result = mvc.perform(request(CREATE, body(ref), auth))
+                .andExpect(status().isCreated).andReturn().response.contentAsString
+            val id = mapper.readTree(result).path("id").asLong()
+            val at = NOW.atOffset(ZoneOffset.UTC)
+
+            fun close(token: String?, target: Long = id) = mvc.perform(put("$CREATE/$target/recruitment/close").apply {
+                if (token != null) header(HttpHeaders.AUTHORIZATION, token)
+            })
+
+            close(null).andExpect(status().isUnauthorized)
+            close(auth, 0).andExpect(status().isBadRequest)
+            close(outsider).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_HOST_REQUIRED"))
+            close(pending).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+            jdbc.update("UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?", at, id)
+            close(auth).andExpect(status().isNotFound)
+
+            jdbc.update(
+                """UPDATE impromptu SET admin_hidden_at=NULL, admin_hidden_reason=NULL, created_at=?,
+                   recruitment_deadline_at=? WHERE id=?""",
+                at.minusSeconds(60), at, id,
+            )
+            close(auth).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_RECRUITMENT_CLOSED"))
+            jdbc.queryForObject("SELECT manually_closed_at FROM impromptu WHERE id=?", OffsetDateTime::class.java, id) shouldBe null
+            mvc.perform(delete("$CREATE/$id").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isNoContent)
+        }
+
+        then("OpenAPI에 요청 본문 없는 마감 계약과 상세의 수동 마감 시각을 제공한다") {
+            val response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+                .andReturn().response.contentAsString
+            val doc = mapper.readTree(response)
+            val operation = doc.path("paths").path("$CREATE/{impromptuId}/recruitment/close").path("put")
+            operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+            operation.has("requestBody") shouldBe false
+            operation.path("responses").path("204").path("content").isEmpty shouldBe true
+            for (code in listOf("204", "400", "401", "403", "404", "409", "503")) {
+                operation.path("responses").has(code) shouldBe true
+            }
+            doc.path("components").path("schemas").path("ImpromptuDetailResponse")
+                .path("properties").has("manuallyClosedAt") shouldBe true
+        }
+    }
+
     given("COM-04·MEM-05 방장이 번개를 삭제할 때") {
         then("방장만 삭제할 수 있고 모집 상태와 관계없이 최초 삭제 시각과 참여 및 사진을 보존한다") {
             val host = user(30)

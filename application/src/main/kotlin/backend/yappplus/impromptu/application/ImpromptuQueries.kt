@@ -43,6 +43,7 @@ data class ImpromptuDetailRow(
     val startsDate: LocalDate,
     val startsTime: LocalTime?,
     val recruitmentDeadlineAt: Instant,
+    val manuallyClosedAt: Instant?,
     val closed: Boolean,
     val participantCount: Int,
     val capacity: Int,

@@ -20,7 +20,10 @@ class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Improm
 class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can perform this action.")
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
+class ImpromptuRecruitmentClosedException : RuntimeException("Impromptu recruitment has already ended.")
+
 interface ImpromptuCreationPort {
+    fun closeRecruitment(host: UserId, id: Long)
     fun reserve(host: UserId, reservation: GatheringPhotoReservation)
     fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation?
 
@@ -64,6 +67,11 @@ class ImpromptuCreation(
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft) {
         approval.requireApproved(host)
         persistence.edit(host, id, draft) { now -> verify(host, draft.thumbnailReference, now) }
+    }
+
+    fun closeRecruitment(host: UserId, id: Long) {
+        approval.requireApproved(host)
+        persistence.closeRecruitment(host, id)
     }
 
     fun delete(host: UserId, id: Long) {

@@ -9,6 +9,7 @@ import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
@@ -123,6 +124,26 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
     ) {
         creation.edit(UserId(userId), parseId(impromptuId), request.toDraft())
     }
+
+    @PutMapping("/{impromptuId}/recruitment/close")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "방장의 번개 수동 모집 마감", description = "COM-04·MEM-05. 예정 마감 전 수동 마감한다. 예정 마감 전 재요청은 최초 수동 마감 시각을 유지한다.")
+    @ApiResponse(responseCode = "204", description = "마감 완료 또는 예정 마감 전 같은 방장의 재요청", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "409", description = "IMPROMPTU_RECRUITMENT_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun closeRecruitment(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+    ) {
+        creation.closeRecruitment(UserId(userId), parseId(impromptuId))
+    }
+
+    @ExceptionHandler(ImpromptuRecruitmentClosedException::class)
+    fun recruitmentClosed(e: ImpromptuRecruitmentClosedException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_RECRUITMENT_CLOSED, e.message)
 
     @DeleteMapping("/{impromptuId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

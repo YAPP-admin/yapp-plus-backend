@@ -129,6 +129,7 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                 row.getLong("id"), row.getString("title"), row.getString("body"), row.getString("thumbnail_reference"),
                 row.getObject("starts_date", LocalDate::class.java), row.getObject("starts_time", LocalTime::class.java),
                 row.getObject("recruitment_deadline_at", OffsetDateTime::class.java).toInstant(),
+                row.getObject("manually_closed_at", OffsetDateTime::class.java)?.toInstant(),
                 row.getBoolean("closed"), row.getInt("participant_count"), row.getInt("capacity"),
                 row.getString("visible_chat_url"),
             )

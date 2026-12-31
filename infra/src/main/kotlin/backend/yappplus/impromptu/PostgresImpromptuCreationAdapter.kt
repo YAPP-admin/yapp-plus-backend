@@ -6,6 +6,7 @@ import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
 import backend.yappplus.notification.persistence.NotificationMutationGate
@@ -23,6 +24,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 @Repository
 internal class PostgresImpromptuCreationAdapter(
@@ -90,11 +92,27 @@ internal class PostgresImpromptuCreationAdapter(
     }
 
     override fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation) {
-        val before = database { findForEdit(id, host, lock = false) }
+        val before = database { findHostedImpromptu(id, host, lock = false) }
         val now = clock.instant()
         before.checkEdit(draft, before.scheduleDiffers(draft), now)
         val verified = if (before.thumbnail != draft.thumbnailReference) verify(now) else null
         write { saveEdit(host, id, draft, verified) }
+    }
+
+    override fun closeRecruitment(host: UserId, id: Long) {
+        write {
+            requireApprovedHost(host)
+            val current = findHostedImpromptu(id, host, lock = true)
+            val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
+            if (now >= current.deadline) throw ImpromptuRecruitmentClosedException()
+            if (!current.manuallyClosed) {
+                val closedAt = now.atOffset(ZoneOffset.UTC)
+                jdbc.update(
+                    "UPDATE impromptu SET manually_closed_at = ?, updated_at = ? WHERE id = ?",
+                    closedAt, closedAt, id,
+                )
+            }
+        }
     }
 
     override fun delete(host: UserId, id: Long) {
@@ -124,7 +142,7 @@ internal class PostgresImpromptuCreationAdapter(
         NotificationMutationGate.actor(jdbc)
         requireApprovedHost(host)
         // Participation and recruitment mutations must lock this same root before writing.
-        val current = findForEdit(id, host, lock = true)
+        val current = findHostedImpromptu(id, host, lock = true)
         val scheduleChanged = current.scheduleDiffers(draft)
         val savedAt = clock.instant()
         current.checkEdit(draft, scheduleChanged, savedAt)
@@ -144,7 +162,7 @@ internal class PostgresImpromptuCreationAdapter(
         if (scheduleChanged) scheduleNotifications.enqueue(id, draft, savedAt)
     }
 
-    private fun findForEdit(id: Long, host: UserId, lock: Boolean): EditState {
+    private fun findHostedImpromptu(id: Long, host: UserId, lock: Boolean): HostedImpromptu {
         val lockClause = if (lock) "FOR UPDATE" else ""
         val current = jdbc.query(
             """
@@ -154,7 +172,7 @@ internal class PostgresImpromptuCreationAdapter(
                 AND host_ineligible_at IS NULL $lockClause
             """.trimIndent(),
             { row, _ ->
-                EditState(
+                HostedImpromptu(
                     row.getLong("host_user_id"), row.getString("thumbnail_reference"),
                     row.getObject("starts_date", LocalDate::class.java), row.getObject("starts_time", LocalTime::class.java),
                     row.getObject("recruitment_deadline_at", OffsetDateTime::class.java).toInstant(),
@@ -166,7 +184,7 @@ internal class PostgresImpromptuCreationAdapter(
         return current
     }
 
-    private data class EditState(
+    private data class HostedImpromptu(
         val hostId: Long,
         val thumbnail: String,
         val date: LocalDate,
