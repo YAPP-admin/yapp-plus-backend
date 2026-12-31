@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.transaction.PlatformTransactionManager
@@ -252,6 +253,8 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val timed = fixture("시간 확정", time = "08:00")
             val untimed = fixture("시간 미정")
             val started = fixture("정각에 시작", date = "2027-01-01", time = "00:00", deadline = NOW)
+            fixture("이미 시작", date = "2026-12-31", time = "23:59", deadline = NOW.minusSeconds(60))
+            val pastUntimed = fixture("자정에 종료", date = "2026-12-31", deadline = NOW.minusSeconds(60))
             val todayUntimed = fixture("오늘 시간 미정", date = "2027-01-01")
             val todayTimed = fixture("오늘 시작 전", date = "2027-01-01", time = "08:00")
             jdbc.update("UPDATE impromptu SET open_chat_url = 'example.test/chat' WHERE id = ?", started)
@@ -260,9 +263,28 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?",
                 NOW.atOffset(ZoneOffset.UTC), hidden,
             )
-            for (column in listOf("deleted_at", "host_ineligible_at")) {
+            val unavailableIds = listOf(hidden, Long.MAX_VALUE) + listOf("deleted_at", "host_ineligible_at").map { column ->
                 val id = fixture(column)
                 jdbc.update("UPDATE impromptu SET $column=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+                id
+            }
+
+            for (suffix in listOf("", "/participants", "/thumbnail-image")) {
+                mvc.perform(get("$CREATE/$pastUntimed$suffix"))
+                    .andExpect(status().isUnauthorized)
+                mvc.perform(get("$CREATE/$pastUntimed$suffix").header(HttpHeaders.AUTHORIZATION, pending))
+                    .andExpect(status().isForbidden)
+                mvc.perform(get("$CREATE/0$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+                mvc.perform(get("$CREATE/$pastUntimed$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                    .andExpect(status().isOk)
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                unavailableIds.forEach { id ->
+                    mvc.perform(get("$CREATE/$id$suffix").header(HttpHeaders.AUTHORIZATION, auth))
+                        .andExpect(status().isNotFound)
+                        .andExpect(jsonPath("$.code").value("IMPROMPTU_NOT_FOUND"))
+                }
             }
 
             fun list() = get("/api/gatherings").param("filter", "IMPROMPTU")
@@ -288,6 +310,10 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             mvc.perform(get("$CREATE/$started").header(HttpHeaders.AUTHORIZATION, authorization(cancelled)))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.openChatUrl").isEmpty)
+            mvc.perform(get("$CREATE/$closed").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.recruitmentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.recruitmentDeadlineAt").value(NOW.plusSeconds(3600).toString()))
             mvc.perform(get("$CREATE/$started/participants").header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.participantCount").value(2))
@@ -296,8 +322,6 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.participants[1].teamName").isEmpty)
             mvc.perform(get("$CREATE/$started/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk)
-            mvc.perform(get("$CREATE/$hidden/participants").header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(status().isNotFound)
             val cursor = mapper.readTree(first).path("nextCursor").asText()
             mvc.perform(list().param("cursor", cursor).header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk)
@@ -312,8 +336,6 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.url").value("https://photos.test/impromptu/thumbnails/test-시간 확정"))
                 .andExpect(jsonPath("$.expiresAt").value("2026-12-31T15:05:00Z"))
-            mvc.perform(get("$CREATE/$hidden/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
-                .andExpect(status().isNotFound)
 
             val later = fixture("더 늦은 개최일", date = "2027-01-03")
             repeat(19) {
