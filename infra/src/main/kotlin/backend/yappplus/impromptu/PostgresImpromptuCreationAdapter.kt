@@ -3,8 +3,12 @@ package backend.yappplus.impromptu
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
+import backend.yappplus.impromptu.application.ImpromptuEditConflictException
+import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
+import backend.yappplus.impromptu.application.ImpromptuNotFoundException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
+import backend.yappplus.notification.persistence.NotificationMutationGate
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalRequiredException
 import org.springframework.dao.DataAccessException
@@ -15,6 +19,8 @@ import org.springframework.transaction.TransactionException
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
@@ -23,6 +29,7 @@ internal class PostgresImpromptuCreationAdapter(
     private val jdbc: JdbcTemplate,
     manager: PlatformTransactionManager,
     private val clock: Clock,
+    private val scheduleNotifications: ImpromptuScheduleNotifications,
 ) : ImpromptuCreationPort {
     private val writes = TransactionTemplate(manager)
 
@@ -62,16 +69,7 @@ internal class PostgresImpromptuCreationAdapter(
         requireApprovedHost(host)
         val now = clock.instant().atOffset(ZoneOffset.UTC)
         draft.requireOpenAt(now.toInstant())
-        val consumed = jdbc.update(
-            """
-            DELETE FROM impromptu_thumbnail_uploads
-            WHERE reference = ? AND owner_user_id = ? AND expires_at > ?
-              AND content_type = ? AND size_bytes = ? AND checksum_sha256 = ?
-            """.trimIndent(),
-            verified.reference, host.value, now, verified.spec.contentType, verified.spec.sizeBytes,
-            verified.spec.checksumSha256,
-        )
-        if (consumed != 1) throw InvalidImpromptuPhotoException()
+        consumeReservation(host, verified, now)
         val id = requireNotNull(jdbc.queryForObject(
             """
             INSERT INTO impromptu
@@ -89,6 +87,96 @@ internal class PostgresImpromptuCreationAdapter(
             id, host.value, now,
         )
         id
+    }
+
+    override fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation) {
+        val before = database { findForEdit(id, host, lock = false) }
+        val now = clock.instant()
+        before.checkEdit(draft, before.scheduleDiffers(draft), now)
+        val verified = if (before.thumbnail != draft.thumbnailReference) verify(now) else null
+        write { saveEdit(host, id, draft, verified) }
+    }
+
+    private fun saveEdit(host: UserId, id: Long, draft: ImpromptuDraft, verified: GatheringPhotoReservation?) {
+        NotificationMutationGate.actor(jdbc)
+        requireApprovedHost(host)
+        // Participation and recruitment mutations must lock this same root before writing.
+        val current = findForEdit(id, host, lock = true)
+        val scheduleChanged = current.scheduleDiffers(draft)
+        val savedAt = clock.instant()
+        current.checkEdit(draft, scheduleChanged, savedAt)
+        if (current.thumbnail != draft.thumbnailReference) {
+            consumeReservation(host, verified ?: throw ImpromptuEditConflictException(), savedAt.atOffset(ZoneOffset.UTC))
+        }
+        jdbc.update(
+            """
+            UPDATE impromptu SET title = ?, body = ?, thumbnail_reference = ?, starts_date = ?, starts_time = ?,
+                recruitment_deadline_at = ?, capacity = ?, open_chat_url = ?, updated_at = ?
+            WHERE id = ?
+            """.trimIndent(),
+            draft.title, draft.body, draft.thumbnailReference, draft.startsDate, draft.startsTime,
+            draft.recruitmentDeadline.atOffset(ZoneOffset.UTC), draft.capacity,
+            draft.openChatUrl?.takeUnless(String::isBlank), savedAt.atOffset(ZoneOffset.UTC), id,
+        )
+        if (scheduleChanged) scheduleNotifications.enqueue(id, draft, savedAt)
+    }
+
+    private fun findForEdit(id: Long, host: UserId, lock: Boolean): EditState {
+        val lockClause = if (lock) "FOR UPDATE" else ""
+        val current = jdbc.query(
+            """
+            SELECT host_user_id, thumbnail_reference, starts_date, starts_time, recruitment_deadline_at,
+                   capacity, manually_closed_at IS NOT NULL AS manually_closed
+            FROM impromptu WHERE id = ? AND deleted_at IS NULL AND admin_hidden_at IS NULL
+                AND host_ineligible_at IS NULL $lockClause
+            """.trimIndent(),
+            { row, _ ->
+                EditState(
+                    row.getLong("host_user_id"), row.getString("thumbnail_reference"),
+                    row.getObject("starts_date", LocalDate::class.java), row.getObject("starts_time", LocalTime::class.java),
+                    row.getObject("recruitment_deadline_at", OffsetDateTime::class.java).toInstant(),
+                    row.getInt("capacity"), row.getBoolean("manually_closed"),
+                )
+            }, id,
+        ).singleOrNull() ?: throw ImpromptuNotFoundException()
+        if (current.hostId != host.value) throw ImpromptuHostRequiredException()
+        return current
+    }
+
+    private data class EditState(
+        val hostId: Long,
+        val thumbnail: String,
+        val date: LocalDate,
+        val time: LocalTime?,
+        val deadline: Instant,
+        val capacity: Int,
+        val manuallyClosed: Boolean,
+    ) {
+        fun scheduleDiffers(draft: ImpromptuDraft): Boolean = date != draft.startsDate || time != draft.startsTime
+
+        fun checkEdit(draft: ImpromptuDraft, scheduleChanged: Boolean, now: Instant) {
+            if (now >= impromptuStartBoundary(date, time)) throw ImpromptuEditConflictException()
+            if (manuallyClosed || now >= deadline) {
+                if (scheduleChanged || deadline != draft.recruitmentDeadline || capacity != draft.capacity) {
+                    throw ImpromptuEditConflictException()
+                }
+            } else {
+                draft.requireOpenAt(now)
+            }
+        }
+    }
+
+    private fun consumeReservation(host: UserId, verified: GatheringPhotoReservation, now: OffsetDateTime) {
+        val consumed = jdbc.update(
+            """
+            DELETE FROM impromptu_thumbnail_uploads
+            WHERE reference = ? AND owner_user_id = ? AND expires_at > ?
+              AND content_type = ? AND size_bytes = ? AND checksum_sha256 = ?
+            """.trimIndent(),
+            verified.reference, host.value, now, verified.spec.contentType, verified.spec.sizeBytes,
+            verified.spec.checksumSha256,
+        )
+        if (consumed != 1) throw InvalidImpromptuPhotoException()
     }
 
     private fun requireApprovedHost(host: UserId) {

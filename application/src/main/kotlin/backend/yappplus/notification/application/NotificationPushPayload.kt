@@ -1,12 +1,22 @@
 package backend.yappplus.notification.application
 
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** Outbox-owned presentation snapshot; never replaces inbox content. */
-data class NotificationPushPayload(val title: String, val body: String, val navigationTarget: NotificationNavigationTarget)
+data class NotificationPushPayload(
+    val title: String,
+    val body: String,
+    val navigationTarget: NotificationNavigationTarget,
+    val impromptuId: Long? = null,
+)
 
 object NotificationPushPolicy {
+    fun impromptuSchedule(title: String, date: LocalDate, time: LocalTime?) = NotificationPushPayload(
+        "번개 일정이 바뀌었어요", "$title · $date ${time ?: "시간 미정"}", NotificationNavigationTarget.IMPROMPTU_DETAIL,
+    )
+
     fun general(content: String) = NotificationPushPayload("운영진 알림", content, NotificationNavigationTarget.NOTIFICATION_LIST)
     fun post(category: String, title: String, deadline: LocalDate?): NotificationPushPayload = NotificationPushPayload(
         when (category) {

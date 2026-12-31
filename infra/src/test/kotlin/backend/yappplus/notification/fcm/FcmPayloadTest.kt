@@ -40,6 +40,17 @@ class FcmPayloadTest : FunSpec({
         NotificationPushPolicy.settlement("뒤풀이", "회원", 1234, "CREATED").body shouldBe "뒤풀이 · 1234원"
         NotificationPushPolicy.settlement("뒤풀이", "회원", 1234, "REMINDER").body shouldBe "뒤풀이 · 회원님에게 1234원"
     }
+    test("번개 일정 변경 푸시는 시간이 미정이면 해당 문구와 번개 상세 이동 정보를 보낸다") {
+        val push = NotificationPushPolicy.impromptuSchedule("한강 러닝", java.time.LocalDate.parse("2027-01-01"), null)
+            .copy(impromptuId = 42)
+        val message = buildNotificationMessage(PushMessage(13, push.body, "token", payload = push))
+        message.field("notification")!!.field("title") shouldBe "번개 일정이 바뀌었어요"
+        message.field("notification")!!.field("body") shouldBe "한강 러닝 · 2027-01-01 시간 미정"
+        message.field("data") shouldBe mapOf(
+            "notificationId" to "13", "source" to "IMPROMPTU_SCHEDULE",
+            "navigationTarget" to "IMPROMPTU_DETAIL", "impromptuId" to "42",
+        )
+    }
     test("실제 UTF8 payload 한도를 넘으면 자격증명 조회나 외부 호출 없이 영구 실패이며 긴 토큰은 예산에서 제외한다") {
         val payload = NotificationPushPayload("제목", "😀".repeat(1100), NotificationNavigationTarget.NOTIFICATION_LIST)
         val sender = FcmSenderAdapter(true, "", "local", "")

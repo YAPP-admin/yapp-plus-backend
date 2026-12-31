@@ -16,8 +16,8 @@ class InvalidUserNotificationCursorException : RuntimeException("User notificati
 const val POST_NOTIFICATION_CONTENT = "새 공지가 올라왔어요. 게시판을 확인해 주세요."
 
 data class UserNotificationAnchor(val createdAt: Instant, val recipientId: Long)
-enum class UserNotificationType { GENERAL, POST, SESSION_REMINDER, SETTLEMENT }
-enum class NotificationNavigationTarget { SESSION_SCHEDULE, SETTLEMENT, NOTIFICATION_LIST, HOME, POST_DETAIL, AFTERPARTY_DETAIL }
+enum class UserNotificationType { GENERAL, POST, SESSION_REMINDER, SETTLEMENT, IMPROMPTU_SCHEDULE }
+enum class NotificationNavigationTarget { SESSION_SCHEDULE, SETTLEMENT, NOTIFICATION_LIST, HOME, POST_DETAIL, AFTERPARTY_DETAIL, IMPROMPTU_DETAIL }
 data class UserNotificationRow(
     val id: Long,
     val content: String,
@@ -31,6 +31,7 @@ data class UserNotificationRow(
     val title: String? = null,
     val settlementKind: String? = null,
     val navigationTarget: NotificationNavigationTarget? = null,
+    val impromptuId: Long? = null,
 )
 data class UserNotificationItem(
     val id: Long,
@@ -45,6 +46,7 @@ data class UserNotificationItem(
     val title: String? = null,
     val settlementKind: String? = null,
     val navigationTarget: NotificationNavigationTarget? = null,
+    val impromptuId: Long? = null,
 )
 data class UserNotificationPage(val items: List<UserNotificationItem>, val nextCursor: String?)
 
@@ -59,7 +61,7 @@ class UserNotificationListService(private val port: UserNotificationListPort) {
         val rows = port.find(userId, anchor, PAGE_SIZE + 1)
         val page = rows.take(PAGE_SIZE)
         return UserNotificationPage(
-            page.map { UserNotificationItem(it.id, it.content, LocalDate.ofInstant(it.createdAt, SEOUL), it.type, it.postId, it.sessionId, it.reminderKind, it.settlementId, it.afterpartyId, it.title, it.settlementKind, it.navigationTarget) },
+            page.map { UserNotificationItem(it.id, it.content, LocalDate.ofInstant(it.createdAt, SEOUL), it.type, it.postId, it.sessionId, it.reminderKind, it.settlementId, it.afterpartyId, it.title, it.settlementKind, it.navigationTarget, it.impromptuId) },
             if (rows.size > PAGE_SIZE) page.lastOrNull()?.let { encode(userId, it) } else null,
         )
     }

@@ -311,7 +311,7 @@ class NotificationPersistenceAdapter(
         val owner = UUID.randomUUID()
         val claimedAt = clock.instant()
         val picked = jdbc.query("""SELECT d.id,d.job_id,j.content,r.token_ciphertext,d.attempts,j.first_attempt_at,d.status,
-            r.id,r.token_digest,r.registration_version,recipient.user_id,j.session_id,j.reminder_kind,j.valid_until,j.title,j.settlement_id,settlement.afterparty_id,j.settlement_kind,j.settlement_financial_version,j.push_title,j.push_body,j.navigation_target FROM notification_deliveries d
+            r.id,r.token_digest,r.registration_version,recipient.user_id,j.session_id,j.reminder_kind,j.valid_until,j.title,j.settlement_id,settlement.afterparty_id,j.settlement_kind,j.settlement_financial_version,j.push_title,j.push_body,j.navigation_target,j.impromptu_id FROM notification_deliveries d
             JOIN notification_jobs j ON j.id=d.job_id
             LEFT JOIN afterparty_settlements settlement ON settlement.id=j.settlement_id
             JOIN notification_recipients recipient ON recipient.id=d.recipient_id
@@ -322,7 +322,7 @@ class NotificationPersistenceAdapter(
             { rs, _ -> ClaimedDelivery(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getBytes(4), owner, rs.getInt(5) + 1,
                 rs.getTimestamp(6)?.toInstant() ?: claimedAt, rs.getString(7) == "CLAIMED", rs.getLong(8), rs.getString(9), rs.getLong(10),
                 rs.getLong(11), (rs.getObject(12) as? Number)?.toLong(), rs.getString(13)?.let(SessionReminderKind::valueOf), rs.getTimestamp(14)?.toInstant(), rs.getString(15),
-                (rs.getObject(16) as? Number)?.toLong(), (rs.getObject(17) as? Number)?.toLong(), rs.getString(18), (rs.getObject(19) as? Number)?.toLong(), rs.getString(20)?.let { NotificationPushPayload(it, rs.getString(21), NotificationNavigationTarget.valueOf(rs.getString(22))) }) },
+                (rs.getObject(16) as? Number)?.toLong(), (rs.getObject(17) as? Number)?.toLong(), rs.getString(18), (rs.getObject(19) as? Number)?.toLong(), rs.getString(20)?.let { NotificationPushPayload(it, rs.getString(21), NotificationNavigationTarget.valueOf(rs.getString(22)), rs.getObject("impromptu_id", Long::class.javaObjectType)) }) },
             Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), Timestamp.from(now), limit)
         val eligible = picked.filter { delivery ->
             if (delivery.reminderKind == null || reminders.eligibleUsers(delivery.jobId, claimedAt, delivery.userId).isNotEmpty()) true

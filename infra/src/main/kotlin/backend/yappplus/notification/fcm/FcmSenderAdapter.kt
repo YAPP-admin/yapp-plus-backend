@@ -103,11 +103,16 @@ internal fun isApprovedFirebaseProject(environment: String, actualProjectId: Str
     environment in setOf("dev", "prod") && expectedProjectId.isNotBlank() && actualProjectId == expectedProjectId
 
 internal fun buildNotificationMessage(message: PushMessage, now: Instant = Instant.now()): Message {
+    val payload = message.payload
     val builder = Message.builder().setToken(message.registrationToken)
-        .setNotification(Notification.builder().setTitle(message.payload?.title ?: message.title).setBody(message.payload?.body ?: message.content).build())
+        .setNotification(Notification.builder().setTitle(payload?.title ?: message.title).setBody(payload?.body ?: message.content).build())
         .putData("notificationId", message.notificationId.toString())
-    message.payload?.let { builder.putData("navigationTarget", it.navigationTarget.name) }
-    if (message.settlementId == null && message.reminderKind == null && message.payload != null) builder.putData("source", "GENERAL")
+    payload?.let { builder.putData("navigationTarget", it.navigationTarget.name) }
+    if (message.settlementId == null && message.reminderKind == null && payload != null) {
+        val impromptuId = payload.impromptuId
+        if (impromptuId == null) builder.putData("source", "GENERAL")
+        else builder.putData("source", "IMPROMPTU_SCHEDULE").putData("impromptuId", impromptuId.toString())
+    }
     if (message.settlementId != null) {
         val title = requireNotNull(message.title)
         if (message.payload == null) require(title.codePointCount(0,title.length)<=100 && message.content.codePointCount(0,message.content.length)<=256)
