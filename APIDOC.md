@@ -283,6 +283,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
+| `GET` | `/api/admin/impromptus` | 어드민 번개 목록 |
 | `PUT` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 |
 | `DELETE` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 해제 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
@@ -2578,6 +2579,18 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 
 ### 어드민 번개 숨김과 해제
+
+#### 어드민 번개 목록
+
+`GET /api/admin/impromptus`는 `Authorization: Bearer <staffAccessToken>`을 요구하며 전 기수를 조회한다. 쿼리 파라미터는 `tab`(`ONGOING` 기본, `PAST`, `HIDDEN`), `size`(기본 20, 1~100), 선택 `cursor`(최대 256자)다. 후속 요청은 같은 탭의 `nextCursor`를 사용한다.
+
+운영진이 숨긴 번개는 숨김 탭에 표시한다. 방장 탈퇴·제적만으로 앱에서 숨긴 번개는 어드민에서 일정에 맞는 탭에 표시한다. 방장이 삭제한 번개는 모든 탭에서 제외한다. 시작 시각부터 지난 번개이며, 시각 미정이면 한국 시간 기준 다음 날 00:00부터 지난 번개다. 모든 탭은 날짜 내림차순, 같은 날짜에서 시각 내림차순(미정은 마지막), 동률은 ID 내림차순이다. 후속 페이지는 동일한 기준 시각으로 일정·마감을 판정하고 최신 숨김 상태를 반영한다.
+
+`200` 응답은 `items`와 `nextCursor`(마지막 페이지는 `null`)를 반환한다. 항목 필드는 `id`(int64), `title`, `status`(`RECRUITING` 또는 `CLOSED`), `host`(`id` int64, `name`, `generation` 기수 번호, `position` 직군), `startsDate`(`YYYY-MM-DD`), `startsTime`(`HH:mm`, 미정이면 `null`), `participantCount`, `capacity`다. 개설자의 비식별화된 이름과 유효 소속이 없는 기수·직군은 `null`이다. 참여 수는 유효한 개설자를 포함하고 취소·탈퇴·제적된 참여를 제외하며 정원 초과도 집계한다. 모집 마감은 수동 마감 시각 또는 예정 마감 시각에 적용한다.
+
+잘못된 탭·크기·커서는 `400 INVALID_IMPROMPTU_REQUEST`, 어드민 인증 실패는 `401 STAFF_AUTHENTICATION_FAILED`, 조회 장애는 `503 IMPROMPTU_UNAVAILABLE`이다. [YAP-306](https://linear.app/yappplus/issue/YAP-306)
+
+#### 어드민 번개 숨김과 해제
 
 `PUT /api/admin/impromptus/{impromptuId}/hide`는 `Authorization: Bearer <staffAccessToken>`, 양의 int64 경로 ID, JSON 본문 `{"reason":"홍보·광고성 내용"}`을 받는다. 프리셋 또는 직접 입력 사유의 앞뒤 공백을 제거한 뒤 유니코드 문자 1~300자를 요구한다. 최초 숨김 시각과 사유를 한 번 기록하며 재요청 시 기존 기록을 보존한다.
 
