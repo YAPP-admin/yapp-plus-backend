@@ -31,6 +31,7 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -127,8 +128,7 @@ internal class ImpromptuController(
         @PathVariable impromptuId: String,
         @RequestBody request: CreateImpromptuRequest,
     ) {
-        val id = impromptuId.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
-        creation.edit(UserId(userId), id, request.toDraft())
+        creation.edit(UserId(userId), parseId(impromptuId), request.toDraft())
     }
 
     @PostMapping("/{id}/participants")
@@ -143,8 +143,7 @@ internal class ImpromptuController(
         @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
         @PathVariable("id") impromptuId: String,
     ) {
-        val id = impromptuId.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
-        participation.join(UserId(userId), id)
+        participation.join(UserId(userId), parseId(impromptuId))
     }
 
     @ExceptionHandler(ImpromptuAlreadyParticipatingException::class)
@@ -154,6 +153,24 @@ internal class ImpromptuController(
     @ExceptionHandler(ImpromptuRecruitmentClosedException::class)
     fun recruitmentClosed(e: ImpromptuRecruitmentClosedException) =
         error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_RECRUITMENT_CLOSED, e.message)
+
+    @DeleteMapping("/{impromptuId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "방장의 번개 삭제", description = "COM-04·MEM-05. 모집 중·마감·지난 번개를 삭제할 수 있다. 같은 방장이 재요청하면 최초 삭제 시각을 유지하고 204를 반환한다.")
+    @ApiResponse(responseCode = "204", description = "삭제 완료 또는 같은 방장의 재요청", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun delete(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+    ) {
+        creation.delete(UserId(userId), parseId(impromptuId))
+    }
+
+    private fun parseId(value: String): Long =
+        value.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
 
     @ExceptionHandler(ImpromptuNotFoundException::class)
     fun notFound(e: ImpromptuNotFoundException) = error(HttpStatus.NOT_FOUND, ApiErrorCode.IMPROMPTU_NOT_FOUND, e.message)

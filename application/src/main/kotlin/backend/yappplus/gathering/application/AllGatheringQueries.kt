@@ -34,7 +34,7 @@ class AllGatheringQueries(
                 AllGatheringCard.Gathering(summary)
             }
         }
-        val impromptuRows = impromptus.listByDate(now.atZone(SEOUL).toLocalDate(), asOf, after, PAGE_SIZE + 1).map { row ->
+        val impromptuRows = impromptus.listByDate(now, asOf, after, PAGE_SIZE + 1).map { row ->
             Candidate(GatheringDateKey(row.key.startsDate, GatheringListKind.IMPROMPTU, row.key.id)) {
                 AllGatheringCard.Impromptu(impromptuQueries.toCard(row))
             }

@@ -230,8 +230,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/sessions/{sessionId}/team-attendance-photos/feed",
             "/api/impromptus",
             "/api/impromptus/{impromptuId}",
-            "/api/impromptus/{id}/participants",
             "/api/impromptus/thumbnail-images/presign",
+            "/api/impromptus/{id}/participants",
             "/api/impromptus/{id}/thumbnail-image",
         )
 

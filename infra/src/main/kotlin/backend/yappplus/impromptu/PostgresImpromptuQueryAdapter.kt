@@ -3,11 +3,17 @@ package backend.yappplus.impromptu
 import backend.yappplus.gathering.application.GatheringDateKey
 import backend.yappplus.gathering.application.GatheringListKind
 
+import backend.yappplus.impromptu.application.ImpromptuDetailRow
+import backend.yappplus.impromptu.application.ImpromptuParticipant
+import backend.yappplus.impromptu.application.ImpromptuParticipants
 import backend.yappplus.impromptu.application.ImpromptuListKey
 import backend.yappplus.impromptu.application.ImpromptuListRow
 import backend.yappplus.impromptu.application.ImpromptuQueryPort
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
+import backend.yappplus.user.Position
+import backend.yappplus.user.UserId
 import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.ResultSetExtractor
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
@@ -19,9 +25,9 @@ import java.time.ZoneOffset
 
 @Repository
 internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdbcTemplate) : ImpromptuQueryPort {
-    override fun list(today: LocalDate, asOf: Instant, after: ImpromptuListKey?, limit: Int): List<ImpromptuListRow> = database {
+    override fun list(now: Instant, asOf: Instant, after: ImpromptuListKey?, limit: Int): List<ImpromptuListRow> = database {
         val parameters = MapSqlParameterSource()
-            .addValue("today", today)
+            .addValue("now", now.atOffset(ZoneOffset.UTC))
             .addValue("asOf", asOf.atOffset(ZoneOffset.UTC))
             .addValue("limit", limit)
         val seek = if (after == null) "" else {
@@ -40,10 +46,10 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
         queryPage(parameters, seek, "created_at DESC, closed, starts_date, starts_time NULLS LAST, id")
     }
 
-    override fun listByDate(today: LocalDate, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow> =
+    override fun listByDate(now: Instant, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow> =
         database {
             val parameters = MapSqlParameterSource()
-                .addValue("today", today)
+                .addValue("now", now.atOffset(ZoneOffset.UTC))
                 .addValue("asOf", asOf.atOffset(ZoneOffset.UTC))
                 .addValue("limit", limit)
             val seek = if (after == null) "" else {
@@ -62,7 +68,7 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
             WITH candidates AS (
                 SELECT i.*, COALESCE(i.manually_closed_at, i.recruitment_deadline_at) <= :asOf AS closed
                 FROM impromptu i JOIN users host ON host.id = i.host_user_id
-                WHERE $VISIBLE AND i.created_at <= :asOf
+                WHERE $VISIBLE AND $UPCOMING AND i.created_at <= :asOf
             ), page AS (
                 SELECT * FROM candidates
                 $seek
@@ -74,7 +80,8 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
             LEFT JOIN (
                 SELECT p.impromptu_id, COUNT(*) AS participant_count
                 FROM impromptu_participants p JOIN page ON page.id = p.impromptu_id
-                WHERE p.cancelled_at IS NULL
+                JOIN users participant ON participant.id = p.user_id
+                WHERE $ACTIVE_PARTICIPANT
                 GROUP BY p.impromptu_id
             ) participants ON participants.impromptu_id = page.id
             ORDER BY $order
@@ -91,15 +98,86 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                 row.getInt("participant_count"), row.getInt("capacity"),
             )
         }
-    override fun findThumbnail(id: Long, today: LocalDate): String? = database {
+    override fun findThumbnail(id: Long): String? = database {
         jdbc.query(
             """
             SELECT i.thumbnail_reference
             FROM impromptu i JOIN users host ON host.id = i.host_user_id
             WHERE i.id = :id AND $VISIBLE
             """.trimIndent(),
-            mapOf("id" to id, "today" to today),
+            mapOf("id" to id),
         ) { row, _ -> row.getString(1) }.singleOrNull()
+    }
+
+    override fun findDetail(id: Long, user: UserId, now: Instant): ImpromptuDetailRow? = database {
+        jdbc.query(
+            """
+            SELECT i.*, COALESCE(i.manually_closed_at, i.recruitment_deadline_at) <= :now AS closed,
+                   roster.participant_count,
+                   CASE WHEN roster.is_participating THEN i.open_chat_url END AS visible_chat_url
+            FROM impromptu i JOIN users host ON host.id = i.host_user_id
+            CROSS JOIN LATERAL (
+                SELECT COUNT(*) AS participant_count, BOOL_OR(p.user_id = :userId) AS is_participating
+                FROM impromptu_participants p JOIN users participant ON participant.id = p.user_id
+                WHERE p.impromptu_id = i.id AND $ACTIVE_PARTICIPANT
+            ) roster
+            WHERE i.id = :id AND $VISIBLE
+            """.trimIndent(),
+            mapOf("id" to id, "userId" to user.value, "now" to now.atOffset(ZoneOffset.UTC)),
+        ) { row, _ ->
+            ImpromptuDetailRow(
+                row.getLong("id"), row.getString("title"), row.getString("body"), row.getString("thumbnail_reference"),
+                row.getObject("starts_date", LocalDate::class.java), row.getObject("starts_time", LocalTime::class.java),
+                row.getObject("recruitment_deadline_at", OffsetDateTime::class.java).toInstant(),
+                row.getBoolean("closed"), row.getInt("participant_count"), row.getInt("capacity"),
+                row.getString("visible_chat_url"),
+            )
+        }.singleOrNull()
+    }
+
+    override fun findParticipants(id: Long): ImpromptuParticipants? = database {
+        jdbc.query(
+            """
+            SELECT i.capacity, roster.user_id, roster.name, roster.position, roster.team_name, roster.is_host
+            FROM impromptu i JOIN users host ON host.id = i.host_user_id
+            LEFT JOIN LATERAL (
+                SELECT participant.id AS user_id, participant.name, membership.position, membership.team_name,
+                       p.user_id = i.host_user_id AS is_host, p.joined_at
+                FROM impromptu_participants p JOIN users participant ON participant.id = p.user_id
+                LEFT JOIN LATERAL (
+                    SELECT ms.position, t.name AS team_name
+                    FROM memberships ms JOIN generations g ON g.id = ms.generation_id
+                    LEFT JOIN teams t ON t.id = ms.team_id AND t.generation_id = ms.generation_id
+                        AND t.deleted_at IS NULL
+                    WHERE ms.user_id = participant.id AND ms.status <> 'WITHDRAWN'
+                    ORDER BY g.number DESC, ms.id DESC
+                    LIMIT 1
+                ) membership ON TRUE
+                WHERE p.impromptu_id = i.id AND $ACTIVE_PARTICIPANT
+            ) roster ON TRUE
+            WHERE i.id = :id AND $VISIBLE
+            ORDER BY roster.is_host DESC, roster.joined_at, roster.user_id
+            """.trimIndent(),
+            mapOf("id" to id),
+            ResultSetExtractor<ImpromptuParticipants?> { result ->
+                if (!result.next()) return@ResultSetExtractor null
+                val capacity = result.getInt("capacity")
+                val participants = buildList {
+                    do {
+                        val userId = result.getLong("user_id")
+                        if (!result.wasNull()) {
+                            add(
+                                ImpromptuParticipant(
+                                    userId, result.getString("name"), result.getString("position")?.let(Position::valueOf),
+                                    result.getString("team_name"), result.getBoolean("is_host"),
+                                ),
+                            )
+                        }
+                    } while (result.next())
+                }
+                ImpromptuParticipants(capacity, participants)
+            },
+        )
     }
 
     private inline fun <T> database(block: () -> T): T = try {
@@ -110,6 +188,13 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
 
     private companion object {
         const val VISIBLE = "i.deleted_at IS NULL AND i.host_ineligible_at IS NULL AND i.admin_hidden_at IS NULL" +
-            " AND host.deleted_at IS NULL AND i.starts_date > :today"
+            " AND host.deleted_at IS NULL"
+        const val UPCOMING = "(i.starts_date + COALESCE(i.starts_time, TIME '24:00:00')) " +
+            "AT TIME ZONE 'Asia/Seoul' > :now"
+        val ACTIVE_PARTICIPANT = """
+            p.cancelled_at IS NULL AND participant.deleted_at IS NULL
+            AND (NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = participant.id)
+                OR EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = participant.id AND ms.status <> 'WITHDRAWN'))
+        """.trimIndent()
     }
 }

@@ -155,6 +155,29 @@ internal class PostgresImpromptuCreationAdapter(
 
     private data class Recruitment(val hostId: Long, val startsAt: Instant, val closesAt: Instant)
 
+    override fun delete(host: UserId, id: Long) {
+        write {
+            requireApprovedMember(host)
+            val (hostId, deleted) = jdbc.query(
+                """
+                SELECT i.host_user_id, i.deleted_at IS NOT NULL AS deleted
+                FROM impromptu i JOIN users u ON u.id = i.host_user_id
+                WHERE i.id = ? AND i.admin_hidden_at IS NULL AND i.host_ineligible_at IS NULL
+                    AND u.deleted_at IS NULL
+                FOR UPDATE OF i
+                """.trimIndent(),
+                { row, _ -> row.getLong("host_user_id") to row.getBoolean("deleted") }, id,
+            ).singleOrNull() ?: throw ImpromptuNotFoundException()
+            if (hostId != host.value) {
+                if (deleted) throw ImpromptuNotFoundException()
+                throw ImpromptuHostRequiredException()
+            }
+            if (!deleted) {
+                jdbc.update("UPDATE impromptu SET deleted_at = ? WHERE id = ?", clock.instant().atOffset(ZoneOffset.UTC), id)
+            }
+        }
+    }
+
     private fun saveEdit(host: UserId, id: Long, draft: ImpromptuDraft, verified: GatheringPhotoReservation?) {
         NotificationMutationGate.actor(jdbc)
         requireApprovedMember(host)
