@@ -283,6 +283,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `GET` | `/api/gatherings` | 앱 모임 목록 조회 |
 | `GET` | `/api/admin/gatherings` | 어드민 소모임 목록과 탭별 집계 조회 |
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
+| `GET` | `/api/admin/impromptus/{impromptuId}` | 어드민 번개 상세 조회 |
 | `PUT` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 |
 | `DELETE` | `/api/admin/impromptus/{impromptuId}/hide` | 어드민 번개 숨김 해제 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
@@ -2590,3 +2591,25 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `401` | `STAFF_AUTHENTICATION_FAILED`. Staff 인증 실패 |
 | `404` | `IMPROMPTU_NOT_FOUND`. 없는 번개 또는 방장이 삭제한 번개 |
 | `503` | `IMPROMPTU_UNAVAILABLE`. 저장소 장애 |
+
+### 어드민 번개 상세 조회
+
+`GET /api/admin/impromptus/{impromptuId}`는 Staff Bearer 인증과 양의 int64 번개 ID를 요구한다. 기수 필터, 요청 본문, 별도 응답 헤더는 없다. 운영진이 숨기거나 개설자 탈퇴·제적으로 앱에서 숨겨진 번개도 조회한다. 개설자가 삭제한 번개는 조회 대상에서 제외한다. [YAP-307](https://linear.app/yappplus/issue/YAP-307) · [COM-04·ADM-01](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+| `200` JSON 필드 | 값 |
+| --- | --- |
+| `id`, `title`, `body` | 번개 ID, 제목, 본문 |
+| `status` | `RECRUITING`, `CLOSED`. 수동 마감 기록이 있으면 수동 마감 시각부터, 없으면 예정 마감 시각부터 마감이다. |
+| `participantCount`, `capacity` | 반환된 명단의 인원과 참고 정원. 정원을 초과해도 모집 상태를 바꾸지 않는다. |
+| `host` | `id`, `name`, `position`, `generation`. 비식별화된 이름은 null이다. 탈퇴 상태가 아닌 기수 소속 중 가장 높은 기수에서 직군과 기수 번호를 가져오고, 해당 소속이 없거나 계정이 탈퇴했으면 두 값은 null이다. |
+| `startsDate`, `startsTime` | KST 날짜 `YYYY-MM-DD`, 시간 `HH:mm`. 시간이 미정이면 null이다. |
+| `openChatUrl` | 저장된 링크 또는 빈 문자열 |
+| `adminHiddenAt`, `adminHiddenReason`, `hostIneligible` | 운영진 숨김 시각(ISO 8601)과 사유 또는 각각 null, 개설자 자격 상실 여부 |
+| `participants` | `name`, `joinedAt`(ISO 8601), `isHost` 배열. 개설자가 첫 행이며 이름이 비식별화된 경우 null, 참여 시각은 번개 생성 시각이다. 일반 참여자는 현재 유효한 참여만 최근 참여 시각과 사용자 ID 오름차순으로 반환한다. |
+
+| HTTP | 오류 코드 | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_IMPROMPTU_REQUEST` | 잘못된 ID |
+| 401 | `STAFF_AUTHENTICATION_FAILED` | Staff 인증 실패 |
+| 404 | `IMPROMPTU_NOT_FOUND` | 없거나 개설자가 삭제한 번개 |
+| 503 | `IMPROMPTU_UNAVAILABLE` | 조회 저장소 장애 |
