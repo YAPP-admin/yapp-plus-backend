@@ -3,6 +3,8 @@ package backend.yappplus.impromptu
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
 import backend.yappplus.impromptu.application.ImpromptuAlreadyParticipatingException
+import backend.yappplus.impromptu.ImpromptuRecordDraft
+import backend.yappplus.impromptu.application.ImpromptuParticipantRequiredException
 import backend.yappplus.impromptu.application.ImpromptuCancellationConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostCannotCancelException
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
@@ -40,27 +42,34 @@ internal class PostgresImpromptuCreationAdapter(
 ) : ImpromptuCreationPort, JoinImpromptuPort {
     private val writes = TransactionTemplate(manager)
 
-    override fun reserve(host: UserId, reservation: GatheringPhotoReservation) {
+    override fun reserve(host: UserId, reservation: GatheringPhotoReservation, recordImpromptuId: Long?) {
         write {
             requireApprovedMember(host)
+            val table = uploadTable(recordImpromptuId)
+            val scopeColumn = if (recordImpromptuId == null) "" else ", record_impromptu_id"
+            val scopeValue = if (recordImpromptuId == null) "" else ", ?"
+            recordImpromptuId?.let { requireRecordAccess(host, it, lock = true) }
             jdbc.update(
                 """
-                INSERT INTO impromptu_thumbnail_uploads
-                    (reference, owner_user_id, content_type, size_bytes, checksum_sha256, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO $table
+                    (reference, owner_user_id, content_type, size_bytes, checksum_sha256, expires_at$scopeColumn)
+                VALUES (?, ?, ?, ?, ?, ?$scopeValue)
                 """.trimIndent(),
                 reservation.reference, host.value, reservation.spec.contentType, reservation.spec.sizeBytes,
                 reservation.spec.checksumSha256, reservation.expiresAt.atOffset(ZoneOffset.UTC),
+                *listOfNotNull(recordImpromptuId).toTypedArray(),
             )
         }
     }
 
-    override fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation? = database {
+    override fun findReservation(
+        host: UserId, reference: String, now: Instant, recordImpromptuId: Long?,
+    ): GatheringPhotoReservation? = database {
         jdbc.query(
             """
             SELECT content_type, size_bytes, checksum_sha256, expires_at
-            FROM impromptu_thumbnail_uploads
-            WHERE reference = ? AND owner_user_id = ? AND expires_at > ?
+            FROM ${uploadTable(recordImpromptuId)}
+            WHERE reference = ? AND owner_user_id = ? AND expires_at > ? ${uploadScope(recordImpromptuId)}
             """.trimIndent(),
             { row, _ ->
                 GatheringPhotoReservation(
@@ -68,7 +77,7 @@ internal class PostgresImpromptuCreationAdapter(
                     row.getObject(4, OffsetDateTime::class.java).toInstant(),
                 )
             },
-            reference, host.value, now.atOffset(ZoneOffset.UTC),
+            reference, host.value, now.atOffset(ZoneOffset.UTC), *listOfNotNull(recordImpromptuId).toTypedArray(),
         ).singleOrNull()
     }
 
@@ -328,20 +337,85 @@ internal class PostgresImpromptuCreationAdapter(
                 now.atOffset(ZoneOffset.UTC), id, userId.value,
             )
             if (updated == 0) throw ImpromptuCancellationConflictException("No active participation to cancel.")
+            jdbc.update(
+                "DELETE FROM impromptu_records WHERE impromptu_id = ? AND author_user_id = ?",
+                id, userId.value,
+            )
         }
     }
 
     private data class CancellationState(val hostId: Long, val startsAt: Instant, val closesAt: Instant)
 
-    private fun consumeReservation(host: UserId, verified: GatheringPhotoReservation, now: OffsetDateTime) {
+    override fun requireRecordAccess(author: UserId, id: Long) = database {
+        requireRecordAccess(author, id, lock = false)
+    }
+
+    private fun requireRecordAccess(author: UserId, id: Long, lock: Boolean) {
+        val locking = if (lock) "FOR UPDATE OF i" else ""
+        jdbc.query(
+            """
+            SELECT i.id FROM impromptu i JOIN users u ON u.id = i.host_user_id
+            WHERE i.id = ? AND i.deleted_at IS NULL AND i.host_ineligible_at IS NULL
+                AND i.admin_hidden_at IS NULL AND u.deleted_at IS NULL
+            $locking
+            """.trimIndent(),
+            { row, _ -> row.getLong(1) }, id,
+        ).singleOrNull() ?: throw ImpromptuNotFoundException()
+
+        // Run after acquiring the root lock so a concurrent cancellation is visible.
+        val active = jdbc.queryForObject(
+            """
+            SELECT EXISTS (SELECT 1 FROM impromptu_participants
+            WHERE impromptu_id = ? AND user_id = ? AND cancelled_at IS NULL)
+            """.trimIndent(),
+            Boolean::class.java, id, author.value,
+        ) == true
+        if (!active) throw ImpromptuParticipantRequiredException()
+    }
+
+    override fun createRecord(
+        author: UserId, id: Long, draft: ImpromptuRecordDraft, verified: List<GatheringPhotoReservation>,
+    ): Long = write {
+        requireApprovedMember(author)
+        requireRecordAccess(author, id, lock = true)
+        val now = clock.instant().atOffset(ZoneOffset.UTC)
+        verified.forEach { consumeReservation(author, it, now, id) }
+        requireNotNull(jdbc.query(
+            { connection ->
+                connection.prepareStatement(
+                    """
+                    INSERT INTO impromptu_records (impromptu_id, author_user_id, body, photo_references, created_at)
+                    VALUES (?, ?, ?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                ).apply {
+                    setLong(1, id)
+                    setLong(2, author.value)
+                    setString(3, draft.body)
+                    setArray(4, connection.createArrayOf("text", draft.photoReferences.toTypedArray()))
+                    setObject(5, now)
+                }
+            },
+            { row, _ -> row.getLong(1) },
+        ).singleOrNull())
+    }
+
+    private fun uploadTable(recordImpromptuId: Long?) =
+        if (recordImpromptuId == null) "impromptu_thumbnail_uploads" else "impromptu_record_photo_uploads"
+
+    private fun uploadScope(recordImpromptuId: Long?) =
+        if (recordImpromptuId == null) "" else "AND record_impromptu_id = ?"
+
+    private fun consumeReservation(
+        host: UserId, verified: GatheringPhotoReservation, now: OffsetDateTime, recordImpromptuId: Long? = null,
+    ) {
         val consumed = jdbc.update(
             """
-            DELETE FROM impromptu_thumbnail_uploads
+            DELETE FROM ${uploadTable(recordImpromptuId)}
             WHERE reference = ? AND owner_user_id = ? AND expires_at > ?
-              AND content_type = ? AND size_bytes = ? AND checksum_sha256 = ?
+              AND content_type = ? AND size_bytes = ? AND checksum_sha256 = ? ${uploadScope(recordImpromptuId)}
             """.trimIndent(),
             verified.reference, host.value, now, verified.spec.contentType, verified.spec.sizeBytes,
-            verified.spec.checksumSha256,
+            verified.spec.checksumSha256, *listOfNotNull(recordImpromptuId).toTypedArray(),
         )
         if (consumed != 1) throw InvalidImpromptuPhotoException()
     }

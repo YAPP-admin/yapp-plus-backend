@@ -1126,6 +1126,89 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-04·MEM-05 공개 번개에 기록을 등록할 때") {
+        then("현재 참여자만 기록하며 사진 순서와 본문 경계를 지키고 예약을 한 번 소비한다") {
+            val host = user(181)
+            val guest = user(182)
+            val hostAuth = authorization(host)
+            val guestAuth = authorization(guest)
+            val thumbnail = reserve(hostAuth).also { photos.uploaded.add(it) }
+            fun createImpromptu(title: String, ref: String): Long {
+                val result = mvc.perform(request(CREATE, body(ref, title = title), hostAuth))
+                    .andExpect(status().isCreated).andReturn().response.contentAsString
+                return mapper.readTree(result).path("id").asLong()
+            }
+            val id = createImpromptu("기록을 작성할 번개", thumbnail)
+            val otherId = createImpromptu("다른 번개", reserve(hostAuth).also { photos.uploaded.add(it) })
+            val records = "$CREATE/$id/records"
+            val presign = "$CREATE/$id/record-photos/presign"
+            fun reserveRecord(auth: String = hostAuth): String {
+                val result = mvc.perform(request(presign, PHOTO, auth))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return mapper.readTree(result).path("reference").asText()
+            }
+            fun record(refs: List<String>, text: String? = null) =
+                mapper.writeValueAsString(mapOf("body" to text, "photoReferences" to refs))
+
+            mvc.perform(request(presign, PHOTO)).andExpect(status().isUnauthorized)
+            mvc.perform(request(presign, PHOTO, guestAuth)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_PARTICIPANT_REQUIRED"))
+            jdbc.update("INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                id, guest, NOW.atOffset(ZoneOffset.UTC))
+            val guestRef = reserveRecord(guestAuth).also { photos.uploaded.add(it) }
+            val refs = List(10) { reserveRecord() }
+            val maximumBody = "😀".repeat(500)
+            for (payload in listOf(record(emptyList()), record(refs + guestRef), record(listOf(refs.first(), refs.first())),
+                record(refs, maximumBody + "a"))) {
+                mvc.perform(request(records, payload, hostAuth)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+            }
+            for (ref in listOf(refs.first(), guestRef, thumbnail)) {
+                mvc.perform(request(records, record(listOf(ref)), hostAuth)).andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_PHOTO"))
+            }
+            refs.forEach { photos.uploaded.add(it) }
+            mvc.perform(request("$CREATE/$otherId/records", record(refs), hostAuth)).andExpect(status().isBadRequest)
+            val payload = record(refs, maximumBody)
+            mvc.perform(request(records, payload, hostAuth)).andExpect(status().isCreated)
+            jdbc.queryForObject(
+                "SELECT array_to_string(photo_references, ',') FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                String::class.java, id, host,
+            ) shouldBe refs.joinToString(",")
+            jdbc.queryForObject(
+                "SELECT char_length(body) FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                Int::class.java, id, host,
+            ) shouldBe 500
+            mvc.perform(request(records, payload, hostAuth)).andExpect(status().isBadRequest)
+
+            mvc.perform(request(records, record(listOf(guestRef), "참여자 기록"), guestAuth)).andExpect(status().isCreated)
+            val cancelledRef = reserveRecord(guestAuth).also { photos.uploaded.add(it) }
+            mvc.perform(delete("$CREATE/$id/participants/me").header(HttpHeaders.AUTHORIZATION, guestAuth))
+                .andExpect(status().isNoContent)
+            fun recordCount(author: Long) = jdbc.queryForObject(
+                "SELECT count(*) FROM impromptu_records WHERE impromptu_id=? AND author_user_id=?",
+                Long::class.java, id, author,
+            )
+            recordCount(guest) shouldBe 0L
+            recordCount(host) shouldBe 1L
+            mvc.perform(request(records, record(listOf(cancelledRef)), guestAuth)).andExpect(status().isForbidden)
+            mvc.perform(post("$CREATE/$id/participants").header(HttpHeaders.AUTHORIZATION, guestAuth))
+                .andExpect(status().isNoContent)
+            recordCount(guest) shouldBe 0L
+            jdbc.update("UPDATE impromptu SET manually_closed_at=created_at WHERE id=?", id)
+            val closedRef = reserveRecord().also { photos.uploaded.add(it) }
+            mvc.perform(request(records, record(listOf(closedRef)), hostAuth)).andExpect(status().isCreated)
+            jdbc.queryForObject(
+                "SELECT count(*) FROM impromptu_records WHERE impromptu_id=? AND body IS NULL", Long::class.java, id,
+            ) shouldBe 1L
+
+            val hiddenRef = reserveRecord().also { photos.uploaded.add(it) }
+            jdbc.update("UPDATE impromptu SET deleted_at=created_at WHERE id=?", id)
+            mvc.perform(request(records, record(listOf(hiddenRef)), hostAuth)).andExpect(status().isNotFound)
+            mvc.perform(request(presign, PHOTO, hostAuth)).andExpect(status().isNotFound)
+        }
+    }
+
     given("COM-04 생성 권한이 없거나 공개 계약을 확인할 때") {
         then("미인증·승인 대기·탈퇴 사용자의 대표 사진 예약과 생성을 거절한다") {
             val pending = authorization(user(5, approved = false))
@@ -1155,6 +1238,16 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                     responses.has(code) shouldBe true
                 }
             }
+            for ((suffix, success) in listOf("record-photos/presign" to "200", "records" to "201")) {
+                val operation = paths.path("$CREATE/{impromptuId}/$suffix").path("post")
+                operation.path("security").any { it.has("userBearerAuth") } shouldBe true
+                for (code in listOf(success, "400", "401", "403", "404", "415", "503")) {
+                    operation.path("responses").has(code) shouldBe true
+                }
+            }
+            val references = document.at("/components/schemas/CreateImpromptuRecordRequest/properties/photoReferences")
+            references.path("minItems").asInt() shouldBe 1
+            references.path("maxItems").asInt() shouldBe 10
             val capacity = document.at("/components/schemas/CreateImpromptuRequest/properties/capacity")
             capacity.path("minimum").asInt() shouldBe 2
             capacity.path("maximum").asInt() shouldBe 30

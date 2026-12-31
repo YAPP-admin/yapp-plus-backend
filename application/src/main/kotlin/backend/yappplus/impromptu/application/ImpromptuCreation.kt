@@ -10,13 +10,14 @@ import backend.yappplus.gathering.application.InvalidGatheringPhotoUploadExcepti
 import backend.yappplus.gathering.application.InvalidGatheringPostWriteException
 import backend.yappplus.gathering.application.newGatheringPhotoReservation
 import backend.yappplus.impromptu.ImpromptuDraft
+import backend.yappplus.impromptu.ImpromptuRecordDraft
 import backend.yappplus.impromptu.ImpromptuRecruitment
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import java.time.Clock
 import java.time.Instant
 
-class InvalidImpromptuPhotoException : RuntimeException("Invalid or unavailable thumbnail reservation.")
+class InvalidImpromptuPhotoException : RuntimeException("Invalid or unavailable impromptu photo reservation.")
 class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Impromptu service is unavailable.", cause)
 class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can perform this action.")
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
@@ -24,12 +25,13 @@ class ImpromptuEditConflictException : RuntimeException("The current impromptu s
 class ImpromptuHostCannotCancelException : RuntimeException("The host cannot cancel participation.")
 class ImpromptuCancellationConflictException(message: String) : RuntimeException(message)
 
+class ImpromptuParticipantRequiredException : RuntimeException("Only active impromptu participants can write records.")
 class ImpromptuReopenConflictException : RuntimeException("The current impromptu state does not allow reopening recruitment.")
 
 interface ImpromptuCreationPort {
     fun closeRecruitment(host: UserId, id: Long)
-    fun reserve(host: UserId, reservation: GatheringPhotoReservation)
-    fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation?
+    fun reserve(host: UserId, reservation: GatheringPhotoReservation, recordImpromptuId: Long? = null)
+    fun findReservation(host: UserId, reference: String, now: Instant, recordImpromptuId: Long? = null): GatheringPhotoReservation?
 
     /** Rechecks host eligibility and consumes the verified reservation atomically with creation and host participation. */
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
@@ -39,6 +41,8 @@ interface ImpromptuCreationPort {
 
     /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
     fun delete(host: UserId, id: Long)
+    fun requireRecordAccess(author: UserId, id: Long)
+    fun createRecord(author: UserId, id: Long, draft: ImpromptuRecordDraft, verified: List<GatheringPhotoReservation>): Long
     fun reopenRecruitment(host: UserId, id: Long, recruitment: ImpromptuRecruitment)
 }
 
@@ -48,10 +52,25 @@ class ImpromptuCreation(
     private val photos: GatheringPhotoUploadPort,
     private val clock: Clock,
 ) {
-    fun reserve(host: UserId, spec: GatheringPhotoUploadSpec): GatheringPhotoUpload {
+    fun reserve(host: UserId, spec: GatheringPhotoUploadSpec) = reservePhoto(host, spec, null)
+
+    fun reserveRecordPhoto(author: UserId, id: Long, spec: GatheringPhotoUploadSpec) =
+        reservePhoto(author, spec, id)
+
+    fun createRecord(author: UserId, id: Long, draft: ImpromptuRecordDraft): Long {
+        approval.requireApproved(author)
+        persistence.requireRecordAccess(author, id)
+        val now = clock.instant()
+        val verified = draft.photoReferences.map { verify(author, it, now, id) }
+        return persistence.createRecord(author, id, draft, verified)
+    }
+
+    private fun reservePhoto(host: UserId, spec: GatheringPhotoUploadSpec, recordImpromptuId: Long?): GatheringPhotoUpload {
         approval.requireApproved(host)
+        recordImpromptuId?.let { persistence.requireRecordAccess(host, it) }
+        val prefix = if (recordImpromptuId == null) "impromptu/thumbnails" else "impromptu/records"
         val reservation = try {
-            newGatheringPhotoReservation(spec, clock.instant(), "impromptu/thumbnails")
+            newGatheringPhotoReservation(spec, clock.instant(), prefix)
         } catch (_: InvalidGatheringPostWriteException) {
             throw InvalidImpromptuPhotoException()
         }
@@ -60,7 +79,7 @@ class ImpromptuCreation(
         } catch (failure: GatheringPhotoUnavailableException) {
             throw ImpromptuUnavailableException(failure)
         }
-        persistence.reserve(host, reservation)
+        persistence.reserve(host, reservation, recordImpromptuId)
         return upload
     }
 
@@ -96,8 +115,10 @@ class ImpromptuCreation(
         persistence.reopenRecruitment(host, id, recruitment)
     }
 
-    private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {
-        val reservation = persistence.findReservation(host, reference, now)
+    private fun verify(
+        host: UserId, reference: String, now: Instant, recordImpromptuId: Long? = null,
+    ): GatheringPhotoReservation {
+        val reservation = persistence.findReservation(host, reference, now, recordImpromptuId)
             ?: throw InvalidImpromptuPhotoException()
         try {
             photos.verifyUpload(reservation)
