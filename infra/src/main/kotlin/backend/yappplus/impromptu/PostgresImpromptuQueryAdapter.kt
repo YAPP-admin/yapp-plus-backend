@@ -1,5 +1,8 @@
 package backend.yappplus.impromptu
 
+import backend.yappplus.gathering.application.GatheringDateKey
+import backend.yappplus.gathering.application.GatheringListKind
+
 import backend.yappplus.impromptu.application.ImpromptuListKey
 import backend.yappplus.impromptu.application.ImpromptuListRow
 import backend.yappplus.impromptu.application.ImpromptuQueryPort
@@ -34,6 +37,26 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                    (:closed, :startsDate, COALESCE(CAST(:startsTime AS time), TIME '24:00:00'), :id))
             """.trimIndent()
         }
+        queryPage(parameters, seek, "created_at DESC, closed, starts_date, starts_time NULLS LAST, id")
+    }
+
+    override fun listByDate(today: LocalDate, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow> =
+        database {
+            val parameters = MapSqlParameterSource()
+                .addValue("today", today)
+                .addValue("asOf", asOf.atOffset(ZoneOffset.UTC))
+                .addValue("limit", limit)
+            val seek = if (after == null) "" else {
+                parameters.addValue("date", after.date)
+                    .addValue("kind", GatheringListKind.IMPROMPTU.ordinal)
+                    .addValue("afterKind", after.kind.ordinal)
+                    .addValue("id", after.id)
+                "WHERE starts_date < :date OR (starts_date = :date AND (:kind, id) > (:afterKind, :id))"
+            }
+            queryPage(parameters, seek, "starts_date DESC, id")
+        }
+
+    private fun queryPage(parameters: MapSqlParameterSource, seek: String, order: String): List<ImpromptuListRow> =
         jdbc.query(
             """
             WITH candidates AS (
@@ -43,7 +66,7 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
             ), page AS (
                 SELECT * FROM candidates
                 $seek
-                ORDER BY created_at DESC, closed, starts_date, starts_time NULLS LAST, id
+                ORDER BY $order
                 LIMIT :limit
             )
             SELECT page.*, COALESCE(participants.participant_count, 0) AS participant_count
@@ -54,7 +77,7 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                 WHERE p.cancelled_at IS NULL
                 GROUP BY p.impromptu_id
             ) participants ON participants.impromptu_id = page.id
-            ORDER BY page.created_at DESC, page.closed, page.starts_date, page.starts_time NULLS LAST, page.id
+            ORDER BY $order
             """.trimIndent(),
             parameters,
         ) { row, _ ->
@@ -68,8 +91,6 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                 row.getInt("participant_count"), row.getInt("capacity"),
             )
         }
-    }
-
     override fun findThumbnail(id: Long, today: LocalDate): String? = database {
         jdbc.query(
             """

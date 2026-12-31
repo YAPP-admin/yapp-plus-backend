@@ -1,5 +1,8 @@
 package backend.yappplus.gathering.persistence
 
+import backend.yappplus.gathering.application.GatheringDateKey
+import backend.yappplus.gathering.application.GatheringListKind
+
 import backend.yappplus.gathering.Gathering
 import backend.yappplus.gathering.GatheringCommentBody
 import backend.yappplus.gathering.GatheringDefinition
@@ -652,6 +655,32 @@ class PostgresGatheringAdapter(
         )
     }
 
+    override fun listByDate(asOf: Instant, after: GatheringDateKey?, limit: Int): List<GatheringSummary> = persistence {
+        val cursorCondition = if (after == null) "" else
+            "AND ($START_DATE < ? OR ($START_DATE = ? AND (?, g.id) > (?, ?)))"
+        val parameters = buildList {
+            add(asOf.atOffset(ZoneOffset.UTC))
+            if (after != null) {
+                add(after.date)
+                add(after.date)
+                add(GatheringListKind.GATHERING.ordinal)
+                add(after.kind.ordinal)
+                add(after.id)
+            }
+            add(limit)
+        }
+        jdbc.query(
+            """
+            $SUMMARY_SQL AND g.created_at <= ?
+            $cursorCondition
+            ORDER BY $START_DATE DESC, g.id
+            LIMIT ?
+            """.trimIndent(),
+            { row, _ -> row.summaryAt(asOf) },
+            *parameters.toTypedArray(),
+        )
+    }
+
     override fun listByRecruitment(
         asOf: Instant,
         after: GatheringRecruitmentAnchor?,
@@ -976,6 +1005,7 @@ class PostgresGatheringAdapter(
         """.trimIndent()
 
         const val RECRUITMENT_ORDER = "(g.recruitment_closes_at <= ?), g.recruitment_closes_at, g.id"
+        const val START_DATE = "(g.recruitment_closes_at AT TIME ZONE 'Asia/Seoul')::date"
 
         val SUMMARY_SQL = """
             SELECT g.*, participants.member_count, participants.has_member_at_close

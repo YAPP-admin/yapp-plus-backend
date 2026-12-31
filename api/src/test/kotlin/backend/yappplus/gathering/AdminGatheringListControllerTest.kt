@@ -87,7 +87,7 @@ internal class AdminGatheringListControllerTest @Autowired constructor(mvc: Mock
 @TestConfiguration(proxyBeanMethods = false)
 internal class AdminGatheringListControllerTestConfiguration {
     @Bean
-    fun adminMemberQueries() = GatheringListControllerTestConfiguration().run { queries(approval()) }
+    fun adminMemberQueries() = GatheringListControllerTestConfiguration().run { queries(gatheringPort(), approval()) }
 
     @Bean
     fun staffTokenFilter() = StaffAuthenticationFilter(

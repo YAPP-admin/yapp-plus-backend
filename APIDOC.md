@@ -1868,11 +1868,15 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 쿼리 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. `IMPROMPTU`는 공개된 미래 날짜의 번개를 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) · [YAP-295](https://linear.app/yappplus/issue/YAP-295) |
+| `filter` | string enum | 아니요 | `ALL`(기본)은 소모임과 공개된 미래 날짜의 번개를 합쳐 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. `IMPROMPTU`는 공개된 미래 날짜의 번개를 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) · [YAP-295](https://linear.app/yappplus/issue/YAP-295) · [YAP-296](https://linear.app/yappplus/issue/YAP-296) |
 | `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
-| `size` | integer | 아니요 | 번개 필터의 페이지 크기. 기본 20, 1~100. 기존 소모임 필터에서는 무시한다. |
+| `size` | integer | 아니요 | 번개 필터의 페이지 크기. 기본 20, 1~100. `ALL`과 `GATHERING`에서는 무시한다. |
 
-`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 소모임은 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
+`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다.
+
+`ALL`은 두 카드 유형을 합쳐 페이지당 최대 20건을 반환한다. 한국 시간 기준 소모임 활동 시작일과 번개 개최일을 내림차순으로 비교한다. 같은 날짜는 소모임이 먼저이고, 같은 유형 안에서는 ID 오름차순이다. 소모임의 기존 전체 조회 범위와 아래 번개 공개·날짜 조건을 적용한다. 이전 버전에서 발급받은 소모임 전용 `ALL` 커서는 기존 목록을 이어 조회한다. 혼합 목록은 새 첫 페이지부터 제공한다. [COM-03·COM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/e8db256dc43a0296d258f11f0728e9ef0f07464d/community.md)
+
+`GATHERING`은 최대 20건이고, 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 조회 대상의 생성 시각 상한은 첫 페이지 시각을 기준으로 한다. 노출 여부나 정렬에 쓰이는 날짜가 수정되면 순서나 반환 항목이 달라질 수 있다.
 
 | 카드 필드 | 타입 및 값 |
 | --- | --- |
@@ -1886,7 +1890,7 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
-오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 유형에 따라 `503 GATHERING_UNAVAILABLE` 또는 `503 IMPROMPTU_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
 
 ### 번개 필터와 대표 사진 재발급
 
