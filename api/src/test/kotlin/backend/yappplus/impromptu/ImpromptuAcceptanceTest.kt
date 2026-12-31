@@ -104,6 +104,133 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
 
+    given("COM-04·MEM-05 승인 회원이 본인의 번개 참여를 취소할 때") {
+        then("현재 참여만 취소하고 집계에 반영하며 권한 및 마감 조건을 적용한다") {
+            val host = user(61)
+            val guest = user(62)
+            val outsider = user(63)
+            val pending = user(64, approved = false)
+            val now = NOW.atOffset(ZoneOffset.UTC)
+            val joinedAt = now.minusHours(2)
+            val fixtures = mutableListOf<Long>()
+
+            fun fixture(name: String, schedule: String? = null, closesAt: OffsetDateTime = now.plusHours(1)): Long {
+                val id = requireNotNull(jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu
+                        (host_user_id, title, body, thumbnail_reference, capacity, starts_date, starts_time,
+                         recruitment_deadline_at, created_at, updated_at)
+                    VALUES (?, ?, '소개', ?, 2, ?, ?, ?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, host, name, "impromptu/thumbnails/cancel-$name",
+                    LocalDate.parse(if (schedule == null) "2027-01-02" else "2027-01-01"),
+                    schedule?.let(LocalTime::parse), closesAt, joinedAt, joinedAt,
+                ))
+                fixtures += id
+                for (participant in listOf(host, guest)) {
+                    jdbc.update(
+                        "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                        id, participant, joinedAt,
+                    )
+                }
+                return id
+            }
+
+            fun cancel(id: Any, actor: Long? = guest) =
+                mvc.perform(delete("$CREATE/$id/participants/me").apply {
+                    if (actor != null) header(HttpHeaders.AUTHORIZATION, authorization(actor))
+                })
+
+            fun participantCount(id: Long): Int {
+                val response = mvc.perform(get("/api/gatherings").param("filter", "IMPROMPTU")
+                    .header(HttpHeaders.AUTHORIZATION, authorization(guest)))
+                    .andExpect(status().isOk).andReturn().response.contentAsString
+                return mapper.readTree(response).path("items").first { it.path("id").asLong() == id }
+                    .path("participantCount").asInt()
+            }
+
+            try {
+                val open = fixture("취소 가능")
+                cancel(open, null).andExpect(status().isUnauthorized)
+                cancel("invalid").andExpect(status().isBadRequest)
+                cancel(open, pending).andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("MEMBER_APPROVAL_REQUIRED"))
+                cancel(open, host).andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("IMPROMPTU_HOST_CANNOT_CANCEL"))
+                cancel(open, outsider).andExpect(status().isConflict)
+                cancel(Long.MAX_VALUE).andExpect(status().isNotFound)
+                jdbc.update("UPDATE impromptu SET open_chat_url='example.test/chat' WHERE id=?", open)
+                mvc.perform(get("$CREATE/$open").header(HttpHeaders.AUTHORIZATION, authorization(guest)))
+                    .andExpect(jsonPath("$.openChatUrl").value("example.test/chat"))
+                participantCount(open) shouldBe 2
+                cancel(open).andExpect(status().isNoContent).andReturn().response.contentAsString shouldBe ""
+                cancel(open).andExpect(status().isConflict)
+                    .andExpect(jsonPath("$.code").value("IMPROMPTU_CANCELLATION_CONFLICT"))
+                participantCount(open) shouldBe 1
+                mvc.perform(get("$CREATE/$open").header(HttpHeaders.AUTHORIZATION, authorization(guest)))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.participantCount").value(1))
+                    .andExpect(jsonPath("$.openChatUrl").isEmpty)
+                mvc.perform(get("$CREATE/$open/participants").header(HttpHeaders.AUTHORIZATION, authorization(guest)))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.participants.length()").value(1))
+                    .andExpect(jsonPath("$.participants[0].isHost").value(true))
+                jdbc.queryForObject(
+                    "SELECT cancelled_at FROM impromptu_participants WHERE impromptu_id=? AND user_id=?",
+                    OffsetDateTime::class.java, open, guest,
+                ) shouldBe now
+                jdbc.queryForObject(
+                    "SELECT cancelled_at FROM impromptu_participants WHERE impromptu_id=? AND user_id=?",
+                    OffsetDateTime::class.java, open, host,
+                ) shouldBe null
+
+                val closed = fixture("예정 마감", closesAt = now)
+                val started = fixture("정시 시작", schedule = "00:00", closesAt = now)
+                val manuallyClosed = fixture("직접 마감")
+                jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", now, manuallyClosed)
+                for (id in listOf(closed, started, manuallyClosed)) {
+                    cancel(id).andExpect(status().isConflict)
+                }
+                val deleted = fixture("삭제")
+                val hidden = fixture("관리자 숨김")
+                val ineligible = fixture("방장 자격 상실")
+                jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", now, deleted)
+                jdbc.update("UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?", now, hidden)
+                jdbc.update("UPDATE impromptu SET host_ineligible_at=? WHERE id=?", now, ineligible)
+                for (id in listOf(deleted, hidden, ineligible)) {
+                    cancel(id).andExpect(status().isNotFound)
+                        .andExpect(jsonPath("$.code").value("IMPROMPTU_NOT_FOUND"))
+                }
+
+                val racing = fixture("동시 마감")
+                Executors.newSingleThreadExecutor().use { executor ->
+                    val pendingCancel = TransactionTemplate(transactionManager).execute {
+                        jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", now, racing)
+                        val request = executor.submit<org.springframework.test.web.servlet.ResultActions> { cancel(racing) }
+                        val stopAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        var waitingForLock = false
+                        while (!waitingForLock && System.nanoTime() < stopAt) {
+                            jdbc.queryForList("SELECT pg_stat_clear_snapshot()")
+                            waitingForLock = jdbc.queryForObject(
+                                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FOR UPDATE OF i%')",
+                                Boolean::class.java,
+                            ) == true
+                            if (!waitingForLock) Thread.sleep(20)
+                        }
+                        waitingForLock shouldBe true
+                        request
+                    }
+                    requireNotNull(pendingCancel).get(5, TimeUnit.SECONDS).andExpect(status().isConflict)
+                }
+            } finally {
+                for (id in fixtures) {
+                    jdbc.update("DELETE FROM impromptu_participants WHERE impromptu_id=?", id)
+                    jdbc.update("DELETE FROM impromptu WHERE id=?", id)
+                }
+            }
+        }
+    }
+
     given("COM-04·MEM-05 방장이 번개를 삭제할 때") {
         then("방장만 삭제할 수 있고 모집 상태와 관계없이 최초 삭제 시각과 참여 및 사진을 보존한다") {
             val host = user(30)

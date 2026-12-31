@@ -2,6 +2,8 @@ package backend.yappplus.impromptu
 
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuCancellationConflictException
+import backend.yappplus.impromptu.application.ImpromptuHostCannotCancelException
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
@@ -35,7 +37,7 @@ internal class PostgresImpromptuCreationAdapter(
 
     override fun reserve(host: UserId, reservation: GatheringPhotoReservation) {
         write {
-            requireApprovedHost(host)
+            requireApprovedMember(host)
             jdbc.update(
                 """
                 INSERT INTO impromptu_thumbnail_uploads
@@ -66,7 +68,7 @@ internal class PostgresImpromptuCreationAdapter(
     }
 
     override fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long = write {
-        requireApprovedHost(host)
+        requireApprovedMember(host)
         val now = clock.instant().atOffset(ZoneOffset.UTC)
         draft.requireOpenAt(now.toInstant())
         consumeReservation(host, verified, now)
@@ -99,7 +101,7 @@ internal class PostgresImpromptuCreationAdapter(
 
     override fun delete(host: UserId, id: Long) {
         write {
-            requireApprovedHost(host)
+            requireApprovedMember(host)
             val (hostId, deleted) = jdbc.query(
                 """
                 SELECT i.host_user_id, i.deleted_at IS NOT NULL AS deleted
@@ -122,7 +124,7 @@ internal class PostgresImpromptuCreationAdapter(
 
     private fun saveEdit(host: UserId, id: Long, draft: ImpromptuDraft, verified: GatheringPhotoReservation?) {
         NotificationMutationGate.actor(jdbc)
-        requireApprovedHost(host)
+        requireApprovedMember(host)
         // Participation and recruitment mutations must lock this same root before writing.
         val current = findForEdit(id, host, lock = true)
         val scheduleChanged = current.scheduleDiffers(draft)
@@ -189,6 +191,49 @@ internal class PostgresImpromptuCreationAdapter(
         }
     }
 
+    override fun cancelParticipation(userId: UserId, id: Long) {
+        write {
+            NotificationMutationGate.actor(jdbc)
+            requireApprovedMember(userId)
+            val recruitment = jdbc.query(
+                """
+                SELECT i.host_user_id, i.starts_date, i.starts_time,
+                       COALESCE(i.manually_closed_at, i.recruitment_deadline_at) AS closes_at
+                FROM impromptu i JOIN users u ON u.id = i.host_user_id
+                WHERE i.id = ? AND i.deleted_at IS NULL AND i.host_ineligible_at IS NULL
+                    AND i.admin_hidden_at IS NULL AND u.deleted_at IS NULL
+                FOR UPDATE OF i
+                """.trimIndent(),
+                { row, _ ->
+                    CancellationState(
+                        row.getLong("host_user_id"),
+                        impromptuStartBoundary(
+                            row.getObject("starts_date", LocalDate::class.java),
+                            row.getObject("starts_time", LocalTime::class.java),
+                        ),
+                        row.getObject("closes_at", OffsetDateTime::class.java).toInstant(),
+                    )
+                }, id,
+            ).singleOrNull() ?: throw ImpromptuNotFoundException()
+
+            if (recruitment.hostId == userId.value) throw ImpromptuHostCannotCancelException()
+            val now = clock.instant()
+            if (now >= recruitment.closesAt || now >= recruitment.startsAt) {
+                throw ImpromptuCancellationConflictException("Impromptu recruitment is closed.")
+            }
+            val updated = jdbc.update(
+                """
+                UPDATE impromptu_participants SET cancelled_at = ?
+                WHERE impromptu_id = ? AND user_id = ? AND cancelled_at IS NULL
+                """.trimIndent(),
+                now.atOffset(ZoneOffset.UTC), id, userId.value,
+            )
+            if (updated == 0) throw ImpromptuCancellationConflictException("No active participation to cancel.")
+        }
+    }
+
+    private data class CancellationState(val hostId: Long, val startsAt: Instant, val closesAt: Instant)
+
     private fun consumeReservation(host: UserId, verified: GatheringPhotoReservation, now: OffsetDateTime) {
         val consumed = jdbc.update(
             """
@@ -202,14 +247,14 @@ internal class PostgresImpromptuCreationAdapter(
         if (consumed != 1) throw InvalidImpromptuPhotoException()
     }
 
-    private fun requireApprovedHost(host: UserId) {
+    private fun requireApprovedMember(userId: UserId) {
         val eligible = jdbc.query(
             """
             SELECT u.id FROM users u JOIN members m ON m.user_id = u.id
             WHERE u.id = ? AND u.deleted_at IS NULL AND m.review_status = 'APPROVED'
             FOR SHARE OF u, m
             """.trimIndent(),
-            { row, _ -> row.getLong(1) }, host.value,
+            { row, _ -> row.getLong(1) }, userId.value,
         ).isNotEmpty()
         if (!eligible) throw MemberApprovalRequiredException()
     }

@@ -230,6 +230,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/sessions/{sessionId}/team-attendance-photos/feed",
             "/api/impromptus",
             "/api/impromptus/{impromptuId}",
+            "/api/impromptus/{impromptuId}/participants/me",
             "/api/impromptus/thumbnail-images/presign",
             "/api/impromptus/{id}/participants",
             "/api/impromptus/{id}/thumbnail-image",
@@ -389,6 +390,16 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val history = doc.path("paths").path("/api/admin/users/{userId}/retained-history").path("get")
         check(history.path("description").asText().contains("ATTENDANCE_SUBMISSION"))
         check(history.at("/responses/200/content/application~1json/schema/\$ref").asText() == "#/components/schemas/RetainedHistoryPage")
+    }
+
+    test("번개 참여 취소의 경로와 상태 코드를 OpenAPI에 노출한다") {
+        val response = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+            .andReturn().response.contentAsString
+        val paths = JsonMapper.builder().build().readTree(response).path("paths")
+        val cancel = paths.path("/api/impromptus/{impromptuId}/participants/me").path("delete")
+        check(!cancel.has("requestBody"))
+        check(cancel.path("security").any { it.has("userBearerAuth") })
+        listOf("204", "400", "401", "403", "404", "409", "503").forEach { check(cancel.path("responses").has(it)) }
     }
 
     test("새 알림 목적지와 PENDING 기기 관리만 허용하는 계약을 문서화한다") {
