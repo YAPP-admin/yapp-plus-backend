@@ -6,6 +6,9 @@ import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
 import backend.yappplus.impromptu.application.ImpromptuCreation
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
+import backend.yappplus.impromptu.application.ImpromptuEditConflictException
+import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
+import backend.yappplus.impromptu.application.ImpromptuNotFoundException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
@@ -26,6 +29,8 @@ import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestAttribute
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -39,7 +44,7 @@ import java.time.LocalTime
 internal data class CreateImpromptuRequest(
     @field:Schema(minLength = 1, maxLength = 30) val title: String,
     @field:Schema(minLength = 1, maxLength = 300) val body: String,
-    @field:Schema(description = "업로드를 완료한 본인의 사진 예약 참조") val thumbnailReference: String,
+    @field:Schema(description = "업로드를 완료한 본인의 사진 예약 참조 또는 수정 시 현재 사진 참조") val thumbnailReference: String,
     @field:Schema(example = "2027-01-02") val startsDate: LocalDate,
     @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "18:30", nullable = true)
     val startsTime: String?,
@@ -100,6 +105,32 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @RequestBody request: CreateImpromptuRequest,
     ) = CreateImpromptuResponse(creation.create(UserId(userId), request.toDraft()))
+
+    @PutMapping("/{impromptuId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "방장의 번개 수정", description = "COM-04·MEM-05·NOTI-02. 요청의 최종 값으로 저장한다. startsTime·openChatUrl에 null을 전달하면 지운다. 모집 마감 후 시작 전에는 이름·내용·대표 사진·오픈카톡 링크만 바꿀 수 있다.")
+    @ApiResponse(responseCode = "204", description = "수정 완료", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "409", description = "IMPROMPTU_EDIT_CONFLICT", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun edit(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @PathVariable impromptuId: String,
+        @RequestBody request: CreateImpromptuRequest,
+    ) {
+        val id = impromptuId.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()
+        creation.edit(UserId(userId), id, request.toDraft())
+    }
+
+    @ExceptionHandler(ImpromptuNotFoundException::class)
+    fun notFound(e: ImpromptuNotFoundException) = error(HttpStatus.NOT_FOUND, ApiErrorCode.IMPROMPTU_NOT_FOUND, e.message)
+
+    @ExceptionHandler(ImpromptuHostRequiredException::class)
+    fun hostRequired(e: ImpromptuHostRequiredException) = error(HttpStatus.FORBIDDEN, ApiErrorCode.IMPROMPTU_HOST_REQUIRED, e.message)
+
+    @ExceptionHandler(ImpromptuEditConflictException::class)
+    fun editConflict(e: ImpromptuEditConflictException) = error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_EDIT_CONFLICT, e.message)
 
     @PostMapping("/thumbnail-images/presign")
     @Operation(summary = "번개 대표 사진 업로드 예약", description = "서명 헤더를 포함해 PUT한 뒤, 생성 요청에 reference를 전달한다. PUT URL은 5분, 예약은 1시간 유효하다.")

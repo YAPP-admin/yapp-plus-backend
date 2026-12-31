@@ -31,9 +31,8 @@ data class ImpromptuDraft(
             recruitmentDeadlineTime.second != 0 || recruitmentDeadlineTime.nano != 0
         ) throw InvalidImpromptuException()
 
-        val pastStart = startsTime?.let {
-            recruitmentDeadline > startsDate.atTime(it).atZone(SEOUL).toInstant()
-        } ?: (recruitmentDeadlineDate > startsDate)
+        val start = impromptuStartBoundary(startsDate, startsTime)
+        val pastStart = recruitmentDeadline > start || (startsTime == null && recruitmentDeadline == start)
         if (pastStart) throw InvalidImpromptuException()
     }
 
@@ -45,3 +44,6 @@ data class ImpromptuDraft(
         val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
     }
 }
+
+fun impromptuStartBoundary(date: LocalDate, time: LocalTime?): Instant =
+    (time?.let(date::atTime) ?: date.plusDays(1).atStartOfDay()).atZone(ZoneId.of("Asia/Seoul")).toInstant()

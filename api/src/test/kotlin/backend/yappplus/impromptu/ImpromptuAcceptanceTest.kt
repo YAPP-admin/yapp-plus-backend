@@ -28,8 +28,11 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Duration
@@ -38,6 +41,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private val NOW = Instant.parse("2026-12-31T15:00:00Z")
 private const val CREATE = "/api/impromptus"
@@ -55,9 +60,10 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
     sessions: SessionPort,
     mapper: ObjectMapper,
     photos: ImpromptuTestPhotos,
+    transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
     fun user(number: Int, approved: Boolean = true): Long {
-        val user = users.create("번개 사용자 $number", "+82105570400$number",
+        val user = users.create("번개 사용자 $number", "+82105570${4000 + number}",
             OidcIdentity(OidcProvider.GOOGLE, "impromptu-$number", null))
         if (approved) jdbc.update(
             "UPDATE members SET review_status='APPROVED', review_source='AUTOMATIC', role='PLAYER', reviewed_at=? WHERE user_id=?",
@@ -79,13 +85,131 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         return mapper.readTree(response).path("reference").asText()
     }
 
-    fun body(ref: String, capacity: Int = 30, startsTime: String? = null, deadlineTime: String = "23:59") =
+    fun body(
+        ref: String, capacity: Int = 30, startsTime: String? = null, deadlineTime: String = "23:59",
+        title: String = "한강 러닝", link: String? = "example.test/chat",
+    ) =
         mapper.writeValueAsString(mapOf(
-            "title" to "한강 러닝", "body" to "5km 달려요", "thumbnailReference" to ref,
+            "title" to title, "body" to "5km 달려요", "thumbnailReference" to ref,
             "startsDate" to "2027-01-01", "startsTime" to startsTime,
             "recruitmentDeadlineDate" to "2027-01-01", "recruitmentDeadlineTime" to deadlineTime,
-            "capacity" to capacity, "openChatUrl" to "example.test/chat",
+            "capacity" to capacity, "openChatUrl" to link,
         ))
+
+    fun edit(id: Long, payload: String, auth: String? = null) =
+        put("$CREATE/$id").contentType(MediaType.APPLICATION_JSON).content(payload).apply {
+            if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
+        }
+
+    given("COM-04·NOTI-02 방장이 모집 중인 번개를 수정할 때") {
+        then("권한과 사진을 검증하고 일정 변경은 유효 참여자의 알림함과 대기열에 한 번만 남긴다") {
+            val host = user(10)
+            val auth = authorization(host)
+            val participant = user(11)
+            val participantAuth = authorization(participant)
+            val cancelled = user(12)
+            val outsider = user(13)
+            val outsiderAuth = authorization(outsider)
+            val pendingAuth = authorization(user(14, approved = false))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val created = mvc.perform(request(CREATE, body(ref), auth)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+            val id = mapper.readTree(created).path("id").asLong()
+            val at = NOW.atOffset(ZoneOffset.UTC)
+            jdbc.update(
+                "INSERT INTO impromptu_participants(impromptu_id,user_id,joined_at,cancelled_at) VALUES (?,?,?,NULL),(?,?,?,?)",
+                id, participant, at, id, cancelled, at, at,
+            )
+            val foreignPhoto = reserve(outsiderAuth).also { photos.uploaded.add(it) }
+            val replacement = reserve(auth).also { photos.uploaded.add(it) }
+            val change = body(replacement, 2, "22:30", "22:00", "한강 저녁 러닝", null)
+            mvc.perform(edit(id, change)).andExpect(status().isUnauthorized)
+            mvc.perform(edit(id, change, pendingAuth)).andExpect(status().isForbidden)
+            mvc.perform(edit(id, change, participantAuth)).andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_HOST_REQUIRED"))
+            mvc.perform(edit(id, body(foreignPhoto), auth)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_PHOTO"))
+            mvc.perform(edit(id, body(ref, title = "소개만 수정"), auth)).andExpect(status().isNoContent)
+            jdbc.queryForObject("SELECT count(*) FROM notification_jobs WHERE impromptu_id=?", Long::class.java, id) shouldBe 0L
+            jdbc.execute("ALTER TABLE notification_jobs ADD CONSTRAINT impromptu_test_alert_failure CHECK (impromptu_id <> $id)")
+            try {
+                mvc.perform(edit(id, change, auth)).andExpect(status().isServiceUnavailable)
+                jdbc.queryForObject("SELECT thumbnail_reference FROM impromptu WHERE id=?", String::class.java, id) shouldBe ref
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM impromptu_thumbnail_uploads WHERE reference=?", Long::class.java, replacement,
+                ) shouldBe 1L
+            } finally {
+                jdbc.execute("ALTER TABLE notification_jobs DROP CONSTRAINT impromptu_test_alert_failure")
+            }
+            mvc.perform(edit(id, change, auth)).andExpect(status().isNoContent)
+            mvc.perform(edit(id, change, auth)).andExpect(status().isNoContent)
+            jdbc.queryForMap("SELECT title, thumbnail_reference, capacity, open_chat_url FROM impromptu WHERE id=?", id).let {
+                it["title"] shouldBe "한강 저녁 러닝"
+                it["thumbnail_reference"] shouldBe replacement
+                it["capacity"] shouldBe 2
+                it["open_chat_url"] shouldBe null
+            }
+            jdbc.queryForObject("SELECT count(*) FROM notification_jobs WHERE impromptu_id=?", Long::class.java, id) shouldBe 1L
+            jdbc.queryForList(
+                "SELECT r.user_id FROM notification_recipients r JOIN notification_jobs j ON j.id=r.job_id WHERE j.impromptu_id=?",
+                Long::class.java, id,
+            ).toSet() shouldBe setOf(host, participant)
+            mvc.perform(get("/api/users/me/notifications").header(HttpHeaders.AUTHORIZATION, participantAuth))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items[0].title").value("번개 일정이 바뀌었어요"))
+                .andExpect(jsonPath("$.items[0].content").value("한강 저녁 러닝 · 2027-01-01 22:30"))
+                .andExpect(jsonPath("$.items[0].navigationTarget").value("IMPROMPTU_DETAIL"))
+                .andExpect(jsonPath("$.items[0].impromptuId").value(id))
+        }
+
+        then("마감 후 소개 수정만 허용하고 지난 번개와 숨긴 번개는 저장을 차단한다") {
+            val auth = authorization(user(15))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val created = mvc.perform(request(CREATE, body(ref), auth)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+            val id = mapper.readTree(created).path("id").asLong()
+            jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+            mvc.perform(edit(id, body(ref, title = "마감 후 소개"), auth)).andExpect(status().isNoContent)
+            mvc.perform(edit(id, body(ref, capacity = 2), auth)).andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("IMPROMPTU_EDIT_CONFLICT"))
+            jdbc.update("UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+            mvc.perform(edit(id, body(ref), auth)).andExpect(status().isNotFound)
+            jdbc.update(
+                """UPDATE impromptu SET admin_hidden_at=NULL, admin_hidden_reason=NULL, manually_closed_at=NULL,
+                    created_at=?, starts_date='2026-12-31', recruitment_deadline_at=? WHERE id=?""",
+                NOW.minusSeconds(7200).atOffset(ZoneOffset.UTC), NOW.minusSeconds(60).atOffset(ZoneOffset.UTC), id,
+            )
+            mvc.perform(edit(id, body(ref), auth)).andExpect(status().isConflict)
+        }
+
+        then("동시 마감이 번개 행을 먼저 잠그면 수정이 잠금 해제 후 변경 가능 여부를 다시 판정한다") {
+            val auth = authorization(user(16))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val created = mvc.perform(request(CREATE, body(ref), auth)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+            val id = mapper.readTree(created).path("id").asLong()
+            Executors.newSingleThreadExecutor().use { executor ->
+                val request = requireNotNull(TransactionTemplate(transactionManager).execute {
+                    val blocker = jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)
+                    jdbc.update("UPDATE impromptu SET manually_closed_at=? WHERE id=?", NOW.atOffset(ZoneOffset.UTC), id)
+                    val update = executor.submit<Int> { mvc.perform(edit(id, body(ref, capacity = 2), auth)).andReturn().response.status }
+                    val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    var waiting = false
+                    while (!waiting && !update.isDone && System.nanoTime() < waitUntil) {
+                        waiting = jdbc.queryForObject(
+                            "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid)))",
+                            Boolean::class.java, blocker,
+                        ) == true
+                        if (!waiting) Thread.sleep(20)
+                    }
+                    waiting shouldBe true
+                    update
+                })
+                request.get(5, TimeUnit.SECONDS) shouldBe 409
+            }
+            jdbc.queryForObject("SELECT capacity FROM impromptu WHERE id=?", Int::class.java, id) shouldBe 30
+        }
+    }
 
     given("COM-04·MEM-05 앱 번개 목록에 미래 일정과 비공개 일정이 함께 저장되어 있을 때") {
         then("생성순과 동률 정렬을 커서로 이어가고 현재 공개 카드만 제공한다") {

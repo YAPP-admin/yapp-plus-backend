@@ -285,6 +285,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
+| `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
 | `GET` | `/api/impromptus/{id}/thumbnail-image` | 앱 번개 대표 사진 조회 URL 재발급 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
@@ -2474,3 +2475,15 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 성공 시 `201`과 `{"id": 1}` 형태를 반환한다. 방장은 생성과 동시에 참여자로 등록된다. 인증 사용자 ID가 방장 ID가 된다. 별도의 응답 헤더는 없다.
 
 두 API의 오류는 `400 INVALID_IMPROMPTU_REQUEST` (입력 오류), `400 INVALID_IMPROMPTU_PHOTO` (사진 규격·예약 또는 업로드 확인 실패), `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED`, `415` (지원하지 않는 Content-Type), `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 및 `503 IMPROMPTU_UNAVAILABLE` (저장소 오류)이다.
+
+### 번개 수정 요청
+
+`PUT /api/impromptus/{impromptuId}` — [YAP-300](https://linear.app/yappplus/issue/YAP-300) · [COM-04·MEM-05·NOTI-02](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+앱 Bearer 인증을 사용한다. 경로 ID는 양의 long이다. 승인된 미탈퇴 방장이 위 생성 요청과 같은 JSON으로 편집 항목의 최종 값을 보낸다. `startsTime`과 `openChatUrl`에 null을 보내거나 생략하면 기존 값을 지운다. `thumbnailReference`에는 현재 사진 참조 또는 본인이 예약하고 업로드를 마친 새 사진 참조를 보낸다.
+
+모집 중에는 모든 필드를 수정할 수 있다. 자동·수동 마감 후 시작 전까지는 이름·내용·대표 사진·오픈카톡 링크만 변경할 수 있다. 잠긴 필드는 기존 값 그대로 보낸다. 시작 시각부터 수정할 수 없다. 시작 시간이 없으면 해당 날짜 다음 날 00:00(KST)가 기준이다. 성공 시 본문 없는 `204`를 반환하며 별도 응답 헤더는 없다.
+
+오류는 `400 INVALID_IMPROMPTU_REQUEST` 또는 `INVALID_IMPROMPTU_PHOTO`, `401 AUTHENTICATION_FAILED`, `403 MEMBER_APPROVAL_REQUIRED` 또는 `IMPROMPTU_HOST_REQUIRED`, `404 IMPROMPTU_NOT_FOUND`(삭제·숨김 포함), `409 IMPROMPTU_EDIT_CONFLICT`(잠긴 필드 변경, 시작 이후, 동시 사진 변경), `415`, `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`이다.
+
+날짜 또는 시작 시간이 실제로 바뀌면 유효한 기존 참여자에게 일정 변경 알림을 보낸다. `GET /api/users/me/notifications`에서 `type=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(long)를 반환한다. 다른 유형은 `impromptuId`를 null로 반환하거나 생략한다. 푸시 data에는 `source=IMPROMPTU_SCHEDULE`, `navigationTarget=IMPROMPTU_DETAIL`, `impromptuId`(문자열)가 포함된다. 푸시와 알림함의 제목은 ‘번개 일정이 바뀌었어요’이고 본문은 ‘[번개 이름] · [YYYY-MM-DD] [HH:mm]’이다. 시간이 미정이면 `시간 미정`을 표시한다.

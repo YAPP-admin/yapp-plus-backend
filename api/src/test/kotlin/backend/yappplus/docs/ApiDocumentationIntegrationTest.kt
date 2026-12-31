@@ -229,6 +229,7 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
             "/api/admin/generations/{generationId}/sessions/{sessionId}/team-attendance-photos/{photoId}/decision",
             "/api/sessions/{sessionId}/team-attendance-photos/feed",
             "/api/impromptus",
+            "/api/impromptus/{impromptuId}",
             "/api/impromptus/thumbnail-images/presign",
             "/api/impromptus/{id}/thumbnail-image",
         )
@@ -392,9 +393,12 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
     test("새 알림 목적지와 PENDING 기기 관리만 허용하는 계약을 문서화한다") {
         val doc = JsonMapper.builder().build().readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val item = doc.path("components").path("schemas").path("UserNotificationListItemResponse")
+        check(item.path("properties").path("impromptuId").path("format").asText() == "int64")
         val destination = item.path("properties").path("navigationTarget").toString()
-        listOf("NOTIFICATION_LIST", "HOME", "POST_DETAIL", "SESSION_SCHEDULE", "SETTLEMENT", "AFTERPARTY_DETAIL").forEach { check(destination.contains(it)) }
+        listOf("NOTIFICATION_LIST", "HOME", "POST_DETAIL", "SESSION_SCHEDULE", "SETTLEMENT", "AFTERPARTY_DETAIL", "IMPROMPTU_DETAIL").forEach { check(destination.contains(it)) }
         check(item.path("required").any { it.asText() == "navigationTarget" })
+        val edit = doc.path("paths").path("/api/impromptus/{impromptuId}").path("put").path("responses")
+        listOf("204", "400", "401", "403", "404", "409", "415", "503").forEach { check(edit.has(it)) }
         val devices = doc.path("paths").path("/api/users/me/notification-devices/{installationId}")
         listOf("put", "delete").forEach { method ->
             check(devices.path(method).path("description").asText().contains("APPROVED/PENDING"))
@@ -1072,7 +1076,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val item = schemas.path("UserNotificationListItemResponse")
         check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate", "type", "postId")))
         check(item.at("/properties/sentDate/format").asText() == "date")
-        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST", "SESSION_REMINDER", "SETTLEMENT"))
+        check(item.at("/properties/type/enum").map { it.asText() }.toSet() ==
+            setOf("GENERAL", "POST", "SESSION_REMINDER", "SETTLEMENT", "IMPROMPTU_SCHEDULE"))
         listOf("sessionId", "reminderKind", "navigationTarget", "settlementId", "afterpartyId", "settlementKind").forEach { field ->
             check(field in item.path("required").map { it.asText() })
             val property = item.path("properties").path(field)

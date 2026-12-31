@@ -17,6 +17,8 @@ import java.time.Instant
 
 class InvalidImpromptuPhotoException : RuntimeException("Invalid or unavailable thumbnail reservation.")
 class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Impromptu service is unavailable.", cause)
+class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can edit it.")
+class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
 interface ImpromptuCreationPort {
     fun reserve(host: UserId, reservation: GatheringPhotoReservation)
@@ -24,6 +26,7 @@ interface ImpromptuCreationPort {
 
     /** Rechecks host eligibility and consumes the verified reservation atomically with creation and host participation. */
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
+    fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
 }
 
 class ImpromptuCreation(
@@ -52,7 +55,16 @@ class ImpromptuCreation(
         approval.requireApproved(host)
         val now = clock.instant()
         draft.requireOpenAt(now)
-        val reservation = persistence.findReservation(host, draft.thumbnailReference, now)
+        return persistence.create(host, draft, verify(host, draft.thumbnailReference, now))
+    }
+
+    fun edit(host: UserId, id: Long, draft: ImpromptuDraft) {
+        approval.requireApproved(host)
+        persistence.edit(host, id, draft) { now -> verify(host, draft.thumbnailReference, now) }
+    }
+
+    private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {
+        val reservation = persistence.findReservation(host, reference, now)
             ?: throw InvalidImpromptuPhotoException()
         try {
             photos.verifyUpload(reservation)
@@ -61,6 +73,6 @@ class ImpromptuCreation(
         } catch (failure: GatheringPhotoUnavailableException) {
             throw ImpromptuUnavailableException(failure)
         }
-        return persistence.create(host, draft, reservation)
+        return reservation
     }
 }

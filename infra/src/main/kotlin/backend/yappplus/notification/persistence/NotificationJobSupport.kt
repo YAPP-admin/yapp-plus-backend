@@ -18,6 +18,7 @@ internal object NotificationJobSupport {
                 ($alias.source='GENERAL' AND $alias.reminder_kind IS NULL AND $alias.settlement_kind IS NULL)
                 OR ($alias.source='SESSION_REMINDER' AND $alias.target_role='PLAYER' AND $alias.target_position IS NULL AND $alias.reminder_kind IN (${values(SessionReminderKind.entries.map { it.name })}) AND $alias.settlement_kind IS NULL)
                 OR ($alias.source='TEAM_PHOTO_APPROVAL' AND $alias.target_role='PLAYER' AND $alias.target_position IS NULL AND $alias.reminder_kind IS NULL AND $alias.settlement_kind IS NULL)
+                OR ($alias.source='IMPROMPTU_SCHEDULE' AND $alias.target_role='ALL_USERS' AND $alias.target_position IS NULL AND $alias.reminder_kind IS NULL AND $alias.settlement_kind IS NULL AND $alias.navigation_target='IMPROMPTU_DETAIL')
                 OR ($alias.source='SETTLEMENT' AND $alias.target_role='ALL_USERS' AND $alias.target_position IS NULL AND $alias.settlement_kind IN ('CREATED','REMINDER') AND $alias.reminder_kind IS NULL)
             )
         )""".trimIndent()
