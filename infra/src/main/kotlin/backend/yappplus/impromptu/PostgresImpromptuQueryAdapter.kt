@@ -2,7 +2,11 @@ package backend.yappplus.impromptu
 
 import backend.yappplus.gathering.application.GatheringDateKey
 import backend.yappplus.gathering.application.GatheringListKind
+
+import backend.yappplus.impromptu.application.AdminImpromptuDetail
+import backend.yappplus.impromptu.application.AdminImpromptuDetailPort
 import backend.yappplus.impromptu.application.AdminImpromptuHost
+import backend.yappplus.impromptu.application.AdminImpromptuParticipant
 import backend.yappplus.impromptu.application.AdminImpromptuKey
 import backend.yappplus.impromptu.application.AdminImpromptuListPort
 import backend.yappplus.impromptu.application.AdminImpromptuRow
@@ -30,7 +34,7 @@ import java.time.ZoneOffset
 
 @Repository
 internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdbcTemplate) :
-    ImpromptuQueryPort, AdminImpromptuListPort {
+    ImpromptuQueryPort, AdminImpromptuListPort, AdminImpromptuDetailPort {
     override fun listAdmin(
         tab: AdminImpromptuTab,
         asOf: Instant,
@@ -185,6 +189,68 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
             """.trimIndent(),
             mapOf("id" to id),
         ) { row, _ -> row.getString(1) }.singleOrNull()
+    }
+
+    override fun findAdminDetail(id: Long, now: Instant): AdminImpromptuDetail? = database {
+        jdbc.query(
+            """
+            SELECT i.*, host.name AS host_name, membership.position, membership.generation_number,
+                   COALESCE(i.manually_closed_at, i.recruitment_deadline_at) <= :now AS closed,
+                   (i.host_ineligible_at IS NOT NULL OR host.deleted_at IS NOT NULL) AS host_ineligible,
+                   roster.name AS participant_name, roster.joined_at, roster.is_host
+            FROM impromptu i
+            JOIN users host ON host.id = i.host_user_id
+            LEFT JOIN LATERAL (
+                SELECT ms.position, g.number AS generation_number
+                FROM memberships ms JOIN generations g ON g.id = ms.generation_id
+                WHERE ms.user_id = host.id AND host.deleted_at IS NULL AND ms.status <> 'WITHDRAWN'
+                ORDER BY g.number DESC, ms.id DESC
+                LIMIT 1
+            ) membership ON TRUE
+            CROSS JOIN LATERAL (
+                SELECT host.id AS user_id, host.name, i.created_at AS joined_at, TRUE AS is_host
+                UNION ALL
+                SELECT participant.id, participant.name, p.joined_at, FALSE
+                FROM impromptu_participants p JOIN users participant ON participant.id = p.user_id
+                WHERE p.impromptu_id = i.id AND p.user_id <> host.id AND $ACTIVE_PARTICIPANT
+            ) roster
+            WHERE i.id = :id AND i.deleted_at IS NULL
+            ORDER BY roster.is_host DESC, roster.joined_at, roster.user_id
+            """.trimIndent(),
+            mapOf("id" to id, "now" to now.atOffset(ZoneOffset.UTC)),
+            ResultSetExtractor<AdminImpromptuDetail?> { row ->
+                if (!row.next()) return@ResultSetExtractor null
+                val detail = AdminImpromptuDetail(
+                    id = row.getLong("id"),
+                    title = row.getString("title"),
+                    body = row.getString("body"),
+                    closed = row.getBoolean("closed"),
+                    capacity = row.getInt("capacity"),
+                    host = AdminImpromptuHost(
+                        id = row.getLong("host_user_id"),
+                        name = row.getString("host_name"),
+                        generation = row.getObject("generation_number", Int::class.javaObjectType),
+                        position = row.getString("position")?.let(Position::valueOf),
+                    ),
+                    startsDate = row.getObject("starts_date", LocalDate::class.java),
+                    startsTime = row.getObject("starts_time", LocalTime::class.java),
+                    openChatUrl = row.getString("open_chat_url"),
+                    adminHiddenAt = row.getObject("admin_hidden_at", OffsetDateTime::class.java)?.toInstant(),
+                    adminHiddenReason = row.getString("admin_hidden_reason"),
+                    hostIneligible = row.getBoolean("host_ineligible"),
+                    participants = buildList {
+                        do {
+                            add(AdminImpromptuParticipant(
+                                row.getString("participant_name"),
+                                row.getObject("joined_at", OffsetDateTime::class.java).toInstant(),
+                                row.getBoolean("is_host"),
+                            ))
+                        } while (row.next())
+                    },
+                )
+                detail
+            },
+        )
     }
 
     override fun findDetail(id: Long, user: UserId, now: Instant): ImpromptuDetailRow? = database {

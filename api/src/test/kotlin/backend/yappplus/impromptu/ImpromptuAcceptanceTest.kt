@@ -535,6 +535,108 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-04·ADM-01 운영진이 번개 상세를 볼 때") {
+        then("개설자와 현재 참여자를 집계하고 숨김과 모집 상태를 별도로 반환한다") {
+            val login = "admin-impromptu-detail"
+            jdbc.update("INSERT INTO staff (login_id, password_hash) VALUES (?, ?)", login, STAFF_TEST_PASSWORD_HASH)
+            val staffAuth = "Bearer ${staff.login(StaffLoginCommand(login, "test-password")).accessToken}"
+            val host = user(171)
+            val guest = user(172)
+            val rejoined = user(173)
+            val cancelled = user(174)
+            val withdrawn = user(175)
+            val now = NOW.atOffset(ZoneOffset.UTC)
+            val created = now.minusMinutes(5)
+            val id = requireNotNull(jdbc.queryForObject(
+                """
+                INSERT INTO impromptu
+                    (host_user_id, title, body, thumbnail_reference, capacity, starts_date,
+                     recruitment_deadline_at, created_at, updated_at)
+                VALUES (?, '운영진 상세', '소개', 'impromptu/thumbnails/admin-detail', 2, DATE '2027-01-02', ?, ?, ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java, host, now.plusHours(1), created, created,
+            ))
+            participationFixtures += id
+            listOf(host, guest, rejoined, cancelled, withdrawn).forEachIndexed { index, userId ->
+                jdbc.update(
+                    """
+                    INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at, cancelled_at)
+                    VALUES (?, ?, ?, ?)
+                    """.trimIndent(),
+                    id, userId, created.plusSeconds(index + 1L), now.takeIf { userId == cancelled },
+                )
+            }
+            jdbc.update("UPDATE users SET deleted_at = ?, name = NULL WHERE id = ?", now, withdrawn)
+            for ((number, position) in listOf(90701 to "DESIGN", 90702 to "SERVER")) {
+                val date = LocalDate.of(2097, 1, number - 90700)
+                val generation = jdbc.queryForObject(
+                    """
+                    INSERT INTO generations (number, name, activity_started_at, activity_ended_at)
+                    VALUES (?, '운영진 번개 상세', ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, number, date, date,
+                )
+                jdbc.update(
+                    """
+                    INSERT INTO memberships
+                        (user_id, generation_id, joined_as, status, position, joined_at, status_changed_at)
+                    VALUES (?, ?, 'PLAYER', 'PLAYER', ?, ?, ?)
+                    """.trimIndent(),
+                    host, generation, position, created, created,
+                )
+            }
+            val path = "/api/admin/impromptus"
+            fun detail(target: Any = id, token: String = staffAuth) =
+                mvc.perform(get("$path/$target").header(HttpHeaders.AUTHORIZATION, token))
+
+            mvc.perform(get("$path/$id")).andExpect(status().isUnauthorized)
+            detail(token = authorization(guest)).andExpect(status().isUnauthorized)
+            for (invalid in listOf("bad", 0, -1)) detail(invalid).andExpect(status().isBadRequest)
+            detail(Long.MAX_VALUE).andExpect(status().isNotFound)
+
+            detail().andExpect(status().isOk)
+                .andExpect(jsonPath("$.title").value("운영진 상세"))
+                .andExpect(jsonPath("$.body").value("소개"))
+                .andExpect(jsonPath("$.status").value("RECRUITING"))
+                .andExpect(jsonPath("$.participantCount").value(3))
+                .andExpect(jsonPath("$.capacity").value(2))
+                .andExpect(jsonPath("$.host.id").value(host))
+                .andExpect(jsonPath("$.host.position").value("SERVER"))
+                .andExpect(jsonPath("$.host.generation").value(90702))
+                .andExpect(jsonPath("$.startsDate").value("2027-01-02"))
+                .andExpect(jsonPath("$.startsTime").isEmpty)
+                .andExpect(jsonPath("$.openChatUrl").value(""))
+                .andExpect(jsonPath("$.participants.length()").value(3))
+                .andExpect(jsonPath("$.participants[0].isHost").value(true))
+                .andExpect(jsonPath("$.participants[0].joinedAt").value(created.toInstant().toString()))
+                .andExpect(jsonPath("$.participants[1].name").value("번개 사용자 172"))
+                .andExpect(jsonPath("$.participants[2].joinedAt").value(created.plusSeconds(3).toInstant().toString()))
+
+            jdbc.update(
+                """UPDATE impromptu SET admin_hidden_at = ?, admin_hidden_reason = '운영진 검토',
+                    host_ineligible_at = ?, manually_closed_at = ? WHERE id = ?""",
+                now, now, now, id,
+            )
+            jdbc.update("UPDATE users SET deleted_at = ?, name = NULL WHERE id = ?", now, host)
+            detail().andExpect(status().isOk)
+                .andExpect(jsonPath("$.status").value("CLOSED"))
+                .andExpect(jsonPath("$.adminHiddenAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.adminHiddenReason").value("운영진 검토"))
+                .andExpect(jsonPath("$.hostIneligible").value(true))
+                .andExpect(jsonPath("$.host.name").isEmpty)
+                .andExpect(jsonPath("$.host.generation").isEmpty)
+                .andExpect(jsonPath("$.participants[0].isHost").value(true))
+                .andExpect(jsonPath("$.participants[0].name").isEmpty)
+                .andExpect(jsonPath("$.participantCount").value(3))
+
+            jdbc.update("UPDATE impromptu SET manually_closed_at = NULL, recruitment_deadline_at = ? WHERE id = ?", now, id)
+            detail().andExpect(status().isOk).andExpect(jsonPath("$.status").value("CLOSED"))
+            jdbc.update("UPDATE impromptu SET deleted_at = ? WHERE id = ?", now, id)
+            detail().andExpect(status().isNotFound)
+        }
+    }
+
     given("COM-04·ADM-01 운영진이 번개의 공개 여부를 관리할 때") {
         then("최초 숨김 사유를 보존하고 공개 조건에 따라 앱 조회를 복구한다") {
             val login = "admin-impromptu-visibility"
