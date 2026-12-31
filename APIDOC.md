@@ -285,6 +285,8 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
+| `POST` | `/api/impromptus/{impromptuId}/record-photos/presign` | 앱 번개 기록 사진 업로드 예약 |
+| `POST` | `/api/impromptus/{impromptuId}/records` | 앱 번개 기록 등록 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
 | `POST` | `/api/impromptus/{id}/participants` | 앱 번개 참여 |
 | `DELETE` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 삭제 |
@@ -2540,7 +2542,7 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 ### 번개 참여 취소
 
-`DELETE /api/impromptus/{impromptuId}/participants/me`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 회원은 모집 마감과 번개 시작 전까지 본인의 현재 참여를 취소할 수 있다. 예정 마감 또는 수동 마감 시각부터 취소를 차단하며, 시작 시간이 미정이면 KST 기준 번개 날짜의 다음 날 00:00이 시작 경계다. 성공은 별도 응답 헤더와 본문 없는 `204`다. 취소 후에는 참여 인원에서 빠진다. [YAP-299](https://linear.app/yappplus/issue/YAP-299) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+`DELETE /api/impromptus/{impromptuId}/participants/me`는 앱 Bearer 인증과 양의 long 경로 ID를 요구한다. 요청 본문은 없다. 승인된 미탈퇴 회원은 모집 마감과 번개 시작 전까지 본인의 현재 참여를 취소할 수 있다. 예정 마감 또는 수동 마감 시각부터 취소를 차단하며, 시작 시간이 미정이면 KST 기준 번개 날짜의 다음 날 00:00이 시작 경계다. 성공은 별도 응답 헤더와 본문 없는 `204`다. 취소 후에는 참여 인원에서 빠지고 해당 번개에 작성한 본인 기록이 삭제된다. 재참여해도 삭제된 기록은 복구되지 않는다. [YAP-299](https://linear.app/yappplus/issue/YAP-299) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 
 | 상태 | 오류 코드 및 조건 |
 | --- | --- |
@@ -2550,3 +2552,19 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 삭제된 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개 또는 방장이 탈퇴한 번개에 반환한다. |
 | `409` | `IMPROMPTU_CANCELLATION_CONFLICT`는 모집 마감 또는 시작 시각에 도달했거나 활성 참여가 없을 때 반환한다. 이미 취소한 요청을 다시 보낸 경우도 포함한다. |
 | `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
+
+### 번개 기록 등록
+
+앱 Bearer 인증과 양의 long `impromptuId`가 필요하다. 승인된 미탈퇴 회원이며 공개 번개에 현재 참여 중인 경우 사용할 수 있다. 방장을 포함하며 번개 일정과 모집 상태에 관계없이 쓸 수 있다. [YAP-305](https://linear.app/yappplus/issue/YAP-305) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
+
+1. 사진마다 `POST /api/impromptus/{impromptuId}/record-photos/presign`에 `contentType`, `sizeBytes`, `checksumSha256`을 전달한다. JPEG(`image/jpeg`) 또는 PNG(`image/png`), 1~10,485,760바이트, SHA-256 표준 Base64만 지원한다. `200` 응답은 `reference`, `uploadUrl`, `uploadHeaders`, `uploadExpiresAt`, `reservationExpiresAt`을 반환한다. 서명 헤더를 포함해 5분 이내에 PUT한다. 예약은 본인과 해당 번개에 귀속되며 1시간 동안 유효하다.
+2. `POST /api/impromptus/{impromptuId}/records`에 사진 참조 1~10개를 화면에 표시할 순서대로 `photoReferences` 배열에 전달한다. 첫 항목은 기록의 대표 사진이며 서로 다른 참조여야 한다. `body`는 선택이며 Unicode 코드 포인트 500자까지 허용한다. 생략·null·공백 본문은 null로 저장한다. 성공 응답은 `201`과 기록 ID인 `{"id": 1}`이다. 두 API 모두 JSON 요청을 사용하며 별도 정상 응답 헤더는 없다.
+
+| HTTP | 오류 |
+| --- | --- |
+| `400` | 잘못된 ID·JSON·본문·사진 참조 배열은 `INVALID_IMPROMPTU_REQUEST`. 사진 사양 오류 또는 미업로드·만료·다른 사용자나 번개의 예약·이미 사용된 예약은 `INVALID_IMPROMPTU_PHOTO`. |
+| `401` | `AUTHENTICATION_FAILED` |
+| `403` | `MEMBER_APPROVAL_REQUIRED` 또는 `IMPROMPTU_PARTICIPANT_REQUIRED` |
+| `404` | 없는 번개, 삭제·숨김 또는 방장 탈퇴로 공개되지 않는 번개는 `IMPROMPTU_NOT_FOUND`. |
+| `415` | 지원하지 않는 요청 Content-Type |
+| `503` | `IMPROMPTU_UNAVAILABLE` 또는 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` |

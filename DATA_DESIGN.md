@@ -1749,7 +1749,7 @@ Staff 참석 응답 정정 감사 기록.
 - MEM-04는 앱 탈퇴 시 세션과 기기 등록을 폐기하고 새 계정으로 가입하면 다시 승인받도록 한다. 미탈퇴 조건은 이 계정 정책과 일치한다. [MEM-04](https://github.com/YAPP-admin/yapp-plus-policy/blob/7884b7d915ec5ff8a4589a1aa2c339636c2ed173/members.md#mem-04-%ED%83%88%ED%87%B4%EC%A0%9C%EC%A0%81-%EC%9B%90%EB%AC%B8-1-4)
 - 번개에는 장소 입력과 기수 선택이 없다. 어드민 번개 목록도 전 기수를 대상으로 조회한다.
 
-YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `impromptu_thumbnail_uploads`를 적용한다. 아래 숨김·수동 마감 컬럼, 후기 테이블과 조회 인덱스는 해당 기능의 설계 범위다. 사진 예약은 참조, 소유자, MIME 유형, 바이트 수, SHA-256과 만료 시각을 저장한다. 생성 트랜잭션이 예약을 소비하고 번개와 방장 참여를 함께 저장한다. 생성된 번개의 사진 참조는 유일하다. DB는 모집 마감이 생성 시각보다 미래이며 시작 시각 이하(미정이면 다음 날 00:00 KST 미만)인지 확인한다.
+YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `impromptu_thumbnail_uploads`를 적용한다. 숨김·수동 마감 컬럼은 V69에서 추가하며 후기 저장 테이블과 인덱스는 V71에서 추가한다. 사진 예약은 참조, 소유자, MIME 유형, 바이트 수, SHA-256과 만료 시각을 저장한다. 생성 트랜잭션이 예약을 소비하고 번개와 방장 참여를 함께 저장한다. 생성된 번개의 사진 참조는 유일하다. DB는 모집 마감이 생성 시각보다 미래이며 시작 시각 이하(미정이면 다음 날 00:00 KST 미만)인지 확인한다.
 
 ### `impromptu`
 
@@ -1775,7 +1775,8 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 | 테이블 | 키와 필드 |
 | -- | -- |
 | `impromptu_participants` | PK `(impromptu_id, user_id)`, 각각 `impromptu(id)`, `users(id)`를 참조한다. `joined_at TIMESTAMPTZ NOT NULL`과 취소 시각 `cancelled_at TIMESTAMPTZ`를 둔다. 취소 시각은 참여 시각 이상이어야 한다. |
-| `impromptu_records` | 번개 참가자가 작성한 후기 원문. PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 사진 배열은 1차원이며 최소 한 건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 파일 참조는 저장 전에 검증한다. 배열 순서가 표시 순서다. |
+| `impromptu_record_photo_uploads` | V71. 대표 사진 예약과 같은 사진 사양을 저장하며 필수 FK `record_impromptu_id`로 해당 번개에 귀속한다. |
+| `impromptu_records` | 번개 참가자가 작성한 후기 원문. PK `id BIGINT` identity. 복합 FK `(impromptu_id, author_user_id)` → `impromptu_participants(impromptu_id, user_id)`. `body TEXT`, 필수 `photo_references TEXT[]`, 필수 `created_at TIMESTAMPTZ`를 둔다. 본문은 최대 500자다. 사진 배열은 1차원이며 1~10건을 포함한다. 배열 원소의 NULL은 DB에서 거부하고 빈 값과 중복 참조는 저장 전에 검증한다. 배열 순서가 표시 순서이며 첫 항목이 기록 대표 사진이다. |
 
 - 개설과 방장 참여 행은 같은 트랜잭션으로 저장한다. 참여 인원과 내 참여 여부는 `cancelled_at IS NULL`인 행에서 구한다. 참여 취소 후 재참여할 때는 같은 행의 참여 시각을 갱신하고 취소 시각을 비운다. 방장 정보와 참여 정보는 기존 사용자 키로 조회한다.
 - [YAP-298](https://linear.app/yappplus/issue/YAP-298)은 기존 복합 키로 참여를 저장한다. 참여 트랜잭션은 요청자 자격을 잠금으로 재확인하고 번개 행을 잠근 뒤 공개 여부·기존 참여·모집 마감 시각을 확인한다. 정원은 참고값으로 사용한다. [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
@@ -1783,6 +1784,8 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 - 추가 모집은 방장이 마감된 번개의 예정 마감 시각을 미래 시각으로 갱신하고, 필요하면 정원을 다시 정한다. 같은 번개 행을 잠근 트랜잭션에서 수동 마감 시각과 처리 Staff를 비워 모집을 재개한다. 시작 시간이 있으면 새 마감은 시작 시각 이하, 날짜만 있으면 해당 날짜의 다음 날 00:00(한국 시간) 미만이어야 한다. 기존 모집 회차는 별도로 저장하지 않는다.
 - 시작 시간이 있는 번개는 시작 시각부터 목록에서 제외한다. 날짜만 있는 번개는 한국 시간 기준 개최일 다음 날 00:00부터 목록에서 제외한다. 목록의 일정 경과 여부는 모집 상태와 별도로 계산한다.
 - 후기 작성은 번개 날짜·시각이나 모집 마감 상태에 관계없이 취소하지 않은 참여자에게 허용한다. 복합 FK가 다른 번개의 참여 행으로 후기를 쓰는 것을 막는다. 앱의 목록·상세·후기는 상위 번개의 `deleted_at`, `host_ineligible_at`, `admin_hidden_at`이 모두 NULL인 경우에 노출한다. 앱 참여도 같은 조건을 재검사한다. 어드민의 숨김 탭은 `admin_hidden_at IS NOT NULL`으로 구분하고 숨김 사유를 조회할 수 있다. 숨김을 해제할 때는 숨김 시각과 사유를 함께 비우며 이전 사유는 별도로 보존하지 않는다.
+
+- [YAP-305](https://linear.app/yappplus/issue/YAP-305)는 업로드 검증 이후 작성자의 회원 자격을 잠그고, 참여·취소와 같은 번개 행을 잠근 뒤 공개 상태와 참여 자격을 재검사한다. 검증한 예약의 소유자·번개·사진 사양·만료를 확인해 소비하고 후기와 함께 커밋한다. 참여 취소 시 같은 트랜잭션에서 해당 번개에 작성한 본인 후기를 삭제한다. 재참여해도 삭제된 후기는 복구하지 않는다. [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 
 ### 후기 반응의 범위
 

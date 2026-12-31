@@ -11,6 +11,9 @@ import backend.yappplus.impromptu.application.ImpromptuCreation
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
+import backend.yappplus.impromptu.ImpromptuRecordDraft
+import backend.yappplus.impromptu.InvalidImpromptuRecordException
+import backend.yappplus.impromptu.application.ImpromptuParticipantRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
 import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
@@ -24,6 +27,7 @@ import backend.yappplus.user.application.MemberApprovalRequiredException
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -77,6 +81,14 @@ internal data class CreateImpromptuRequest(
 }
 
 internal data class CreateImpromptuResponse(val id: Long)
+
+internal data class CreateImpromptuRecordRequest(
+    @field:Schema(nullable = true, maxLength = 500) val body: String? = null,
+    @field:ArraySchema(minItems = 1, maxItems = 10, uniqueItems = true)
+    val photoReferences: List<String?>,
+)
+
+internal data class CreateImpromptuRecordResponse(val id: Long)
 
 internal data class ImpromptuThumbnailRequest(
     @field:Schema(allowableValues = ["image/jpeg", "image/png"]) val contentType: String,
@@ -189,7 +201,7 @@ internal class ImpromptuController(
 
     @DeleteMapping("/{impromptuId}/participants/me")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "내 번개 참여 취소", description = "COM-04·MEM-05. 방장이 아닌 현재 참여자가 모집 마감 및 시작 전에 자신의 참여를 취소한다.")
+    @Operation(summary = "내 번개 참여 취소", description = "COM-04·MEM-05. 방장이 아닌 현재 참여자가 모집 마감 및 시작 전에 자신의 참여를 취소한다. 취소 시 해당 번개에 작성한 본인의 기록을 삭제한다.")
     @ApiResponse(responseCode = "204", description = "참여 취소 완료", content = [Content()])
     @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
     @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_CANNOT_CANCEL", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
@@ -242,7 +254,50 @@ internal class ImpromptuController(
         )
     }
 
-    @ExceptionHandler(InvalidImpromptuException::class, HttpMessageNotReadableException::class)
+    @PostMapping("/{impromptuId}/record-photos/presign")
+    @Operation(summary = "번개 기록 사진 업로드 예약", description = "현재 참여자가 사진마다 호출한다. PUT URL은 5분, 사용자와 번개에 귀속되는 예약은 1시간 유효하다.")
+    @ApiResponse(responseCode = "200", description = "업로드 예약", content = [Content(schema = Schema(implementation = ImpromptuThumbnailResponse::class))])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_PARTICIPANT_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
+    fun presignRecordPhoto(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+        @RequestBody request: ImpromptuThumbnailRequest,
+    ): ImpromptuThumbnailResponse {
+        val upload = creation.reserveRecordPhoto(
+            UserId(userId), parseId(impromptuId),
+            GatheringPhotoUploadSpec(request.contentType, request.sizeBytes, request.checksumSha256),
+        )
+        return ImpromptuThumbnailResponse(
+            upload.reference, upload.uploadUrl, upload.uploadHeaders, upload.uploadExpiresAt, upload.reservationExpiresAt,
+        )
+    }
+
+    @PostMapping("/{impromptuId}/records")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "번개 기록 등록", description = "COM-04·MEM-05. 방장을 포함한 현재 참여자가 일정과 관계없이 사진 1~10장과 선택 본문을 등록한다. 사진은 요청 배열 순서로 저장한다.")
+    @ApiResponse(responseCode = "201", description = "기록 등록 완료", content = [Content(schema = Schema(implementation = CreateImpromptuRecordResponse::class))])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_PARTICIPANT_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "415", description = "지원하지 않는 요청 Content-Type", content = [Content()])
+    fun createRecord(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+        @RequestBody request: CreateImpromptuRecordRequest,
+    ) = CreateImpromptuRecordResponse(
+        creation.createRecord(UserId(userId), parseId(impromptuId), ImpromptuRecordDraft(request.body, request.photoReferences)),
+    )
+
+    @ExceptionHandler(ImpromptuParticipantRequiredException::class)
+    fun participantRequired(e: ImpromptuParticipantRequiredException) =
+        error(HttpStatus.FORBIDDEN, ApiErrorCode.IMPROMPTU_PARTICIPANT_REQUIRED, e.message)
+
+    @ExceptionHandler(InvalidImpromptuException::class, InvalidImpromptuRecordException::class, HttpMessageNotReadableException::class)
     fun invalidRequest() = error(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_IMPROMPTU_REQUEST, "Invalid impromptu request.")
 
     @ExceptionHandler(InvalidImpromptuPhotoException::class)
