@@ -17,7 +17,7 @@ import java.time.Instant
 
 class InvalidImpromptuPhotoException : RuntimeException("Invalid or unavailable thumbnail reservation.")
 class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Impromptu service is unavailable.", cause)
-class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can edit it.")
+class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can perform this action.")
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
 interface ImpromptuCreationPort {
@@ -27,6 +27,9 @@ interface ImpromptuCreationPort {
     /** Rechecks host eligibility and consumes the verified reservation atomically with creation and host participation. */
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
+
+    /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
+    fun delete(host: UserId, id: Long)
 }
 
 class ImpromptuCreation(
@@ -61,6 +64,11 @@ class ImpromptuCreation(
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft) {
         approval.requireApproved(host)
         persistence.edit(host, id, draft) { now -> verify(host, draft.thumbnailReference, now) }
+    }
+
+    fun delete(host: UserId, id: Long) {
+        approval.requireApproved(host)
+        persistence.delete(host, id)
     }
 
     private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {
