@@ -45,6 +45,8 @@ interface GatheringQueryPort {
     /** Visible gatherings in ascending ID order, starting after the given ID. */
     fun list(afterId: Long?, limit: Int): List<GatheringSummary>
 
+    fun listByDate(asOf: Instant, after: GatheringDateKey?, limit: Int): List<GatheringSummary>
+
     /** Open recruitment first, then deadline and ID ascending, at the page's original evaluation time. */
     fun listByRecruitment(
         asOf: Instant,

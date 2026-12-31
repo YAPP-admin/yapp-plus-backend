@@ -1,5 +1,10 @@
 package backend.yappplus.gathering
 
+import backend.yappplus.gathering.application.AllGatheringCard
+import backend.yappplus.gathering.application.AllGatheringQueries
+import backend.yappplus.gathering.application.GatheringDateKey
+import backend.yappplus.gathering.application.GatheringListKind
+
 import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
@@ -118,11 +123,14 @@ internal class GatheringListController(
     private val clock: Clock,
     private val thumbnails: GatheringThumbnailUrls,
     private val impromptus: ImpromptuQueries,
+    private val allGatherings: AllGatheringQueries,
 ) {
     @GetMapping("/api/gatherings")
     @Operation(
         summary = "앱 모임 목록 조회",
-        description = "승인·미탈퇴 사용자가 조회한다. ALL과 GATHERING은 기존 소모임 목록을 최대 20건 반환한다. " +
+        description = "승인·미탈퇴 사용자가 조회한다. ALL은 소모임과 미래 날짜의 공개 번개를 합쳐 최대 20건 반환한다. " +
+            "ALL은 KST 기준 소모임 활동 시작일·번개 개최일 내림차순이며, 같은 날짜는 소모임 우선, 유형 안에서는 ID 오름차순이다. " +
+            "변경 전 발급된 ALL 커서는 기존 소모임 목록을 이어 조회한다. " +
             "소모임(GATHERING) 필터에도 시작 전·진행 중·종료된 신규 소모임을 모두 포함한다. " +
             "모집 중 우선, 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 상태 필터와 모집 표시는 첫 페이지의 기준 시각을 사용한다. " +
             "IMPROMPTU는 KST 기준 미래 날짜의 공개 번개를 생성 최신순으로 반환한다.",
@@ -163,6 +171,23 @@ internal class GatheringListController(
             return GatheringListResponse(page.items.map { it.toResponse() }, next)
         }
         val scope = "gathering-list-v1|$userId|$filter"
+        if (filter == GatheringListFilter.ALL && (cursor == null || !cursorBody(cursor).startsWith("$scope|"))) {
+            val mixedScope = "gathering-all-v2|$userId"
+            val pageCursor = cursor?.let { decodeAllCursor(it, mixedScope, now) }
+            val asOf = pageCursor?.asOf ?: now
+            val page = allGatherings.list(UserId(userId), now, asOf, pageCursor?.key)
+            val items = page.items.map { item ->
+                when (item) {
+                    is AllGatheringCard.Gathering -> item.summary.toCard(thumbnails)
+                    is AllGatheringCard.Impromptu -> item.card.toResponse()
+                }
+            }
+            val next = page.next?.let { key ->
+                Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString("$mixedScope|$asOf|${key.date}|${key.kind}|${key.id}".toByteArray(Charsets.UTF_8))
+            }
+            return GatheringListResponse(items, next)
+        }
         val pageCursor = cursor?.let { decodeCursor(it, scope, now) }
         val asOf = pageCursor?.asOf ?: now
         val page = queries.appRecruitmentPage(
@@ -213,6 +238,35 @@ private fun GatheringSummary.toCard(thumbnails: GatheringThumbnailUrls): Gatheri
 private data class GatheringPageCursor(val asOf: Instant, val anchor: GatheringRecruitmentAnchor)
 
 private class InvalidGatheringCursorException : RuntimeException()
+
+private fun cursorBody(raw: String): String = try {
+    require(raw.length in 1..512)
+    String(Base64.getUrlDecoder().decode(raw), Charsets.UTF_8)
+} catch (_: IllegalArgumentException) {
+    throw InvalidGatheringCursorException()
+}
+
+private data class AllGatheringCursor(val asOf: Instant, val key: GatheringDateKey)
+
+private fun decodeAllCursor(raw: String, scope: String, now: Instant): AllGatheringCursor {
+    try {
+        val decoded = cursorBody(raw)
+        val prefix = "$scope|"
+        require(decoded.startsWith(prefix))
+        val parts = decoded.removePrefix(prefix).split('|', limit = 5)
+        require(parts.size == 4)
+        val asOf = cursorInstant(parts[0])
+        val date = LocalDate.parse(parts[1])
+        val kind = GatheringListKind.valueOf(parts[2])
+        val id = parts[3].toLong()
+        require(asOf <= now && date.year in 1..9999 && id > 0)
+        return AllGatheringCursor(asOf, GatheringDateKey(date, kind, id))
+    } catch (_: IllegalArgumentException) {
+        throw InvalidGatheringCursorException()
+    } catch (_: DateTimeException) {
+        throw InvalidGatheringCursorException()
+    }
+}
 
 private fun decodeCursor(raw: String, scope: String, now: Instant): GatheringPageCursor {
     try {

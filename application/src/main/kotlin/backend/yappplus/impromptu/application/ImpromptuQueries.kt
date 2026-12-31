@@ -1,6 +1,7 @@
 package backend.yappplus.impromptu.application
 
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
+import backend.yappplus.gathering.application.GatheringDateKey
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
 import backend.yappplus.gathering.application.GATHERING_PHOTO_READ_TTL
 import backend.yappplus.user.UserId
@@ -38,6 +39,7 @@ class ImpromptuNotFoundException : RuntimeException("Impromptu not found.")
 
 interface ImpromptuQueryPort {
     fun list(today: LocalDate, asOf: Instant, after: ImpromptuListKey?, limit: Int): List<ImpromptuListRow>
+    fun listByDate(today: LocalDate, asOf: Instant, after: GatheringDateKey?, limit: Int): List<ImpromptuListRow>
     fun findThumbnail(id: Long, today: LocalDate): String?
 }
 
@@ -50,15 +52,17 @@ class ImpromptuQueries(
     fun list(user: UserId, now: Instant, asOf: Instant, after: ImpromptuListKey?, size: Int): ImpromptuPage {
         approval.requireApproved(user)
         val rows = persistence.list(now.atZone(SEOUL).toLocalDate(), asOf, after, size + 1)
-        val items = rows.take(size).map { row ->
-            val url = try {
-                photos.issueReadUrl(row.thumbnailReference)
-            } catch (_: GatheringPhotoUnavailableException) {
-                null
-            }
-            ImpromptuCard(row, url)
-        }
+        val items = rows.take(size).map(::toCard)
         return ImpromptuPage(items, if (rows.size > size) items.last().row.key else null)
+    }
+
+    internal fun toCard(row: ImpromptuListRow): ImpromptuCard {
+        val url = try {
+            photos.issueReadUrl(row.thumbnailReference)
+        } catch (_: GatheringPhotoUnavailableException) {
+            null
+        }
+        return ImpromptuCard(row, url)
     }
 
     fun thumbnail(user: UserId, id: Long): ImpromptuThumbnail {

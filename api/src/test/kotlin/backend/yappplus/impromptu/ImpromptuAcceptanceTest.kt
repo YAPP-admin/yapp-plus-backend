@@ -290,6 +290,36 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.expiresAt").value("2026-12-31T15:05:00Z"))
             mvc.perform(get("$CREATE/$hidden/thumbnail-image").header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isNotFound)
+
+            val later = fixture("더 늦은 개최일", date = "2027-01-03")
+            repeat(19) {
+                jdbc.update(
+                    """
+                    INSERT INTO gatherings (leader_user_id, title, subtitle, thumbnail_reference, capacity,
+                                            created_at, recruitment_closes_at)
+                    VALUES (?, '소모임', '책 읽기', 'gathering/cover', 3, ?, ?)
+                    """.trimIndent(),
+                    host, NOW.minusSeconds(3600).atOffset(ZoneOffset.UTC),
+                    Instant.parse("2027-01-01T15:00:00Z").atOffset(ZoneOffset.UTC),
+                )
+            }
+            fun all() = get("/api/gatherings").header(HttpHeaders.AUTHORIZATION, auth)
+            val mixed = mvc.perform(all()).andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.items[0].type").value("IMPROMPTU"))
+                .andExpect(jsonPath("$.items[0].id").value(later))
+                .andExpect(jsonPath("$.items[19].type").value("GATHERING"))
+                .andExpect(jsonPath("$.items[19].startDate").value("2027-01-02"))
+                .andReturn().response.contentAsString
+            val mixedCursor = mapper.readTree(mixed).path("nextCursor").asText()
+            val tail = mvc.perform(all().param("filter", "ALL").param("cursor", mixedCursor))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.nextCursor").isEmpty)
+            listOf(closed, timed, untimed).forEachIndexed { index, id ->
+                tail.andExpect(jsonPath("$.items[$index].id").value(id))
+                    .andExpect(jsonPath("$.items[$index].type").value("IMPROMPTU"))
+            }
         }
     }
 

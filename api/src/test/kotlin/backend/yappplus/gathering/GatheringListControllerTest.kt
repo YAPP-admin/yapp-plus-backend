@@ -1,5 +1,11 @@
 package backend.yappplus.gathering
 
+import backend.yappplus.gathering.application.AllGatheringQueries
+import backend.yappplus.gathering.application.GatheringDateKey
+import backend.yappplus.impromptu.application.ImpromptuQueries
+import backend.yappplus.impromptu.application.ImpromptuQueryPort
+import org.mockito.Mockito.mock
+
 import backend.yappplus.auth.UserAuthenticationFilter
 import backend.yappplus.auth.application.AccessTokenAuthenticationPort
 import backend.yappplus.gathering.application.GatheringQueries
@@ -120,6 +126,19 @@ internal class GatheringListControllerTest @Autowired constructor(mvc: MockMvc) 
         }
     }
 
+    given("전체 필터 변경 전에 발급된 소모임 전용 커서가 있을 때") {
+        then("기존 순서대로 남은 소모임을 반환한다") {
+            val raw = "gathering-list-v1|1|ALL|$LIST_TIME|${LIST_TIME.plusSeconds(86_400)}|20"
+            val cursor = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
+            list(cursor = cursor)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].type").value("GATHERING"))
+                .andExpect(jsonPath("$.items[0].id").value(21))
+                .andExpect(jsonPath("$.nextCursor").isEmpty)
+        }
+    }
+
     given("잘못된 조회 조건이나 인증 상태로 요청할 때") {
         then("필터와 커서 형식 오류를 공통 오류 응답으로 반환한다") {
             list(filter = "FLASH").andExpect(status().isBadRequest)
@@ -170,14 +189,25 @@ internal class GatheringListControllerTestConfiguration {
     fun thumbnails() = GatheringThumbnailUrls { key -> "https://images.example.test/$key" }
 
     @Bean
-    fun impromptus(approval: MemberApprovalAccessService, clock: Clock) =
-        backend.yappplus.impromptu.application.ImpromptuQueries(
-            org.mockito.Mockito.mock(backend.yappplus.impromptu.application.ImpromptuQueryPort::class.java),
-            approval, { error("Unexpected impromptu photo request") }, clock,
-        )
+    fun impromptuPort(): ImpromptuQueryPort = mock(ImpromptuQueryPort::class.java)
 
     @Bean
-    fun queries(approval: MemberApprovalAccessService) = GatheringQueries(object : GatheringQueryPort {
+    fun impromptus(port: ImpromptuQueryPort, approval: MemberApprovalAccessService, clock: Clock) =
+        ImpromptuQueries(port, approval, { error("Unexpected impromptu photo request") }, clock)
+
+    @Bean
+    fun allQueries(
+        gatherings: GatheringQueryPort,
+        impromptus: ImpromptuQueryPort,
+        photos: ImpromptuQueries,
+        approval: MemberApprovalAccessService,
+    ) = AllGatheringQueries(gatherings, impromptus, photos, approval)
+
+    @Bean
+    fun queries(port: GatheringQueryPort, approval: MemberApprovalAccessService) = GatheringQueries(port, approval)
+
+    @Bean
+    fun gatheringPort(): GatheringQueryPort = object : GatheringQueryPort {
         override fun findParticipants(id: Long): GatheringParticipants? =
             if (id == 1L) GatheringParticipants(
                 "책 모임", "매주 한 권", "gathering/cover", 5,
@@ -186,6 +216,11 @@ internal class GatheringListControllerTestConfiguration {
 
         override fun find(id: Long): GatheringSummary? = error("Unexpected detail query")
         override fun list(afterId: Long?, limit: Int): List<GatheringSummary> = error("Unexpected unranked query")
+
+        override fun listByDate(asOf: Instant, after: GatheringDateKey?, limit: Int): List<GatheringSummary> =
+            listByRecruitment(
+                asOf, after?.let { GatheringRecruitmentAnchor(LIST_TIME.plusSeconds(86_400), it.id) }, limit, false,
+            )
 
         override fun listByRecruitment(
             asOf: Instant,
@@ -209,7 +244,7 @@ internal class GatheringListControllerTestConfiguration {
                 GatheringSummary(Gathering(id, definition, LIST_TIME.minusSeconds(60)), 1, state)
             }
         }
-    }, approval)
+    }
 }
 
 private val LIST_TIME = Instant.parse("2026-12-17T00:00:00Z")
