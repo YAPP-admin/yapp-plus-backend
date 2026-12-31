@@ -120,6 +120,99 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             if (auth != null) header(HttpHeaders.AUTHORIZATION, auth)
         }
 
+    given("COM-04·MEM-05·ADM-01 운영진이 번개 목록을 조회할 때") {
+        then("세 탭의 일정·숨김 경계와 동일 시각을 포함한 커서 순서를 적용한다") {
+            TransactionTemplate(transactionManager).executeWithoutResult { transaction ->
+                transaction.setRollbackOnly()
+                val login = "admin-impromptu-list"
+                jdbc.update("INSERT INTO staff (login_id, password_hash) VALUES (?, ?)", login, STAFF_TEST_PASSWORD_HASH)
+                val token = "Bearer ${staff.login(StaffLoginCommand(login, "test-password")).accessToken}"
+                val host = user(91)
+                val cancelledUser = user(92)
+                val withdrawnHost = user(93)
+                val now = NOW.atOffset(ZoneOffset.UTC)
+                val created = now.minusDays(2)
+                fun fixture(
+                    title: String, date: String, time: String? = null,
+                    deadline: OffsetDateTime = now.minusHours(1), hostId: Long = host,
+                ) =
+                    requireNotNull(jdbc.queryForObject(
+                        """
+                        INSERT INTO impromptu
+                            (host_user_id, title, body, thumbnail_reference, capacity, starts_date, starts_time,
+                             recruitment_deadline_at, created_at, updated_at)
+                        VALUES (?, ?, '번개 소개', ?, 2, ?, CAST(? AS time), ?, ?, ?) RETURNING id
+                        """.trimIndent(),
+                        Long::class.java, hostId, title, "impromptu/thumbnails/admin-list-$title", LocalDate.parse(date),
+                        time, deadline, created, created,
+                    ))
+                val firstTie = fixture("동률 첫째", "2099-01-01", "00:00", hostId = withdrawnHost)
+                val secondTie = fixture("동률 둘째", "2099-01-01", "00:00", now.plusHours(1))
+                val unknownTime = fixture("시간 미정", "2099-01-01")
+                val boundary = fixture("시작 시각 경계", "2027-01-01", "00:00")
+                val midnight = fixture("다음 날 자정 경계", "2026-12-31")
+                val hidden = fixture("숨김", "2026-12-31")
+                val deletedHidden = fixture("삭제된 숨김", "2027-01-02")
+                jdbc.update("UPDATE impromptu SET host_ineligible_at=? WHERE id=?", now, firstTie)
+                jdbc.update(
+                    "UPDATE users SET name=NULL, phone_number=NULL, oidc_subject=NULL, deleted_at=?, updated_at=? WHERE id=?",
+                    now, now, withdrawnHost,
+                )
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?), (?, ?, ?)",
+                    firstTie, withdrawnHost, created, firstTie, host, created,
+                )
+                jdbc.update(
+                    "UPDATE impromptu SET admin_hidden_at=?, admin_hidden_reason='숨김' WHERE id IN (?,?)",
+                    now, hidden, deletedHidden,
+                )
+                jdbc.update("UPDATE impromptu SET deleted_at=? WHERE id=?", now, deletedHidden)
+                jdbc.update(
+                    "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at, cancelled_at) VALUES (?, ?, ?, NULL), (?, ?, ?, ?)",
+                    secondTie, host, created, secondTie, cancelledUser, created, now,
+                )
+                val path = "/api/admin/impromptus"
+                fun page(tab: String, size: Int = 100, cursor: String? = null) = mvc.perform(
+                    get(path).header(HttpHeaders.AUTHORIZATION, token).param("tab", tab).param("size", "$size").apply {
+                        cursor?.let { param("cursor", it) }
+                    },
+                )
+                mvc.perform(get(path)).andExpect(status().isUnauthorized)
+                mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, authorization(host))).andExpect(status().isUnauthorized)
+                val first = page("ONGOING", 1).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].id").value(secondTie))
+                    .andExpect(jsonPath("$.items[0].host.id").value(host))
+                    .andExpect(jsonPath("$.items[0].startsTime").value("00:00"))
+                    .andExpect(jsonPath("$.items[0].participantCount").value(1))
+                    .andExpect(jsonPath("$.items[0].status").value("RECRUITING"))
+                    .andReturn().response.contentAsString
+                val firstCursor = mapper.readTree(first).path("nextCursor").asText()
+                val second = page("ONGOING", 1, firstCursor).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.items[0].id").value(firstTie))
+                    .andExpect(jsonPath("$.items[0].host.id").value(withdrawnHost))
+                    .andExpect(jsonPath("$.items[0].host.name").isEmpty)
+                    .andExpect(jsonPath("$.items[0].participantCount").value(2))
+                    .andExpect(jsonPath("$.items[0].status").value("CLOSED"))
+                    .andReturn().response.contentAsString
+                page("ONGOING", 1, mapper.readTree(second).path("nextCursor").asText())
+                    .andExpect(status().isOk).andExpect(jsonPath("$.items[0].id").value(unknownTime))
+                    .andExpect(jsonPath("$.items[0].startsTime").isEmpty)
+                page("PAST", cursor = firstCursor).andExpect(status().isBadRequest)
+                page("HIDDEN", size = 0).andExpect(status().isBadRequest)
+                fun ids(tab: String): List<Long> {
+                    val items = mapper.readTree(
+                        page(tab).andExpect(status().isOk).andReturn().response.contentAsString,
+                    ).path("items")
+                    return (0 until items.size()).map { items.path(it).path("id").asLong() }
+                }
+                val past = ids("PAST")
+                (boundary in past && midnight in past && hidden !in past) shouldBe true
+                val hiddenIds = ids("HIDDEN")
+                (hidden in hiddenIds && deletedHidden !in hiddenIds) shouldBe true
+            }
+        }
+    }
+
     given("COM-04·MEM-05 방장이 번개 모집을 수동 마감할 때") {
         then("예정 마감 직전의 요청을 저장하고 기존 참여와 예정 시각을 보존한다") {
             val auth = authorization(user(80))
