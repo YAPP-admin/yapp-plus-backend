@@ -1076,7 +1076,8 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
         val item = schemas.path("UserNotificationListItemResponse")
         check(item.path("required").map { it.asText() }.containsAll(listOf("id", "content", "sentDate", "type", "postId")))
         check(item.at("/properties/sentDate/format").asText() == "date")
-        check(item.at("/properties/type/enum").map { it.asText() }.toSet() == setOf("GENERAL", "POST", "SESSION_REMINDER", "SETTLEMENT"))
+        check(item.at("/properties/type/enum").map { it.asText() }.toSet() ==
+            setOf("GENERAL", "POST", "SESSION_REMINDER", "SETTLEMENT", "IMPROMPTU_SCHEDULE"))
         listOf("sessionId", "reminderKind", "navigationTarget", "settlementId", "afterpartyId", "settlementKind").forEach { field ->
             check(field in item.path("required").map { it.asText() })
             val property = item.path("properties").path(field)
