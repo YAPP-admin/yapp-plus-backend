@@ -1,5 +1,6 @@
 package backend.yappplus.gathering.persistence
 
+import backend.yappplus.gathering.application.GATHERING_PHOTO_READ_TTL
 import backend.yappplus.gathering.application.GatheringPhotoReadPort
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUnavailableException
@@ -32,7 +33,7 @@ internal class S3GatheringPhotoAdapter(
 
     override fun issueReadUrl(reference: String): String = storageCall {
         val request = GetObjectPresignRequest.builder()
-            .signatureDuration(Duration.ofMinutes(5))
+            .signatureDuration(GATHERING_PHOTO_READ_TTL)
             .getObjectRequest(GetObjectRequest.builder().bucket(bucket).key(reference).build())
             .build()
         presigner.presignGetObject(request).url().toExternalForm()

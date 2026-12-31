@@ -42,7 +42,7 @@ internal class GatheringListAcceptanceTest @Autowired constructor(
             val filter = list.path("parameters").single { it.path("name").asText() == "filter" }
             filter.path("description").asText().contains("소모임(GATHERING)") shouldBe true
             filter.path("schema").path("default").asText() shouldBe "ALL"
-            filter.path("schema").path("enum").map { it.asText() } shouldBe listOf("ALL", "GATHERING")
+            filter.path("schema").path("enum").map { it.asText() } shouldBe listOf("ALL", "GATHERING", "IMPROMPTU")
             list.path("parameters").any { it.path("name").asText() == "cursor" } shouldBe true
             list.path("responses").fieldNames().asSequence().toSet().containsAll(setOf("200", "400", "401", "403", "503")) shouldBe true
             doc.at("/components/schemas/GatheringListResponse/required").map { it.asText() }.toSet() shouldBe setOf("items", "nextCursor")

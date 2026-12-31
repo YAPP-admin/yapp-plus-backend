@@ -285,6 +285,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/admin/gatherings/thumbnail-images/presign` | 어드민 소모임 대표 이미지 업로드 URL 발급 |
 | `POST` | `/api/impromptus/thumbnail-images/presign` | 앱 번개 대표 사진 업로드 예약 |
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
+| `GET` | `/api/impromptus/{id}/thumbnail-image` | 앱 번개 대표 사진 조회 URL 재발급 |
 | `POST` | `/api/admin/gatherings` | 어드민 소모임 생성과 참여 대상 지정 |
 | `PUT` | `/api/admin/gatherings/{gatheringId}` | 소모임 기본 정보·명단 수정 |
 | `DELETE` | `/api/admin/gatherings/{gatheringId}/members/{userId}` | 어드민 소모임 멤버 제외 |
@@ -1867,10 +1868,11 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 
 | 쿼리 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) |
+| `filter` | string enum | 아니요 | `ALL`(기본)는 첫 출시에서 소모임을 반환한다. `GATHERING`은 새로 개설한 소모임은 시작 전·활동 중·종료 상태를 모두 반환한다. 기존 모집형 데이터는 종전 필터를 따른다. `IMPROMPTU`는 공개된 미래 날짜의 번개를 반환한다. [YAP-195](https://linear.app/yappplus/issue/YAP-195) · [YAP-295](https://linear.app/yappplus/issue/YAP-295) |
 | `cursor` | string | 아니요 | 이전 응답의 `nextCursor`. 동일 사용자·필터에서 이어 쓸 수 있다. 생략하면 첫 페이지다. |
+| `size` | integer | 아니요 | 번개 필터의 페이지 크기. 기본 20, 1~100. 기존 소모임 필터에서는 무시한다. |
 
-`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
+`200` 응답은 필수 `items` 배열과 필수 nullable 문자열 `nextCursor`를 반환한다. 소모임은 페이지당 최대 20건이다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다. 삭제된 항목은 제외한다. 모집 중이 먼저이며 각 모집 상태에서 마감 시각·유형·ID 오름차순이다. 모집 표시와 정렬은 첫 페이지의 시각을 기준으로 하며 그 이후 생성된 모임은 새 조회에 포함된다. 페이지 사이 마감 시각이 수정되면 순서나 반환 항목이 달라질 수 있다.
 
 | 카드 필드 | 타입 및 값 |
 | --- | --- |
@@ -1885,6 +1887,33 @@ API를 추가·수정·삭제하는 작업은 다음을 함께 확인한다.
 목록과 참여자 조회에서 `thumbnailReference`에 같은 대표 이미지를 제공한다. 예시는 `https://images.example.com/gatherings/reading-club.jpg`다. 공개 HTTPS URL은 그대로 제공하고, 기존 `gathering/` 객체 키는 소모임 사진 버킷의 최대 5분 유효 S3 읽기 URL로 변환한다. 이미지 요청에는 별도 인증 헤더가 필요 없으며 URL을 가진 사용자는 유효기간 내 이미지를 읽을 수 있다. 만료되면 목록 또는 참여자 API를 다시 조회해 URL을 갱신한다. 각 조회에서 발급한 URL 문자열은 달라도 같은 객체를 가리킨다. 서명할 수 없거나 해석할 수 없는 참조는 빈 문자열을 반환한다. 빈 문자열 또는 이미지 다운로드 실패 시 앱은 기본 이미지를 표시한다.
 
 오류는 공통 `ErrorResponse`를 반환한다. 잘못된 필터·커서는 `400 INVALID_GATHERING_REQUEST`, 토큰 없음·무효는 `401 AUTHENTICATION_FAILED`, 승인 필요는 `403 MEMBER_APPROVAL_REQUIRED`다. 승인 확인 실패는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`, 목록 저장소 장애는 `503 GATHERING_UNAVAILABLE`이다. 허용 교차 출처 요청에는 기존 CORS 응답 헤더를 적용한다.
+
+### 번개 필터와 대표 사진 재발급
+
+`GET /api/gatherings?filter=IMPROMPTU`도 같은 Bearer 인증과 승인 규칙을 적용한다. KST 기준 오늘보다 뒤인 날짜의 공개 번개를 조회한다. 방장 삭제, 방장 탈퇴·제적으로 인한 숨김, 어드민 숨김을 제외한다. 생성 시각 내림차순이고, 동률이면 모집 중 우선, 날짜·시간 오름차순(시간 미정은 마지막), ID 오름차순이다. 모집 상태는 첫 페이지 기준 시각이 실제 마감 시각(수동 마감이 있으면 수동, 그 외 예정 마감)에 도달했는지로 결정한다. 각 페이지에서 현재 노출 조건을 다시 확인한다. 일정·마감·노출이 변경되면 첫 페이지부터 새로 읽을 수 있다.
+
+| 번개 카드 필드 | 타입 및 값 |
+| --- | --- |
+| `type`, `id` | `IMPROMPTU`, 양의 long |
+| `thumbnailUrl` | 최대 5분 유효한 HTTPS URL, 발급 실패 시 null |
+| `recruitmentStatus` | `RECRUITING` 또는 `CLOSED` |
+| `title`, `body` | 문자열 |
+| `startsDate`, `startsTime` | KST 날짜 `YYYY-MM-DD` 및 시각 `HH:mm`. 시간 미정은 null |
+| `participantCount`, `capacity` | 방장을 포함한 취소하지 않은 참여 인원과 표시용 정원. 정원은 마감 여부에 영향을 주지 않는다. |
+
+잘못된 `size`·필터·커서는 `400 INVALID_GATHERING_REQUEST`, 번개 조회 저장소 장애는 `503 IMPROMPTU_UNAVAILABLE`이다. 목록 요청 본문은 없다.
+
+`GET /api/impromptus/{id}/thumbnail-image`는 동일한 Bearer 인증과 현재 노출 조건을 적용한다. 요청은 양의 long 경로 ID만 받는다. 성공 시 `200`, `Cache-Control: no-store`, `{ "url": "https://…", "expiresAt": "2027-01-01T03:05:00Z" }`를 반환한다. 만료된 사진 URL이 필요하면 재발급 API를 호출한다. URL을 가진 사용자는 만료까지 별도 인증 헤더 없이 사진을 읽을 수 있다.
+
+| HTTP | code | 조건 |
+| --- | --- | --- |
+| 400 | `INVALID_IMPROMPTU_REQUEST` | 잘못된 ID |
+| 401 | `AUTHENTICATION_FAILED` | 유효한 앱 인증 없음 또는 탈퇴 계정 |
+| 403 | `MEMBER_APPROVAL_REQUIRED` | 가입 미승인 |
+| 404 | `IMPROMPTU_NOT_FOUND` | 항목 없음 또는 현재 노출 조건 불충족 |
+| 503 | `MEMBER_APPROVAL_CHECK_UNAVAILABLE`, `IMPROMPTU_UNAVAILABLE` | 승인 확인, 저장소 또는 사진 URL 발급 장애 |
+
+[YAP-295 확정 기획](https://linear.app/yappplus/issue/YAP-295) · [COM-04·MEM-04·MEM-05 정책 기준](https://github.com/YAPP-admin/yapp-plus-policy/tree/bc023640ac9166c60af80e3f6f7956c2412e77ea)
 
 ## 어드민 소모임 대표 이미지 업로드
 
