@@ -65,6 +65,16 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
     photos: ImpromptuTestPhotos,
     transactionManager: PlatformTransactionManager,
 ) : BehaviorSpec({
+    val participationFixtures = mutableListOf<Long>()
+
+    afterEach {
+        // These fixtures are also visible to the list endpoint while recruitment is open.
+        participationFixtures.forEach { id ->
+            jdbc.update("UPDATE impromptu SET deleted_at = ? WHERE id = ?", NOW.atOffset(ZoneOffset.UTC), id)
+        }
+        participationFixtures.clear()
+    }
+
     fun user(number: Int, approved: Boolean = true): Long {
         val user = users.create("번개 사용자 $number", "+82105570${4000 + number}",
             OidcIdentity(OidcProvider.GOOGLE, "impromptu-$number", null))
@@ -109,7 +119,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val ref = reserve(auth).also { photos.uploaded.add(it) }
             val response = mvc.perform(request(CREATE, body(ref, capacity = 2), auth))
                 .andExpect(status().isCreated).andReturn().response.contentAsString
-            return mapper.readTree(response).path("id").asLong()
+            return mapper.readTree(response).path("id").asLong().also { participationFixtures.add(it) }
         }
 
         fun join(id: Any, auth: String? = null) = mvc.perform(
