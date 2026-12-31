@@ -289,6 +289,7 @@ FCM 세션 알림 data는 `notificationId`, `source=SESSION_REMINDER`, `sessionI
 | `POST` | `/api/impromptus` | 앱 번개 생성 |
 | `POST` | `/api/impromptus/{impromptuId}/record-photos/presign` | 앱 번개 기록 사진 업로드 예약 |
 | `POST` | `/api/impromptus/{impromptuId}/records` | 앱 번개 기록 등록 |
+| `GET` | `/api/impromptus/{impromptuId}/records` | 앱 번개 기록 목록 조회 |
 | `PUT` | `/api/impromptus/{impromptuId}` | 방장의 앱 번개 수정 |
 | `PUT` | `/api/impromptus/{impromptuId}/recruitment/reopen` | 방장의 앱 번개 추가 모집 |
 | `POST` | `/api/impromptus/{id}/participants` | 앱 번개 참여 |
@@ -2577,6 +2578,17 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `404` | `IMPROMPTU_NOT_FOUND`는 없는 번개, 삭제된 번개, 어드민이 숨긴 번개, 방장 자격 상실로 숨겨진 번개 또는 방장이 탈퇴한 번개에 반환한다. |
 | `409` | `IMPROMPTU_CANCELLATION_CONFLICT`는 모집 마감 또는 시작 시각에 도달했거나 활성 참여가 없을 때 반환한다. 이미 취소한 요청을 다시 보낸 경우도 포함한다. |
 | `503` | 저장소 오류 시 `MEMBER_APPROVAL_CHECK_UNAVAILABLE` 또는 `IMPROMPTU_UNAVAILABLE`을 반환한다. |
+
+### 번개 기록 목록 조회
+
+`GET /api/impromptus/{impromptuId}/records`는 앱 Bearer 인증과 양의 long ID를 요구한다. 승인된 미탈퇴 회원은 번개 참여·모집 상태·일정과 관계없이 공개 번개의 기록을 조회할 수 있다. 요청 본문과 페이지 매개변수는 없다. 성공은 `200`, `Cache-Control: no-store`와 JSON 배열이다. 기록이 없으면 `[]`를 반환한다.
+
+* 항목은 `recordId`(long), `authorUserId`(long 또는 null), `authorName`, `createdAt`(ISO 8601 UTC), `body`, `photos`를 포함한다. 작성 시각과 ID 오름차순으로 정렬한다. 저장된 본문이 없으면 빈 문자열이다.
+* 일반 참여자가 탈퇴·제적되어도 기존 기록의 본문과 사진은 보존한다. 응답의 작성자 ID는 null, 이름은 ‘탈퇴 사용자’다. 참여 취소로 삭제된 기록은 반환하지 않는다.
+* 사진은 저장 순서대로 `url`과 `expiresAt`을 반환한다. 서명 URL은 최대 5분 유효하며 만료되면 목록을 다시 조회한다.
+* 잘못된 ID는 `400 INVALID_IMPROMPTU_REQUEST`, 미인증은 `401 AUTHENTICATION_FAILED`, 승인 요건 미충족은 `403 MEMBER_APPROVAL_REQUIRED`다. 존재하지 않거나 삭제·어드민 숨김·방장 자격 상실 상태인 번개는 `404 IMPROMPTU_NOT_FOUND`다. 저장소나 읽기 URL 발급 장애는 `503 IMPROMPTU_UNAVAILABLE`, 승인 확인 장애는 `503 MEMBER_APPROVAL_CHECK_UNAVAILABLE`이다.
+
+[YAP-304](https://linear.app/yappplus/issue/YAP-304) · [COM-04·MEM-05](https://github.com/YAPP-admin/yapp-plus-policy/commit/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 
 ### 번개 기록 등록
 

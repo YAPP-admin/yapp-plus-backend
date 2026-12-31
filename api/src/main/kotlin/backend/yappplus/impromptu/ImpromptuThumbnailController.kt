@@ -13,9 +13,11 @@ import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import backend.yappplus.user.application.MemberApprovalCheckUnavailableException
 import backend.yappplus.user.application.MemberApprovalRequiredException
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.headers.Header
+import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -77,6 +79,17 @@ internal data class ImpromptuParticipantsResponse(
     val participants: List<ImpromptuParticipantResponse>,
 )
 
+internal data class ImpromptuRecordResponse(
+    val recordId: Long,
+    @field:Schema(nullable = true, description = "탈퇴·제적된 작성자는 null")
+    @get:JsonInclude(JsonInclude.Include.ALWAYS)
+    val authorUserId: Long?,
+    val authorName: String,
+    val createdAt: Instant,
+    val body: String,
+    val photos: List<ImpromptuThumbnailLinkResponse>,
+)
+
 internal data class ImpromptuThumbnailLinkResponse(val url: String, val expiresAt: Instant)
 
 @RestController
@@ -111,6 +124,28 @@ internal class ImpromptuThumbnailController(private val queries: ImpromptuQuerie
                 row.participantCount, row.capacity, row.recruitmentDeadlineAt, row.manuallyClosedAt, row.openChatUrl,
             ),
         )
+    }
+
+    @GetMapping("/api/impromptus/{impromptuId}/records")
+    @Operation(summary = "앱 번개 기록 목록 조회", description = "COM-04·MEM-05. 공개 번개의 전체 기록을 작성 시각과 기록 ID 오름차순으로 조회한다.")
+    @ApiResponse(
+        responseCode = "200",
+        description = "번개 기록 목록",
+        content = [Content(array = ArraySchema(schema = Schema(implementation = ImpromptuRecordResponse::class)))],
+        headers = [Header(name = "Cache-Control", schema = Schema(type = "string", example = "no-store"))],
+    )
+    fun records(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(minimum = "1")) @PathVariable impromptuId: Long,
+    ): ResponseEntity<List<ImpromptuRecordResponse>> {
+        if (impromptuId <= 0) throw InvalidImpromptuException()
+        val records = queries.records(UserId(userId), impromptuId).map { (row, photos) ->
+            ImpromptuRecordResponse(
+                row.id, row.authorUserId, row.authorName, row.createdAt, row.body,
+                photos.map { ImpromptuThumbnailLinkResponse(it.url, it.expiresAt) },
+            )
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records)
     }
 
     @GetMapping("/api/impromptus/{id}/participants")
