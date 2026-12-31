@@ -4,6 +4,8 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuCancellationConflictException
+import backend.yappplus.impromptu.application.ImpromptuHostCannotCancelException
 import backend.yappplus.impromptu.application.ImpromptuCreation
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
@@ -138,6 +140,30 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
     ) {
         creation.delete(UserId(userId), parseId(impromptuId))
     }
+
+    @DeleteMapping("/{impromptuId}/participants/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "내 번개 참여 취소", description = "COM-04·MEM-05. 방장이 아닌 현재 참여자가 모집 마감 및 시작 전에 자신의 참여를 취소한다.")
+    @ApiResponse(responseCode = "204", description = "참여 취소 완료", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_CANNOT_CANCEL", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "409", description = "IMPROMPTU_CANCELLATION_CONFLICT", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun cancelParticipation(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable impromptuId: String,
+    ) {
+        creation.cancelParticipation(UserId(userId), parseId(impromptuId))
+    }
+
+    @ExceptionHandler(ImpromptuHostCannotCancelException::class)
+    fun hostCannotCancel(e: ImpromptuHostCannotCancelException) =
+        error(HttpStatus.FORBIDDEN, ApiErrorCode.IMPROMPTU_HOST_CANNOT_CANCEL, e.message)
+
+    @ExceptionHandler(ImpromptuCancellationConflictException::class)
+    fun cancellationConflict(e: ImpromptuCancellationConflictException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_CANCELLATION_CONFLICT, e.message)
 
     private fun parseId(value: String): Long =
         value.toLongOrNull()?.takeIf { it > 0 } ?: throw InvalidImpromptuException()

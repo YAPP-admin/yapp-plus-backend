@@ -20,6 +20,9 @@ class ImpromptuUnavailableException(cause: Throwable) : RuntimeException("Improm
 class ImpromptuHostRequiredException : RuntimeException("Only the impromptu host can perform this action.")
 class ImpromptuEditConflictException : RuntimeException("The current impromptu state does not allow these changes.")
 
+class ImpromptuHostCannotCancelException : RuntimeException("The host cannot cancel participation.")
+class ImpromptuCancellationConflictException(message: String) : RuntimeException(message)
+
 interface ImpromptuCreationPort {
     fun reserve(host: UserId, reservation: GatheringPhotoReservation)
     fun findReservation(host: UserId, reference: String, now: Instant): GatheringPhotoReservation?
@@ -29,6 +32,7 @@ interface ImpromptuCreationPort {
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
 
     /** Rechecks eligibility and ownership under the write lock and preserves the first deletion timestamp. */
+    fun cancelParticipation(userId: UserId, id: Long)
     fun delete(host: UserId, id: Long)
 }
 
@@ -69,6 +73,11 @@ class ImpromptuCreation(
     fun delete(host: UserId, id: Long) {
         approval.requireApproved(host)
         persistence.delete(host, id)
+    }
+
+    fun cancelParticipation(userId: UserId, id: Long) {
+        approval.requireApproved(userId)
+        persistence.cancelParticipation(userId, id)
     }
 
     private fun verify(host: UserId, reference: String, now: Instant): GatheringPhotoReservation {
