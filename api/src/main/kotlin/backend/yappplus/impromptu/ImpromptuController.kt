@@ -4,6 +4,7 @@ import backend.yappplus.auth.AUTHENTICATED_USER_ID_ATTRIBUTE
 import backend.yappplus.auth.ApiErrorCode
 import backend.yappplus.auth.ErrorResponse
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuAlreadyParticipatingException
 import backend.yappplus.impromptu.application.ImpromptuCancellationConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostCannotCancelException
 import backend.yappplus.impromptu.application.ImpromptuCreation
@@ -11,8 +12,11 @@ import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
+import backend.yappplus.impromptu.application.JoinImpromptu
+import backend.yappplus.impromptu.application.JoinImpromptuPort
 import backend.yappplus.gathering.application.GatheringPhotoUploadPort
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
@@ -95,7 +99,10 @@ internal data class ImpromptuThumbnailResponse(
 @ApiResponse(responseCode = "401", description = "AUTHENTICATION_FAILED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
 @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
 @ApiResponse(responseCode = "503", description = "IMPROMPTU_UNAVAILABLE 또는 MEMBER_APPROVAL_CHECK_UNAVAILABLE", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
-internal class ImpromptuController(private val creation: ImpromptuCreation) {
+internal class ImpromptuController(
+    private val creation: ImpromptuCreation,
+    private val participation: JoinImpromptu,
+) {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "번개 생성", description = "COM-04·MEM-05. 마감은 미래여야 하며 시작 시각까지 허용한다. 시작 시간이 없으면 번개 날짜의 다음 날 00:00 전까지 허용한다. 모든 입력 시각은 한국 시간이다.")
@@ -125,6 +132,29 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
     ) {
         creation.edit(UserId(userId), parseId(impromptuId), request.toDraft())
     }
+
+    @PostMapping("/{id}/participants")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "번개 참여", description = "COM-04·MEM-05. 가입 승인된 미탈퇴 회원이 본인을 등록한다. 정원은 참고용이며, 모집 마감 시각부터 참여할 수 없다.")
+    @ApiResponse(responseCode = "204", description = "참여 완료", content = [Content()])
+    @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "404", description = "IMPROMPTU_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    @ApiResponse(responseCode = "409", description = "IMPROMPTU_ALREADY_PARTICIPATING 또는 IMPROMPTU_RECRUITMENT_CLOSED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
+    fun join(
+        @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
+        @Parameter(schema = Schema(type = "integer", format = "int64", minimum = "1"))
+        @PathVariable("id") impromptuId: String,
+    ) {
+        participation.join(UserId(userId), parseId(impromptuId))
+    }
+
+    @ExceptionHandler(ImpromptuAlreadyParticipatingException::class)
+    fun alreadyParticipating(e: ImpromptuAlreadyParticipatingException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_ALREADY_PARTICIPATING, e.message)
+
+    @ExceptionHandler(ImpromptuRecruitmentClosedException::class)
+    fun recruitmentClosed(e: ImpromptuRecruitmentClosedException) =
+        error(HttpStatus.CONFLICT, ApiErrorCode.IMPROMPTU_RECRUITMENT_CLOSED, e.message)
 
     @DeleteMapping("/{impromptuId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -221,6 +251,10 @@ internal class ImpromptuController(private val creation: ImpromptuCreation) {
 
 @Configuration(proxyBeanMethods = false)
 internal class ImpromptuConfiguration {
+    @Bean
+    fun joinImpromptu(persistence: JoinImpromptuPort, approval: MemberApprovalAccessService) =
+        JoinImpromptu(persistence, approval)
+
     @Bean
     fun impromptuCreation(
         persistence: ImpromptuCreationPort,

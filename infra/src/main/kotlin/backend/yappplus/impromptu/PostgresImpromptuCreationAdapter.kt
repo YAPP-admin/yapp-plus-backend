@@ -2,14 +2,17 @@ package backend.yappplus.impromptu
 
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuAlreadyParticipatingException
 import backend.yappplus.impromptu.application.ImpromptuCancellationConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostCannotCancelException
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
+import backend.yappplus.impromptu.application.JoinImpromptuPort
 import backend.yappplus.notification.persistence.NotificationMutationGate
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalRequiredException
@@ -32,7 +35,7 @@ internal class PostgresImpromptuCreationAdapter(
     manager: PlatformTransactionManager,
     private val clock: Clock,
     private val scheduleNotifications: ImpromptuScheduleNotifications,
-) : ImpromptuCreationPort {
+) : ImpromptuCreationPort, JoinImpromptuPort {
     private val writes = TransactionTemplate(manager)
 
     override fun reserve(host: UserId, reservation: GatheringPhotoReservation) {
@@ -98,6 +101,61 @@ internal class PostgresImpromptuCreationAdapter(
         val verified = if (before.thumbnail != draft.thumbnailReference) verify(now) else null
         write { saveEdit(host, id, draft, verified) }
     }
+
+    override fun join(userId: UserId, impromptuId: Long) {
+        write {
+            NotificationMutationGate.actor(jdbc)
+            requireApprovedMember(userId)
+            val recruitment = jdbc.query(
+                """
+                SELECT host_user_id, starts_date, starts_time,
+                       COALESCE(manually_closed_at, recruitment_deadline_at) AS closes_at
+                FROM impromptu
+                WHERE id = ? AND deleted_at IS NULL AND host_ineligible_at IS NULL AND admin_hidden_at IS NULL
+                FOR UPDATE
+                """.trimIndent(),
+                { row, _ ->
+                    Recruitment(
+                        row.getLong("host_user_id"),
+                        impromptuStartBoundary(
+                            row.getObject("starts_date", LocalDate::class.java),
+                            row.getObject("starts_time", LocalTime::class.java),
+                        ),
+                        row.getObject("closes_at", OffsetDateTime::class.java).toInstant(),
+                    )
+                }, impromptuId,
+            ).singleOrNull() ?: throw ImpromptuNotFoundException()
+            val hostAndParticipation = requireNotNull(jdbc.queryForObject(
+                """
+                SELECT deleted_at IS NULL AS host_active, EXISTS (
+                    SELECT 1 FROM impromptu_participants
+                    WHERE impromptu_id = ? AND user_id = ? AND cancelled_at IS NULL
+                ) AS already_joined
+                FROM users WHERE id = ?
+                """.trimIndent(),
+                { row, _ -> row.getBoolean("host_active") to row.getBoolean("already_joined") },
+                impromptuId, userId.value, recruitment.hostId,
+            ))
+            val (hostActive, alreadyJoined) = hostAndParticipation
+            if (!hostActive) throw ImpromptuNotFoundException()
+            if (alreadyJoined) throw ImpromptuAlreadyParticipatingException()
+            val now = clock.instant()
+            if (now >= recruitment.closesAt || now >= recruitment.startsAt) throw ImpromptuRecruitmentClosedException()
+            val changed = jdbc.update(
+                """
+                INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (impromptu_id, user_id) DO UPDATE
+                    SET joined_at = EXCLUDED.joined_at, cancelled_at = NULL
+                    WHERE impromptu_participants.cancelled_at IS NOT NULL
+                """.trimIndent(),
+                impromptuId, userId.value, now.atOffset(ZoneOffset.UTC),
+            )
+            if (changed == 0) throw ImpromptuAlreadyParticipatingException()
+        }
+    }
+
+    private data class Recruitment(val hostId: Long, val startsAt: Instant, val closesAt: Instant)
 
     override fun delete(host: UserId, id: Long) {
         write {
