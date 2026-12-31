@@ -1759,7 +1759,7 @@ YAP-294의 V68은 생성에 필요한 `impromptu`, `impromptu_participants`, `im
 | `host_user_id` | `BIGINT NOT NULL`, FK → `users(id)` |
 | `title`, `body` | 각각 `VARCHAR(30)`, `VARCHAR(300)`. 필수이며 공백만으로 채울 수 없다. |
 | `thumbnail_reference` | `TEXT NOT NULL`. 공백이 아닌 파일 참조 한 건을 저장한다. |
-| `capacity` | `INTEGER NOT NULL`, CHECK 2~20. [YAP-294 결정](https://linear.app/yappplus/issue/YAP-294) 참여 인원은 별도로 집계한다. |
+| `capacity` | `INTEGER NOT NULL`, CHECK 2~30. 참여 인원은 별도로 집계한다. |
 | `starts_date` | `DATE NOT NULL`. 번개 날짜는 필수다. |
 | `starts_time` | `TIME WITHOUT TIME ZONE`. 번개 시간은 선택이며, 입력하지 않으면 NULL이다. |
 | `recruitment_deadline_at` | `TIMESTAMPTZ NOT NULL`. 모집 마감 날짜와 시간을 모두 필수 입력으로 받고 두 값을 하나의 시각으로 저장한다. 화면의 날짜·시간은 한국 시간(`Asia/Seoul`)으로 해석한다. |

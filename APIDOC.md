@@ -2435,7 +2435,7 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 | `startsDate`, `recruitmentDeadlineDate` | 필수 날짜. `YYYY-MM-DD`. |
 | `startsTime` | 선택 시간. `HH:mm` 또는 null. |
 | `recruitmentDeadlineTime` | 필수 시간. `HH:mm`. 마감은 서버 현재 시각보다 미래이며, 시작 시각 이하 또는 시작 시간 미정 시 번개 날짜의 다음 날 00:00 미만이어야 한다. 모든 입력 시각은 한국 시간이다. |
-| `capacity` | 필수 정수, 2~20명. |
+| `capacity` | 필수 정수, 2~30명. |
 | `openChatUrl` | 선택 문자열. 공백·null·생략은 미입력으로 저장한다. 도메인 제한과 스킴 자동 보정은 없다. |
 
 성공 시 `201`과 `{"id": 1}` 형태를 반환한다. 방장은 생성과 동시에 참여자로 등록된다. 인증 사용자 ID가 방장 ID가 된다. 별도의 응답 헤더는 없다.

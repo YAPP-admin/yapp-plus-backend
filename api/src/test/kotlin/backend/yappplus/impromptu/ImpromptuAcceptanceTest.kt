@@ -76,7 +76,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         return mapper.readTree(response).path("reference").asText()
     }
 
-    fun body(ref: String, capacity: Int = 20, startsTime: String? = null, deadlineTime: String = "23:59") =
+    fun body(ref: String, capacity: Int = 30, startsTime: String? = null, deadlineTime: String = "23:59") =
         mapper.writeValueAsString(mapOf(
             "title" to "한강 러닝", "body" to "5km 달려요", "thumbnailReference" to ref,
             "startsDate" to "2027-01-01", "startsTime" to startsTime,
@@ -103,7 +103,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             jdbc.queryForObject("SELECT user_id FROM impromptu_participants WHERE impromptu_id=?", Long::class.java, id) shouldBe host
             val row = jdbc.queryForMap("SELECT starts_time, capacity, open_chat_url FROM impromptu WHERE id=?", id)
             row["starts_time"] shouldBe null
-            row["capacity"] shouldBe 20
+            row["capacity"] shouldBe 30
             row["open_chat_url"] shouldBe "example.test/chat"
 
             mvc.perform(request(CREATE, body(ref), hostAuth)).andExpect(status().isBadRequest)
@@ -114,7 +114,10 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val auth = authorization(user(3))
             val ref = reserve(auth)
             photos.uploaded.add(ref)
-            for (payload in listOf(body(ref, 21), body(ref, deadlineTime = "00:00"), body(ref, startsTime = "23:58"))) {
+            val invalidPayloads = listOf(
+                body(ref, 1), body(ref, 31), body(ref, deadlineTime = "00:00"), body(ref, startsTime = "23:58"),
+            )
+            for (payload in invalidPayloads) {
                 mvc.perform(request(CREATE, payload, auth)).andExpect(status().isBadRequest)
                     .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
             }
@@ -155,9 +158,12 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             }
         }
 
-        then("생성 및 사진 예약 API의 인증과 응답을 OpenAPI로 제공한다") {
+        then("생성 및 사진 예약 API의 인증과 응답, 정원 범위를 OpenAPI로 제공한다") {
             val document = mapper.readTree(mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk).andReturn().response.contentAsString)
+            val capacity = document.at("/components/schemas/CreateImpromptuRequest/properties/capacity")
+            capacity.path("minimum").asInt() shouldBe 2
+            capacity.path("maximum").asInt() shouldBe 30
             for ((path, success) in listOf(CREATE to "201", PRESIGN to "200")) {
                 val operation = document.path("paths").path(path).path("post")
                 operation.path("security").any { it.has("userBearerAuth") } shouldBe true

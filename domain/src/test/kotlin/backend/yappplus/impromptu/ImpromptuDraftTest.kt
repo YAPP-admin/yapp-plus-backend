@@ -10,7 +10,7 @@ import java.time.LocalTime
 internal class ImpromptuDraftTest : FunSpec({
     val date = LocalDate.of(2027, 1, 1)
     val valid = ImpromptuDraft(
-        "새해 러닝", "5km 달려요", "photo", date, null, date, LocalTime.of(23, 59), 20, null,
+        "새해 러닝", "5km 달려요", "photo", date, null, date, LocalTime.of(23, 59), 30, null,
     )
 
     test("COM-04 시간 미정 번개는 같은 한국 날짜의 23시 59분까지 모집할 수 있다") {
@@ -27,11 +27,11 @@ internal class ImpromptuDraftTest : FunSpec({
         shouldThrow<InvalidImpromptuException> { valid.copy(startsTime = LocalTime.of(23, 58)) }
     }
 
-    test("YAP-294 정원 2명과 20명을 허용하고 범위를 벗어나면 거절한다") {
+    test("COM-04 정원 2명과 30명을 허용하고 범위를 벗어나면 거절한다") {
         valid.copy(capacity = 2).capacity shouldBe 2
-        valid.capacity shouldBe 20
+        valid.capacity shouldBe 30
         shouldThrow<InvalidImpromptuException> { valid.copy(capacity = 1) }
-        shouldThrow<InvalidImpromptuException> { valid.copy(capacity = 21) }
+        shouldThrow<InvalidImpromptuException> { valid.copy(capacity = 31) }
     }
 
     test("COM-04 제목·내용 길이를 문자 단위로 세고 공백 입력을 거절한다") {
