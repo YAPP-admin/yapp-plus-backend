@@ -62,6 +62,17 @@ data class ImpromptuParticipant(
 
 data class ImpromptuParticipants(val capacity: Int, val participants: List<ImpromptuParticipant>)
 
+data class ImpromptuRecordRow(
+    val id: Long,
+    val authorUserId: Long?,
+    val authorName: String,
+    val createdAt: Instant,
+    val body: String,
+    val photoReferences: List<String>,
+)
+
+data class ImpromptuRecord(val row: ImpromptuRecordRow, val photos: List<ImpromptuThumbnail>)
+
 class ImpromptuNotFoundException : RuntimeException("Impromptu not found.")
 
 interface ImpromptuQueryPort {
@@ -70,6 +81,7 @@ interface ImpromptuQueryPort {
     fun findThumbnail(id: Long): String?
     fun findDetail(id: Long, user: UserId, now: Instant): ImpromptuDetailRow?
     fun findParticipants(id: Long): ImpromptuParticipants?
+    fun findRecords(id: Long): List<ImpromptuRecordRow>?
 }
 
 class ImpromptuQueries(
@@ -99,6 +111,14 @@ class ImpromptuQueries(
         return persistence.findParticipants(id) ?: throw ImpromptuNotFoundException()
     }
 
+    fun records(user: UserId, id: Long): List<ImpromptuRecord> {
+        approval.requireApproved(user)
+        val rows = persistence.findRecords(id) ?: throw ImpromptuNotFoundException()
+        return rows.map { row ->
+            ImpromptuRecord(row, row.photoReferences.map(::photoLink))
+        }
+    }
+
     private fun optionalPhotoUrl(reference: String): String? = try {
         photos.issueReadUrl(reference)
     } catch (_: GatheringPhotoUnavailableException) {
@@ -107,9 +127,12 @@ class ImpromptuQueries(
 
     fun thumbnail(user: UserId, id: Long): ImpromptuThumbnail {
         approval.requireApproved(user)
+        val reference = persistence.findThumbnail(id) ?: throw ImpromptuNotFoundException()
+        return photoLink(reference)
+    }
+
+    private fun photoLink(reference: String): ImpromptuThumbnail {
         val now = clock.instant()
-        val reference = persistence.findThumbnail(id)
-            ?: throw ImpromptuNotFoundException()
         val url = try {
             photos.issueReadUrl(reference)
         } catch (failure: GatheringPhotoUnavailableException) {

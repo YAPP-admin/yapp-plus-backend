@@ -9,6 +9,7 @@ import backend.yappplus.impromptu.application.ImpromptuParticipants
 import backend.yappplus.impromptu.application.ImpromptuListKey
 import backend.yappplus.impromptu.application.ImpromptuListRow
 import backend.yappplus.impromptu.application.ImpromptuQueryPort
+import backend.yappplus.impromptu.application.ImpromptuRecordRow
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.user.Position
 import backend.yappplus.user.UserId
@@ -177,6 +178,47 @@ internal class PostgresImpromptuQueryAdapter(private val jdbc: NamedParameterJdb
                     } while (result.next())
                 }
                 ImpromptuParticipants(capacity, participants)
+            },
+        )
+    }
+
+    override fun findRecords(id: Long): List<ImpromptuRecordRow>? = database {
+        jdbc.query(
+            """
+            SELECT r.id, author.id AS author_id, COALESCE(author.name, '탈퇴 사용자') AS author_name,
+                   r.created_at, COALESCE(r.body, '') AS body, r.photo_references
+            FROM impromptu i
+            JOIN users host ON host.id = i.host_user_id
+            LEFT JOIN impromptu_records r ON r.impromptu_id = i.id
+            LEFT JOIN users author ON author.id = r.author_user_id
+                AND author.deleted_at IS NULL AND author.name IS NOT NULL
+                AND (NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = author.id)
+                    OR EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = author.id AND ms.status <> 'WITHDRAWN'))
+            WHERE i.id = :id AND $VISIBLE
+            ORDER BY r.created_at ASC, r.id ASC
+            """.trimIndent(),
+            mapOf("id" to id),
+            ResultSetExtractor { rows ->
+                if (!rows.next()) return@ResultSetExtractor null
+                buildList {
+                    do {
+                        val recordId = rows.getObject("id", Long::class.javaObjectType) ?: break
+                        val photoReferences = rows.getArray("photo_references")
+                        val references = try {
+                            (photoReferences.array as Array<*>).map { it as String }
+                        } finally {
+                            photoReferences.free()
+                        }
+                        add(
+                            ImpromptuRecordRow(
+                                recordId, rows.getObject("author_id", Long::class.javaObjectType),
+                                rows.getString("author_name"),
+                                rows.getObject("created_at", OffsetDateTime::class.java).toInstant(),
+                                rows.getString("body"), references,
+                            ),
+                        )
+                    } while (rows.next())
+                }
             },
         )
     }

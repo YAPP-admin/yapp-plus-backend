@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -1209,6 +1210,76 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
         }
     }
 
+    given("COM-04·MEM-05 공개 번개의 기록을 조회할 때") {
+        then("비참여자에게 기록과 사진을 순서대로 반환하고 탈퇴한 작성자를 비식별화한다") {
+            val host = user(191)
+            val author = user(192)
+            val readerAuth = authorization(user(193))
+            val pendingAuth = authorization(user(194, approved = false))
+            val hostAuth = authorization(host)
+            val thumbnail = reserve(hostAuth).also { photos.uploaded.add(it) }
+            val id = mapper.readTree(mvc.perform(request(CREATE, body(thumbnail), hostAuth))
+                .andExpect(status().isCreated).andReturn().response.contentAsString).path("id").asLong()
+            participationFixtures += id
+            val path = "$CREATE/$id/records"
+
+            fun list() = mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth))
+                .andExpect(status().isOk)
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+
+            mvc.perform(get(path)).andExpect(status().isUnauthorized)
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, pendingAuth)).andExpect(status().isForbidden)
+            mvc.perform(get("$CREATE/0/records").header(HttpHeaders.AUTHORIZATION, readerAuth))
+                .andExpect(status().isBadRequest)
+            list().andExpect(content().json("[]"))
+
+            val time = NOW.atOffset(ZoneOffset.UTC)
+            jdbc.update(
+                "INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at) VALUES (?, ?, ?)",
+                id, author, time,
+            )
+            fun insertRecord(userId: Long, text: String?, first: String, second: String, at: java.time.OffsetDateTime) =
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO impromptu_records (impromptu_id, author_user_id, body, photo_references, created_at)
+                    VALUES (?, ?, ?, ARRAY[?, ?], ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java, id, userId, text, first, second, at,
+                )
+
+            val firstId = insertRecord(host, "첫 기록", "two", "one", time)
+            val lowerTimeId = insertRecord(host, "먼저 작성된 기록", "three", "four", time.minusSeconds(1))
+            val lastId = insertRecord(author, null, "five", "six", time)
+            jdbc.update("UPDATE users SET name=NULL, deleted_at=? WHERE id=?", time, author)
+
+            val result = mapper.readTree(list().andReturn().response.contentAsString)
+            result.values().map { it.path("recordId").asLong() } shouldBe listOf(lowerTimeId, firstId, lastId)
+            result[1].path("authorUserId").asLong() shouldBe host
+            result[1].path("authorName").asText() shouldBe "번개 사용자 191"
+            result[1].path("createdAt").asText() shouldBe NOW.toString()
+            result[1].path("body").asText() shouldBe "첫 기록"
+            result[1].path("photos").values().map { it.path("url").asText() } shouldBe
+                listOf("https://photos.test/two", "https://photos.test/one")
+            result[1].at("/photos/0/expiresAt").asText() shouldBe NOW.plusSeconds(300).toString()
+            result[2].path("authorUserId").isNull shouldBe true
+            result[2].path("authorName").asText() shouldBe "탈퇴 사용자"
+            result[2].path("body").asText() shouldBe ""
+            result[2].at("/photos/0/url").asText() shouldBe "https://photos.test/five"
+
+            jdbc.update(
+                "UPDATE impromptu SET admin_hidden_at=created_at, admin_hidden_reason='숨김' WHERE id=?", id,
+            )
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+            jdbc.update(
+                "UPDATE impromptu SET admin_hidden_at=NULL, admin_hidden_reason=NULL, host_ineligible_at=created_at WHERE id=?",
+                id,
+            )
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+            jdbc.update("UPDATE impromptu SET host_ineligible_at=NULL, deleted_at=created_at WHERE id=?", id)
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, readerAuth)).andExpect(status().isNotFound)
+        }
+    }
+
     given("COM-04 생성 권한이 없거나 공개 계약을 확인할 때") {
         then("미인증·승인 대기·탈퇴 사용자의 대표 사진 예약과 생성을 거절한다") {
             val pending = authorization(user(5, approved = false))
@@ -1232,7 +1303,7 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
             val list = paths.path("/api/gatherings").path("get")
             list.path("parameters").any { it.path("name").asText() == "size" } shouldBe true
             document.path("components").path("schemas").path("AppGatheringCard").path("oneOf").size() shouldBe 2
-            listOf("$CREATE/{impromptuId}", "$CREATE/{id}/participants", "$CREATE/{id}/thumbnail-image").forEach { path ->
+            listOf("$CREATE/{impromptuId}", "$CREATE/{id}/participants", "$CREATE/{id}/thumbnail-image", "$CREATE/{impromptuId}/records").forEach { path ->
                 val responses = paths.path(path).path("get").path("responses")
                 listOf("200", "400", "401", "403", "404", "503").forEach { code ->
                     responses.has(code) shouldBe true
@@ -1245,6 +1316,10 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                     operation.path("responses").has(code) shouldBe true
                 }
             }
+            val recordList = paths.path("$CREATE/{impromptuId}/records").path("get")
+            recordList.path("security").any { it.has("userBearerAuth") } shouldBe true
+            val responseSchema = recordList.at("/responses/200/content/application~1json/schema")
+            responseSchema.path("type").asText() shouldBe "array"
             val references = document.at("/components/schemas/CreateImpromptuRecordRequest/properties/photoReferences")
             references.path("minItems").asInt() shouldBe 1
             references.path("maxItems").asInt() shouldBe 10
