@@ -2,12 +2,15 @@ package backend.yappplus.impromptu
 
 import backend.yappplus.gathering.application.GatheringPhotoReservation
 import backend.yappplus.gathering.application.GatheringPhotoUploadSpec
+import backend.yappplus.impromptu.application.ImpromptuAlreadyParticipatingException
 import backend.yappplus.impromptu.application.ImpromptuCreationPort
 import backend.yappplus.impromptu.application.ImpromptuEditConflictException
 import backend.yappplus.impromptu.application.ImpromptuHostRequiredException
 import backend.yappplus.impromptu.application.ImpromptuNotFoundException
+import backend.yappplus.impromptu.application.ImpromptuRecruitmentClosedException
 import backend.yappplus.impromptu.application.ImpromptuUnavailableException
 import backend.yappplus.impromptu.application.InvalidImpromptuPhotoException
+import backend.yappplus.impromptu.application.JoinImpromptuPort
 import backend.yappplus.notification.persistence.NotificationMutationGate
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalRequiredException
@@ -30,12 +33,12 @@ internal class PostgresImpromptuCreationAdapter(
     manager: PlatformTransactionManager,
     private val clock: Clock,
     private val scheduleNotifications: ImpromptuScheduleNotifications,
-) : ImpromptuCreationPort {
+) : ImpromptuCreationPort, JoinImpromptuPort {
     private val writes = TransactionTemplate(manager)
 
     override fun reserve(host: UserId, reservation: GatheringPhotoReservation) {
         write {
-            requireApprovedHost(host)
+            requireApprovedMember(host)
             jdbc.update(
                 """
                 INSERT INTO impromptu_thumbnail_uploads
@@ -66,7 +69,7 @@ internal class PostgresImpromptuCreationAdapter(
     }
 
     override fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long = write {
-        requireApprovedHost(host)
+        requireApprovedMember(host)
         val now = clock.instant().atOffset(ZoneOffset.UTC)
         draft.requireOpenAt(now.toInstant())
         consumeReservation(host, verified, now)
@@ -97,9 +100,64 @@ internal class PostgresImpromptuCreationAdapter(
         write { saveEdit(host, id, draft, verified) }
     }
 
+    override fun join(userId: UserId, impromptuId: Long) {
+        write {
+            NotificationMutationGate.actor(jdbc)
+            requireApprovedMember(userId)
+            val recruitment = jdbc.query(
+                """
+                SELECT host_user_id, starts_date, starts_time,
+                       COALESCE(manually_closed_at, recruitment_deadline_at) AS closes_at
+                FROM impromptu
+                WHERE id = ? AND deleted_at IS NULL AND host_ineligible_at IS NULL AND admin_hidden_at IS NULL
+                FOR UPDATE
+                """.trimIndent(),
+                { row, _ ->
+                    Recruitment(
+                        row.getLong("host_user_id"),
+                        impromptuStartBoundary(
+                            row.getObject("starts_date", LocalDate::class.java),
+                            row.getObject("starts_time", LocalTime::class.java),
+                        ),
+                        row.getObject("closes_at", OffsetDateTime::class.java).toInstant(),
+                    )
+                }, impromptuId,
+            ).singleOrNull() ?: throw ImpromptuNotFoundException()
+            val hostAndParticipation = requireNotNull(jdbc.queryForObject(
+                """
+                SELECT deleted_at IS NULL AS host_active, EXISTS (
+                    SELECT 1 FROM impromptu_participants
+                    WHERE impromptu_id = ? AND user_id = ? AND cancelled_at IS NULL
+                ) AS already_joined
+                FROM users WHERE id = ?
+                """.trimIndent(),
+                { row, _ -> row.getBoolean("host_active") to row.getBoolean("already_joined") },
+                impromptuId, userId.value, recruitment.hostId,
+            ))
+            val (hostActive, alreadyJoined) = hostAndParticipation
+            if (!hostActive) throw ImpromptuNotFoundException()
+            if (alreadyJoined) throw ImpromptuAlreadyParticipatingException()
+            val now = clock.instant()
+            if (now >= recruitment.closesAt || now >= recruitment.startsAt) throw ImpromptuRecruitmentClosedException()
+            val changed = jdbc.update(
+                """
+                INSERT INTO impromptu_participants (impromptu_id, user_id, joined_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (impromptu_id, user_id) DO UPDATE
+                    SET joined_at = EXCLUDED.joined_at, cancelled_at = NULL
+                    WHERE impromptu_participants.cancelled_at IS NOT NULL
+                """.trimIndent(),
+                impromptuId, userId.value, now.atOffset(ZoneOffset.UTC),
+            )
+            if (changed == 0) throw ImpromptuAlreadyParticipatingException()
+        }
+    }
+
+    private data class Recruitment(val hostId: Long, val startsAt: Instant, val closesAt: Instant)
+
     private fun saveEdit(host: UserId, id: Long, draft: ImpromptuDraft, verified: GatheringPhotoReservation?) {
         NotificationMutationGate.actor(jdbc)
-        requireApprovedHost(host)
+        requireApprovedMember(host)
         // Participation and recruitment mutations must lock this same root before writing.
         val current = findForEdit(id, host, lock = true)
         val scheduleChanged = current.scheduleDiffers(draft)
@@ -179,14 +237,14 @@ internal class PostgresImpromptuCreationAdapter(
         if (consumed != 1) throw InvalidImpromptuPhotoException()
     }
 
-    private fun requireApprovedHost(host: UserId) {
+    private fun requireApprovedMember(userId: UserId) {
         val eligible = jdbc.query(
             """
             SELECT u.id FROM users u JOIN members m ON m.user_id = u.id
             WHERE u.id = ? AND u.deleted_at IS NULL AND m.review_status = 'APPROVED'
             FOR SHARE OF u, m
             """.trimIndent(),
-            { row, _ -> row.getLong(1) }, host.value,
+            { row, _ -> row.getLong(1) }, userId.value,
         ).isNotEmpty()
         if (!eligible) throw MemberApprovalRequiredException()
     }
