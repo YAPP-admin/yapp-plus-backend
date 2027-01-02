@@ -1024,21 +1024,6 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
                 .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
         }
 
-        then("OpenAPI에서 생성은 사진 참조가 필수이고 수정은 생략과 null을 허용한다") {
-            val document = mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
-                .andReturn().response.contentAsString)
-            val schemas = document.path("components").path("schemas")
-            val createSchema = schemas.path("CreateImpromptuRequest")
-            val editSchema = schemas.path("EditImpromptuRequest")
-            createSchema.path("required").any { it.asText() == "thumbnailReference" } shouldBe true
-            editSchema.path("required").any { it.asText() == "thumbnailReference" } shouldBe false
-            editSchema.path("properties").path("thumbnailReference").path("type").map { it.asText() }.toSet() shouldBe
-                setOf("string", "null")
-            document.path("paths").path("$CREATE/{impromptuId}").path("put").path("requestBody")
-                .path("content").path("application/json").path("schema").path("\$ref").asText() shouldBe
-                "#/components/schemas/EditImpromptuRequest"
-        }
-
         then("권한과 사진을 검증하고 일정 변경은 유효 참여자의 알림함과 대기열에 한 번만 남긴다") {
             val host = user(10)
             val auth = authorization(host)

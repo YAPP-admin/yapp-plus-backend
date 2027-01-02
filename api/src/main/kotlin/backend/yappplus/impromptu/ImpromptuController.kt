@@ -82,7 +82,6 @@ internal data class EditImpromptuRequest(
     @field:Schema(minLength = 1, maxLength = 300) val body: String,
     @field:Schema(
         description = "생략 또는 null이면 현재 사진 유지. 변경하려면 업로드를 완료한 본인의 사진 예약 참조를 전달한다.",
-        types = ["string", "null"],
         nullable = true,
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
