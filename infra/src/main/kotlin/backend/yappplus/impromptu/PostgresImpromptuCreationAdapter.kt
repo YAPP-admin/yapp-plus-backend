@@ -105,11 +105,11 @@ internal class PostgresImpromptuCreationAdapter(
         id
     }
 
-    override fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation) {
+    override fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (String, Instant) -> GatheringPhotoReservation) {
         val before = database { findHostedImpromptu(id, host, lock = false) }
         val now = clock.instant()
         before.checkEdit(draft, before.scheduleDiffers(draft), now)
-        val verified = if (before.thumbnail != draft.thumbnailReference) verify(now) else null
+        val verified = draft.thumbnailReference?.takeUnless { it == before.thumbnail }?.let { verify(it, now) }
         write { saveEdit(host, id, draft, verified) }
     }
 
@@ -236,7 +236,8 @@ internal class PostgresImpromptuCreationAdapter(
         val scheduleChanged = current.scheduleDiffers(draft)
         val savedAt = clock.instant()
         current.checkEdit(draft, scheduleChanged, savedAt)
-        if (current.thumbnail != draft.thumbnailReference) {
+        val thumbnail = draft.thumbnailReference ?: current.thumbnail
+        if (current.thumbnail != thumbnail) {
             consumeReservation(host, verified ?: throw ImpromptuEditConflictException(), savedAt.atOffset(ZoneOffset.UTC))
         }
         jdbc.update(
@@ -245,7 +246,7 @@ internal class PostgresImpromptuCreationAdapter(
                 recruitment_deadline_at = ?, capacity = ?, open_chat_url = ?, updated_at = ?
             WHERE id = ?
             """.trimIndent(),
-            draft.title, draft.body, draft.thumbnailReference, draft.startsDate, draft.startsTime,
+            draft.title, draft.body, thumbnail, draft.startsDate, draft.startsTime,
             draft.recruitmentDeadline.atOffset(ZoneOffset.UTC), draft.capacity,
             draft.openChatUrl?.takeUnless(String::isBlank), savedAt.atOffset(ZoneOffset.UTC), id,
         )

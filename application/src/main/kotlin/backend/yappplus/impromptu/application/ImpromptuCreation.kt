@@ -12,6 +12,7 @@ import backend.yappplus.gathering.application.newGatheringPhotoReservation
 import backend.yappplus.impromptu.ImpromptuDraft
 import backend.yappplus.impromptu.ImpromptuRecordDraft
 import backend.yappplus.impromptu.ImpromptuRecruitment
+import backend.yappplus.impromptu.InvalidImpromptuException
 import backend.yappplus.user.UserId
 import backend.yappplus.user.application.MemberApprovalAccessService
 import java.time.Clock
@@ -35,7 +36,7 @@ interface ImpromptuCreationPort {
 
     /** Rechecks host eligibility and consumes the verified reservation atomically with creation and host participation. */
     fun create(host: UserId, draft: ImpromptuDraft, verified: GatheringPhotoReservation): Long
-    fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (Instant) -> GatheringPhotoReservation)
+    fun edit(host: UserId, id: Long, draft: ImpromptuDraft, verify: (String, Instant) -> GatheringPhotoReservation)
 
     fun cancelParticipation(userId: UserId, id: Long)
 
@@ -87,12 +88,13 @@ class ImpromptuCreation(
         approval.requireApproved(host)
         val now = clock.instant()
         draft.requireOpenAt(now)
-        return persistence.create(host, draft, verify(host, draft.thumbnailReference, now))
+        val reference = draft.thumbnailReference ?: throw InvalidImpromptuException()
+        return persistence.create(host, draft, verify(host, reference, now))
     }
 
     fun edit(host: UserId, id: Long, draft: ImpromptuDraft) {
         approval.requireApproved(host)
-        persistence.edit(host, id, draft) { now -> verify(host, draft.thumbnailReference, now) }
+        persistence.edit(host, id, draft) { reference, now -> verify(host, reference, now) }
     }
 
     fun closeRecruitment(host: UserId, id: Long) {

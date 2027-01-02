@@ -2512,7 +2512,14 @@ JSON 필수 필드는 `contentType` (JPEG `image/jpeg` 또는 PNG `image/png`), 
 
 `PUT /api/impromptus/{impromptuId}` — [YAP-300](https://linear.app/yappplus/issue/YAP-300) · [COM-04·MEM-05·NOTI-02](https://github.com/YAPP-admin/yapp-plus-policy/tree/c84b7c8e3f5d2a63dbf75ce3981b0beea52e9009)
 
-앱 Bearer 인증을 사용한다. 경로 ID는 양의 long이다. 승인된 미탈퇴 방장이 위 생성 요청과 같은 JSON으로 편집 항목의 최종 값을 보낸다. `startsTime`과 `openChatUrl`에 null을 보내거나 생략하면 기존 값을 지운다. `thumbnailReference`에는 현재 사진 참조 또는 본인이 예약하고 업로드를 마친 새 사진 참조를 보낸다.
+앱 Bearer 인증을 사용한다. 경로 ID는 양의 long이다. 승인된 미탈퇴 방장이 위 생성 요청과 같은 필드로 편집 항목의 최종 값을 보낸다. `startsTime`과 `openChatUrl`에 null을 보내거나 생략하면 기존 값을 지운다.
+
+| `thumbnailReference` 값 | 동작 |
+| --- | --- |
+| 생략 또는 `null` | 저장 시점의 대표 사진을 유지한다. 사진을 다시 업로드할 필요가 없다. |
+| 본인이 예약하고 업로드를 마친 새 사진 참조 | 업로드를 검증한 뒤 대표 사진을 교체한다. |
+| 현재 사진 참조 | 기존 대표 사진을 유지한다. |
+| 빈 문자열 또는 공백만 있는 문자열 | `400 INVALID_IMPROMPTU_REQUEST`를 반환한다. |
 
 모집 중에는 모든 필드를 수정할 수 있다. 자동·수동 마감 후 시작 전까지는 이름·내용·대표 사진·오픈카톡 링크만 변경할 수 있다. 잠긴 필드는 기존 값 그대로 보낸다. 시작 시각부터 수정할 수 없다. 시작 시간이 없으면 해당 날짜 다음 날 00:00(KST)가 기준이다. 성공 시 본문 없는 `204`를 반환하며 별도 응답 헤더는 없다.
 

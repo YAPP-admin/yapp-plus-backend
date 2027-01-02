@@ -10,7 +10,7 @@ class InvalidImpromptuException : RuntimeException("Invalid impromptu fields or 
 data class ImpromptuDraft(
     val title: String,
     val body: String,
-    val thumbnailReference: String,
+    val thumbnailReference: String?,
     val startsDate: LocalDate,
     val startsTime: LocalTime?,
     val recruitmentDeadlineDate: LocalDate,
@@ -25,7 +25,7 @@ data class ImpromptuDraft(
     init {
         if (title.isBlank() || title.codePointCount(0, title.length) > 30 ||
             body.isBlank() || body.codePointCount(0, body.length) > 300 ||
-            thumbnailReference.isBlank() ||
+            thumbnailReference?.isBlank() == true ||
             listOfNotNull(title, body, thumbnailReference, openChatUrl).any { '\u0000' in it } ||
             startsDate.year !in 1..9999 ||
             (startsTime != null && (startsTime.second != 0 || startsTime.nano != 0))
