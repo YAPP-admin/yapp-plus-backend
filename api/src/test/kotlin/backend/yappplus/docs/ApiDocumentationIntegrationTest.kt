@@ -41,6 +41,22 @@ internal class ApiDocumentationIntegrationTest @Autowired constructor(
 ) : FunSpec({
     val objectMapper = JsonMapper.builder().build()
 
+    test("번개 사진 참조는 생성할 때 필수이며 수정할 때 생략하거나 null을 보낼 수 있다") {
+        val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val schemas = document.at("/components/schemas")
+        val create = schemas.path("CreateImpromptuRequest")
+        val edit = schemas.path("EditImpromptuRequest")
+        check(create.path("required").any { it.asText() == "thumbnailReference" })
+        check(edit.path("required").none { it.asText() == "thumbnailReference" })
+        val types = edit.at("/properties/thumbnailReference/type")
+        check(types.isArray && types.all { it.isTextual } && types.map { it.asText() }.toSet() == setOf("string", "null")) {
+            "번개 수정 사진 참조의 OpenAPI 타입이 올바르지 않습니다. $types"
+        }
+        val request = document.at("/paths/~1api~1impromptus~1{impromptuId}/put/requestBody/content/application~1json/schema")
+        check(request.path("\$ref").asText() == "#/components/schemas/EditImpromptuRequest")
+    }
+
     test("뒤풀이와 정산 조회 및 본인 프로필은 항상 반환하는 필드를 OpenAPI에 필수로 명시한다") {
         val document = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
             .andExpect(status().isOk).andReturn().response.contentAsString)

@@ -40,6 +40,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -996,6 +997,33 @@ internal class ImpromptuAcceptanceTest @Autowired constructor(
     }
 
     given("COM-04·NOTI-02 방장이 모집 중인 번개를 수정할 때") {
+        then("사진 참조를 생략하거나 null로 보내면 기존 사진을 유지하고 이름을 수정한다") {
+            val auth = authorization(user(891))
+            val ref = reserve(auth).also { photos.uploaded.add(it) }
+            val created = mvc.perform(request(CREATE, body(ref), auth)).andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+            val id = mapper.readTree(created).path("id").asLong()
+            participationFixtures.add(id)
+
+            val omitted = (mapper.readTree(body(ref, title = "사진 유지")) as ObjectNode).apply {
+                remove("thumbnailReference")
+            }
+            val explicitNull = (mapper.readTree(body(ref, title = "사진 그대로")) as ObjectNode).apply {
+                putNull("thumbnailReference")
+            }
+            for ((payload, title) in listOf(omitted to "사진 유지", explicitNull to "사진 그대로")) {
+                val json = mapper.writeValueAsString(payload)
+                mvc.perform(edit(id, json, auth)).andExpect(status().isNoContent)
+                jdbc.queryForMap("SELECT title, thumbnail_reference FROM impromptu WHERE id=?", id).let {
+                    it["title"] shouldBe title
+                    it["thumbnail_reference"] shouldBe ref
+                }
+                mvc.perform(request(CREATE, json, auth)).andExpect(status().isBadRequest)
+            }
+            mvc.perform(edit(id, body(" ", title = "빈 사진 참조"), auth)).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_IMPROMPTU_REQUEST"))
+        }
+
         then("권한과 사진을 검증하고 일정 변경은 유효 참여자의 알림함과 대기열에 한 번만 남긴다") {
             val host = user(10)
             val auth = authorization(host)

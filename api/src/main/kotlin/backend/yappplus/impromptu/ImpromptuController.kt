@@ -60,7 +60,32 @@ import java.time.LocalTime
 internal data class CreateImpromptuRequest(
     @field:Schema(minLength = 1, maxLength = 30) val title: String,
     @field:Schema(minLength = 1, maxLength = 300) val body: String,
-    @field:Schema(description = "업로드를 완료한 본인의 사진 예약 참조 또는 수정 시 현재 사진 참조") val thumbnailReference: String,
+    @field:Schema(description = "업로드를 완료한 본인의 사진 예약 참조", requiredMode = Schema.RequiredMode.REQUIRED)
+    val thumbnailReference: String,
+    @field:Schema(example = "2027-01-02") val startsDate: LocalDate,
+    @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "18:30", nullable = true)
+    val startsTime: String?,
+    @field:Schema(example = "2027-01-01") val recruitmentDeadlineDate: LocalDate,
+    @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "23:59")
+    val recruitmentDeadlineTime: String,
+    @field:Schema(minimum = "2", maximum = "30") val capacity: Int,
+    @field:Schema(nullable = true) val openChatUrl: String?,
+) {
+    fun toDraft() = ImpromptuDraft(
+        title, body, thumbnailReference, startsDate, startsTime?.let(::parseTime), recruitmentDeadlineDate,
+        parseTime(recruitmentDeadlineTime), capacity, openChatUrl,
+    )
+}
+
+internal data class EditImpromptuRequest(
+    @field:Schema(minLength = 1, maxLength = 30) val title: String,
+    @field:Schema(minLength = 1, maxLength = 300) val body: String,
+    @field:Schema(
+        description = "생략 또는 null이면 현재 사진 유지. 변경하려면 업로드를 완료한 본인의 사진 예약 참조를 전달한다.",
+        nullable = true,
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val thumbnailReference: String? = null,
     @field:Schema(example = "2027-01-02") val startsDate: LocalDate,
     @field:Schema(type = "string", pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$", example = "18:30", nullable = true)
     val startsTime: String?,
@@ -154,7 +179,7 @@ internal class ImpromptuController(
 
     @PutMapping("/{impromptuId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "방장의 번개 수정", description = "COM-04·MEM-05·NOTI-02. 요청의 최종 값으로 저장한다. startsTime·openChatUrl에 null을 전달하면 지운다. 모집 마감 후 시작 전에는 이름·내용·대표 사진·오픈카톡 링크만 바꿀 수 있다.")
+    @Operation(summary = "방장의 번개 수정", description = "COM-04·MEM-05·NOTI-02. 요청의 최종 값으로 저장한다. thumbnailReference를 생략하거나 null로 전달하면 현재 사진을 유지한다. startsTime·openChatUrl을 생략하거나 null로 전달하면 지운다. 모집 마감 후 시작 전에는 이름·내용·대표 사진·오픈카톡 링크만 바꿀 수 있다.")
     @ApiResponse(responseCode = "204", description = "수정 완료", content = [Content()])
     @ApiResponse(responseCode = "400", description = "INVALID_IMPROMPTU_REQUEST 또는 INVALID_IMPROMPTU_PHOTO", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
     @ApiResponse(responseCode = "403", description = "MEMBER_APPROVAL_REQUIRED 또는 IMPROMPTU_HOST_REQUIRED", content = [Content(schema = Schema(implementation = ErrorResponse::class))])
@@ -164,7 +189,7 @@ internal class ImpromptuController(
     fun edit(
         @Parameter(hidden = true) @RequestAttribute(AUTHENTICATED_USER_ID_ATTRIBUTE) userId: Long,
         @PathVariable impromptuId: String,
-        @RequestBody request: CreateImpromptuRequest,
+        @RequestBody request: EditImpromptuRequest,
     ) {
         creation.edit(UserId(userId), parseId(impromptuId), request.toDraft())
     }
